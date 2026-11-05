@@ -305,6 +305,8 @@ pub class CGenerator:
     pub fn_owned: Map[str, bool]  # return-ownership inference (from sema HirFunction.returns_owned): fn key ("name" or "Class.method") -> returns an OWNED heap-class ref; drives _obj_expr_owns_ref
     pub raw_aliased: Map[str, bool]  # class names reachable as Pointer[T] anywhere in the program — their instances are aliased by RAW pointers that bypass refcounting, so they must NEVER be auto-dropped (is_heap_class_tn excludes them). e.g. AstType via AstType.args: Vec[Pointer[AstType]]
     pub coll_field_owned: Map[str, bool]  # "Class.field" collection field with a FRESH-collection assignment (candidate to free in _trdrop_T)
+    pub borrow_param: Map[str, bool]      # "fn#i": free user function whose parameter i is provably only borrowed (sema HirProgram.borrow_params)
+    pub call_fn_args: str                 # user function whose call arguments gen_args_casts is about to generate (consumed at entry)
     pub ffree_owned: Map[str, bool]       # "Class.field" field of a user-free() class type whose every store in the program is a fresh construction of that class: the owner's _trdrop_T calls its free()
     pub ffree_disq: Map[str, bool]        # bare field NAME whose value is also read into a local / returned / stored elsewhere / handed to a constructor or collection: ownership unproven, never freed by the owner
     pub coll_field_disq: Map[str, bool]   # bare collection field NAME ever assigned a non-fresh (aliased) collection anywhere — disqualifies freeing that field (collections aren't refcounted, so an alias would double-free)
@@ -401,6 +403,8 @@ pub class CGenerator:
         g.coll_field_owned = Map[str, bool].init(32)
         g.coll_field_disq = Map[str, bool].init(32)
         g.ffree_owned = Map[str, bool].init(32)
+        g.borrow_param = Map[str, bool].init(64)
+        g.call_fn_args = ""
         g.ffree_disq = Map[str, bool].init(32)
         g.cur_proven_borrows = Map[str, bool].init(8)
         g.cur_ret_is_borrow = false
@@ -3822,7 +3826,10 @@ pub class CGenerator:
         # them; a callee that stored one retained it, so this nets correctly).
         i = 0
         while i < self.wrap_obj_names.len:
-            out = out + "_tr_obj_release(" + self.wrap_obj_names.get(i) + ", " + self.wrap_obj_drops.get(i) + "); "
+            if self.wrap_obj_drops.get(i) == "@envfree":
+                out = out + "free(" + self.wrap_obj_names.get(i) + "); "
+            else:
+                out = out + "_tr_obj_release(" + self.wrap_obj_names.get(i) + ", " + self.wrap_obj_drops.get(i) + "); "
             i = i + 1
         if not is_void:
             out = out + "_wr; "
@@ -6392,6 +6399,7 @@ pub class CGenerator:
                         _uc_any = true
                 _uc_casts.push(_uc_cast)
                 _uci = _uci + 1
+            self.call_fn_args = orig_callee_name
             if _uc_any: return callee_s + "(" + self.gen_args_casts(args, _uc_casts) + ")"
         return callee_s + "(" + self.gen_args(args) + ")"
 
@@ -6737,6 +6745,12 @@ pub class CGenerator:
                 return self._fn_owned_lookup(rt + "." + m)
             case _: return false
 
+    pub def _is_closure_lit(self, e: Pointer[HirExpr]) -> bool:
+        if _is_invalid_ptr(e as usize): return false
+        match e.read():
+            case HirExpr.EClosure(_, _, _, _, _): return true
+            case _: return false
+
     pub def gen_args(self, args: Vec[Pointer[HirExpr]]) -> str:
         return self.gen_args_casts(args, Vec[str].init(0))
 
@@ -6762,6 +6776,8 @@ pub class CGenerator:
         # arguments that must be bound before a later one that hoists temporaries or runs code.
         mut texts = Vec[str].init(args.len)
         mut pend = Vec[int].init(args.len)
+        mut my_fn = self.call_fn_args
+        self.call_fn_args = ""
         mut i = 0
         while i < args.len:
             mut a = args.get(i)
@@ -6784,6 +6800,15 @@ pub class CGenerator:
                 self.wrap_temp_decls.push("TrStr " + ptmp + " = _tr_str_retain(" + a_s + ")")
                 self.wrap_temp_names.push(ptmp)
                 a_s = ptmp
+                did_hoist = true
+            elif my_fn != "" and self.borrow_param.contains(my_fn + "#" + i.to_str()) and self._is_closure_lit(a):
+                # A lambda literal handed to a parameter the callee only borrows: its heap env is
+                # freed after the statement (nothing can keep the closure).
+                mut ctmp = "_acl" + self.next_temp()
+                self.wrap_temp_decls.push("TrFnVal " + ctmp + " = (" + a_s + ")")
+                self.wrap_obj_names.push(ctmp + ".env")
+                self.wrap_obj_drops.push("@envfree")
+                a_s = ctmp
                 did_hoist = true
             elif self._is_fresh_obj_expr(a):
                 mut otmp = "_aot" + self.next_temp()
@@ -12503,6 +12528,10 @@ pub class CGenerator:
             self.enums.insert(prog.enums.get(i).name, prog.enums.get(i))
             i = i + 1
         i = 0
+        mut bpi = 0
+        while bpi < prog.borrow_params.len:
+            self.borrow_param.insert(prog.borrow_params.get(bpi), true)
+            bpi = bpi + 1
         while i < prog.interfaces.len:
             self.interfaces.insert(prog.interfaces.get(i).name, prog.interfaces.get(i))
             i = i + 1

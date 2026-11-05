@@ -245,6 +245,7 @@ pub class HirProgram:
     pub decorator_defs:  Vec[HirFunction]   # decorator def ... functions
     pub type_alias_names:  Vec[str]              # type Name = Target
     pub type_alias_types:  Vec[Pointer[AstType]] # parallel array - must be Pointer since AstType is a class
+    pub borrow_params:   Vec[str]               # "fn#i": free function `fn` provably only BORROWS its parameter i (sema collection-mode consumes() fixpoint) -- an argument lambda's heap env can be freed after the call
 
 extend HirProgram:
     pub def init() -> HirProgram:
@@ -258,6 +259,7 @@ extend HirProgram:
         p.decorator_defs    = Vec[HirFunction].init(4)
         p.type_alias_names  = Vec[str].init(4)
         p.type_alias_types  = Vec[Pointer[AstType]].init(4)
+        p.borrow_params     = Vec[str].init(16)
         return p
 
 # --- Helpers ------------------------------------------------------------------

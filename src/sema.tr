@@ -537,6 +537,8 @@ pub class Sema:
     pub mutating_methods: Map[str, bool] # "ClassName.method" -> true if it stores into self.<field> (implicit-borrow check)
     pub fn_tuple_fresh:  Map[str, bool] # tuple-ownership inference: fn/method key -> every return path builds a fresh tuple (see compute_tuple_fresh)
     pub fn_ret_owned:    Map[str, bool] # return-ownership inference: fn/method key -> true if it returns an OWNED heap-class ref (see compute_return_ownership)
+    pub fn_param_consumes_c: Map[str, bool] # same fixpoint computed in collection mode (a bare alias `q = p` consumes p, builtins other than the read-only ones consume): consulted by the borrow-drop pass for List/Dict/Set locals
+    pub pc_coll_mode: bool                  # _param_consumed_* is evaluating a collection local / the collection-mode fixpoint
     pub fn_param_consumes: Map[str, bool] # parameter-ownership inference: "fnkey#i" -> true if the fn CONSUMES (moves/frees/stores/returns) param i; false = PROVEN only-borrowed. Interprocedural monotone fixpoint (compute_param_ownership); the precise per-callee effect the drop heuristics lack.
     pub ptr_aliased:     Map[str, bool] # class names reachable as Pointer[T] (raw, NOT refcounted) — excluded from the [S-2] ownership-cycle graph
     pub decorator_names: Map[str, bool]  # decorator def registry (name -> true)
@@ -708,6 +710,8 @@ extend Sema:
         s.fn_ret_owned           = Map[str, bool].init(64)
         s.fn_tuple_fresh         = Map[str, bool].init(64)
         s.fn_param_consumes      = Map[str, bool].init(64)
+        s.fn_param_consumes_c    = Map[str, bool].init(64)
+        s.pc_coll_mode           = false
         s.ptr_aliased            = Map[str, bool].init(32)
         s.decorator_names        = Map[str, bool].init(16)
         s.variadic_fns           = Map[str, str].init(8)
@@ -5177,6 +5181,31 @@ extend Sema:
     # STAGING: this pass only COMPUTES the summary into fn_param_consumes; codegen does
     # not consult it yet, so emitted C is unchanged (validated byte-identical).
     pub def compute_param_ownership(self, hp: HirProgram):
+        self._pc_fixpoint(hp)
+        # Collection mode: the same fixpoint with the stricter consumption rules, into its own map.
+        mut saved_pc = self.fn_param_consumes
+        self.fn_param_consumes = Map[str, bool].init(64)
+        self.pc_coll_mode = true
+        self.pc_alias_consumes = true
+        self._pc_fixpoint(hp)
+        self.pc_coll_mode = false
+        self.pc_alias_consumes = false
+        self.fn_param_consumes_c = self.fn_param_consumes
+        self.fn_param_consumes = saved_pc
+        # Export the borrow-only free-function parameters to codegen.
+        mut bi = 0
+        while bi < hp.functions.len:
+            mut bf = hp.functions.get(bi)
+            if bf.class_name == "" and not bf.is_async and not bf.is_extern and bf.decorators.len == 0 and bf.generics.len == 0:
+                mut bpi = 0
+                while bpi < bf.params.len:
+                    mut bk = bf.name + "#" + bpi.to_str()
+                    if self.fn_param_consumes_c.contains(bk) and not self.fn_param_consumes_c.get(bk):
+                        hp.borrow_params.push(bk)
+                    bpi = bpi + 1
+            bi = bi + 1
+
+    pub def _pc_fixpoint(self, hp: HirProgram):
         mut keys = Vec[str].init(64)
         mut fns  = Vec[HirFunction].init(64)
         mut fi = 0
@@ -5297,7 +5326,12 @@ extend Sema:
             match b.stmts.get(i).read():
                 case HirStmt.SLet(nm, _own, _mut2, _cst, _shr, _ty, val):
                     mut cn = _ty.name
-                    if self._is_owned_droppable_class(cn) and self._is_fresh_owned_producer(val, cn):
+                    if self._pc_is_coll_tn(cn) and self._pc_fresh_coll(val):
+                        if not self._block_has_drop_or_reassign(b, nm) and not self._pc_name_captured(b, nm):
+                            if not self._pc_coll_consumed(nm, b):
+                                add_names.push(nm)
+                                add_cls.push(cn)
+                    elif self._is_owned_droppable_class(cn) and self._is_fresh_owned_producer(val, cn):
                         if not self._block_has_drop_or_reassign(b, nm):
                             # A user-`free()` class has exactly ONE owner: handing the local to
                             # another variable (`mut b = a`, `cur = next`) moves it, so the
@@ -5339,6 +5373,45 @@ extend Sema:
                     break
                 aj = aj + 1
             ai = ai + 1
+
+    pub def _pc_is_coll_tn(self, tn: str) -> bool:
+        return tn == "List" or tn == "Vec" or tn == "Dict" or tn == "Map" or tn == "Set"
+
+    # A freshly built collection: literal, comprehension, or `List[T]()` / `.init()` / `.new()`.
+    pub def _pc_fresh_coll(self, v: Pointer[HirExpr]) -> bool:
+        if v as usize == 0 as usize: return false
+        if _is_invalid_ptr(v as usize): return false
+        match v.read():
+            case HirExpr.EList(_, _): return true
+            case HirExpr.ESet(_, _): return true
+            case HirExpr.EDict(_, _, _): return true
+            case HirExpr.EListComp(_, _, _): return true
+            case HirExpr.ECall(callee, _, _):
+                match callee.read():
+                    case HirExpr.EIdent(cn, _, _): return self._pc_is_coll_tn(cn) and not self.fn_defs.contains(cn)
+                    case _: return false
+            case HirExpr.EMethodCall(recv, m, _, _):
+                if m != "init" and m != "new": return false
+                match recv.read():
+                    case HirExpr.EIdent(rn, _, _): return self._pc_is_coll_tn(rn)
+                    case _: return false
+            case _: return false
+
+    # Collection-mode consumption query (stricter rules + the collection-mode callee summary).
+    pub def _pc_coll_consumed(self, nm: str, b: HirBlock) -> bool:
+        mut saved = self.fn_param_consumes
+        self.fn_param_consumes = self.fn_param_consumes_c
+        self.pc_coll_mode = true
+        self.pc_alias_consumes = true
+        mut r = self._param_consumed_in_block(nm, b)
+        self.pc_coll_mode = false
+        self.pc_alias_consumes = false
+        self.fn_param_consumes = saved
+        return r
+
+    # Always false for now: closure captures are already consumption in _param_consumed_in_expr.
+    pub def _pc_name_captured(self, b: HirBlock, nm: str) -> bool:
+        return false
 
     # True if `st` is the (first) `nm = ...` / `mut nm = ...` binding statement.
     pub def _stmt_assigns_name(self, st: Pointer[HirStmt], nm: str) -> bool:
@@ -5648,6 +5721,9 @@ extend Sema:
             case HirStmt.SRaise(e):
                 if not self._pc_owns_return(e): return false
                 return self._pc_refs(e, pname)
+            case HirStmt.SBreak(bv):
+                if self.pc_coll_mode and bv as usize != 0 as usize: return self._pc_refs(bv, pname)
+                return false
             case HirStmt.SFree(nm): return nm == pname                       # freed -> consumed
             case HirStmt.SSpawn(e): return self._pc_refs(e, pname)           # crosses a thread -> consumed
             case HirStmt.SAssign(tgt, val):
@@ -5695,9 +5771,10 @@ extend Sema:
                 while j < args.len:
                     if self._pc_is_ident(args.get(j), pname):
                         if gname == "": return true                                  # indirect callee -> conservative
-                        mut ck = gname + "#" + j.to_str()
-                        if not self.fn_param_consumes.contains(ck): return true       # extern/unknown -> conservative
-                        if self.fn_param_consumes.get(ck): return true               # known consuming position
+                        if not (self.pc_coll_mode and self._pc_readonly_builtin(gname)):
+                            mut ck = gname + "#" + j.to_str()
+                            if not self.fn_param_consumes.contains(ck): return true       # extern/unknown -> conservative
+                            if self.fn_param_consumes.get(ck): return true               # known consuming position
                     else:
                         if self._param_consumed_in_expr(pname, args.get(j)): return true
                     j = j + 1
@@ -5732,6 +5809,63 @@ extend Sema:
             case HirExpr.EIfElse(cnd, te, ee, _): return self._param_consumed_in_expr(pname, cnd) or self._param_consumed_in_expr(pname, te) or self._param_consumed_in_expr(pname, ee)
             case HirExpr.EAwait(e, _): return self._param_consumed_in_expr(pname, e)
             case HirExpr.ETryExpr(e, _): return self._param_consumed_in_expr(pname, e)
+            case _:
+                if self.pc_coll_mode: return self._pc_coll_complex(pname, ep)
+                return false
+
+    # Collection mode: the read-only builtins that never keep their argument.
+    pub def _pc_readonly_builtin(self, n: str) -> bool:
+        if self.fn_defs.contains(n): return false
+        return n == "len" or n == "print" or n == "println" or n == "str" or n == "sorted" or n == "list" or n == "reversed" or n == "sum" or n == "min" or n == "max"
+
+    # Collection mode: expression forms the plain walker does not look into.
+    pub def _pc_coll_complex(self, pname: str, ep: Pointer[HirExpr]) -> bool:
+        match ep.read():
+            case HirExpr.EDo(body, _):
+                if self._param_consumed_in_block(pname, body): return true
+                if body.stmts.len > 0:
+                    match body.stmts.get(body.stmts.len - 1).read():
+                        case HirStmt.SExpr(le): return self._pc_refs(le, pname)
+                        case _: pass
+                return false
+            case HirExpr.EMatchExpr(sj, arms, _):
+                if self._param_consumed_in_expr(pname, sj) or self._pc_is_ident(sj, pname): return true
+                mut ai = 0
+                while ai < arms.len:
+                    if self._param_consumed_in_block(pname, arms.get(ai).body): return true
+                    if arms.get(ai).guard as usize != 0 as usize and self._param_consumed_in_expr(pname, arms.get(ai).guard): return true
+                    ai = ai + 1
+                return false
+            case HirExpr.ELoop(body, _): return self._param_consumed_in_block(pname, body)
+            case HirExpr.EWhileExpr(c, body, eb, _):
+                return self._param_consumed_in_expr(pname, c) or self._param_consumed_in_block(pname, body) or self._param_consumed_in_block(pname, eb)
+            case HirExpr.ETry(tb, catches, fb, _):
+                if self._param_consumed_in_block(pname, tb) or self._param_consumed_in_block(pname, fb): return true
+                mut ci = 0
+                while ci < catches.len:
+                    if self._param_consumed_in_block(pname, catches.get(ci).read().body): return true
+                    ci = ci + 1
+                return false
+            case HirExpr.EListComp(el, gens, _):
+                if self._pc_refs(el, pname) or self._param_consumed_in_expr(pname, el): return true
+                mut gi = 0
+                while gi < gens.len:
+                    if self._pc_refs(gens.get(gi).read().iter, pname) and not self._pc_is_ident(gens.get(gi).read().iter, pname): return true
+                    if self._pc_anyrefs(gens.get(gi).read().ifs, pname): return true
+                    gi = gi + 1
+                return false
+            case HirExpr.EGeneratorExpr(_, _, _): return true
+            case HirExpr.EYield(_, _): return true
+            case HirExpr.EAwaitTimeout(_, _, _): return true
+            case HirExpr.ESuperMethodCall(_, _, args, _): return self._pc_anyrefs(args, pname)
+            case HirExpr.EFString(parts, _):
+                mut pi = 0
+                while pi < parts.len:
+                    if parts.get(pi).is_expr and self._param_consumed_in_expr(pname, parts.get(pi).expr): return true
+                    pi = pi + 1
+                return false
+            case HirExpr.ESlice(a, b, c, _):
+                return self._param_consumed_in_expr(pname, a) or self._param_consumed_in_expr(pname, b) or self._param_consumed_in_expr(pname, c)
             case _: return false
 
     # True if a (non-generic) user enum has a variant payload field that is an owned `str` or a
