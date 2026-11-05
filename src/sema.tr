@@ -5876,11 +5876,11 @@ extend Sema:
                 # return that could carry a pointer (str/class/collection) transfers or
                 # aliases the param. Actual consumption elsewhere in the body
                 # (free/store/consuming-call) is still caught by the other cases.
-                if not self._pc_owns_return(e): return false
+                if not self._pc_owns_return(e): return self._param_consumed_in_expr(pname, e)   # a scalar result, but the expression itself may hand `pname` on (`return self.q.on(f)`)
                 if self.pc_coll_mode and self._pc_is_call_of(e, pname): return self._pc_call_args_ref(e, pname)
                 return self._pc_refs(e, pname)
             case HirStmt.SRaise(e):
-                if not self._pc_owns_return(e): return false
+                if not self._pc_owns_return(e): return self._param_consumed_in_expr(pname, e)
                 return self._pc_refs(e, pname)
             case HirStmt.SBreak(bv):
                 if self.pc_coll_mode and bv as usize != 0 as usize: return self._pc_refs(bv, pname)
