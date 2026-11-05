@@ -6661,13 +6661,26 @@ pub class CGenerator:
     # a local (so SAutoDrop can't release it) and the callee's parameter is
     # never auto-dropped either - it would leak. EIdent/EPropAccess/literals
     # are borrowed/immortal and don't need this.
+    pub def _recv_is_place(self, r: Pointer[HirExpr]) -> bool:
+        if _is_invalid_ptr(r as usize): return false
+        match r.read():
+            case HirExpr.EIdent(_, _, _): return true
+            case HirExpr.EPropAccess(_, _, _): return true
+            case HirExpr.EIndex(_, _, _): return true
+            case _: return false
+
     pub def _is_fresh_str_expr(self, e: Pointer[HirExpr]) -> bool:
         match e.read():
             case HirExpr.ECall(_, _, ce_fty):
                 if ce_fty.is_borrow: return false   # `-> ref` call returns a BORROW, not fresh-owned: don't free it inline
                 return true
-            case HirExpr.EMethodCall(_, _, _, me_fty):
+            case HirExpr.EMethodCall(me_recv, me_m, _, me_fty):
                 if me_fty.is_borrow: return false
+                # `opt.unwrap()` / `res.expect(..)` on a LOCAL or field hands out the str that the
+                # Option/Result box still owns: not a fresh value (releasing it freed the box's str).
+                if (me_m == "unwrap" or me_m == "expect" or me_m == "unwrap_or" or me_m == "unwrap_err") and self._recv_is_place(me_recv):
+                    mut me_rt = hir_expr_type(me_recv).name
+                    if me_rt == "Option" or me_rt == "Result": return false
                 return true
             case HirExpr.EBinOp(_, _, _, _): return true
             # An f-string is built into a new rc=1 string, like a call result.
@@ -10394,6 +10407,10 @@ pub class CGenerator:
                 if _rl_ty.name != "Result" and v as usize != 0 as usize: _rl_ty = hir_expr_type(v)
                 if _rl_ty.name == "Result" and _rl_ty.args.len >= 2:
                     self.coll_local_sfx.insert("@res:" + n, self.resolve_generic_prim(_rl_ty.args.get(0).read().name) + "|" + self.resolve_generic_prim(_rl_ty.args.get(1).read().name))
+                mut _ol_ty = ty
+                if _ol_ty.name != "Option" and v as usize != 0 as usize: _ol_ty = hir_expr_type(v)
+                if _ol_ty.name == "Option" and _ol_ty.args.len >= 1:
+                    self.coll_local_sfx.insert("@opt:" + n, self.resolve_generic_prim(_ol_ty.args.get(0).read().name))
                 # Tuple local bound to a FRESH tuple: it owns one reference per str / class slot, released at
                 # scope exit (sema only schedules the drop when the local never escapes or is reassigned).
                 if v as usize != 0 as usize and self._tuple_expr_fresh(v):
@@ -11665,6 +11682,11 @@ pub class CGenerator:
                         mut _rer = self.payload_free_stmt(_rv + ".data.Err.err", _rk.slice(_rbar + 1, _rk.len()))
                         if _rok != "" or _rer != "":
                             self.w(pad + "if (" + _rv + ".tag == Result_Err) { " + _rer + " } else { " + _rok + " }\n")
+                elif adc == "Option":
+                    if self.coll_local_sfx.contains("@opt:" + adn):
+                        mut _ov = _safe_c_varname(adn)
+                        mut _ofree = self.payload_free_stmt(_ov + ".data.Some.val", self.coll_local_sfx.get("@opt:" + adn))
+                        if _ofree != "": self.w(pad + "if (" + _ov + ".tag == Option_Some) { " + _ofree + " }\n")
                 elif adc == "Tuple" or adc == "tuple":
                     if self.coll_local_sfx.contains("@tup:" + adn):
                         self.w(pad + self.coll_local_sfx.get("@tup:" + adn) + "\n")

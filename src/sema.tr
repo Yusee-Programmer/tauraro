@@ -5321,12 +5321,31 @@ extend Sema:
             i = i + 1
         mut add_names = Vec[str].init(2)
         mut add_cls   = Vec[str].init(2)
+        # A closure local that only got a heap env because it was passed to a function: when it is
+        # provably only borrowed (never stored, returned, captured, spawned), a stack env suffices.
+        i = 0
+        while i < b.stmts.len:
+            match b.stmts.get(i).read():
+                case HirStmt.SLet(cnm, _, _, _, _, _, cval): self._unheap_closure_local(b, cnm, cval)
+                case HirStmt.SAssign(ctg, cval2):
+                    match ctg.read():
+                        case HirExpr.EIdent(cnm2, _, _): self._unheap_closure_local(b, cnm2, cval2)
+                        case _: pass
+                case _: pass
+            i = i + 1
         i = 0
         while i < b.stmts.len:
             match b.stmts.get(i).read():
                 case HirStmt.SLet(nm, _own, _mut2, _cst, _shr, _ty, val):
                     mut cn = _ty.name
-                    if self._pc_is_coll_tn(cn) and self._pc_fresh_coll(val):
+                    if cn == "Option" and _ty.args.len > 0 and self._opt_some_ctor(val) and _ty.args.get(0).read().name == "str":
+                        # Option holding a str it boxed itself: free the box (and release the str) when the
+                        # local is provably only borrowed.
+                        if not self._block_has_drop_or_reassign(b, nm):
+                            if not self._pc_coll_consumed(nm, b):
+                                add_names.push(nm)
+                                add_cls.push(cn)
+                    elif self._pc_is_coll_tn(cn) and self._pc_fresh_coll(val):
                         if not self._block_has_drop_or_reassign(b, nm) and not self._pc_name_captured(b, nm):
                             if not self._pc_coll_consumed(nm, b):
                                 add_names.push(nm)
@@ -5373,6 +5392,56 @@ extend Sema:
                     break
                 aj = aj + 1
             ai = ai + 1
+
+    pub def _opt_some_ctor(self, v: Pointer[HirExpr]) -> bool:
+        if v as usize == 0 as usize: return false
+        if _is_invalid_ptr(v as usize): return false
+        match v.read():
+            case HirExpr.EMethodCall(recv, m, _, _):
+                if m != "some" and m != "Some": return false
+                match recv.read():
+                    case HirExpr.EIdent(rn, _, _): return rn == "Option"
+                    case _: return false
+            case _: return false
+
+    pub def _unheap_closure_local(self, b: HirBlock, nm: str, val: Pointer[HirExpr]):
+        if val as usize == 0 as usize: return
+        if _is_invalid_ptr(val as usize): return
+        match val.read():
+            case HirExpr.EClosure(c_ps, c_rt, c_bd, c_as, c_caps):
+                mut has_heap = false
+                mut ki = 0
+                while ki < c_caps.len:
+                    if c_caps.get(ki).name == "@heap": has_heap = true
+                    ki = ki + 1
+                if not has_heap: return
+                if self._block_has_reassign(b, nm): return
+                if self._pc_coll_consumed(nm, b): return
+                mut ncaps = Vec[HirParam].init(c_caps.len)
+                ki = 0
+                while ki < c_caps.len:
+                    if c_caps.get(ki).name != "@heap": ncaps.push(c_caps.get(ki))
+                    ki = ki + 1
+                unsafe:
+                    val.write(HirExpr.EClosure(c_ps, c_rt, c_bd, c_as, ncaps))
+            case _: pass
+
+    # More than one binding of `nm` in the block (SLet + SAssign, or several SAssign).
+    pub def _block_has_reassign(self, b: HirBlock, nm: str) -> bool:
+        mut n = 0
+        mut i = 0
+        while i < b.stmts.len:
+            match b.stmts.get(i).read():
+                case HirStmt.SLet(ln, _, _, _, _, _, _):
+                    if ln == nm: n = n + 1
+                case HirStmt.SAssign(t, _):
+                    match t.read():
+                        case HirExpr.EIdent(tn, _, _):
+                            if tn == nm: n = n + 1
+                        case _: pass
+                case _: pass
+            i = i + 1
+        return n > 1
 
     pub def _pc_is_coll_tn(self, tn: str) -> bool:
         return tn == "List" or tn == "Vec" or tn == "Dict" or tn == "Map" or tn == "Set"
