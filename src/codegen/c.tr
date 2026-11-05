@@ -2860,7 +2860,7 @@ pub class CGenerator:
                         # A Shared[T] field owns one strong reference to the control block.
                         self.ws("    if (self->" + _c_field(_csfld.name) + ") _tr_shared_drop(self->" + _c_field(_csfld.name) + ");\n")
                         _csf = _csf + 1
-                    elif self.classes.contains(_csfld.ty.name) and self.has_method(_csfld.ty.name, "free") and not self.value_types.contains(_csfld.ty.name) and self.classes.get(_csfld.ty.name).generics.len == 0 and self.ffree_owned.contains(c.name + "." + _csfld.name) and not self.ffree_disq.contains(_csfld.name):
+                    elif self.classes.contains(_csfld.ty.name) and self.has_method(_csfld.ty.name, "free") and not self.value_types.contains(_csfld.ty.name) and self.classes.get(_csfld.ty.name).generics.len == 0 and self.ffree_owned.contains(c.name + "." + _csfld.name) and not self.ffree_disq.contains(c.name + "." + _csfld.name):
                         self.ws("    " + self._ffree_field_stmt("self->" + _c_field(_csfld.name), _csfld.ty.name) + "\n")
                         _csf = _csf + 1
                     elif self.is_heap_class_tn(_csfld.ty.name):
@@ -4111,8 +4111,20 @@ pub class CGenerator:
     pub def _ff_note_read(self, v: Pointer[HirExpr]):
         if _is_invalid_ptr(v as usize): return
         match v.read():
-            case HirExpr.EPropAccess(_, fname, _): self.ffree_disq.insert(fname, true)
+            case HirExpr.EPropAccess(fo, fname, _): self._ff_disq(hir_expr_type(fo).name, fname)
             case _: pass
+
+    # Disqualify `fname` on class `cn` and every ancestor (a field may be reached through a subclass type).
+    pub def _ff_disq(self, cn: str, fname: str):
+        mut cur = cn
+        mut depth = 0
+        while depth < 32 and cur != "":
+            self.ffree_disq.insert(cur + "." + fname, true)
+            if not self.classes.contains(cur): break
+            mut cd = self.classes.get(cur)
+            if cd.base_classes.len < 1: break
+            cur = cd.base_classes.get(0)
+            depth = depth + 1
 
     pub def _ff_block(self, b: HirBlock):
         if _is_invalid_ptr(b as usize): return
@@ -4144,7 +4156,7 @@ pub class CGenerator:
                         mut ocn = hir_expr_type(obj).name
                         if self.classes.contains(ft) and self.has_method(ft, "free") and self.classes.contains(ocn):
                             if self._ff_is_fresh_ctor(v, ft): self.ffree_owned.insert(ocn + "." + fname, true)
-                            else: self.ffree_disq.insert(fname, true)
+                            else: self._ff_disq(ocn, fname)
                         self._ff_expr(obj)
                     case _: self._ff_expr(t)
                 self._ff_note_read(v)
