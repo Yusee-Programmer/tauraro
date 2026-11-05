@@ -2860,7 +2860,7 @@ pub class CGenerator:
                         # A Shared[T] field owns one strong reference to the control block.
                         self.ws("    if (self->" + _c_field(_csfld.name) + ") _tr_shared_drop(self->" + _c_field(_csfld.name) + ");\n")
                         _csf = _csf + 1
-                    elif self.classes.contains(_csfld.ty.name) and self.has_method(_csfld.ty.name, "free") and not self.value_types.contains(_csfld.ty.name) and self.classes.get(_csfld.ty.name).generics.len == 0 and self.ffree_owned.contains(c.name + "." + _csfld.name) and not self.ffree_disq.contains(c.name + "." + _csfld.name):
+                    elif self._ffree_cls_ok(_csfld.ty.name) and self.ffree_owned.contains(c.name + "." + _csfld.name) and not self.ffree_disq.contains(c.name + "." + _csfld.name):
                         self.ws("    " + self._ffree_field_stmt("self->" + _c_field(_csfld.name), _csfld.ty.name) + "\n")
                         _csf = _csf + 1
                     elif self.is_heap_class_tn(_csfld.ty.name):
@@ -4154,7 +4154,7 @@ pub class CGenerator:
                     case HirExpr.EPropAccess(obj, fname, _):
                         mut ft = hir_expr_type(t).name
                         mut ocn = hir_expr_type(obj).name
-                        if self.classes.contains(ft) and self.has_method(ft, "free") and self.classes.contains(ocn):
+                        if self._ffree_cls_ok(ft) and self.classes.contains(ocn):
                             if self._ff_is_fresh_ctor(v, ft): self.ffree_owned.insert(ocn + "." + fname, true)
                             else: self._ff_disq(ocn, fname)
                         self._ff_expr(obj)
@@ -4324,8 +4324,18 @@ pub class CGenerator:
                 self._ff_block(eb)
             case _: pass
 
+    # A class type whose instances are owned by one field and reclaimed by its explicit free().
+    pub def _ffree_cls_ok(self, cn: str) -> bool:
+        if cn == "StringBuilder": return true
+        if not self.classes.contains(cn): return false
+        if not self.has_method(cn, "free"): return false
+        if self.value_types.contains(cn): return false
+        return self.classes.get(cn).generics.len == 0
+
     # The C statement that frees owned user-free field `fld_c` (of class `cn`) held by `self`.
     pub def _ffree_field_stmt(self, fld_c: str, cn: str) -> str:
+        if cn == "StringBuilder" and not self.classes.contains(cn):
+            return "if (" + fld_c + ") { void StringBuilder__tr_fn_free(StringBuilder*); StringBuilder__tr_fn_free(" + fld_c + "); }"
         mut proto = self.cls_method_c_call(cn, "free", "", "")
         proto = "void " + proto.slice(0, proto.len - 2) + "(" + cn + "*); "
         mut s = "if (" + fld_c + ") { " + proto + self.cls_method_c_call(cn, "free", fld_c, "") + "; "
