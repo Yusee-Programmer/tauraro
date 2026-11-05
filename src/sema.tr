@@ -5204,6 +5204,36 @@ extend Sema:
                         hp.borrow_params.push(bk)
                     bpi = bpi + 1
             bi = bi + 1
+        # Instance methods of classes nobody extends (no override can change the answer).
+        mut bci = 0
+        while bci < hp.classes.len:
+            mut bc = hp.classes.get(bci)
+            mut has_sub = false
+            mut bcj = 0
+            while bcj < hp.classes.len:
+                mut bbi = 0
+                while bbi < hp.classes.get(bcj).base_classes.len:
+                    if hp.classes.get(bcj).base_classes.get(bbi) == bc.name: has_sub = true
+                    bbi = bbi + 1
+                bcj = bcj + 1
+            if not has_sub and bc.generics.len == 0:
+                mut bmi = 0
+                while bmi < bc.methods.len:
+                    mut bm = bc.methods.get(bmi)
+                    mut dup = false
+                    mut bmj = 0
+                    while bmj < bc.methods.len:
+                        if bmj != bmi and bc.methods.get(bmj).name == bm.name: dup = true
+                        bmj = bmj + 1
+                    if not dup and not bm.is_async and bm.decorators.len == 0 and bm.generics.len == 0 and bm.params.len > 0 and bm.params.get(0).name == "self":
+                        mut bpj = 1
+                        while bpj < bm.params.len:
+                            mut bk2 = bc.name + "." + bm.name + "#" + bpj.to_str()
+                            if self.fn_param_consumes_c.contains(bk2) and not self.fn_param_consumes_c.get(bk2):
+                                hp.borrow_params.push(bc.name + "." + bm.name + "#" + (bpj - 1).to_str())
+                            bpj = bpj + 1
+                    bmi = bmi + 1
+            bci = bci + 1
 
     pub def _pc_fixpoint(self, hp: HirProgram):
         mut keys = Vec[str].init(64)

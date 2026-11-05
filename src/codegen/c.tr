@@ -6902,6 +6902,7 @@ pub class CGenerator:
                 if self.classes.contains(actual_ty_n): any_wrapped = true
             ai = ai + 1
         if not any_wrapped: return self.gen_args(args)
+        self.call_fn_args = ""
         mut wrapped_args = ""
         ai = 0
         while ai < args.len:
@@ -8090,7 +8091,9 @@ pub class CGenerator:
             # concrete object where the callee expects an interface was a hard C
             # compile error ("passing 'X*' to parameter of incompatible type
             # 'Y_obj'") instead of the implicit upcast every other call form gets.
+            if has_own_method: self.call_fn_args = class_name + "." + method
             if args.len > 0: s = s + ", " + self.gen_iface_wrapped_args(_mc_params, args)
+            self.call_fn_args = ""
             mut mc_out = s + ")"
             if method == "free" and args.len == 0 and self.user_free_releases_struct(class_name):
                 # explicit `x.free()` on a user-free() class: run it, then release the struct
