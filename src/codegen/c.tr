@@ -4231,6 +4231,8 @@ pub class CGenerator:
             case HirExpr.EMethodCall(obj, m, args, _):
                 self._ff_expr(obj)
                 self._ff_exprs(args)
+                # an explicit `x.f.free()` / `destroy()` means the program manages that field itself
+                if m == "free" or m == "destroy" or m == "close": self._ff_note_read(obj)
                 if m == "init" or m == "new" or m == "append" or m == "push" or m == "insert" or m == "set" or m == "add" or m == "put" or m == "send" or m == "extend":
                     mut ai = 0
                     while ai < args.len:
@@ -4335,7 +4337,7 @@ pub class CGenerator:
     # The C statement that frees owned user-free field `fld_c` (of class `cn`) held by `self`.
     pub def _ffree_field_stmt(self, fld_c: str, cn: str) -> str:
         if cn == "StringBuilder" and not self.classes.contains(cn):
-            return "if (" + fld_c + ") { void StringBuilder__tr_fn_free(StringBuilder*); StringBuilder__tr_fn_free(" + fld_c + "); }"
+            return "if (" + fld_c + ") { StringBuilder_free(" + fld_c + "); }"
         mut proto = self.cls_method_c_call(cn, "free", "", "")
         proto = "void " + proto.slice(0, proto.len - 2) + "(" + cn + "*); "
         mut s = "if (" + fld_c + ") { " + proto + self.cls_method_c_call(cn, "free", fld_c, "") + "; "
