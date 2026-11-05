@@ -1431,6 +1431,7 @@ __attribute__((hot)) void mv_pat(MvCtx* cx, Pattern p, MvState* st) {
 #line 640 "src/movecheck.tr"
         i = (i + 1LL);
     }
+    List_TrStr_free(names);
 }
 
 __attribute__((hot)) void mv_exit_loop_ctx(MvCtx* cx, MvState* brk_out, MvState* cnt_out) {
@@ -1791,6 +1792,7 @@ __auto_type dv = _t1109.data.SAssign.val;
 #line 786 "src/movecheck.tr"
             di = (di + 1LL);
         }
+        List_TrStr_free(ids);
     } else if (_t1102.tag == HirStmt_SBreak) {
         __auto_type v = _t1102.data.SBreak.val;
 #line 788 "src/movecheck.tr"
@@ -1871,6 +1873,7 @@ __auto_type body = _t1102.data.SFor.body;
         mv_add(cx->declared, var);
 #line 818 "src/movecheck.tr"
         mv_loop(cx, st, (HirExpr*)(0LL), lv, body, false);
+        List_TrStr_free(lv);
     } else if (_t1102.tag == HirStmt_SForUnpack) {
         __auto_type vars = _t1102.data.SForUnpack.vars;
 __auto_type it = _t1102.data.SForUnpack.iter;
@@ -2270,6 +2273,7 @@ __attribute__((hot)) List_TrStr* movecheck_check(List_ptr* fns, HirProgram* hp, 
     }
 #line 991 "src/movecheck.tr"
     _tr_obj_release(cx, _trdrop_MvCtx);
+    List_TrStr_free(nogens);
     return out;
 }
 

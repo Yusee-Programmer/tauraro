@@ -2790,6 +2790,7 @@ __auto_type i = _t223.data.EIndex._tr_v_index;
 #line 1585 "src/parser.tr"
         if ((Parser__ast_simple(self, o) && Parser__ast_simple(self, i))) {
 #line 1585 "src/parser.tr"
+            List_ptr_free(stmts);
             return plain;
         }
 #line 1586 "src/parser.tr"
@@ -2833,6 +2834,7 @@ __auto_type f = _t223.data.EPropAccess.prop;
         if (Parser__ast_simple(self, o)) {
 #line 1602 "src/parser.tr"
             Stmt* _trret36 = plain;
+            List_ptr_free(stmts);
             return _trret36;
         }
 #line 1603 "src/parser.tr"
@@ -2852,6 +2854,7 @@ __auto_type f = _t223.data.EPropAccess.prop;
         _tr_str_release(pn);
     } else if (1) {
         __auto_type _ = _t223;
+        List_ptr_free(stmts);
         return plain;
     }
 #line 1611 "src/parser.tr"
@@ -2867,6 +2870,7 @@ __auto_type f = _t223.data.EPropAccess.prop;
     }
 #line 1616 "src/parser.tr"
     Stmt* _trret37 = ({ __auto_type _ord_t231 = (box_expr(Expr_ctor_ELitBool(true))); __auto_type _ord_t232 = ((void*)List_ptr_new()); __auto_type _ord_t233 = (Block_init()); __auto_type _wr = (box_stmt(Stmt_ctor_SIf(_ord_t231, blk, _ord_t232, _ord_t233))); _wr; });
+    List_ptr_free(stmts);
     return _trret37;
 }
 
@@ -3494,6 +3498,7 @@ __attribute__((hot)) Expr* Parser_parse_comparison(Parser* self) {
 #line 1934 "src/parser.tr"
         Expr* _trret45 = left;
         List_TrStr_free(ops);
+        List_ptr_free(operands);
         return _trret45;
     }
 #line 1935 "src/parser.tr"
@@ -3512,6 +3517,7 @@ __attribute__((hot)) Expr* Parser_parse_comparison(Parser* self) {
 #line 1941 "src/parser.tr"
     Expr* _trret46 = result;
     List_TrStr_free(ops);
+    List_ptr_free(operands);
     return _trret46;
 }
 
@@ -3827,6 +3833,7 @@ __attribute__((hot)) Expr* Parser_parse_postfix(Parser* self) {
             }
 #line 2117 "src/parser.tr"
             e = box_expr(Expr_ctor_EIndex(e, idx));
+            List_ptr_free(_ti_extra);
         } else if (_t297.tag == Token_Question) {
 #line 2119 "src/parser.tr"
             self->pos = (self->pos + 1LL);

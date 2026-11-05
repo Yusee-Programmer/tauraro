@@ -606,5 +606,11 @@ __attribute__((hot)) void _dummy_instantiations() {
     List_ptr_free_obj(v7, _trdrop_VariantDef);
     List_ptr_free_obj(v8, _trdrop_FunctionDef);
     List_ptr_free_obj(v9, _trdrop_FieldDef);
+    List_ptr_free(v1);
+    List_ptr_free(v2);
+    List_Pattern_free(v3);
+    List_ptr_free(v10);
+    List_ptr_free(v11);
+    List_ptr_free(v12);
 }
 

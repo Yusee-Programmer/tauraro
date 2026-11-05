@@ -2438,6 +2438,7 @@ __attribute__((hot)) List_TrStr* ptrflow_check(List_ptr* fns, TrMap* externs) {
 #line 1026 "src/ptrflow.tr"
                     _tr_dict_set(summaries, _tr_strz(hf->name), fr);
                 }
+                List_TrStr_free(sink);
             }
 #line 1027 "src/ptrflow.tr"
             fi = (fi + 1LL);
@@ -2464,6 +2465,7 @@ __attribute__((hot)) List_TrStr* ptrflow_check(List_ptr* fns, TrMap* externs) {
         }
 #line 1037 "src/ptrflow.tr"
         fi2 = (fi2 + 1LL);
+        List_TrStr_free(errs);
     }
 #line 1038 "src/ptrflow.tr"
     return out;

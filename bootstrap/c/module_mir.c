@@ -1550,6 +1550,7 @@ __attribute__((hot)) void add_exposed(HirExpr* e, List_TrStr* gen, List_TrStr* k
 #line 779 "src/mir.tr"
         i = (i + 1LL);
     }
+    List_TrStr_free(tmp);
 }
 
 __attribute__((hot)) void block_use_def(MirBlock* blk, List_TrStr* gen, List_TrStr* kill) {
@@ -1687,6 +1688,7 @@ __attribute__((hot)) List_ptr* compute_liveness(MirFunction* mf) {
             }
 #line 934 "src/mir.tr"
             bi = (bi - 1LL);
+            List_i64_free(sl);
         }
     }
 #line 935 "src/mir.tr"
@@ -2011,6 +2013,7 @@ __attribute__((hot)) void preds_of(MirFunction* mf, long long b, List_i64* out) 
         }
 #line 1094 "src/mir.tr"
         i = (i + 1LL);
+        List_i64_free(sl);
     }
 }
 
@@ -2109,6 +2112,7 @@ __attribute__((hot)) List_ptr* compute_drops(MirFunction* mf, List_ptr* live_out
             _tr_obj_release(own_in, _trdrop_LiveSet);
             _tr_obj_release(owned_b, _trdrop_LiveSet);
             _tr_obj_release(new_oo, _trdrop_LiveSet);
+            List_i64_free(preds);
         }
     }
 #line 1144 "src/mir.tr"
@@ -2152,6 +2156,7 @@ __attribute__((hot)) List_ptr* compute_drops(MirFunction* mf, List_ptr* live_out
         _tr_obj_release(own_in2, _trdrop_LiveSet);
         _tr_obj_release(owned_i, _trdrop_LiveSet);
         _tr_obj_release(dead_i, _trdrop_LiveSet);
+        List_i64_free(preds2);
     }
 #line 1161 "src/mir.tr"
     List_ptr_free_obj(gen, _trdrop_LiveSet);
@@ -2189,6 +2194,7 @@ __attribute__((hot)) long long last_use_in_block(MirBlock* blk, TrStr name) {
         }
 #line 1187 "src/mir.tr"
         si = (si + 1LL);
+        List_TrStr_free(tmp);
     }
 #line 1188 "src/mir.tr"
     List_TrStr* tt = (void*)List_TrStr_new();
@@ -2210,6 +2216,7 @@ __attribute__((hot)) long long last_use_in_block(MirBlock* blk, TrStr name) {
         last = blk->stmts->len;
     }
 #line 1194 "src/mir.tr"
+    List_TrStr_free(tt);
     return last;
 }
 
@@ -2406,6 +2413,7 @@ __auto_type val = _t778.data.MAssign.value;
 #line 1300 "src/mir.tr"
                             proven = false;
                         }
+                        List_TrStr_free(uses);
                     }
 #line 1301 "src/mir.tr"
                     si = (si + 1LL);
@@ -2560,10 +2568,12 @@ __attribute__((hot)) bool borrower_live_after(MirBlock* blk, long long after_idx
 #line 1369 "src/mir.tr"
         if (set_contains(uses, name)) {
 #line 1369 "src/mir.tr"
+            List_TrStr_free(uses);
             return true;
         }
 #line 1370 "src/mir.tr"
         si = (si + 1LL);
+        List_TrStr_free(uses);
     }
 #line 1371 "src/mir.tr"
     List_TrStr* tu = (void*)List_TrStr_new();
@@ -2582,9 +2592,11 @@ __attribute__((hot)) bool borrower_live_after(MirBlock* blk, long long after_idx
 #line 1376 "src/mir.tr"
     if (set_contains(tu, name)) {
 #line 1376 "src/mir.tr"
+        List_TrStr_free(tu);
         return true;
     }
 #line 1377 "src/mir.tr"
+    List_TrStr_free(tu);
     return LiveSet_has(lo, name);
 }
 
@@ -2745,6 +2757,7 @@ __auto_type wv = _t794.data.MAssign.value;
 #line 1449 "src/mir.tr"
                             ({ TrStr _at_t809 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("cannot use '", 12LL)), (be->source))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("' while it is exclusively (mut) borrowed by '", 45LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (be->borrower)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("'", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); List_TrStr_append(out, _at_t809); _tr_str_release(_at_t809); });
                         }
+                        List_TrStr_free(uses);
                     }
                 }
 #line 1450 "src/mir.tr"
@@ -3485,6 +3498,7 @@ __attribute__((hot)) List_TrStr* mir_shared_ref_param_field_writes(HirFunction* 
 #line 1734 "src/mir.tr"
                 ni = (ni + 1LL);
             }
+            List_TrStr_free(names);
         }
 #line 1735 "src/mir.tr"
         pi = (pi + 1LL);
