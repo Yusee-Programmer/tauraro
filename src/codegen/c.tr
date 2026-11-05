@@ -305,6 +305,8 @@ pub class CGenerator:
     pub fn_owned: Map[str, bool]  # return-ownership inference (from sema HirFunction.returns_owned): fn key ("name" or "Class.method") -> returns an OWNED heap-class ref; drives _obj_expr_owns_ref
     pub raw_aliased: Map[str, bool]  # class names reachable as Pointer[T] anywhere in the program — their instances are aliased by RAW pointers that bypass refcounting, so they must NEVER be auto-dropped (is_heap_class_tn excludes them). e.g. AstType via AstType.args: Vec[Pointer[AstType]]
     pub coll_field_owned: Map[str, bool]  # "Class.field" collection field with a FRESH-collection assignment (candidate to free in _trdrop_T)
+    pub ffree_owned: Map[str, bool]       # "Class.field" field of a user-free() class type whose every store in the program is a fresh construction of that class: the owner's _trdrop_T calls its free()
+    pub ffree_disq: Map[str, bool]        # bare field NAME whose value is also read into a local / returned / stored elsewhere / handed to a constructor or collection: ownership unproven, never freed by the owner
     pub coll_field_disq: Map[str, bool]   # bare collection field NAME ever assigned a non-fresh (aliased) collection anywhere — disqualifies freeing that field (collections aren't refcounted, so an alias would double-free)
     pub cur_proven_borrows: Map[str, bool]  # outlives engine: ref-borrow locals whose source provably outlives them — refcount ELIDED (no retain at bind, no release at scope)
     pub cur_ret_is_borrow: bool  # current function's return type is `ref` — returns a BORROW (no retain on return; the caller does not free it)
@@ -398,6 +400,8 @@ pub class CGenerator:
         g.raw_aliased = Map[str, bool].init(32)
         g.coll_field_owned = Map[str, bool].init(32)
         g.coll_field_disq = Map[str, bool].init(32)
+        g.ffree_owned = Map[str, bool].init(32)
+        g.ffree_disq = Map[str, bool].init(32)
         g.cur_proven_borrows = Map[str, bool].init(8)
         g.cur_ret_is_borrow = false
         g.cur_ret_ty = AstType.init("void")
@@ -2852,6 +2856,9 @@ pub class CGenerator:
                         # A Shared[T] field owns one strong reference to the control block.
                         self.ws("    if (self->" + _c_field(_csfld.name) + ") _tr_shared_drop(self->" + _c_field(_csfld.name) + ");\n")
                         _csf = _csf + 1
+                    elif self.classes.contains(_csfld.ty.name) and self.has_method(_csfld.ty.name, "free") and not self.value_types.contains(_csfld.ty.name) and self.classes.get(_csfld.ty.name).generics.len == 0 and self.ffree_owned.contains(c.name + "." + _csfld.name) and not self.ffree_disq.contains(_csfld.name):
+                        self.ws("    " + self._ffree_field_stmt("self->" + _c_field(_csfld.name), _csfld.ty.name) + "\n")
+                        _csf = _csf + 1
                     elif self.is_heap_class_tn(_csfld.ty.name):
                         # Owned heap-class field: recursively release it (its own
                         # _trdrop releases ITS str/class fields). Field stores co-own
@@ -4049,6 +4056,262 @@ pub class CGenerator:
                     ci = ci + 1
                 self._scan_coll_fields_block(fb2)
             case _: pass
+
+
+    # ---- user-free() class fields -------------------------------------------------------------
+    # A field whose type is a class with an explicit free() (StringBuilder, ...) is not refcounted, so the
+    # owner's _trdrop_T may free it only when ownership is provable: every store to `Class.field` in the
+    # whole program is a fresh construction of that class, and the field's value is never read into a
+    # local / returned / stored into another place / handed to a constructor or collection (any of which
+    # could make a second owner).  Passing it as a plain call argument or receiver is a borrow.
+    pub def _scan_ffree_fields(self, prog: HirProgram):
+        mut i = 0
+        while i < prog.functions.len:
+            self._ff_block(prog.functions.get(i).body)
+            i = i + 1
+        i = 0
+        while i < prog.classes.len:
+            mut c = prog.classes.get(i)
+            mut mi = 0
+            while mi < c.methods.len:
+                self._ff_block(c.methods.get(mi).body)
+                mi = mi + 1
+            i = i + 1
+        i = 0
+        while i < prog.enums.len:
+            mut en = prog.enums.get(i)
+            mut emi = 0
+            while emi < en.methods.len:
+                self._ff_block(en.methods.get(emi).body)
+                emi = emi + 1
+            i = i + 1
+
+    pub def _ff_is_fresh_ctor(self, v: Pointer[HirExpr], tn: str) -> bool:
+        if _is_invalid_ptr(v as usize): return false
+        match v.read():
+            case HirExpr.ECall(callee, _, _):
+                match callee.read():
+                    case HirExpr.EIdent(cn, _, _): return cn == tn
+                    case _: return false
+            case HirExpr.EMethodCall(recv, m, _, _):
+                if m != "init" and m != "new": return false
+                match recv.read():
+                    case HirExpr.EIdent(rn, _, _): return rn == tn
+                    case _: return false
+            case _: return false
+
+    # A direct read of a field used where a second owner could form.
+    pub def _ff_note_read(self, v: Pointer[HirExpr]):
+        if _is_invalid_ptr(v as usize): return
+        match v.read():
+            case HirExpr.EPropAccess(_, fname, _): self.ffree_disq.insert(fname, true)
+            case _: pass
+
+    pub def _ff_block(self, b: HirBlock):
+        if _is_invalid_ptr(b as usize): return
+        mut i = 0
+        while i < b.stmts.len:
+            self._ff_stmt(b.stmts.get(i))
+            i = i + 1
+
+    pub def _ff_exprs(self, es: Vec[Pointer[HirExpr]]):
+        mut i = 0
+        while i < es.len:
+            self._ff_expr(es.get(i))
+            i = i + 1
+
+    pub def _ff_stmt(self, sp: Pointer[HirStmt]):
+        if _is_invalid_ptr(sp as usize): return
+        match sp.read():
+            case HirStmt.SExpr(e): self._ff_expr(e)
+            case HirStmt.SLet(_, _, _, _, _, _, v):
+                self._ff_note_read(v)
+                self._ff_expr(v)
+            case HirStmt.SMultiLet(_, _, v):
+                self._ff_note_read(v)
+                self._ff_expr(v)
+            case HirStmt.SAssign(t, v):
+                match t.read():
+                    case HirExpr.EPropAccess(obj, fname, _):
+                        mut ft = hir_expr_type(t).name
+                        mut ocn = hir_expr_type(obj).name
+                        if self.classes.contains(ft) and self.has_method(ft, "free") and self.classes.contains(ocn):
+                            if self._ff_is_fresh_ctor(v, ft): self.ffree_owned.insert(ocn + "." + fname, true)
+                            else: self.ffree_disq.insert(fname, true)
+                        self._ff_expr(obj)
+                    case _: self._ff_expr(t)
+                self._ff_note_read(v)
+                self._ff_expr(v)
+            case HirStmt.SReturn(v):
+                self._ff_note_read(v)
+                self._ff_expr(v)
+            case HirStmt.SBreak(v):
+                self._ff_note_read(v)
+                self._ff_expr(v)
+            case HirStmt.SRaise(v): self._ff_expr(v)
+            case HirStmt.SUnsafe(ub): self._ff_block(ub)
+            case HirStmt.SIf(c, tb, eb):
+                self._ff_expr(c)
+                self._ff_block(tb)
+                self._ff_block(eb)
+            case HirStmt.SWhile(c, wb):
+                self._ff_expr(c)
+                self._ff_block(wb)
+            case HirStmt.SFor(_, it, fb):
+                self._ff_expr(it)
+                self._ff_block(fb)
+            case HirStmt.SForUnpack(_, it, fub):
+                self._ff_expr(it)
+                self._ff_block(fub)
+            case HirStmt.SMatch(me, marms):
+                self._ff_expr(me)
+                mut ai = 0
+                while ai < marms.len:
+                    self._ff_expr(marms.get(ai).guard)
+                    self._ff_block(marms.get(ai).body)
+                    ai = ai + 1
+            case HirStmt.STry(tb2, catches, fb2):
+                self._ff_block(tb2)
+                mut ci = 0
+                while ci < catches.len:
+                    mut cc = catches.get(ci)
+                    if not _is_invalid_ptr(cc as usize): self._ff_block(cc.read().body)
+                    ci = ci + 1
+                self._ff_block(fb2)
+            case HirStmt.SAssert(c, m):
+                self._ff_expr(c)
+                self._ff_expr(m)
+            case HirStmt.SWith(items, _, wb): 
+                self._ff_exprs(items)
+                self._ff_block(wb)
+            case HirStmt.SSpawn(e): self._ff_expr(e)
+            case HirStmt.STaskGroup(tgb): self._ff_block(tgb)
+            case HirStmt.SGpuBlock(gb): self._ff_block(gb)
+            case HirStmt.SDefer(ds): self._ff_stmt(ds)
+            case _: pass
+
+    pub def _ff_expr(self, e: Pointer[HirExpr]):
+        if _is_invalid_ptr(e as usize): return
+        match e.read():
+            case HirExpr.EBinOp(_, l, r, _):
+                self._ff_expr(l)
+                self._ff_expr(r)
+            case HirExpr.EUnaryOp(_, x, _): self._ff_expr(x)
+            case HirExpr.ECall(callee, args, _):
+                self._ff_expr(callee)
+                self._ff_exprs(args)
+                # handed to a constructor: the new object may keep it
+                match callee.read():
+                    case HirExpr.EIdent(cn, _, _):
+                        if self.classes.contains(cn):
+                            mut ai = 0
+                            while ai < args.len:
+                                self._ff_note_read(args.get(ai))
+                                ai = ai + 1
+                    case _: pass
+            case HirExpr.EMethodCall(obj, m, args, _):
+                self._ff_expr(obj)
+                self._ff_exprs(args)
+                if m == "init" or m == "new" or m == "append" or m == "push" or m == "insert" or m == "set" or m == "add" or m == "put" or m == "send" or m == "extend":
+                    mut ai = 0
+                    while ai < args.len:
+                        self._ff_note_read(args.get(ai))
+                        ai = ai + 1
+            case HirExpr.EPropAccess(obj, _, _): self._ff_expr(obj)
+            case HirExpr.EIndex(obj, ix, _):
+                self._ff_expr(obj)
+                self._ff_expr(ix)
+            case HirExpr.ECast(x, _): self._ff_expr(x)
+            case HirExpr.EFString(parts, _):
+                mut pi = 0
+                while pi < parts.len:
+                    if parts.get(pi).is_expr: self._ff_expr(parts.get(pi).expr)
+                    pi = pi + 1
+            case HirExpr.ETryExpr(x, _): self._ff_expr(x)
+            case HirExpr.EClosure(_, _, body, _, _): self._ff_block(body)
+            case HirExpr.ESuperMethodCall(_, _, args, _): self._ff_exprs(args)
+            case HirExpr.EList(items, _):
+                mut li = 0
+                while li < items.len:
+                    self._ff_note_read(items.get(li))
+                    li = li + 1
+                self._ff_exprs(items)
+            case HirExpr.ESet(items, _): self._ff_exprs(items)
+            case HirExpr.EDict(ks, vs, _):
+                mut di = 0
+                while di < vs.len:
+                    self._ff_note_read(vs.get(di))
+                    di = di + 1
+                self._ff_exprs(ks)
+                self._ff_exprs(vs)
+            case HirExpr.ETuple(items, _):
+                mut ti = 0
+                while ti < items.len:
+                    self._ff_note_read(items.get(ti))
+                    ti = ti + 1
+                self._ff_exprs(items)
+            case HirExpr.EListComp(el, gens, _):
+                self._ff_expr(el)
+                mut gi = 0
+                while gi < gens.len:
+                    self._ff_expr(gens.get(gi).read().iter)
+                    self._ff_exprs(gens.get(gi).read().ifs)
+                    gi = gi + 1
+            case HirExpr.EGeneratorExpr(el, gens, _):
+                self._ff_expr(el)
+                mut gi2 = 0
+                while gi2 < gens.len:
+                    self._ff_expr(gens.get(gi2).read().iter)
+                    self._ff_exprs(gens.get(gi2).read().ifs)
+                    gi2 = gi2 + 1
+            case HirExpr.ESlice(a, b, c, _):
+                self._ff_expr(a)
+                self._ff_expr(b)
+                self._ff_expr(c)
+            case HirExpr.EAwait(x, _): self._ff_expr(x)
+            case HirExpr.EAwaitTimeout(x, t, _):
+                self._ff_expr(x)
+                self._ff_expr(t)
+            case HirExpr.EYield(x, _): self._ff_expr(x)
+            case HirExpr.ETry(tb, catches, fb, _):
+                self._ff_block(tb)
+                mut ci = 0
+                while ci < catches.len:
+                    mut cc = catches.get(ci)
+                    if not _is_invalid_ptr(cc as usize): self._ff_block(cc.read().body)
+                    ci = ci + 1
+                self._ff_block(fb)
+            case HirExpr.ERange(a, b, _, _):
+                self._ff_expr(a)
+                self._ff_expr(b)
+            case HirExpr.EIfElse(c, t, el, _):
+                self._ff_note_read(t)
+                self._ff_note_read(el)
+                self._ff_expr(c)
+                self._ff_expr(t)
+                self._ff_expr(el)
+            case HirExpr.EDo(body, _): self._ff_block(body)
+            case HirExpr.EMatchExpr(sj, arms, _):
+                self._ff_expr(sj)
+                mut ai2 = 0
+                while ai2 < arms.len:
+                    self._ff_expr(arms.get(ai2).guard)
+                    self._ff_block(arms.get(ai2).body)
+                    ai2 = ai2 + 1
+            case HirExpr.ELoop(body, _): self._ff_block(body)
+            case HirExpr.EWhileExpr(c, body, eb, _):
+                self._ff_expr(c)
+                self._ff_block(body)
+                self._ff_block(eb)
+            case _: pass
+
+    # The C statement that frees owned user-free field `fld_c` (of class `cn`) held by `self`.
+    pub def _ffree_field_stmt(self, fld_c: str, cn: str) -> str:
+        mut proto = self.cls_method_c_call(cn, "free", "", "")
+        proto = "void " + proto.slice(0, proto.len - 2) + "(" + cn + "*); "
+        mut s = "if (" + fld_c + ") { " + proto + self.cls_method_c_call(cn, "free", fld_c, "") + "; "
+        if self.user_free_releases_struct(cn): s = s + "_tr_obj_release(" + fld_c + ", NULL); "
+        return s + "}"
 
     # The C free call that reclaims collection field `fld_c` of type `ty`, releasing
     # heap-class elements/values. Empty string if the type isn't a supported collection.
@@ -12332,6 +12595,7 @@ pub class CGenerator:
             i = i + 1
         # Collection-field ownership scan (drives _trdrop_T's collection-field free).
         self._scan_coll_fields(prog)
+        self._scan_ffree_fields(prog)
         i = 0
         while i < prog.decorator_defs.len:
             mut _dd = prog.decorator_defs.get(i)
