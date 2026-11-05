@@ -5786,6 +5786,7 @@ extend Sema:
                 # aliases the param. Actual consumption elsewhere in the body
                 # (free/store/consuming-call) is still caught by the other cases.
                 if not self._pc_owns_return(e): return false
+                if self.pc_coll_mode and self._pc_is_call_of(e, pname): return self._pc_call_args_ref(e, pname)
                 return self._pc_refs(e, pname)
             case HirStmt.SRaise(e):
                 if not self._pc_owns_return(e): return false
@@ -5881,6 +5882,18 @@ extend Sema:
             case _:
                 if self.pc_coll_mode: return self._pc_coll_complex(pname, ep)
                 return false
+
+    # `return p(args)`: calling the parameter does not hand it on; only its arguments can.
+    pub def _pc_is_call_of(self, e: Pointer[HirExpr], pname: str) -> bool:
+        if e as usize == 0 as usize: return false
+        match e.read():
+            case HirExpr.ECall(callee, _, _): return self._pc_is_ident(callee, pname)
+            case _: return false
+
+    pub def _pc_call_args_ref(self, e: Pointer[HirExpr], pname: str) -> bool:
+        match e.read():
+            case HirExpr.ECall(_, args, _): return self._pc_anyrefs(args, pname)
+            case _: return false
 
     # Collection mode: the read-only builtins that never keep their argument.
     pub def _pc_readonly_builtin(self, n: str) -> bool:
