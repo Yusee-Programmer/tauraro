@@ -116,6 +116,19 @@ the runtime (`enumerate`, `zip`, `Dict.items()`), which borrow their elements.
 
 Enum values reached through a collection or field are released only by their container.
 
+#### Borrowed arguments, closures and fields
+
+A fresh local `List`/`Dict`/`Set` is freed at scope exit when every callee it is handed to only *borrows* it
+(the parameter-ownership fixpoint `consumes(fn, i)` is run in a stricter collection mode: storing, returning,
+aliasing, capturing, spawning or passing the value to a non-read-only builtin / unknown callee consumes it).
+The same summary lets a lambda literal passed to a borrowing parameter free its heap env after the call and
+lets a closure local stay on the stack. A function whose every `return` builds a fresh closure hands the
+caller an owned env, freed at the caller's scope exit. A method chain on a fresh instance releases each
+intermediate reference. A field of a class with an explicit `free()` (e.g. `StringBuilder`) is freed by the
+owner's drop when the field is only ever assigned fresh constructions and never read into another owner.
+Still leaking (never a double free): generic class instances (`Box[str]()` locals have no drop glue), closures
+stored in collections / fields, collections returned from calls, `Option`/`Result` boxes returned from calls.
+
 ### Common Mistakes
 
 ```python

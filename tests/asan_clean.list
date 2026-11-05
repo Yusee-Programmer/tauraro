@@ -36,3 +36,14 @@ tests/regression/to_int_to_float_user_class_dispatch.tr
 tests/regression/trstr_len_field.tr
 tests/regression/tuple_class_slots.tr
 tests/regression/tuple_reassign_existing_locals.tr
+tests/lang/102_lambda_return_inference.tr
+tests/lang/108_list_str_index_assign.tr
+tests/lang/28_json.tr
+tests/lang/74_lz4.tr
+tests/lang/99_user_fn_libc_names.tr
+tests/regression/arc_floor2.tr
+tests/regression/fn_value_list_ref_str.tr
+tests/regression/method_chaining.tr
+tests/regression/option_result_ctor_infer.tr
+tests/regression/phase5_dict_value_retain.tr
+tests/regression/arc_borrowed_args.tr

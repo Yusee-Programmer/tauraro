@@ -14,12 +14,10 @@
 09_yaml
 100_user_free_release
 101_throws_fn_values
-102_lambda_return_inference
 104_alias_assign_no_free
 105_crypto_modern
 106_x509_tls
 107_http2
-108_list_str_index_assign
 109_sys_ipc
 10_cli
 110_argparse_shlex
@@ -65,7 +63,6 @@
 153_eval_once
 154_hardening
 157_inference
-28_json
 30_regex
 31_log
 32_prof
@@ -103,7 +100,6 @@
 71_http_client
 72_base32_cbor
 73_protobuf_cron
-74_lz4
 75_zstd
 80_vec_set_arc
 81_try_field_assign
@@ -113,13 +109,10 @@
 95_closure_escape
 96_zlib_binary_len
 97_str_substr_split
-99_user_fn_libc_names
 arc_escaping_closures
-arc_floor2
 chan_str_tuple_fstring
 dict_coll_value_borrow
 enum_payload_drop
-fn_value_list_ref_str
 gen_multi_let_fresh_obj_arg
 generic_2param_class_get_return_ty
 generic_autodrop_early_return
@@ -127,11 +120,8 @@ generic_freefn_dual_mono_decl
 generic_heap_class_retain
 generic_param_cast_to_pointer
 getenv_null_for_unset_var
-method_chaining
 mutex_inferred_str_payload
-option_result_ctor_infer
 phase4_escape_walkers
-phase5_dict_value_retain
 runtime_mt_init_once
 shared_str_rc_threads
 span_bounds_checked
