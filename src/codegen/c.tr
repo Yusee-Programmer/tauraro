@@ -11685,6 +11685,9 @@ pub class CGenerator:
                         mut _rer = self.payload_free_stmt(_rv + ".data.Err.err", _rk.slice(_rbar + 1, _rk.len()))
                         if _rok != "" or _rer != "":
                             self.w(pad + "if (" + _rv + ".tag == Result_Err) { " + _rer + " } else { " + _rok + " }\n")
+                elif adc == "def":
+                    # fresh heap closure env owned by this local (sema proved it never escapes)
+                    self.w(pad + "free(" + _safe_c_varname(adn) + ".env);\n")
                 elif adc == "Option":
                     if self.coll_local_sfx.contains("@opt:" + adn):
                         mut _ov = _safe_c_varname(adn)

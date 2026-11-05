@@ -537,6 +537,7 @@ pub class Sema:
     pub mutating_methods: Map[str, bool] # "ClassName.method" -> true if it stores into self.<field> (implicit-borrow check)
     pub fn_tuple_fresh:  Map[str, bool] # tuple-ownership inference: fn/method key -> every return path builds a fresh tuple (see compute_tuple_fresh)
     pub fn_ret_owned:    Map[str, bool] # return-ownership inference: fn/method key -> true if it returns an OWNED heap-class ref (see compute_return_ownership)
+    pub fn_clo_fresh: Map[str, bool]       # free function returning a def-typed value whose every return builds a FRESH heap closure env (or calls such a function): a caller binding the result owns that env
     pub fn_param_consumes_c: Map[str, bool] # same fixpoint computed in collection mode (a bare alias `q = p` consumes p, builtins other than the read-only ones consume): consulted by the borrow-drop pass for List/Dict/Set locals
     pub pc_coll_mode: bool                  # _param_consumed_* is evaluating a collection local / the collection-mode fixpoint
     pub fn_param_consumes: Map[str, bool] # parameter-ownership inference: "fnkey#i" -> true if the fn CONSUMES (moves/frees/stores/returns) param i; false = PROVEN only-borrowed. Interprocedural monotone fixpoint (compute_param_ownership); the precise per-callee effect the drop heuristics lack.
@@ -711,6 +712,7 @@ extend Sema:
         s.fn_tuple_fresh         = Map[str, bool].init(64)
         s.fn_param_consumes      = Map[str, bool].init(64)
         s.fn_param_consumes_c    = Map[str, bool].init(64)
+        s.fn_clo_fresh           = Map[str, bool].init(16)
         s.pc_coll_mode           = false
         s.ptr_aliased            = Map[str, bool].init(32)
         s.decorator_names        = Map[str, bool].init(16)
@@ -4919,6 +4921,7 @@ extend Sema:
         # factory/free-function results without ever over-releasing a borrow.
         self.compute_return_ownership(hp)
         self.compute_tuple_fresh(hp)
+        self.compute_closure_fresh(hp)
         # Parameter-ownership summary (consumes(fn,i)): the interprocedural monotone
         # fixpoint the drop heuristics lack, over the fully-lowered program.
         self.compute_param_ownership(hp)
@@ -5173,6 +5176,49 @@ extend Sema:
                 hf2.returns_fresh_tuple = hf2.returns_fresh_tuple and self.fn_tuple_fresh.get("." + hf2.name)
             pi = pi + 1
 
+    pub def _ret_yields_fresh_closure(self, e: Pointer[HirExpr]) -> bool:
+        if e as usize == 0 as usize: return false
+        if _is_invalid_ptr(e as usize): return false
+        match e.read():
+            case HirExpr.EClosure(_, _, _, _, caps):
+                return true
+            case HirExpr.ECall(callee, _, _):
+                match callee.read():
+                    case HirExpr.EIdent(cn, _, _): return self.fn_clo_fresh.contains(cn) and self.fn_clo_fresh.get(cn)
+                    case _: return false
+            case _: return false
+
+    pub def compute_closure_fresh(self, hp: HirProgram):
+        mut fns = Vec[HirFunction].init(8)
+        mut fi = 0
+        while fi < hp.functions.len:
+            mut f = hp.functions.get(fi)
+            if f.class_name == "" and f.ret_ty.name == "def" and f.generics.len == 0 and not f.is_async and not f.is_extern:
+                if not self.fn_clo_fresh.contains(f.name):
+                    fns.push(f)
+                    self.fn_clo_fresh.insert(f.name, true)
+                else:
+                    self.fn_clo_fresh.insert(f.name, false)
+            fi = fi + 1
+        mut changed = true
+        while changed:
+            changed = false
+            mut xi = 0
+            while xi < fns.len:
+                mut k = fns.get(xi).name
+                if self.fn_clo_fresh.get(k):
+                    mut rets = Vec[Pointer[HirExpr]].init(4)
+                    self._collect_returns(fns.get(xi).body, rets)
+                    mut ok = rets.len > 0
+                    mut ri = 0
+                    while ri < rets.len:
+                        if not self._ret_yields_fresh_closure(rets.get(ri)): ok = false
+                        ri = ri + 1
+                    if not ok:
+                        self.fn_clo_fresh.insert(k, false)
+                        changed = true
+                xi = xi + 1
+
     # ---- Parameter-ownership inference (whole-program monotone fixpoint) ----
     # consumes(fn, i): the fn moves/frees/stores/returns parameter i, or passes it to
     # some callee at a position that consumes it. Starts optimistic (all borrowed) and
@@ -5368,7 +5414,12 @@ extend Sema:
             match b.stmts.get(i).read():
                 case HirStmt.SLet(nm, _own, _mut2, _cst, _shr, _ty, val):
                     mut cn = _ty.name
-                    if cn == "Option" and _ty.args.len > 0 and self._opt_some_ctor(val) and _ty.args.get(0).read().name == "str":
+                    if cn == "def" and self._fresh_closure_call(val):
+                        if not self._block_has_drop_or_reassign(b, nm) and not self._block_has_reassign(b, nm):
+                            if not self._pc_coll_consumed(nm, b):
+                                add_names.push(nm)
+                                add_cls.push(cn)
+                    elif cn == "Option" and _ty.args.len > 0 and self._opt_some_ctor(val) and _ty.args.get(0).read().name == "str":
                         # Option holding a str it boxed itself: free the box (and release the str) when the
                         # local is provably only borrowed.
                         if not self._block_has_drop_or_reassign(b, nm):
@@ -5422,6 +5473,16 @@ extend Sema:
                     break
                 aj = aj + 1
             ai = ai + 1
+
+    pub def _fresh_closure_call(self, v: Pointer[HirExpr]) -> bool:
+        if v as usize == 0 as usize: return false
+        if _is_invalid_ptr(v as usize): return false
+        match v.read():
+            case HirExpr.ECall(callee, _, _):
+                match callee.read():
+                    case HirExpr.EIdent(cn, _, _): return self.fn_clo_fresh.contains(cn) and self.fn_clo_fresh.get(cn) and not self.is_local_var(cn)
+                    case _: return false
+            case _: return false
 
     pub def _opt_some_ctor(self, v: Pointer[HirExpr]) -> bool:
         if v as usize == 0 as usize: return false
