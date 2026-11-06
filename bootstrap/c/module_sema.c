@@ -12393,7 +12393,7 @@ __attribute__((hot)) bool Sema__param_consumed_in_stmt(Sema* self, TrStr pname, 
 #line 5879 "src/sema.tr"
         if ((!Sema__pc_owns_return(self, e))) {
 #line 5879 "src/sema.tr"
-            return false;
+            return Sema__param_consumed_in_expr(self, pname, e);
         }
 #line 5880 "src/sema.tr"
         if ((self->pc_coll_mode && Sema__pc_is_call_of(self, e, pname))) {
@@ -12407,7 +12407,7 @@ __attribute__((hot)) bool Sema__param_consumed_in_stmt(Sema* self, TrStr pname, 
 #line 5883 "src/sema.tr"
         if ((!Sema__pc_owns_return(self, e))) {
 #line 5883 "src/sema.tr"
-            return false;
+            return Sema__param_consumed_in_expr(self, pname, e);
         }
 #line 5884 "src/sema.tr"
         return Sema__pc_refs(self, e, pname);
