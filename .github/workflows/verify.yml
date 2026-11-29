@@ -1,0 +1,101 @@
+name: Verify (fixpoint, fuzz, docs)
+
+# Gates for checks that used to be manual (roadmap 4.2 / 5.2):
+#   docs               retired safety overclaims stay retired; the --explain table matches the docs
+#   bootstrap-fixpoint stage0 (bootstrap/c) -> stage1 -> stage2 -> stage3, stage2 == stage3,
+#                      and bootstrap/c is the C the current compiler emits
+#   fuzz               invalid-program + token + differential fuzzers, fixed seed budget:
+#                      fails on any [C-1] / [ICE] / raw C error / compiler crash
+#   fuzz-nightly       the same fuzzers with a much larger, date-seeded budget
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: verify-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  docs:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Retired safety claims
+        run: bash scripts/check_doc_claims.sh
+      - name: --explain table in sync with docs/lang/19_compiler_errors.md
+        run: python3 scripts/gen_explain.py --check
+
+  bootstrap-fixpoint:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: stage0 -> stage1 -> stage2 -> stage3, cmp stage2 stage3, seed freshness
+        env:
+          CC: gcc
+          WORK: ${{ runner.temp }}/fixpoint
+        run: bash scripts/fixpoint.sh
+
+  fuzz:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # NON-BLOCKING until the job has been green on master: a failure still shows in the
+    # job log and uploads the failing cases, but does not fail the workflow. Remove this
+    # line to make it a hard gate.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build tauraroc (stage0 from bootstrap/c, then stage1)
+        run: |
+          set -e
+          gcc -O1 -w -fno-strict-aliasing -Ibootstrap/c -std=gnu11 -D_GNU_SOURCE -D_XOPEN_SOURCE=700 \
+              $(find bootstrap/c -name '*.c') -o stage0 -lm -lpthread -lrt
+          ./stage0 src/main.tr -o tauraroc --link runtime/tauraro_llvm.c
+          rm -rf build stage0
+          ./tauraroc --version
+      - name: Fuzz (fixed seeds; fails on any [C-1]/[ICE]/raw C error/crash)
+        env:
+          TAURAROC: ${{ github.workspace }}/tauraroc
+          FUZZ_OUT: ${{ runner.temp }}/fuzz_out
+        run: bash tests/fuzz/ci_fuzz.sh ci
+      - name: Upload failing fuzz cases
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-failures
+          path: ${{ runner.temp }}/fuzz_out
+          if-no-files-found: ignore
+
+  fuzz-nightly:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build tauraroc
+        run: |
+          set -e
+          gcc -O1 -w -fno-strict-aliasing -Ibootstrap/c -std=gnu11 -D_GNU_SOURCE -D_XOPEN_SOURCE=700 \
+              $(find bootstrap/c -name '*.c') -o stage0 -lm -lpthread -lrt
+          ./stage0 src/main.tr -o tauraroc --link runtime/tauraro_llvm.c
+          rm -rf build stage0
+      - name: Fuzz (long run, date-seeded)
+        env:
+          TAURAROC: ${{ github.workspace }}/tauraroc
+          FUZZ_OUT: ${{ runner.temp }}/fuzz_out
+        run: bash tests/fuzz/ci_fuzz.sh nightly
+      - name: Upload failing fuzz cases
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-nightly-failures
+          path: ${{ runner.temp }}/fuzz_out
+          if-no-files-found: ignore

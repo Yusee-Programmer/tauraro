@@ -72,6 +72,40 @@ category, with its cause, a triggering example, and the fix.
 | [P-4] | Unsafe | (warning) an `alloc[]` block that is never `dealloc`'d / returned / stored on some path (leak) |
 | [U-1] | Unsafe | `alloc`/`dealloc`/`alloc_array` outside `unsafe:` (every build) |
 | [U-2] | Unsafe | (warning) a `# @trusted` pragma outside std/ and the compiler sources is ignored; name the module with `--allow-trusted=<module>` to honour it |
+| [T-8] | Concurrency | Data race on plain shared state: a spawned function touches a module-level `mut`, or several threads write a plain field of one shared object |
+| [T-9] | Concurrency | Lock misuse: re-locking a held `Mutex`, write-locking while holding the read lock, double `join`, a guard used after `unlock()`; (warnings) un-joined thread, lock-order inversion |
+| [T-10] | Concurrency | A `shared` handle passed to a worker whose parameter is the bare class |
+| [T-11] | Concurrency | `Shared[T]`/`Weak[T]` as the element type of a `Set`/`Dict`/`Map` |
+| [N-2] | Name | `mut` re-declaration of a name already declared in the block (or of a parameter); nested `def main` |
+| [E-3] | Existence | A payload binding inside an or-pattern (`case A(x) \| B(x):`) |
+| [G-1] | Generics | A type argument does not satisfy its bound (`T: Iface`) |
+| [B-1] | Borrow | Aliasing-XOR-mutability: overlapping borrows of one place where one is `mut` (`--strict`) |
+| [B-3] | Borrow | Mutation through a shared `ref` parameter (`--strict`) |
+| [L-2] | Lifetime | A region named in `from` / `where … outlives …` is not a parameter |
+| [L-3] | Lifetime | A borrow-returning function returns an owned (fresh or local) value |
+| [L-4] | Lifetime | A borrow-returning function returns a borrow of the wrong region |
+| [L-5] | Lifetime | A fresh owned string stored in a `ref` field; an escaping closure captures a reassigned local |
+| [L-6] | Lifetime | Use of a borrow whose source has gone out of scope |
+| [P-5] | Unsafe | Calling an `extern` with a raw `Pointer` parameter outside `unsafe:` (`--strict`) |
+| [C-1] | Codegen | The C compiler rejected generated C (mapped to a `.tr` line); also two definitions that would collide as one C symbol |
+| [C-4] | Async | `await` / `await_timeout` outside an `async def` |
+| [C-5] | Async | `spawn` outside an `async def` |
+| [C-6] | Async | `task_group:` outside an `async def` |
+| [H-1] | Tier | A heap-allocating construct under `--no-heap` |
+| [TIER-1] | Tier | `--freestanding` without all four allocator hooks |
+| [TIER-2] | Tier | An allocator hook with the wrong signature |
+| [LEX-1] | Lexer | A source file contains a NUL byte |
+| [LNK-1] | Link | Undefined symbol at link time |
+| [LNK-2] | Link | Symbol defined more than once |
+| [LNK-3] | Link | Library not found |
+| [LNK-4] | Link | Other linker failure |
+| [LNK-5] | Link | A `--link` file does not exist |
+| [TC-1] | Toolchain | No working C compiler found |
+| [TC-2] | Toolchain | The C toolchain cannot build for the requested target |
+| [ICE] | Internal | Internal compiler error — always a compiler bug |
+
+Run `tauraroc --explain <CODE>` (for example `tauraroc --explain M-1`) to print the
+entry for a code in the terminal.
 
 See [13 — Memory and Ownership](13_memory_and_ownership.md) for the conceptual
 model behind the M-series and L-1.
@@ -404,6 +438,76 @@ keeps the full guarantee — see [Advanced — Sendable](advanced/06_sendable.md
 
 ---
 
+### [T-8] Data Race on Plain Shared State
+
+**Message:** `the spawned function 'worker' uses the module-level mutable 'count', which is plain data shared by every thread: concurrent access is a data race.`
+
+**Cause:** A spawned function (or anything it calls) reads or writes a
+module-level `mut` that is not an `Atomic`/`Mutex`/`RwLock`/`Chan`; or several
+threads write a plain field of one shared object (a `shared` handle, a
+`Shared[T]` parameter, one value passed to several spawns or to a spawn in a
+loop). `Shared[T]` makes only the reference count atomic, not the fields.
+
+```python
+mut count: int = 0
+def worker():
+    count = count + 1        # T-8
+```
+
+**FIX:** make the state an `Atomic[T]` (counters, flags) or a `Mutex[T]`/`RwLock[T]`
+(compound state), or pass it to the worker and return the result. The check follows
+direct calls and methods; see [Known Soundness Gaps](advanced/10_known_soundness_gaps.md)
+(G-10) for what it does not yet follow.
+
+---
+
+### [T-9] Lock Misuse
+
+**Message:** `'m.get()' acquires the lock again while this thread already holds it ...`
+
+**Cause:** in straight-line code: `Mutex.get()` twice with no `set()`/`unlock()`
+between (self-deadlock); `RwLock.write()` while holding the read lock; `Thread.join()`
+twice; a guard (`g = m.get()` on a List/Dict/class payload) used after
+`unlock()`/`set()`; a lock-order inversion between module-level mutexes in two
+spawned functions. Warnings (not errors) are given for a `Thread` that is never
+joined or detached and for a lock-order inversion outside spawned code.
+
+```python
+g = m.get()
+m.unlock()
+g.append(1)                  # T-9: guard used after unlock
+```
+
+**FIX:** finish with `set(v)`/`unlock()` before locking again, keep every use of a
+guard before the unlock, call `read_unlock()` before `write()`, and take locks in
+one global order.
+
+---
+
+### [T-10] `shared` Handle Passed as the Bare Class
+
+**Message:** `'h' is a Shared handle but 'worker' declares parameter 'c: Counter' ...`
+
+**Cause:** a `shared` handle (or `Shared[T]`) is passed to a thread worker whose
+parameter is declared as the bare class `T`; the thread would receive the control
+block where it expects the object (a type confusion).
+
+**FIX:** declare the worker's parameter as `Shared[T]`.
+
+---
+
+### [T-11] `Shared`/`Weak` as a `Set`/`Dict` Element
+
+**Message:** `'Dict' cannot hold 'Shared[..]' elements: reference-counted shared handles are supported as List/Vec elements only.`
+
+**Cause:** `Shared[T]`/`Weak[T]` used as the key/value/element type of a
+`Set`, `Dict` or `Map`.
+
+**FIX:** use a `List[Shared[T]]`, or wrap the handle in a small class
+(`class Handle: pub inner: Shared[T]`).
+
+---
+
 ## Type Rules (T-4 / T-5)
 
 ### [T-4] Unhandled Result from `throws` Function
@@ -448,6 +552,65 @@ if x != 0:
 
 ---
 
+## Inference Rules (R-series)
+
+Tauraro infers local types and function return types. These errors mark the places
+where inference has nothing to go on; each is fixed by writing the type.
+
+### [R-1] Function Parameter Without a Type
+
+**Message:** `parameter 'a' of 'add' needs a type.`
+
+**Cause:** a `def` parameter has no annotation. Only closures/lambdas infer their
+parameter types.
+
+**FIX:** `def add(a: int, b: int):`.
+
+### [R-2] Return Type Cannot Be Inferred
+
+**Cause:** the function's `return` statements disagree in type, or the function is
+part of a mutually recursive group whose return types depend on each other.
+
+**FIX:** declare the return type: `def f(n: int) -> int:`.
+
+### [R-3] Empty Collection Read Before Its Type Is Known
+
+**Message:** `cannot infer the element type of 'xs': it was created empty and ... comes before anything shows its type.`
+
+**Cause:** `xs = []` (or `{}` / `set()`) is read before any `append`/insert or
+annotation shows the element type.
+
+**FIX:** annotate it (`xs: List[int] = []`) or add an element first.
+
+### [R-4] Bad Tuple Unpacking
+
+**Message:** `cannot unpack List[int] into 2 names: it is not a tuple of 2 values.` / `cannot unpack into a mix of new and existing variables.`
+
+**Cause:** unpacking a value that is not a tuple of that size, or unpacking into a
+mix of new and already-declared names.
+
+**FIX:** unpack a tuple (`a, b = (1, 2)`), or declare the new names first.
+
+### [R-5] Untypeable Conversion
+
+**Message:** `tuple(List[int]) cannot be typed: a tuple has a fixed number of elements known at compile time.`
+
+**Cause:** `tuple(list)`, `tuple()`, `dict(x)` and similar conversions whose result
+type depends on run-time data.
+
+**FIX:** write the literal (`(a, b)`), or build the value with a comprehension or loop.
+
+### [R-6] Lambda Parameters Cannot Be Inferred
+
+**Message:** `cannot infer the parameter types of the lambda 'f': it is never called, so nothing shows what they are.`
+
+**Cause:** a lambda whose parameters nothing types — it is never called, or only
+passed where no parameter types are known.
+
+**FIX:** call it, or write the types: `f = def (x: int) -> int: x + 1`.
+
+---
+
 ## Name Rules (N-series)
 
 ### [N-1] Reserved Name Used as Declaration
@@ -470,6 +633,22 @@ def to_int(x: str) -> int:
 ```
 
 **FIX:** Choose a different name (e.g. `my_int`, `to_int`).
+
+---
+
+### [N-2] Re-declaration With `mut`
+
+**Message:** `'x' is already declared in this block. Assign to it without mut (x = ...), or pick a different name.`
+
+**Cause:** `mut x = ...` for a name already declared in the same block, or for a
+parameter of the function; also a nested function named `main`.
+
+```python
+mut total = 0
+mut total = 5        # N-2
+```
+
+**FIX:** assign without `mut` (`total = 5`), or choose a different name.
 
 ---
 
@@ -633,6 +812,25 @@ def main():
 
 **FIX:** Move the declaration to module (top-level) scope, or move the
 surrounding logic into `main()`.
+
+---
+
+### [E-3] Payload Binding Inside an Or-Pattern
+
+**Message:** `Payload binding 'Shape.Circle(..)' is not allowed inside an or-pattern ('|').`
+
+**Cause:** a `case` arm with `|` alternatives binds a variant payload; only one
+alternative matches at run time, so the binding would be uninitialised for the
+others.
+
+```python
+match s:
+    case Shape.Circle(r) | Shape.Square(r):    # E-3
+        print(r)
+```
+
+**FIX:** split the alternatives into separate `case` arms, or match without binding
+(`case Shape.Circle(_) | Shape.Square(_):`).
 
 ---
 
@@ -824,6 +1022,25 @@ does not exist and was not imported.
 
 ---
 
+### [G-1] Type Does Not Satisfy a Generic Bound
+
+**Message:** `Type 'Point' does not satisfy the bound 'Show' required by type parameter 'T' of 'describe'.`
+
+**Cause:** a generic function or class declares `T: Iface`, and a call or
+instantiation supplies a type that does not provide the interface's methods.
+
+```python
+interface Show:
+    def show(self) -> str
+def describe[T: Show](v: T) -> str:
+    return v.show()
+describe(Point.init(1, 2))     # G-1: Point has no show()
+```
+
+**FIX:** implement the interface's methods on the type, or add `implements Show`.
+(Bounds are checked at call sites; generic bodies are not yet checked against their
+bounds — see [Known Soundness Gaps](advanced/10_known_soundness_gaps.md), G-40.)
+
 ### [G-2] Cannot Infer Type Parameter
 
 **Message:** `Cannot infer type parameter 'T' of generic function 'conv' from its arguments.`
@@ -1002,6 +1219,49 @@ class Worker implements Runnable:
 
 ---
 
+## Borrow Rules (B-series, `--strict`)
+
+These run on the MIR control-flow graph with non-lexical (liveness-based) borrow
+intervals, only under `--strict`. Without `--strict` the same programs compile and
+the ARC floor keeps them memory-safe.
+
+### [B-1] Aliasing XOR Mutability
+
+**Message:** `... A place may have MANY shared ref borrows, OR exactly ONE exclusive mut borrow — never both.`
+
+**Cause:** a place (variable, field or element) is borrowed `mut` while another
+borrow of it is still live (used later), or is mutated/invalidated (reassigned,
+moved, a mutating method called) while a borrow of it is live.
+
+```python
+mut xs: List[int] = [1, 2, 3]
+r: ref List[int] = xs
+xs.append(4)          # B-1: xs mutated while r is live
+print(len(r))
+```
+
+**FIX:** end the borrow's last use before the conflicting access begins (move the
+`print(len(r))` above the `append`), or copy the value.
+
+### [B-3] Mutation Through a Shared `ref` Parameter
+
+**Message:** `... A shared ref T parameter cannot be mutated — declare it mut ref T for an exclusive (mutable) borrow.`
+
+**Cause:** a function writes a field/element of, or calls a mutating method on, a
+parameter declared `ref T` (a shared, read-only borrow).
+
+```python
+def add_one(xs: ref List[int]):
+    xs.append(1)      # B-3
+```
+
+**FIX:** declare the parameter `mut ref T`, or take ownership (`xs: List[int]`).
+
+> `[B-2]` is reserved (it names the "place" half of `[B-1]` in the source) and is
+> not emitted separately.
+
+---
+
 ## Lifetime Rules (L-series)
 
 ### [L-1] Local Pointer May Not Outlive Its Function
@@ -1035,6 +1295,61 @@ def get_first(data: List[int]) -> Pointer[int] from data:
 **FIX:** Annotate the return type with `from <param>` if the pointer borrows
 from a parameter, or wrap the allocation in `unsafe:` if it is genuinely
 heap-allocated and intentionally escapes.
+
+---
+
+### [L-2] Unknown Region Name
+
+**Message:** `region 'b' in the where ... outlives ... clause is not a parameter of this function.`
+
+**Cause:** a `from r` or `where a outlives b` names something that is not a
+parameter (or a region parameter of the enclosing type).
+
+**FIX:** name a parameter the borrow comes from, or declare the region on the type
+(`class View from src:`).
+
+### [L-3] Returning an Owned Value as a Borrow
+
+**Message:** `borrow-returning function returns 's', a local it owns, as a borrow ...`
+
+**Cause:** a function declared `-> ref T from a` returns a local it owns or a freshly
+built value; the value is freed on return, so the borrow would dangle.
+
+```python
+def first_word(s: ref str) -> ref str from s:
+    return s.upper()          # L-3: fresh string, not a view of s
+```
+
+**FIX:** return a slice/view of the region source, or return an owned value (drop
+`ref` from the return type).
+
+### [L-4] Returning a Borrow of the Wrong Region
+
+**Message:** `borrow-returning function returns a borrow of region 'b', but its return is declared 'from a'.`
+
+**Cause:** the returned borrow comes from a different parameter (or a global) than
+the one named in `from`.
+
+**FIX:** add the region to the `from` list, declare `where b outlives a`, or return a
+borrow of the named parameter.
+
+### [L-5] Owned Value in a Borrow Slot / Escaping Closure Over a Reassigned Local
+
+**Message:** `storing a freshly-built (owned) string into the borrow field 'name' (declared 'ref').` / `this closure escapes the function ... but captures 'x' by reference, and 'x' is reassigned ...`
+
+**Cause:** a fresh string stored in a `ref str` field (nothing owns it), or a
+closure that escapes (returned, stored, appended) captures a local that is
+reassigned afterwards.
+
+**FIX:** store a borrow of the field's region or make the field an owned `str`; for
+closures, capture a never-reassigned copy or keep the state in an object.
+
+### [L-6] Borrow Used After Its Source Went Out of Scope
+
+**Message:** `'r' borrows 's', which has already gone out of scope (its block or loop iteration ended), so this use reads a dead value.`
+
+**FIX:** declare the source in the outer scope so it lives as long as the borrow, or
+copy the value instead of borrowing it.
 
 ---
 
@@ -1129,6 +1444,18 @@ re-assignment. This is a *warning* (a leak is not memory-unsafe); `defer dealloc
 
 ---
 
+### [P-5] Extern Call With a Raw Pointer Outside `unsafe:` (`--strict`)
+
+**Message:** `extern function 'memcpy' takes a raw Pointer; C cannot check it, so the call must be inside an 'unsafe:' block.`
+
+**Cause:** under `--strict`, calling an `extern "C"` function that has a raw
+`Pointer` parameter outside `unsafe:`.
+
+**FIX:** wrap the call in `unsafe:` — ideally inside a small safe wrapper function
+that validates its arguments.
+
+---
+
 ### [U-1] Manual Memory Outside `unsafe:` Block
 
 **Message:** `'alloc' used outside an 'unsafe:' block.` / `'alloc'/'dealloc' used outside an 'unsafe:' block.`
@@ -1152,6 +1479,143 @@ management.
 
 **Best Practice:** Always compile with `--strict` for production code — the
 `unsafe:` annotation documents that the block has been manually reviewed.
+
+---
+
+## Async Rules (C-4 .. C-6)
+
+### [C-4] `await` Outside an `async def`
+
+**Message:** `'await' used outside an async function.`
+
+**FIX:** declare the enclosing function `async def`. (A non-async `def` may call an
+`async def` without `await`; that is a normal call.)
+
+### [C-5] `spawn` Outside an `async def`
+
+**Message:** `'spawn:' used outside an async function.`
+
+**FIX:** declare the enclosing function `async def` (for example `async def main():`).
+
+### [C-6] `task_group:` Outside an `async def`
+
+**Message:** `'taskgroup:' used outside an async function.`
+
+**FIX:** declare the enclosing function `async def`.
+
+---
+
+## Code-Generation Errors (C-1)
+
+### [C-1] C Compiler Rejected Generated C
+
+**Message:** `error: [C-1] <translated C message>` followed by the Tauraro source line.
+
+**Cause:** sema accepted the program but the C compiler rejected the generated C,
+and the error maps back (through `#line`) to a line of your program. This is
+a missing compiler check — the program should have got a normal diagnostic — so
+please report it with the program. The same code is used for two definitions that
+would produce the same C symbol (a free function and a `Class.method` that mangle
+alike), which would otherwise fail at link time.
+
+**FIX:** usually the line shown has a type error the compiler did not catch; fix it
+there. Set `TAURARO_SHOW_C_ERRORS=1` to see the raw C output. For a symbol
+collision, rename one of the two definitions.
+
+When the C error cannot be mapped to a `.tr` line, the compiler prints `[ICE]`
+instead (see "Internal compiler errors" above).
+
+### [ICE] Internal Compiler Error
+
+**Cause:** the compiler crashed, or the C compiler rejected generated C at a place
+that maps to no line of your program. Always a compiler bug.
+
+**FIX:** report it with the program. `TAURARO_SHOW_C_ERRORS=1` shows the raw C
+compiler output.
+
+---
+
+## Runtime-Tier Rules (H-1, TIER-*)
+
+### [H-1] Heap Allocation Under `--no-heap`
+
+**Message:** `<construct> allocates on the heap, which --no-heap forbids (bare-metal zero-heap build).`
+
+**Cause:** with `--no-heap`, a `List`/`Dict`/`Set`, a heap class instance, or a
+string operation that builds a new string.
+
+**FIX:** use value types (`@value_type`), fixed arrays `[T; N]`, `Pointer[T]` into a
+static buffer, `StrView` or string literals.
+
+### [TIER-1] `--freestanding` Without an Allocator
+
+**Message:** `--freestanding needs an allocator: the program defines 2 of the 4 allocator hooks.`
+
+**FIX:** mark one function each with `@allocator`, `@free`, `@realloc` and `@calloc`
+(see `examples/freestanding/mps2_pure.tr`), or pass the `TAURARO_ALLOC`/`FREE`/
+`REALLOC`/`CALLOC` macros with `-D`/`-include`.
+
+### [TIER-2] Allocator Hook With the Wrong Signature
+
+**Message:** `the @allocator hook 'my_alloc' has the wrong signature (needs 1 parameter(s) and a pointer return type).`
+
+**FIX:** declare the hook with the signature shown in the message.
+
+---
+
+## Toolchain, Lexer and Link Errors (TC / LEX / LNK)
+
+These are reported by the driver around the C compile and link steps.
+
+### [LEX-1] NUL Byte in a Source File
+
+**FIX:** source files must be text; remove the NUL byte (often a file saved as
+UTF-16, or a binary file passed by mistake).
+
+### [LNK-1] Undefined Symbol
+
+**Message:** `link failed: undefined symbol 'foo'.`
+
+**Cause:** an `extern "C"` function (or a `--link`ed object's dependency) is not
+defined in anything that was linked.
+
+**FIX:** link the library that defines it (`-l<name>` or `--link <file>`), or check
+the spelling of the extern declaration.
+
+### [LNK-2] Duplicate Symbol
+
+**Message:** `link failed: symbol 'foo' is defined more than once.`
+
+**FIX:** remove one definition, or make one of them `static` in the C file you link.
+
+### [LNK-3] Library Not Found
+
+**Message:** `link failed: library 'foo' was not found.`
+
+**FIX:** install the library's development package, or pass its directory / file
+with `--link`.
+
+### [LNK-4] Other Linker Failure
+
+**FIX:** rerun with `TAURARO_SHOW_C_ERRORS=1` to see the full linker output.
+
+### [LNK-5] `--link` File Does Not Exist
+
+**FIX:** check the path given to `--link`.
+
+### [TC-1] No Working C Compiler
+
+**Message:** `no working C compiler was found (tried gcc, clang, cc and zig cc).`
+
+**FIX:** install gcc or clang, or use the release SDK, which bundles `zig` beside
+the binary.
+
+### [TC-2] Toolchain Cannot Build for This Target
+
+**Message:** `the C toolchain cannot build for this target: ...` / `... needs zig, which was not found.`
+
+**FIX:** cross-compilation uses `zig cc`; use the release SDK (bundled `zig/`), put
+`zig` on `PATH`, or pass `--sysroot` for a system cross toolchain.
 
 ---
 
@@ -1180,6 +1644,8 @@ later with a generic message:
 - **`[F-1]`** — Wrong number of arguments to a function call. Not currently
   checked by sema; a mismatched call may fail at the C-compiler stage with a
   generic error instead.
+- **`[B-2]`** — The "place" half of the borrow check (an invalidation while a borrow
+  is live). It is reported as `[B-1]`.
 - **`[F-2]`** — A local variable shadowing a function parameter name. Not
   currently detected; the shadowing local simply takes effect (see
   [05 — Functions](05_functions.md#function-rules-quick-reference)).

@@ -10,6 +10,7 @@ from resolver import ModuleResolver
 from pjobs import pjobs_run, pjobs_workers, PendingShims
 from lexer import Lexer
 from parser import Parser, _nth_source_line, _clip_line
+from explain import explain_code, explain_all_codes
 from diag import c_red, c_yellow, c_green, c_cyan, c_dim, c_bold, spaces, repeat_char, first_quoted, col_of, loc_file, loc_line
 from sema import Sema
 from infer import infer_return_types
@@ -89,6 +90,7 @@ pub def print_usage():
     print("       tauraroc bindgen <hdr> --pkg <name>  Auto-discover include/link flags via pkg-config")
     print("Options:")
     print("  --version         Print version and exit")
+    print("  --explain <CODE>  Explain a diagnostic code (e.g. --explain M-1) and exit")
     print("  --emit c          Emit generated C code to build/")
     print("  --emit ast        Emit AST representation and stop")
     print("  --emit mir        Emit MIR basic blocks and stop")
@@ -122,7 +124,8 @@ pub def print_usage():
     print("  --sysroot <path>  Override sysroot for the cross-compiler")
     print("  --debug           Compile with ASAN and bounds-check assertions")
     print("  --coverage        Instrument for line coverage (gcov data mapped to .tr lines)")
-    print("  --strict          Treat alloc/dealloc outside 'unsafe:' as a hard error [U-1]")
+    print("  --strict          Opt-in proofs: borrows [B-*], regions [L-*], moves [M-*], no strong cycles [S-2];")
+    print("                    implies --checked-pointers ([U-1]/[P-1]/[P-2] are on in every build)")
     print("  --allow-trusted=<module>  Honour that module's `# @trusted` pragma (std/ and compiler modules only by default) [U-2]")
     print("  --checked-pointers  Range-check raw Pointer[T] offset/index against the alloc block in release builds (implied by --strict)")
     print("  --no-heap         Reject heap types (List/Dict/Set/heap class/dynamic str) [H-1] — structurally")
@@ -2014,6 +2017,24 @@ pub def main(args: Vec[str]):
 
     if args.len == 2 and args.get(1) == "--version":
         print_version()
+        _tr_exit(0)
+
+    # `tauraroc --explain <CODE>`: print the reference entry for a diagnostic code
+    # (the table is generated from docs/lang/19_compiler_errors.md, see src/explain.tr).
+    if args.len >= 2 and args.get(1) == "--explain":
+        if args.len < 3:
+            print("usage: tauraroc --explain <CODE>   e.g. tauraroc --explain M-1")
+            print("codes: " + explain_all_codes())
+            _tr_exit(1)
+        mut want = args.get(2).trim().upper()
+        if want.starts_with("[") and want.ends_with("]") and want.len() > 2:
+            want = want.slice(1, want.len() - 1)
+        mut text = explain_code(want)
+        if text == "":
+            print("error: no diagnostic code '" + args.get(2) + "'.")
+            print("codes: " + explain_all_codes())
+            _tr_exit(1)
+        print(text)
         _tr_exit(0)
 
     # Subcommands: `tauraroc fmt [-w] <file>`, `tauraroc lint <file>`, `tauraroc bindgen <hdr>`.
