@@ -279,6 +279,7 @@ from std.async.semaphore  import Semaphore
 from std.async.waitgroup  import WaitGroup
 from std.async.barrier    import Barrier
 from std.async.once       import Once
+from std.async.lazy       import Lazy
 from std.async.timer      import Timer, Ticker
 ```
 
@@ -410,11 +411,38 @@ bar.free()
 
 ### Once
 
+Three states: incomplete, running, complete. `call(f)` runs `f` on exactly one
+thread; every other caller blocks until `f` has returned (Rust's
+`Once::call_once`), so nobody sees half-initialised state.
+
 ```python
 mut once = Once.new()
-mut first = once.do_once()    # true
-mut again = once.do_once()    # false
+once.call(init_tables)        # runs init_tables() once; racing callers wait for it
+
+if once.begin():              # explicit form: true for exactly one thread
+    init_tables()
+    once.finish()             # wakes every waiting thread (abort() lets one retry)
+
+once.wait()                   # block until complete
+once.is_completed()           # true after finish()
 once.free()
+```
+
+`do_once()` is the older claim-only call: it returns true exactly once but
+runs nothing, so threads that get `false` do **not** wait for the winner's
+code. Use it only when nobody depends on that code having finished.
+
+### Lazy[T]
+
+A value computed on first use, once, thread-safely (Rust's `LazyLock`):
+
+```python
+from std.async.lazy import Lazy
+
+def load() -> int: ...
+mut table = Lazy[int].new(load)
+table.get()                   # first call runs load(); others block, then read
+table.is_ready()
 ```
 
 ### Timer / Ticker
