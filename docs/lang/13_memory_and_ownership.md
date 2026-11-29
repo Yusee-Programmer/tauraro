@@ -576,8 +576,11 @@ print(s1.get())               # 2 — same underlying object
 
 ### ARC under the hood — atomic vs non-atomic
 
-Every heap class instance is reference-counted (ARC): the compiler inserts
-retain/release automatically, so you never call `free`. The difference is *which
+Every heap class instance (and every `str`) is reference-counted (ARC): the
+compiler inserts retain/release automatically, so you never call `free`.
+`List`/`Dict`/`Set` are the exception today: they carry no refcount, and the
+compiler frees one only when it can prove the local that owns it does not escape —
+otherwise the collection is leaked, never freed early. The difference is *which
 kind* of refcount:
 
 | | Refcount | Cross-thread |
@@ -585,7 +588,7 @@ kind* of refcount:
 | a **plain** class (`Own`) | non-atomic (fast) | **No** — `!Send`, rejected by `[T-7]` (like Rust's `Rc`) |
 | `shared` / `Shared[T]` | atomic | **Yes** — the `Arc` equivalent |
 
-So `shared` is not "the way to refcount" — *everything* is refcounted. `shared` is
+So `shared` is not "the way to refcount" — every class is refcounted. `shared` is
 specifically the **atomic** refcount you need to cross a thread boundary. This is
 why `[T-7]` tells you to switch a plain class to `Shared[T]` when it must be sent to
 another thread.
@@ -609,9 +612,11 @@ class Child:
 raw, unchecked alternative — also a non-owning edge, but you manage validity
 yourself.)
 
-> Because of `[S-2]` (+ `[U-1]`, no unmanaged allocation), a program that compiles
-> under `--strict` is provably **leak-free**: all heap memory is ARC-managed and the
-> strong-ownership graph is acyclic.
+> `[S-2]` (with `[U-1]`, no unmanaged allocation outside `unsafe:`) removes the
+> cycle leak under `--strict`. It does not yet make a `--strict` program leak-free:
+> `List`/`Dict`/`Set` are not refcounted, so a collection whose ownership the
+> compiler cannot track is leaked rather than risk a use-after-free (see
+> [Known Soundness Gaps](advanced/10_known_soundness_gaps.md), G-04).
 
 ### Common Mistakes
 

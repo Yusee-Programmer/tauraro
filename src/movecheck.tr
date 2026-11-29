@@ -11,10 +11,11 @@
 # lowered HIR: codegen is unchanged (ARC retains every alias), so default mode is byte-identical.
 # Trusted std/core functions (HirFunction.is_lib) and `unsafe:` bodies are never checked.
 #
-# What is Copy (never consumed): int/float/bool/char/other scalars, Pointer/RawPtr, StrView, function
-# values, `ref`/`mut ref` borrows, @value_type / all-Copy structs, payload-less enums, fixed arrays and
-# tuples of Copy, Option/Result of Copy. Move types: str, List/Vec/Dict/Map/Set/..., classes, enums with
-# payloads, Option/Result of a move type, Shared/Weak/Chan/Mutex/... handles.
+# What is Copy (never consumed): int/float/bool/char/other scalars, `str` (immutable + refcounted, so a
+# copy is a retain), Pointer/RawPtr, StrView, Atomic, function values, `ref`/`mut ref` borrows,
+# @value_type / all-Copy structs, payload-less enums, fixed arrays and tuples of Copy, Option/Result of
+# Copy. Move types (see mv_is_move): List/Vec/Dict/Map/Set/Deque/StringBuilder, Shared/Weak, classes,
+# enums with payloads, Option/Result/tuples containing a move type.
 
 from hir import HirProgram, HirFunction, HirBlock, HirStmt, HirExpr, HirParam, HirMatchArm, hir_expr_type
 from ast import AstType, Pattern

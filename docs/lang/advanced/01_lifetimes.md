@@ -11,10 +11,15 @@
 
 Tauraro has two layers, and understanding their relationship is the whole game:
 
-1. **The ARC floor (always on).** Every heap value is reference-counted. The
-   compiler inserts every retain/release/free. Nothing you do — or forget to do
-   — can cause a use-after-free or a leak in safe code. This is the *default*,
-   and it is complete by itself.
+1. **The ARC floor (always on).** Owned heap values are reference-counted or
+   freed by the compiler at scope exit (collections are freed when the compiler
+   can prove they do not escape). The compiler inserts every retain/release/free.
+   In safe code nothing you do — or forget to do — is meant to cause a
+   use-after-free or double free; the remaining known exceptions are listed in
+   [Known Soundness Gaps](10_known_soundness_gaps.md). Leaks are possible: strong
+   reference cycles (rejected by `[S-2]` under `--strict`) and collections whose
+   ownership the compiler cannot track are not reclaimed. This is the *default*,
+   and it needs no annotations.
 
 2. **The borrow layer (opt-in, `--strict`).** When you annotate borrows with
    `ref` / `mut ref`, regions with `from`, and bounds with `where … outlives …`,
@@ -26,6 +31,10 @@ Tauraro has two layers, and understanding their relationship is the whole game:
 > **The guarantee:** a borrow is either *proven safe and zero-cost*, or a
 > *compile error under `--strict`*. It is never silently unsound. Without
 > `--strict` you simply fall back to ARC — correct, just with refcount traffic.
+> Two current exceptions are tracked in
+> [Known Soundness Gaps](10_known_soundness_gaps.md): a `ref` *class field* skips
+> its retain even in default mode (G-01), and `--strict` skips the borrow check for
+> functions containing a few statement kinds such as `pass` or `defer` (G-20).
 
 Everything that is erased for codegen: `ref`, `mut ref`, `from r`, `where a
 outlives b`. They are a **checking concept layered over the ARC floor**, not a

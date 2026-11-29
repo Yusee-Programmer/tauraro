@@ -1,0 +1,90 @@
+# Advanced — Known Soundness Gaps
+
+> This page is the public list of places where Tauraro's safety checks do not yet
+> deliver what the [Safety Specification](09_safety_spec.md) intends. It plays the
+> role of Rust's `I-unsound` issue label: every gap that is known is written down
+> here, with the mode it affects and its status. When a doc page makes a safety
+> claim, the claim holds **except for the open entries below**.
+>
+> The list comes from the November 2026 Rust-parity review of the compiler
+> ("Roadmap n.n" below refers to its work items; the `p..`/`b..`/`u..` names are
+> the probe programs used there). It is
+> meant to shrink: when you close a gap, change its **Status** to `fixed (<commit>)`
+> and name the regression test that now guards it. Do not delete fixed rows until
+> the next release, so readers can see what changed.
+
+**Status values:** `open` · `partial` (some shapes fixed, others not) · `fixed (<commit>)`.
+**Mode:** `default` = affects programs compiled with no flags; `strict` = only
+weakens what `--strict` proves (the ARC floor still keeps the program memory-safe);
+`docs` = the implementation is fine but a guarantee is stated too strongly.
+
+## Memory safety (the ARC floor)
+
+| ID | Gap | Mode | Status | Guarded by / notes |
+|---|---|---|---|---|
+| G-01 | A class field declared `ref str` / `ref Node` skips the retain on store; storing a local into it and returning the object is a heap use-after-free (`p09`, `p13`). Roadmap 0.1. | default | open | |
+| G-02 | `return None` from a `-> Class` function compiles and segfaults; a class-typed field left uninitialised is null; an unannotated `o = None` prints `(null)` (`p06b`, `p06c`, `p10d`). `[M-7]` fires only at annotated declarations. Roadmap 0.4. | default | open | |
+| G-03 | `[I-2]` misses fields initialised through a method call, giving a null access (`b14`, `b15`). Roadmap 0.4. | default | open | |
+| G-04 | Leaks: `List`/`Dict`/`Set` are not refcounted, so a collection that escapes its local, nested collections (`List[List[int]]`), collections of `Option`/generic elements, generic enums, maybe-moved locals and strong reference cycles (default mode) are never freed. About 130 of the ~170 sanitizer test programs are on `tests/asan_leak_allow.list`. Leaks are memory-safe, but the docs used to promise none. Roadmap 1.2–1.3. | default | open | `tests/asan_leak_allow.list` size |
+| G-05 | User `__del__` / `drop` methods never run. Roadmap 1.5. | default | open | |
+| G-06 | `Shared[T]`/`Weak[T]`: the last strong drop and the last weak drop on different threads can both free the control block (found by reading the code; not reproduced). Roadmap 0.3. | default | open | |
+
+## Concurrency
+
+| ID | Gap | Mode | Status | Guarded by / notes |
+|---|---|---|---|---|
+| G-10 | `racecheck` follows only direct calls: a spawned function that writes a module-level `mut` through a function value (`f = bump; f()`) or a global `List.append` reached that way races under TSan (`p01`, `p06`). Roadmap 0.6 / 3.2. | default | open | |
+| G-11 | Guard tracking is per-name, so an aliased `Mutex.get()` guard used after `unlock()` is accepted (`p03`). Roadmap 0.6 / 3.3. | default | open | |
+| G-12 | Lock-order analysis covers module-level mutexes only; `ab(m1, m2)` and `ab(m2, m1)` spawned together deadlock (`p09b`). Roadmap 3.5. | default | partial | spawned module-level inversions are an error since `656f829` |
+| G-13 | A `Mutex` guard held across `await` compiles with no diagnostic (`p12b`). Roadmap 3.3. | default | open | |
+| G-14 | Sendable is nominal: `Mutex[T]`/`RwLock[T]` are Sendable for any `T`, `Shared[List[int]]` passes the spawn check (`p05`), there is no `Sync`, and `[T-3]` (unsynchronised mutable field in a Sendable class) is only a warning. Roadmap 3.1. | default | open | |
+| G-15 | `[T-7]` (a plain, non-atomically refcounted class crossing threads) is checked on `Chan.send` only under `--strict`, so default-mode code can race a refcount. Roadmap 3.5. | default | open | |
+| G-16 | A detached `Thread.spawn` given an owned `str`/collection whose source scope ends first can dangle (spec §5 item 1). Use `task_group`, `join`, or `Shared[T]`. Roadmap 3.4. | default | open | |
+| G-17 | `Once.do_once()` returns `false` to losing threads immediately, so they can run ahead of the initialisation. Roadmap 0.3. | default | open | |
+| G-18 | The work-stealing deque's buffer slots are plain loads/stores (formally a C11 data race). Roadmap 3.5. | default | open | |
+| G-19 | `UnsafeSendable` cores are trusted, not proven (by design, like `unsafe impl Send`). | — | by design | |
+
+## `--strict` completeness
+
+These weaken what `--strict` *proves*. The program stays memory-safe at runtime,
+because every unproven borrow falls back to refcounting.
+
+| ID | Gap | Mode | Status | Guarded by / notes |
+|---|---|---|---|---|
+| G-20 | The MIR borrow check is skipped for any function containing `pass`, `defer`, `spawn`, `task_group`, `select`, `free`, `asm` or a GPU block (`p02`–`p04`). Roadmap 0.2. | strict | open | |
+| G-21 | Borrows are tracked by annotation, not by type: `r = head(xs); xs.clear(); use(r)` is accepted while `r: ref str = head(xs)` is rejected (`b03`, `b06`). Roadmap 2.1. | strict | open | |
+| G-22 | Region checks `[L-3]`/`[L-4]` cover `-> ref str` only; `where a outlives b` is trusted, not verified at call sites (`b13`). Roadmap 2.2. | strict | open | |
+| G-23 | Borrow-vs-borrow overlap is checked only when both borrows are in the same basic block; `[B-3]` mutation inference sees only direct `self.field` stores (`b14`). Roadmap 2.3–2.4. | strict | open | |
+| G-24 | std is trusted wholesale: when std modules are checked as user code, 161 of 295 fail `--strict`. `--strict` guarantees stop at the std boundary. Roadmap 2.7. | strict | open | |
+
+## Trust boundary and encapsulation
+
+| ID | Gap | Mode | Status | Guarded by / notes |
+|---|---|---|---|---|
+| G-30 | `pub` is not enforced across modules: a non-`pub` function can be imported and a non-`pub` field of an imported class assigned (`p27`, `p29`), so a safe wrapper around `unsafe:` code cannot rely on privacy. Roadmap 0.5. | default | open | |
+| G-31 | Any user file may write `# @trusted` and opt out of `[P-1]`/`[P-2]`, even under `--strict` (`u01`). Roadmap 0.6. | default | open | |
+
+## Type system and diagnostics
+
+| ID | Gap | Mode | Status | Guarded by / notes |
+|---|---|---|---|---|
+| G-40 | Generic bodies are not checked against their bounds; bound satisfaction compares method names only; any one-letter class name passes every bound; generic interfaces and `v = idt(3)` fail late with `[ICE]`/`[C-1]`. Roadmap 4.1. | default | open | |
+| G-41 | `Option`/`Result`, `int` and `bool` matches are not checked for exhaustiveness (`p05`). Roadmap 0.4. | default | open | |
+| G-42 | Silent value changes: `c: int = 2.5` truncates despite Rule T-1, and `dict[missing]` returns `0`. Roadmap 4.3. | default | open | |
+| G-43 | About 2.5% of fuzzed invalid programs reach the C compiler and surface as `[C-1]` instead of a Tauraro diagnostic. The fuzzers now run in CI (`.github/workflows/fuzz.yml`). Roadmap 4.2. | default | partial | `tests/fuzz/ci_fuzz.sh` |
+
+## Verification and documentation
+
+| ID | Gap | Mode | Status | Guarded by / notes |
+|---|---|---|---|---|
+| G-50 | Nothing is formally proven: INV-1..INV-3 and THM-ELISION are tested (ASan/UBSan, leak gate, `elide ≡ arc` differential), not mechanized. Single implementation. | — | open | spec §6 |
+| G-51 | `--strict` is not purely check-only: it also turns on release-build raw-pointer checks (`--checked-pointers`), so the emitted C differs. Harmless, and now stated in the spec. | docs | fixed (docs) | spec §3 |
+
+## How to use this page
+
+- **Users:** if your program depends on a guarantee, check the rows marked
+  `default` here. The usual workaround is in the row or in the linked chapter.
+- **Contributors:** when you close a gap, update the row in the same commit as the
+  fix, add the probe as a `tests/soundness/reject/` or `accept/` test, and name it
+  in the last column. When you find a new gap, add a row with the next free ID in
+  its section.

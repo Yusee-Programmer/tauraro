@@ -7,7 +7,9 @@
 > [06 — Sendable](06_sendable.md)), this page is the contract those mechanics implement.
 >
 > Status: **0.x — pre-1.0.** The guarantees below are the design intent and are
-> *tested* (see §6), not *formally proven*. Gaps are stated honestly in §5 and §7.
+> *tested* (see §6), not *formally proven*. Gaps are stated honestly in §5 and §7,
+> and every known place where the implementation falls short of this contract is
+> tracked in [Known Soundness Gaps](10_known_soundness_gaps.md).
 
 ---
 
@@ -58,16 +60,22 @@ For **any** well-typed program, compiled with or without `--strict`:
 
 INV-1..INV-3 hold for **un-annotated** code. They are what "safe by default" means.
 They are *enforced mechanically* (ARC + escape analysis), not by programmer
-discipline, and *tested* per §6.
+discipline, and *tested* per §6. Known violations — for example a `ref` class field
+that skips its retain (G-01), or a `-> Class` function returning `None` (G-02) —
+are listed in [Known Soundness Gaps](10_known_soundness_gaps.md#memory-safety-the-arc-floor).
+INV-2 is deliberately weak: collections whose ownership escapes the analysis, and
+strong reference cycles, are leaked rather than risk a use-after-free (G-04).
 
 ---
 
 ## 3. What `--strict` proves and elides
 
-`--strict` is **compile-time only**: it adds checks and changes *nothing* about the
-generated code on its own (verified: emitted C is byte-identical with and without
-`--strict`). The zero-copy elision is computed **unconditionally**; `--strict` only
-decides whether an *unprovable* borrow is a hard error or a silent ARC fallback.
+`--strict` is **check-only for ownership**: it adds checks and changes nothing
+about refcounting or drops in the generated code. The zero-copy elision is computed
+**unconditionally**; `--strict` only decides whether an *unprovable* borrow is a
+hard error or a silent ARC fallback. The one code-generation difference is that
+`--strict` implies `--checked-pointers`, which range-checks raw `Pointer[T]`
+offsets/indexes against their `alloc` block in release builds too.
 
 Under `--strict`, the compiler enforces:
 
@@ -81,15 +89,23 @@ Under `--strict`, the compiler enforces:
 - **No aliased mutable arguments `[M-x]`**, move-after-use, mutate-while-borrowed.
 - **No strong-ownership cycles `[S-2]`.** A cycle of owning class references would
   leak (its refcounts never reach zero); `--strict` rejects it (break it with a
-  `Weak[T]`/`Pointer[T]` non-owning edge). With `[U-1]` this upgrades INV-2 to a
-  *total* leak-freedom guarantee: a `--strict` program that compiles is provably
-  leak-free (all heap is ARC-managed, the ownership graph is acyclic).
-- **Manual allocation is explicit `[U-1]`.** `alloc`/`dealloc`/`alloc_array` are
-  only allowed inside `unsafe:`.
+  `Weak[T]`/`Pointer[T]` non-owning edge). With `[U-1]` this removes the cycle and
+  manual-allocation leak sources. It does **not** yet make a `--strict` program
+  leak-free: collections are not refcounted, so a collection whose ownership the
+  analysis cannot track is still leaked (G-04). Total leak-freedom under `--strict`
+  is the target once collections are refcounted.
 
-Note that the raw-pointer gates are **not** `--strict`-only — they are on by
-default (see §4): `[P-2]` (raw deref `.read()` / arithmetic `.offset()`) and `[P-1]`
-(raw `.write()`) are errors outside `unsafe:` in *every* build.
+These checks are complete only where the analysis runs: the open `--strict`
+completeness gaps (G-20..G-24 — e.g. functions the MIR cannot lower yet, borrows
+taken through un-annotated bindings, region checks beyond `ref str`, and std, which
+is trusted rather than checked) are in
+[Known Soundness Gaps](10_known_soundness_gaps.md#--strict-completeness). Each of
+them weakens only what `--strict` *proves*; the ARC floor still applies.
+
+Note that the raw-pointer and allocation gates are **not** `--strict`-only — they
+are on by default (see §4): `[P-2]` (raw deref `.read()` / arithmetic `.offset()`),
+`[P-1]` (raw `.write()`) and `[U-1]` (`alloc`/`dealloc`) are errors outside
+`unsafe:` in *every* build.
 
 > **THM-ELISION (soundness of zero-copy).** If the compiler elides the
 > retain/release for a borrow `b` of source `s`, then `s` provably outlives `b`'s
@@ -112,11 +128,16 @@ Safe code cannot reach these operations without the `unsafe:` keyword:
 - `[P-2]` — raw pointer **deref** (`.read()`) and **arithmetic** (`.offset()`) —
   **on by default**, no `--strict` needed.
 - `[P-1]` — raw pointer **write** (`.write()`) — on by default.
-- `[U-1]` — manual **allocation** (`alloc`/`dealloc`) — under `--strict`.
+- `[U-1]` — manual **allocation** (`alloc`/`dealloc`) — on by default.
+
+Creating a pointer (`&x`, `x as Pointer[T]`) is allowed anywhere, as in Rust; only
+dereferencing, writing or offsetting it needs `unsafe:`.
 
 Because `[P-2]`/`[P-1]` are default-on, an *ordinary* program (no flags) already has
 no way to reach undefined behavior except through an explicit `unsafe:` block — the
-same containment contract as Rust, with zero lifetime annotations. Unsafe blocks are
+same containment contract as Rust, with zero lifetime annotations. (This is the
+contract; the gaps that still let safe code crash or race are listed in
+[Known Soundness Gaps](10_known_soundness_gaps.md).) Unsafe blocks are
 the *only* place the floor's guarantees are delegated to the author. The compiler's
 own source and the standard library — the audited code that *implements* the safe
 abstractions — opt out of `[P-2]` with the `# @trusted` module pragma; user code
@@ -153,15 +174,20 @@ the warning `[U-2]`.
   equivalent. A framework may opt an audited class out with `UnsafeSendable`.
 - The ARC floor keeps cross-thread *memory* safe (no UAF) for shared handles.
 
-**The guarantee.** Together, `[T-1]`/`[T-2]` (only Sendable data crosses, checked
+**The design goal.** Together, `[T-1]`/`[T-2]` (only Sendable data crosses, checked
 transitively), `[T-6]` (no live borrow crosses), and `[T-7]` (no non-atomic refcount
-crosses, checked transitively) mean that under `--strict`, **a program that compiles
-shares no non-thread-safe state and no non-atomic refcount across threads** —
+crosses, checked transitively) are designed so that under `--strict`, **a program
+that compiles shares no non-thread-safe state and no non-atomic refcount across
+threads** —
 everything crossing a thread is an atomic `Shared[T]` or a synchronization primitive
 over Sendable data. This is the same safety *outcome* as Rust's `Send`/`Sync`,
 reached with **zero lifetime annotations**. Every escape is a labeled, greppable
 `UnsafeSendable` where a human took responsibility; code that compiles without one
-carries the full machine-checked guarantee.
+carries the full machine-checked guarantee — except for the open concurrency gaps
+(G-10..G-18 in [Known Soundness Gaps](10_known_soundness_gaps.md#concurrency)): the
+checks fire at named crossing points, so state reached through a function value or
+an alias, `Mutex[T]` over a non-Sendable `T`, and `Shared[T]` over an unsynchronised
+collection can still race.
 
 **Not yet fully proven (the honest remainder):**
 
@@ -201,7 +227,8 @@ runs in CI:
 | `[B-*]`/`[L-*]`/`[M-*]`/`[U-1]`/`[P-1]` actually fire | **Reject corpus** (`tests/soundness/reject/`): each program *must* fail under `--strict` with its declared `# EXPECT: [CODE]` |
 | Safe patterns keep compiling/running | **Accept corpus** (`tests/soundness/accept/`): must compile under `--strict`, build, run, exit 0 |
 | THM-ELISION (elision soundness) | **Differential oracle**: every accept program built with elision **and** `--no-elide`; outputs must be identical (`elide ≡ arc`) |
-| Self-consistency | gen1→gen2 self-host **fixpoint** (emitted C byte-identical) |
+| Self-consistency | stage1→stage2→stage3 self-host **fixpoint** from the committed C seed (stage2 ≡ stage3 byte-identical; `bootstrap-fixpoint` CI job) |
+| Diagnostics before C | invalid-program and token **fuzzers** with a fixed seed budget (`fuzz` CI job): no `[C-1]`/`[ICE]` escapes |
 
 Run locally:
 
@@ -229,6 +256,9 @@ is supported, add an `accept/` test (it is automatically differential-checked).
   ARC floor covers what the borrow checker cannot express, so these are not needed
   for *safety* — only for squeezing out the last refcounts.
 - **Single implementation, pre-1.0.** No second conformance implementation yet.
+- **Implementation gaps.** Every known place where the compiler or runtime does not
+  yet meet this contract is tracked, with its status, in
+  [Known Soundness Gaps](10_known_soundness_gaps.md).
 
 The roadmap to closing these is: exhaustive escape walkers (**done**), the
 differential oracle (**done**), this spec (**done**), thread-safety (§2), and a
@@ -238,6 +268,7 @@ mechanized core proof.
 
 ## See also
 
+- [Known Soundness Gaps](10_known_soundness_gaps.md) — open implementation gaps, with status.
 - [01 — Lifetimes & Borrow Checking](01_lifetimes.md) — the borrow/region mechanics.
 - [08 — Zero-Copy Guide](08_zero_copy.md) — where elision actually wins.
 - [06 — Sendable](06_sendable.md) — cross-thread type safety.

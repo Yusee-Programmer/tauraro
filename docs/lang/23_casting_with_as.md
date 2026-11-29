@@ -215,8 +215,9 @@ Tauraro emits C. The C type system — not Tauraro's — is what rejects the un-
 
 Because these are **zero-cost reinterpretations**, the compiler inserts no runtime checks — an
 incorrect cast (wrong target type, an integer that isn't a valid address, a borrowed `char*` whose
-string was dropped) is undefined behavior, exactly like C. That is why every raw-pointer operation
-also requires an `unsafe:` block (`[P-1]`/`[U-1]`; see `14_unsafe_and_pointers.md`). Keep casts at
+string was dropped) is undefined behavior, exactly like C. The cast itself compiles anywhere, but
+every *use* of the resulting pointer (`read`/`write`/`offset`) requires an `unsafe:` block
+(`[P-1]`/`[P-2]`; see `14_unsafe_and_pointers.md`). Keep casts at
 the FFI/hardware boundary and convert back to safe types (`str`, `@value_type`, `Box[T]`) as soon
 as you're back in normal Tauraro code.
 

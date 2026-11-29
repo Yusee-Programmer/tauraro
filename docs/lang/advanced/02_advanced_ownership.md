@@ -122,17 +122,17 @@ print(len(b.get()))    # 4 — b sees the mutation
 
 ### Shared[T] and threads
 
-`Shared[T]` implements `Sendable` — it can cross thread boundaries safely. The reference count is updated atomically.
+`Shared[T]` is `Sendable` when `T` is — it can cross thread boundaries, and the reference count is updated atomically. A `List` is not thread-safe, so share it behind a lock:
 
 ```python
-mut shared = Shared[List[int]].init([1, 2, 3])
+mut shared = Shared[Mutex[List[int]]].init(Mutex.init([1, 2, 3]))
 
 task_group:
-    spawn process_a(shared)    # OK: Shared[T] is Sendable
+    spawn process_a(shared)    # OK: Shared[Mutex[...]] is Sendable
     spawn process_b(shared)    # OK: second copy of the Shared reference
 ```
 
-Note: `Shared[T]` alone does not protect against data races on the inner value. If two threads mutate it simultaneously, use `Mutex[T]` or `RwLock[T]` instead.
+`Shared[T]` alone makes only the *reference count* thread-safe, not the inner value. Two threads mutating a `Shared[List[int]]` race. (The compiler does not yet reject `Shared[List[int]]` at a `spawn` — see [Known Soundness Gaps](10_known_soundness_gaps.md), G-14 — so this is on you for now.)
 
 ---
 

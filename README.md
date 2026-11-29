@@ -96,10 +96,10 @@ tauraroc --run hello.tr
 | **Enums** | Tagged unions with pattern matching |
 | **Generics** | Monomorphized at compile time — no boxing |
 | **F-strings** | `f"result = {value}"` — zero overhead |
-| **Ownership** | Automatic memory management, no GC |
+| **Ownership** | Automatic reference counting (ARC) with compile-time elision, no GC; opt-in Rust-style borrow/region/move checks under `--strict` |
 | **Error handling** | `Result[T,E]`, `throws`, `?` operator |
 | **Concurrency** | `spawn`, `task_group:`, `await_all`, `Thread.spawn`, `AsyncPool` (work-stealing, multi-core), `Chan[T]`, `Mutex[T]`, `Atomic[T]` |
-| **Data race safety** | `Sendable` interface enforced at compile time on all spawn/thread boundaries |
+| **Data race safety** | `Sendable` checked at compile time where values cross threads (`spawn`, `Thread.spawn`, pools, `Chan[T]`), plus a static check for unsynchronised global/shared state — see the [safety spec](docs/lang/advanced/09_safety_spec.md) and its [known gaps](docs/lang/advanced/10_known_soundness_gaps.md) |
 | **Unsafe** | `unsafe:`, `Pointer[T]`, inline `asm()` |
 | **GPU** | `gpu:` blocks → OpenMP parallel loops; `std.gpu` portable compute (CUDA/OpenCL/CPU) + `@kernel` → PTX/SPIR-V |
 | **FFI** | `extern "C"` for calling C libraries; `bindgen` for C/C++ headers |
@@ -137,7 +137,9 @@ tauraroc cov <file.tr> [--lcov FILE]           Run with line coverage and report
   -Os                    Optimize for size
   --debug                AddressSanitizer + bounds-check assertions
   --coverage             gcov instrumentation mapped to .tr lines (see `cov`)
-  --strict               Alloc/dealloc outside `unsafe:` is an error [U-1]
+  --strict               Opt-in proofs: borrows [B-*], regions [L-*], moves
+                         [M-*], no strong cycles [S-2], alloc only in
+                         `unsafe:` [U-1]; implies --checked-pointers
   --no-heap              Reject all heap-allocating constructs [H-1]
   --prof                 Auto-wrap main() with CPU sampling; prints a flat
                          profile to stderr on exit (see std.prof)
@@ -264,6 +266,8 @@ The full language reference lives in [`docs/lang/`](docs/lang/):
 | 22 | [Compiling, Backends & Cross-Compilation](docs/lang/22_compiling_and_cross_compilation.md) |
 | 23 | [Casting with `as`](docs/lang/23_casting_with_as.md) |
 | 24 | [`bindgen` — C/C++ Header Binding](docs/lang/24_bindgen.md) |
+
+Safety: the normative [Safety Specification](docs/lang/advanced/09_safety_spec.md) states what is guaranteed and how it is tested; [Known Soundness Gaps](docs/lang/advanced/10_known_soundness_gaps.md) lists what is not yet delivered.
 
 Standard library reference lives in [`docs/std/`](docs/std/README.md).
 

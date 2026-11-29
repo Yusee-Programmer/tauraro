@@ -70,7 +70,7 @@ category, with its cause, a triggering example, and the fix.
 | [P-3] | Unsafe | Statically certain raw-pointer misuse: null dereference, constant offset/index outside an `alloc[T](n)` block, `dealloc` of a stack address or null, negative `alloc` count |
 | [P-5] | Unsafe | Calling an `extern` function that has a raw `Pointer` parameter outside `unsafe:` (`--strict` only) |
 | [P-4] | Unsafe | (warning) an `alloc[]` block that is never `dealloc`'d / returned / stored on some path (leak) |
-| [U-1] | Unsafe | `alloc`/`dealloc`/`alloc_array` outside `unsafe:` (with `--strict`) |
+| [U-1] | Unsafe | `alloc`/`dealloc`/`alloc_array` outside `unsafe:` (every build) |
 | [U-2] | Unsafe | (warning) a `# @trusted` pragma outside std/ and the compiler sources is ignored; name the module with `--allow-trusted=<module>` to honour it |
 
 See [13 — Memory and Ownership](13_memory_and_ownership.md) for the conceptual
@@ -900,9 +900,10 @@ class B:
 **FIX:** Turn one edge of the cycle into a `Weak[T]` (safe, upgradable) or a
 `Pointer[T]` (raw, non-owning) field.
 
-> **Leak-freedom guarantee.** Under `--strict`, `[S-2]` + `[U-1]` (no unmanaged
-> allocation) means a program that compiles is provably **leak-free**: every heap
-> object is ARC-managed and the ownership graph is acyclic.
+> **Leaks under `--strict`.** `[S-2]` + `[U-1]` (no unmanaged allocation) remove
+> the cycle and manual-allocation leak sources. Collections are not refcounted yet,
+> so a `--strict` program can still leak a collection whose ownership the compiler
+> cannot track (see [Known Soundness Gaps](advanced/10_known_soundness_gaps.md), G-04).
 
 ---
 
@@ -1065,7 +1066,7 @@ block.`
 
 **Cause:** Reading through a raw `Pointer` (`.read()`) or moving one (`.offset()`)
 can read freed or out-of-bounds memory — the two operations that make raw pointers
-unsafe. Unlike `[U-1]`, **`[P-2]` is on by default** — you do *not* need `--strict`.
+unsafe. Like `[U-1]`, **`[P-2]` is on by default** — you do *not* need `--strict`.
 
 ```python
 # WRONG (no --strict needed):
@@ -1127,16 +1128,15 @@ re-assignment. This is a *warning* (a leak is not memory-unsafe); `defer dealloc
 
 ---
 
-### [U-1] Manual Memory Outside `unsafe:` Block (`--strict`)
+### [U-1] Manual Memory Outside `unsafe:` Block
 
 **Message:** `'alloc' used outside an 'unsafe:' block.` / `'alloc'/'dealloc' used outside an 'unsafe:' block.`
 
 **Cause:** `alloc`/`dealloc`/`alloc_array` (and similar raw-memory builtins)
-were called outside an `unsafe:` block when the compiler was invoked with
-`--strict`.
+were called outside an `unsafe:` block. This check is on in every build.
 
 ```python
-# WRONG (with --strict):
+# WRONG:
 mut buf: Pointer[char] = alloc[char](256)    # U-1
 
 # RIGHT:

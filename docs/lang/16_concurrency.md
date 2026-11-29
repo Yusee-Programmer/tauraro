@@ -55,15 +55,20 @@ The guard cannot outlive the block: leaving early (`return`, `raise`, `break`, `
 the guard, or a heap field of it, anywhere that outlives the block are `[T-9]` errors. An `await` inside
 the block holds the lock while other tasks run: a warning, an error under `--strict`.
 
-> **The concurrency guarantee.** `[T-1]`+`[T-2]` (only Sendable data crosses) with
-> `[T-6]` (no borrows cross) and `[T-7]` (no non-atomic refcount crosses) mean that
-> under `--strict`, **a program that compiles is free of thread-safety bugs** — no
-> data race, no cross-thread use-after-free, no refcount race. Every value shared
-> between threads is an atomic `Shared[T]` or a synchronization primitive. This is
-> the same safety outcome as Rust's `Send`/`Sync`, reached with **zero lifetime
-> annotations**. A framework that audits its own internals can opt a specific class
-> out of `[T-7]`/`[T-2]` with `implements Sendable, UnsafeSendable` (Tauraro's
-> `unsafe impl Send/Sync`); code that compiles without it keeps the full guarantee.
+> **What the checks give you.** `[T-1]`+`[T-2]` (only Sendable data crosses), `[T-6]`
+> (no borrows cross), `[T-7]` (no non-atomic refcount crosses) and `[T-8]`/`[T-9]`
+> (unsynchronised global/shared state, lock misuse) steer every value shared between
+> threads toward an atomic `Shared[T]` or a synchronization primitive — the same
+> *shape* as Rust's `Send`/`Sync`, with **zero lifetime annotations**. They catch the
+> common races at compile time. They are not yet a proof: the checks fire at named
+> crossing points rather than in the type system, so some programs still compile and
+> race (for example a global written through a function value inside a spawned
+> function, or `Shared[List[int]]` mutated from two threads). The normative statement
+> is §5 of the [Safety Specification](advanced/09_safety_spec.md), and the open items
+> are listed in [Known Soundness Gaps](advanced/10_known_soundness_gaps.md#concurrency).
+> A framework that audits its own internals can opt a specific class out of
+> `[T-7]`/`[T-2]` with `implements Sendable, UnsafeSendable` (Tauraro's
+> `unsafe impl Send/Sync`).
 
 ---
 
@@ -74,7 +79,7 @@ the block holds the lock while other tasks run: a warning, an error under `--str
 Use `async def` / `await` for:
 
 - I/O-bound pipelines where each step waits for the previous
-- Code that benefits from a clean sequential style but still runs work on a dedicated thread
+- Code that benefits from a clean sequential style while other coroutines make progress during waits
 - Calling other async functions in sequence
 
 Do not use `await` when you want truly parallel execution — use `await_all`, `spawn`, or `task_group:` for that.
@@ -96,7 +101,7 @@ async def main():
     print(f"process(42) = {r2}")    # 7
 ```
 
-`await f(args)` launches `f` on an OS thread, blocks the caller until it completes, and returns the result. The calls run sequentially — `r2` does not start until `r1` is done.
+`await f(args)` runs `f` as a coroutine (a green thread) on the calling thread's scheduler, suspends the caller until it completes, and returns the result. While one coroutine waits on I/O, a timer or a channel, others on the same thread can run; a coroutine never migrates to another OS thread. The calls run sequentially — `r2` does not start until `r1` is done.
 
 Rules:
 - `async def` can `await` other `async def` functions

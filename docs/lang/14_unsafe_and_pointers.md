@@ -14,17 +14,25 @@ These operations are quarantined behind the `unsafe:` keyword. Every `unsafe:` b
 doing pointer arithmetic (`.offset()`) outside an `unsafe:` block is a compile error
 `[P-2]` **on by default** — you don't need `--strict`. Together with ARC (no
 use-after-free / double-free), bounds-checked indexing, and immutable-by-default
-bindings, this means an *ordinary* Tauraro program is memory-safe with no flags at
-all: the **only** path to undefined behavior is an explicit `unsafe:` block. That is
-the same contract as Rust — reached with **zero lifetime annotations**.
+bindings, this means an *ordinary* Tauraro program is designed to be memory-safe
+with no flags at all: the intended **only** path to undefined behavior is an explicit
+`unsafe:` block. That is the same contract as Rust — reached with **zero lifetime
+annotations**. The places where the implementation does not yet meet that contract
+are listed in [Known Soundness Gaps](advanced/10_known_soundness_gaps.md).
 
-**`--strict` mode** adds the leak/allocation guarantees on top: using `alloc` or
-`dealloc` outside an `unsafe:` block becomes `[U-1]`, and `[S-2]` rejects
-strong-ownership cycles — so a `--strict` program that compiles is provably
-leak-free as well as memory-safe.
+Manual allocation is also contained by default: `alloc`/`dealloc` outside an
+`unsafe:` block is `[U-1]` in every build. **`--strict` mode** adds `[S-2]`, which
+rejects strong-ownership cycles (the main source of ARC leaks), plus the
+borrow/region/move checks.
 
-> **`# @trusted` pragma.** The compiler's own source and the standard library are
-> marked `# @trusted` at the top of the module, which exempts them from `[P-2]` —
+Creating or converting a pointer is *not* an unsafe operation — `&x`, `x as
+Pointer[T]`, `p as usize` and `addr as Pointer[T]` compile anywhere, as in Rust
+(`&raw const x`, `addr as *const T`). Only *using* the pointer (`read`, `write`,
+`offset`, indexing) needs `unsafe:`.
+
+> **`# @trusted` pragma.** The compiler's own source is marked `# @trusted` at the
+> top of each module, and the standard library is trusted by its path; both are
+> exempt from `[P-2]` —
 > they *are* the audited unsafe core that implements the safe abstractions. User
 > code never needs `@trusted`; reach for a safe type (`List[T]`, `str`, `StrView`)
 > instead.
@@ -69,17 +77,23 @@ unsafe:
 print(f"y = {y}, x = {x}")     # y = 42, x = 100
 ```
 
-**Operations that require `unsafe:`:**
+**Operations that require `unsafe:`** (an error outside it in every build):
 
 | Operation | Why unsafe |
 |-----------|-----------|
-| `&x` address-of | Produces a raw pointer that ownership tracking cannot follow |
-| `p.read()` | May access freed or invalid memory — outside `unsafe:` this is `[P-2]` (**default-on**) |
+| `p.read()` | May access freed or invalid memory — outside `unsafe:` this is `[P-2]` |
 | `p.write(v)` | May corrupt memory — outside `unsafe:` this is `[P-1]` |
-| `p.offset(n)` | May produce an out-of-bounds pointer — outside `unsafe:` this is `[P-2]` (**default-on**) |
-| `alloc[T](n)` | Bypasses automatic memory management |
-| `dealloc(ptr)` | Bypasses ownership tracking |
+| `p.offset(n)` | May produce an out-of-bounds pointer — outside `unsafe:` this is `[P-2]` |
+| `alloc[T](n)` | Bypasses automatic memory management — outside `unsafe:` this is `[U-1]` |
+| `dealloc(ptr)` | Bypasses ownership tracking — outside `unsafe:` this is `[U-1]` |
 | `asm(...)` | Emits arbitrary machine instructions with side effects |
+
+**Allowed anywhere, but unchecked** (they only *produce* a pointer; nothing is
+dereferenced until a `read`/`write`/`offset` inside `unsafe:`):
+
+| Operation | Note |
+|-----------|------|
+| `&x` address-of | Produces a raw pointer that ownership tracking cannot follow |
 | `x as Pointer[T]` | Reinterprets the value as a pointer — no type safety |
 
 **What remains safe inside `unsafe:`:**
@@ -317,7 +331,7 @@ Use the class wrapper pattern above to avoid this.
 
 1. Always pair `alloc` and `dealloc` in the same function, or wrap them in a class `init`/`drop` pair.
 2. Zero-initialize with `alloc` (it is always zero-filled); never assume random bytes.
-3. Under `--strict`, `alloc` outside `unsafe:` is error `[U-1]`.
+3. `alloc`/`dealloc` outside `unsafe:` is error `[U-1]` (in every build).
 
 ---
 
@@ -625,7 +639,7 @@ unsafe:
 3. **Wrap in safe abstractions.** Put `unsafe:` inside class methods; callers see a safe API.
 4. **Always match `alloc` with `dealloc`.** Use the class wrapper pattern for any non-trivial allocation.
 5. **Null-check C pointers.** Never dereference a pointer returned from C without checking for null.
-6. **Use `--strict`.** Under `--strict`, `alloc` outside `unsafe:` is error `[U-1]`.
+6. **Use `--strict`.** It adds the borrow/region/move checks and `[S-2]` cycle rejection on top of the default `[P-1]`/`[P-2]`/`[U-1]` containment.
 7. **Audit with search.** Find all unsafe usage in a project by searching for the literal string `unsafe:`.
 
 ---

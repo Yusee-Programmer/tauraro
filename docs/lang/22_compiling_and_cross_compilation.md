@@ -235,7 +235,7 @@ backends — see the note above — so array-heavy firmware stays heap-free ever
 ### Safety & tiers
 | Flag | Meaning |
 |---|---|
-| `--strict` | Alloc/dealloc outside `unsafe:` is a hard error (`[U-1]`). |
+| `--strict` | Opt-in proofs: borrows `[B-*]`, regions `[L-*]`, moves `[M-*]`, strong cycles `[S-2]`, plus the thread checks that are strict-only; implies `--checked-pointers`. (`[U-1]`, alloc/dealloc outside `unsafe:`, is on in every build.) |
 | `--no-heap` | Reject all heap-allocating constructs (`[H-1]`). |
 | `--no-std` | `alloc` tier — pluggable allocator, no OS services. |
 | `--freestanding` | `core` tier — no OS, no libc. |

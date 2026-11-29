@@ -57,8 +57,8 @@ mut ch: Chan[MyClass] = Chan[MyClass].init(16)
 | `str` | Yes | Owned + read-only on the worker; the caller keeps ownership. Safe when the caller outlives the thread (the structured APIs `join`); a *detached* thread must not outlive it. |
 | `Shared[T]` / `Weak[T]` | If `T` is | Reference-counted with an **atomic** refcount (the `Arc` equivalent). Sendable **only if `T` is Sendable** — checked transitively, so non-thread-safe data can't be reached through the handle. |
 | `Chan[T]` | If `T` is | Thread-safe channel; sends a `T` to another thread, so `T` must be Sendable. |
-| `Mutex[T]` | Yes | Lock-protected mutation (serializes access to `T`). |
-| `RwLock[T]` | Yes | Read-write lock. |
+| `Mutex[T]` | Yes | Lock-protected mutation (serializes access to `T`). Today the compiler accepts any `T`; Rust requires `T: Send`, and Tauraro will too ([gap G-14](10_known_soundness_gaps.md#concurrency)). |
+| `RwLock[T]` | Yes | Read-write lock (same caveat as `Mutex[T]`). |
 | `Atomic[T]` | Yes | Lock-free atomic operations. |
 | `Pointer[T]` | Only with `UnsafeSendable` | Raw pointer — the compiler can't prove it thread-safe; assert `implements Sendable, UnsafeSendable` to take responsibility (Tauraro's `unsafe impl Send`). |
 | `List[T]`, `Dict`, `Set` | **No** | Not thread-safe (unsynchronized mutation) — wrap in `Shared[T]` / `Mutex[T]`. |
@@ -86,10 +86,10 @@ mut items = [1, 2, 3]
 task_group:
     spawn process(items)    # T-1
 
-# RIGHT: wrap in Shared
-mut shared_items = Shared[List[int]].init(items)
+# RIGHT: share it behind a lock
+mut shared_items = Shared[Mutex[List[int]]].init(Mutex.init(items))
 task_group:
-    spawn process(shared_items)    # OK: Shared[T] is Sendable
+    spawn process(shared_items)    # OK: Shared[Mutex[...]] is Sendable
 ```
 
 If you only need to read the list from multiple threads:
@@ -369,7 +369,7 @@ By declaring `implements Sendable`, you assert this class is thread-safe. The co
 
 ## Common Mistakes
 
-**Wrapping a `List[T]` in `Shared[T]` without a lock.** `Shared[T]` provides safe *shared ownership* (the reference count is atomic) but does not protect the inner value from concurrent mutation. Two threads mutating a `Shared[List[int]]` simultaneously is still a data race. Use `Shared[Mutex[List[int]]]` if you need mutation.
+**Wrapping a `List[T]` in `Shared[T]` without a lock.** `Shared[T]` provides safe *shared ownership* (the reference count is atomic) but does not protect the inner value from concurrent mutation. Two threads mutating a `Shared[List[int]]` simultaneously is a data race. By the table above `Shared[List[int]]` is not Sendable, but the `spawn` check does not reject it yet ([gap G-14](10_known_soundness_gaps.md#concurrency)), so use `Shared[Mutex[List[int]]]`.
 
 **Sending raw class instances to threads.** Plain classes are not `Sendable`. Wrapping them in `Shared[T]` makes the reference safe to copy across threads; the class itself still needs synchronization if mutated.
 
