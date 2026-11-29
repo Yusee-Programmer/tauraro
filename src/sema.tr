@@ -10886,7 +10886,7 @@ extend Sema:
                         elif n == "alloc" or n == "dealloc":
                             ret_ty = AstType.init("Pointer")
                             if not self.in_unsafe:
-                                self.error("[U-1] '" + n + "' used outside an 'unsafe:' block.\n      FIX: Wrap raw memory operations in 'unsafe:' to signal manual memory management, e.g.\n          unsafe:\n              p = " + n + "[T](n)")
+                                self.error("[U-1] '" + n + "' used outside an 'unsafe:' block.\n      FIX: Wrap raw memory operations in 'unsafe:' to signal manual memory management, e.g.\n          unsafe:\n              " + (if n == "dealloc": "dealloc(p)" else: "p = " + n + "[T](n)"))
                         else:
                             mut _fsym = self.resolve(n)
                             ret_ty = _fsym.ty.read()
@@ -10972,7 +10972,7 @@ extend Sema:
                                         case _:
                                             ret_ty = AstType.init("Pointer")
                                     if not self.in_unsafe:
-                                        self.error("[U-1] 'alloc'/'dealloc' used outside an 'unsafe:' block.\n      FIX: Wrap raw memory operations in 'unsafe:' to signal manual memory management, e.g.\n          unsafe:\n              p = " + gn + "[T](n)")
+                                        self.error("[U-1] 'alloc'/'dealloc' used outside an 'unsafe:' block.\n      FIX: Wrap raw memory operations in 'unsafe:' to signal manual memory management, e.g.\n          unsafe:\n              " + (if gn == "dealloc": "dealloc(p)" else: "p = " + gn + "[T](n)"))
                                 elif gn == "Pointer" or gn == "List" or gn == "Vec" or gn == "Map" or gn == "Dict":
                                     match idx.read():
                                         case Expr.EIdent(tn):
