@@ -1083,7 +1083,8 @@ unsafe:
 memory-safe with no flags at all — ARC gives no use-after-free / double-free,
 indexing is bounds-checked, and the **only** way to reach undefined behavior is an
 explicit `unsafe:` block. That is the same contract as Rust, but with **zero
-lifetime annotations**. Trusted standard-library / compiler code opts out of `[P-2]`
+lifetime annotations** (the known exceptions are tracked in
+[Known Soundness Gaps](advanced/10_known_soundness_gaps.md)). Trusted standard-library / compiler code opts out of `[P-2]`
 via the `# @trusted` module pragma (the audited unsafe core); user code never needs
 it. The pragma is honoured only for std/ and the compiler's own sources (or a module
 named by `--allow-trusted=<module>`); anywhere else it is ignored with `[U-2]`.

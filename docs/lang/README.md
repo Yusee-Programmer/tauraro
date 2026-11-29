@@ -58,6 +58,7 @@ These topics are **optional** for everyday Tauraro development. Normal programs 
 | A9 | [Safety Specification](advanced/09_safety_spec.md) | **Normative**: ARC-floor invariants, what `--strict` proves/elides, how it's verified |
 | A10 | [Macros](advanced/10_macros.md) | `macro def` + `@` — compile-time code generation via f-string templates over an `item` reflection |
 | A11 | [Bare-Metal & Freestanding](advanced/11_bare_metal.md) | The `std`/`--no-std`/`--freestanding` runtime tiers, cross-compilation, `@entry`/`@allocator`/`@output`, `@section`/`@naked`/`@interrupt`, `--emit-ld`, `std/hal/mmio` — MCU firmware & drivers, 100% in Tauraro |
+| A12 | [Known Soundness Gaps](advanced/10_known_soundness_gaps.md) | Every known place where the implementation falls short of the safety spec, with mode and status |
 
 ---
 
