@@ -4388,6 +4388,8 @@ __attribute__((hot)) long long pj_parse_int(TrStr s);
 __attribute__((hot)) long long pjobs_workers(long long njobs);
 __attribute__((hot)) List_i64* pjobs_run(List_TrStr* cmds, long long workers, TrStr rcbase);
 __attribute__((malloc,returns_nonnull,hot)) PendingShims* PendingShims_init();
+__attribute__((hot)) TrStr explain_code(TrStr code);
+__attribute__((hot)) TrStr explain_all_codes();
 __attribute__((malloc,returns_nonnull,hot)) HirFStringPart* HirFStringPart_init();
 __attribute__((malloc,returns_nonnull,hot)) HirMatchArm* HirMatchArm_init(Pattern pat, HirBlock* body);
 __attribute__((malloc,returns_nonnull,hot)) HirBlock* HirBlock_init();
