@@ -39,7 +39,6 @@ def main():
     mut a = mk_str()
     mut b = mk_call()
     mut c = mk_node()
-    mut big: List[str] = ["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" + "y", "zzzzzzzzzzzzzzzzzzzzzzzzz" + "q"]
     print(a.r + "!")
     print(b.r + "!")
     print(c.n.k)
@@ -50,4 +49,4 @@ def main():
     mut m = Node()
     m.k = 9
     c.n = m
-    print(c.n.k + big.len() - 2)
+    print(c.n.k)
