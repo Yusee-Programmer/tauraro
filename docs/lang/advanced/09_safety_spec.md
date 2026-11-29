@@ -81,6 +81,11 @@ Under `--strict`, the compiler enforces:
 
 - **Aliasing-XOR-mutability `[B-1]`.** A place may have many shared `ref` borrows,
   or exactly one exclusive `mut ref` borrow, never both at once.
+- **Every function is checked `[B-4]`.** The borrow checks run on every function
+  body; `pass`, `defer`, `spawn`, `task_group:`, `chan_select:`, `free(x)` and GPU
+  blocks are modelled in the MIR CFG. A statement the checker cannot analyse
+  (inline `asm` outside `unsafe:`) is a hard error, never a silent skip — the
+  check fails closed.
 - **Shared borrows are read-only `[B-3]`.** Writing through a `ref T` parameter is
   rejected; mutation requires `mut ref T`.
 - **Region validity `[L-1]`..`[L-5]`.** A returned borrow must outlive the call:

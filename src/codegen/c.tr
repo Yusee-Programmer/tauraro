@@ -2851,10 +2851,9 @@ pub class CGenerator:
                 mut _csf = 0
                 while _csf < c.fields.len:
                     mut _csfld = c.fields.get(_csf)
-                    if _csfld.ty.is_borrow:
-                        # `ref T` field is a borrow — the object does not own it.
-                        _csf = _csf + 1
-                    elif _is_str_type(self.resolve_generic_prim(_csfld.ty.name)):
+                    # A `ref T` field OWNS its value at runtime (roadmap 0.1, see
+                    # _store_target_is_borrow_field): released like a plain field.
+                    if _is_str_type(self.resolve_generic_prim(_csfld.ty.name)):
                         self.ws("    _tr_str_release(self->" + _c_field(_csfld.name) + ");\n")
                         _csf = _csf + 1
                     elif _csfld.ty.name == "Weak":
@@ -4718,23 +4717,15 @@ pub class CGenerator:
     # retain). A collection-element borrow or a borrow-returning call is an ALIAS the
     # field must retain to co-own (else _trdrop over-releases → UAF). EIdent/EPropAccess
     # are already retained by obj_retain_wrap, so they return false here (no double).
-    # True if `t` stores into a `ref T` (borrow) class field. Such a field does NOT
-    # co-own its value: the drop side already skips releasing borrow fields (see
-    # gen_class_struct), so the store side must likewise NOT retain — otherwise the
-    # retain leaks (asymmetric). A plain store = a zero-cost borrow (Rc/Arc-free view).
+    # True if a store into `t` may skip the retain because `t` is a `ref T` field whose
+    # borrow has been PROVEN to be outlived by its source. Roadmap 0.1 / THM-ELISION:
+    # a `ref` annotation is a performance hint that never changes safety, so a `ref`
+    # field is OWNING at runtime (the store retains, the overwrite and _trdrop_T
+    # release) exactly like a plain field. No outlives proof for fields is threaded to
+    # codegen yet ([L-5] only rejects owned sources), so nothing is elided: this
+    # fails closed. (Previously every `ref` field store skipped the retain, and
+    # `h.r = local; return h` was a default-mode heap use-after-free.)
     pub def _store_target_is_borrow_field(self, t: Pointer[HirExpr]) -> bool:
-        if _is_invalid_ptr(t as usize): return false
-        match t.read():
-            case HirExpr.EPropAccess(obj, prop, _):
-                mut on = hir_expr_type(obj).name
-                if self.classes.contains(on):
-                    mut cls = self.classes.get(on)
-                    mut fi = 0
-                    while fi < cls.fields.len:
-                        if cls.fields.get(fi).name == prop:
-                            return cls.fields.get(fi).ty.is_borrow
-                        fi = fi + 1
-            case _: pass
         return false
 
     # Assignment target is a `Weak[T]` class FIELD (not a `ref` borrow field).
@@ -11965,7 +11956,7 @@ pub class CGenerator:
                             mut _ad_fi = 0
                             while _ad_fi < _ad_cls.fields.len:
                                 mut _ad_fld = _ad_cls.fields.get(_ad_fi)
-                                if _is_str_type(self.resolve_generic_prim(_ad_fld.ty.name)) and not _ad_fld.ty.is_borrow:
+                                if _is_str_type(self.resolve_generic_prim(_ad_fld.ty.name)):
                                     mut _ad_tmp = "_ad_f" + self.next_temp()
                                     self.w(pad + "TrStr " + _ad_tmp + " = " + _adn_safe + "->" + _c_field(_ad_fld.name) + ";\n")
                                     _ad_tmps.push(_ad_tmp)

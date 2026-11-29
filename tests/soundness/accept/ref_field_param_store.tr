@@ -1,0 +1,23 @@
+# Roadmap 0.1: under --strict a `ref` field may be filled from a borrowed (`ref`)
+# parameter ([L-5] only rejects owned sources). The field still owns its value at
+# runtime, so the holder may outlive the caller's local without dangling.
+class Node:
+    pub k: int
+class Holder:
+    pub r: ref str
+    pub n: ref Node
+def mk(s: ref str, n: ref Node) -> Holder:
+    mut h = Holder()
+    h.r = s
+    h.n = n
+    return h
+def outer() -> Holder:
+    mut t = "a" + "b"
+    mut nd = Node()
+    nd.k = 42
+    return mk(t, nd)
+def main():
+    mut h = outer()
+    mut big: List[str] = ["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" + "y"]
+    print(h.r + "!")
+    print(h.n.k + big.len())

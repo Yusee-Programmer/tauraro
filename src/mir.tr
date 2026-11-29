@@ -178,6 +178,11 @@ pub class MirFunction:
     # (dropped statements ⇒ wrong liveness/ownership), so callers must fall back
     # to the HIR path.
     pub complete: bool
+    # Roadmap 0.2: "" iff every statement was lowered faithfully enough for the
+    # --strict checks (borrow conflicts, [B-3]); otherwise the kind of the first
+    # statement that was not ("asm", ...). Under --strict sema rejects a non-empty
+    # value instead of silently skipping the checks (fail closed).
+    pub unchecked: str
 
 pub class MirProgram:
     pub functions: Vec[MirFunction]
@@ -197,6 +202,9 @@ pub class MirBuilder:
     pub loop_break:    Vec[int] # block to TGoto on `break` (innermost loop exit)
     pub borrows: Vec[BorrowEdge]   # outlives engine: ref-borrow edges recorded here
     pub pwrites: Vec[PWrite]
+    pub defers: Vec[Pointer[HirStmt]]   # `defer` statements seen so far (re-lowered at exits)
+    pub in_defer: int                   # >0 while lowering deferred statements
+    pub unchecked: str                  # see MirFunction.unchecked
 
 extend MirBuilder:
     pub def init() -> MirBuilder:
@@ -211,7 +219,13 @@ extend MirBuilder:
         b.loop_break    = Vec[int].init(4)
         b.borrows       = Vec[BorrowEdge].init(2)
         b.pwrites       = Vec[PWrite].init(2)
+        b.defers        = Vec[Pointer[HirStmt]].init(0)
+        b.in_defer      = 0
+        b.unchecked     = ""
         return b
+
+    pub def mark_unchecked(self, kind: str):
+        if self.unchecked == "": self.unchecked = kind
 
     # Outlives engine: record that `borrower` is a ref-borrow aliasing `source`.
     pub def record_borrow(self, borrower: str, source: str, exclusive: bool):
@@ -392,6 +406,12 @@ def lower_stmts(b: MirBuilder, hb: HirBlock):
                                 case _: pass
                     case _: pass
             case HirStmt.SReturn(v):
+                if b.defers.len > 0 and b.in_defer == 0:
+                    # Deferred statements run after the return value is computed: keep the
+                    # value's uses first, then the defers, then the exit.
+                    if v as usize != 0 as usize: b.push_stmt(MirStmt.MEval(v))
+                    lower_defers(b)
+                    if b.terminated(): b.cur = b.new_block()
                 b.set_term(MirTerm.TReturn(v))
             case HirStmt.SIf(cond, then_b, else_b):
                 mut tb = b.new_block()
@@ -581,13 +601,89 @@ def lower_stmts(b: MirBuilder, hb: HirBlock):
                     b.set_term(MirTerm.TGoto(b.loop_continue.get(b.loop_continue.len - 1)))
                 else:
                     b.complete = false
+            # Roadmap 0.2 — the forms below are lowered faithfully for the --strict
+            # CHECKS (borrow conflicts, [B-3]) so those checks are total. They still
+            # clear `complete`, which gates only MIR-driven drops / retain elision:
+            # default-mode codegen for these functions stays on the HIR/ARC path,
+            # byte-identical to before.
+            case HirStmt.SPass:
+                b.complete = false   # a no-op for the checks
+            case HirStmt.SDefer(dstmt):
+                # Runs at every function exit: remembered here, re-lowered before each
+                # `return` and at the end of the body (lower_function), so the deferred
+                # statement's uses / invalidations are seen at the exits.
+                b.complete = false
+                b.defers.push(dstmt)
+            case HirStmt.SSpawn(sexpr):
+                # A call that captures its arguments: their uses happen here.
+                b.complete = false
+                b.push_stmt(MirStmt.MEval(sexpr))
+            case HirStmt.STaskGroup(tgbody):
+                # The group joins before it exits: its body is lowered inline.
+                b.complete = false
+                lower_stmts(b, tgbody)
+            case HirStmt.SGpuBlock(gbody):
+                b.complete = false
+                lower_stmts(b, gbody)
+            case HirStmt.SFree(fname):
+                # `free(x)` invalidates x like a reassignment does.
+                b.complete = false
+                b.push_stmt(MirStmt.MAssign(fname, 0 as Pointer[HirExpr]))
+            case HirStmt.SChanSelect(sarms):
+                # N-way branch: every arm evaluates its channel / value / timeout and
+                # runs its body; all arms join a common exit.
+                b.complete = false
+                mut sel_exit = b.new_block()
+                mut sel_entry = b.cur
+                mut sai = 0
+                while sai < sarms.len:
+                    mut sarm = sarms.get(sai).read()
+                    mut sel_arm = b.new_block()
+                    b.cur = sel_entry
+                    if sai + 1 < sarms.len:
+                        mut sel_next = b.new_block()
+                        b.set_term(MirTerm.TBranch(sarm.chan_expr, sel_arm, sel_next))
+                        sel_entry = sel_next
+                    else:
+                        b.set_term(MirTerm.TGoto(sel_arm))
+                    b.cur = sel_arm
+                    if sarm.chan_expr as usize != 0 as usize: b.push_stmt(MirStmt.MEval(sarm.chan_expr))
+                    if sarm.val_expr as usize != 0 as usize: b.push_stmt(MirStmt.MEval(sarm.val_expr))
+                    if sarm.timeout_ms as usize != 0 as usize: b.push_stmt(MirStmt.MEval(sarm.timeout_ms))
+                    lower_stmts(b, sarm.body)
+                    if not b.terminated(): b.set_term(MirTerm.TGoto(sel_exit))
+                    sai = sai + 1
+                if sarms.len == 0:
+                    b.cur = sel_entry
+                    b.set_term(MirTerm.TGoto(sel_exit))
+                b.cur = sel_exit
+            case HirStmt.SAsm(_, _, _, _):
+                # Inline asm names its operands only as C text: it cannot be
+                # borrow-checked. Inside `unsafe:` that is the developer's audited
+                # responsibility; outside it the --strict checks fail closed.
+                b.complete = false
+                if b.in_unsafe == 0: b.mark_unchecked("asm")
             case _:
                 # Statement form not yet lowered into the CFG. Mark the function
                 # incomplete so no MIR-driven codegen runs on it (the dropped
-                # statement would corrupt liveness/ownership).
+                # statement would corrupt liveness/ownership) AND so the --strict
+                # checks refuse it instead of silently skipping it.
                 b.complete = false
+                b.mark_unchecked("statement")
         i = i + 1
     b.cur_hb = saved_hb
+
+# Lower the pending `defer` statements (innermost first) at a function exit.
+def lower_defers(b: MirBuilder):
+    if b.defers.len == 0 or b.in_defer > 0: return
+    b.in_defer = b.in_defer + 1
+    mut di = b.defers.len - 1
+    while di >= 0:
+        mut dhb = HirBlock.init()
+        dhb.stmts.push(b.defers.get(di))
+        lower_stmts(b, dhb)
+        di = di - 1
+    b.in_defer = b.in_defer - 1
 
 pub def lower_function(hf: HirFunction) -> MirFunction:
     mut mf    = MirFunction()
@@ -600,7 +696,10 @@ pub def lower_function(hf: HirFunction) -> MirFunction:
     mut b  = MirBuilder.init()
     b.cur  = b.new_block()           # entry block bb0
     lower_stmts(b, hf.body)
-    if not b.terminated(): b.set_term(MirTerm.TReturnVoid())
+    if not b.terminated():
+        lower_defers(b)
+        if b.terminated(): b.cur = b.new_block()
+        b.set_term(MirTerm.TReturnVoid())
     # pin the precise FUNCTION-WIDE raw-borrow set — values whose raw
     # pointer is taken (`x as Pointer[T]` / `&x`) anywhere in the body. These are
     # excluded from the MIR drop schedule (compute_drops) because a raw pointer may
@@ -624,6 +723,7 @@ pub def lower_function(hf: HirFunction) -> MirFunction:
         rbi = rbi + 1
     mf.blocks = b.blocks
     mf.complete = b.complete
+    mf.unchecked = b.unchecked
     mf.if_bodies = b.if_bodies
     mf.unsafe_pinned = b.unsafe_pinned
     mf.borrows = b.borrows
@@ -1380,10 +1480,17 @@ def borrower_live_after(blk: MirBlock, after_idx: int, name: str, lo: LiveSet) -
 # NLL interval) + the "place" half [B-2]: an invalidation (reassign / move / mutating method
 # call) of a borrowed source, or ANY use of an exclusively-borrowed source, while the borrower
 # is still live — now CROSS-BLOCK and liveness-driven (see borrower_live_after).
+# Roadmap 0.2 (fail closed): "" iff the --strict MIR checks can analyse every
+# statement of `hf`; otherwise the kind of the first statement they cannot.
+pub def mir_unchecked_kind(hf: HirFunction) -> str:
+    return lower_function(hf).unchecked
+
 pub def mir_borrow_conflicts(hf: HirFunction, mutating_methods: Map[str, bool]) -> Vec[str]:
     mut out = Vec[str].init(2)
     mut mf  = lower_function(hf)
-    if not mf.complete: return out
+    # Checks need a faithful CFG, not drop-completeness (see MirFunction.unchecked);
+    # an unchecked function is rejected by sema under --strict (mir_unchecked_kind).
+    if mf.unchecked != "": return out
     if mf.borrows.len == 0: return out
     mut live = compute_liveness(mf)
     # B-2 (dropck / aliasing-XOR-mutability "place" half) — CROSS-BLOCK, liveness-driven:
@@ -1793,6 +1900,7 @@ pub def dump_mir(mp: MirProgram) -> str:
         mut f = mp.functions.get(fi)
         mut tag = " [complete]"
         if not f.complete: tag = " [INCOMPLETE - falls back to HIR]"
+        if f.unchecked != "": tag = tag + " [UNCHECKED: " + f.unchecked + "]"
         out = out + "fn " + f.name + "(" + f.params.len.to_str() + " params), " + f.blocks.len.to_str() + " blocks" + tag + ":\n"
         mut live = compute_liveness(f)
         mut drops = compute_drops(f, live)

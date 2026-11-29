@@ -39,6 +39,10 @@ Tauraro has two layers, and understanding their relationship is the whole game:
 Everything that is erased for codegen: `ref`, `mut ref`, `from r`, `where a
 outlives b`. They are a **checking concept layered over the ARC floor**, not a
 representation change. A `ref str` is, in the generated C, just a `str`.
+This includes class fields: a `ref T` field **owns** its value at runtime like a
+plain field (the store retains, the holder's drop releases), so storing a local
+into it and returning the holder is safe in every mode. A borrow's refcount
+traffic is elided only where the outlives engine proves it.
 
 ---
 

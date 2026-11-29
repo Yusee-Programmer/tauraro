@@ -128,6 +128,27 @@ done
 rm -rf build
 
 echo
+echo "== ORACLE corpus (default-mode emitted C must contain each ORACLE-GREP pattern) =="
+# tests/soundness/oracle/*.tr: each `# ORACLE-GREP: <ERE>` line must match the C that a
+# DEFAULT-mode (no --strict) compile emits — e.g. roadmap 0.1: a `ref` field store
+# retains. The program must then also build and run cleanly (sanitized when ASAN=1).
+for src in tests/soundness/oracle/*.tr; do
+    [ -f "$src" ] || continue
+    name="$(basename "$src" .tr)"
+    rm -rf build
+    if ! "$TAURAROC" "$src" --emit c >/dev/null 2>&1; then echo "FAIL  $name (oracle emit)"; acc_fail=$((acc_fail+1)); continue; fi
+    miss=""
+    while IFS= read -r pat; do
+        cat build/*.c build/*.h 2>/dev/null | grep -Eq -- "$pat" || miss="$miss [$pat]"
+    done < <(sed -n 's/^# ORACLE-GREP: //p' "$src")
+    if [ -n "$miss" ]; then echo "FAIL  $name (emitted C lacks:$miss)"; acc_fail=$((acc_fail+1)); continue; fi
+    out_o="$(build_and_run "$src" "build/${name}_or.exe" "" "$SAN")"; rc_o=$?
+    if [ "$rc_o" -ne 0 ]; then echo "FAIL  $name (oracle build/run exit $rc_o)"; acc_fail=$((acc_fail+1)); continue; fi
+    echo "PASS  $name (oracle)"; acc_pass=$((acc_pass+1))
+done
+rm -rf build
+
+echo
 echo "================================================"
 echo "reject: $rej_pass passed, $rej_fail failed    accept: $acc_pass passed, $acc_fail failed"
 if [ $((rej_fail + acc_fail)) -eq 0 ]; then

@@ -7,7 +7,7 @@ from core.alloc import alloc, dealloc
 from std.core.io import _tr_exit, write_file, append_file, read_file
 from ast import Program, Decl, Expr, Stmt, AstType, Block, MatchArm, Pattern, FunctionDef, ClassDef, EnumDef, InterfaceDef, Param, Decorator, FStringPart, Ownership, CatchClause, Comprehension, ChanSelectArm, GenericConstraint, ElifClause, unify_generic, type_mentions
 from hir import HirProgram, HirFunction, HirClass, HirEnum, HirInterface, HirStmt, HirExpr, HirBlock, HirParam, HirField, HirVariant, HirFStringPart, HirComprehension, HirCatchClause, HirMatchArm, box_hirexpr, box_hirstmt, hir_expr_type, HirChanSelectArm
-from mir import mir_if_drop_plan, DropSite, mir_proven_borrows, mir_borrow_conflicts, mir_shared_ref_param_violations, mir_shared_ref_param_field_writes
+from mir import mir_if_drop_plan, DropSite, mir_proven_borrows, mir_borrow_conflicts, mir_unchecked_kind, mir_shared_ref_param_violations, mir_shared_ref_param_field_writes
 from ptrflow import ptrflow_check
 from movecheck import movecheck_check
 
@@ -7989,6 +7989,12 @@ extend Sema:
         # borrows of the same place where one is exclusive (`mut x: ref T`). ARC keeps the
         # program safe without this; --strict enforces the borrow discipline.
         if self.strict_mode:
+            # [B-4] Fail closed (roadmap 0.2): a function the MIR checks cannot fully
+            # analyse is an error under --strict, never a silent skip of [B-1]/[B-2]/[B-3].
+            if not f.is_lib:
+                mut _unk = mir_unchecked_kind(hf)
+                if _unk != "":
+                    self.error("[B-4] --strict cannot borrow-check function '" + f.name + "': it contains `" + _unk + "` outside `unsafe:`, which the borrow checker cannot analyse.\n      FIX: move it into an `unsafe:` block (an audited escape hatch), or compile this module without --strict.")
             mut _bconf = mir_borrow_conflicts(hf, self.mutating_methods)
             mut _bci = 0
             while _bci < _bconf.len:
@@ -9044,7 +9050,7 @@ extend Sema:
                     match target.read():
                         case Expr.EPropAccess(l5_obj, l5_field):
                             if self.compute_region(val) == "@owned" and self.field_is_borrow(l5_obj, l5_field):
-                                self.error("[L-5] storing a freshly-built (owned) string into the borrow field '" + l5_field + "' (declared 'ref').\n      FIX: store a borrow of the field's region, or make the field a plain owned 'str'.")
+                                self.error("[L-5] storing a freshly-built (owned) value into the borrow field '" + l5_field + "' (declared 'ref').\n      FIX: store a borrow of the field's region, or drop `ref` and make the field a plain owned field.")
                         case _: pass
                 # First assignment to an undeclared name (bare `name = expr`, no
                 # `mut`): implicitly declare it with the inferred type so its

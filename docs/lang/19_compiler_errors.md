@@ -22,6 +22,7 @@ category, with its cause, a triggering example, and the fix.
 | [M-6] | Memory | Use after `dealloc()` / double `dealloc()` — followed through aliases, branches, loops, field paths and calls that free their parameter |
 | [M-7] | Memory | `none` assigned to a non-`Option` type |
 | [M-8] | Memory | Assign to immutable binding |
+| [B-4] | Borrow (`--strict`) | The function contains a statement the borrow checker cannot analyse (inline `asm` outside `unsafe:`) |
 | [T-1] | Concurrency | Type crossing a thread boundary is not `Sendable` |
 | [T-2] | Concurrency | `Sendable` class has a non-`Sendable` field |
 | [T-3] | Concurrency (warning) | `Sendable` class has an unguarded primitive field |
@@ -296,6 +297,27 @@ x = 20    # OK
 ```
 
 **FIX:** Declare it as `mut count = ...` if it needs to change.
+
+---
+
+## Borrow Rules (`--strict`)
+
+`[B-1]`, `[B-2]` and `[B-3]` are described in
+[Lifetimes and borrows](advanced/01_lifetimes.md).
+
+### [B-4] Function Cannot Be Borrow-Checked
+
+```
+error: [B-4] --strict cannot borrow-check function 'main': it contains `asm` outside `unsafe:`, which the borrow checker cannot analyse.
+```
+
+`--strict` checks every function body. It never silently skips one: a statement
+whose effects the checker cannot see (inline `asm(...)` names its operands only as
+C text) is an error instead.
+
+**FIX:** move the statement into an `unsafe:` block (the audited escape hatch,
+where the developer takes responsibility), or build the module without `--strict`.
+Default mode is unaffected.
 
 ---
 
