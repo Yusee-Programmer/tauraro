@@ -2484,6 +2484,8 @@ extend Sema:
     # Method names the code generator implements for List / Set / Dict receivers (kept in step with
     # the dispatch in codegen/c.tr; closure-taking helpers included).
     pub def known_collection_method(self, fam: str, m: str) -> bool:
+        # sequence-only methods a Dict/Map does not have (the code generator has no Dict form of them)
+        if fam == "Dict" and (m == "join" or m == "append" or m == "push" or m == "sort" or m == "sort_asc" or m == "sort_desc" or m == "sort_by" or m == "reverse" or m == "reversed_copy" or m == "swap" or m == "slice" or m == "index_of"): return false
         if m == "add" or m == "all" or m == "any" or m == "append" or m == "clear" or m == "clone" or m == "contains" or m == "copy" or m == "count" or m == "difference" or m == "extend" or m == "first" or m == "free": return true
         if m == "get" or m == "has" or m == "index_of" or m == "init" or m == "insert" or m == "intersection" or m == "is_empty" or m == "is_subset" or m == "join" or m == "last" or m == "len" or m == "length": return true
         if m == "max" or m == "max_val" or m == "min" or m == "min_val" or m == "new" or m == "pop" or m == "push" or m == "remove" or m == "reserve" or m == "reverse" or m == "reversed" or m == "reversed_copy": return true
