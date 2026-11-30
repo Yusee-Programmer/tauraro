@@ -8648,7 +8648,11 @@ extend Sema:
                         match _rt_e.read():
                             case Expr.EIdent(_rt_n):
                                 mut _rt_c = _rt_n.slice(0, 1)
-                                if _rt_n.len() > 0 and _rt_c >= "a" and _rt_c <= "z" and not self.is_known_name(_rt_n):
+                                # (a one-letter lowercase name counts as "known" only when it is a declared type
+                                # parameter or a function: `p.name = v` before `p` is declared is still undefined)
+                                mut _rt_known = self.is_known_name(_rt_n)
+                                if _rt_known and _rt_n.len() == 1 and not self._is_declared_type_param(_rt_n) and not self.fn_sigs.contains(_rt_n) and not self.extern_names.contains(_rt_n) and not self.classes.contains(_rt_n): _rt_known = false
+                                if _rt_n.len() > 0 and _rt_c >= "a" and _rt_c <= "z" and not _rt_known:
                                     mut _rt_sym = self.resolve(_rt_n)
                                     if _rt_sym.name == "" or self.sym_out_of_scope(_rt_sym):
                                         self.error("[N-3] name '" + _rt_n + "' is not defined.\n      FIX: declare '" + _rt_n + "' (e.g. 'mut " + _rt_n + " = ...') before assigning into it, or check the spelling.")
