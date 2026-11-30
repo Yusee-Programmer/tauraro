@@ -19,6 +19,10 @@ there is no deprecation period.
 - `with m.lock() as g:` lexical Mutex guard (roadmap 3.3): locks for the block and unlocks at its end; leaving the block early or letting the guard (or a heap field of it) escape the block is `[T-9]`.
 - `[T-9]` a `Mutex` still locked across `await` (a `get()` without `set()`/`unlock()` before it, or an `await` inside `with m.lock()`): a warning, an error under `--strict`.
 - `[T-9]` tracks a Mutex guard through plain copies (`h = g` used after the unlock), and lock-order inversion is parameter-sensitive: `Mutex` parameters are named by spawn-argument position, so `spawn ab(m1, m2)` + `spawn ab(m2, m1)` is an error.
+- `Once` is call-once with blocking losers: three states (incomplete / running / complete) with a condition-variable wait on every platform. New `Once.call(f)`, `begin()`/`finish()`/`abort()`, `wait()`, `is_completed()`; `do_once()` keeps its claim-only meaning (documented: it does not wait for the winner). New `Lazy[T]` (`std.async.lazy`, like Rust's `LazyLock`).
+- `Atomic[bool]` (`load()`/`swap()` return `bool`) and an optional trailing memory-ordering argument on `load`/`store`/`add`/`sub`/`swap`/`cas` (`Relaxed`, `Acquire`, `Release`, `AcqRel`, `SeqCst` from `std.async.thread`); the default stays sequentially consistent and invalid orderings are strengthened, never weakened.
+- `enable_foreign_threads()` (`std.async.thread`) / `tauraro_enable_threads()` (C) switch refcounting to atomic for threads the runtime did not start; `c_callback(...)` and `f as Pointer[void]` now do it automatically.
+- `tests/concurrency/rt/*.c`: runtime-level stress harnesses (Shared/Weak last-drop race, Once), run by `scripts/run_concurrency.sh` under TSan and ASan in CI (Linux x64 and arm64); a test may bring a `<name>.shim.c` C library.
 
 - Under `--strict`, `str` is a `Copy` type: passing, appending, storing or wrapping a `str` no longer consumes it (the `str(x)` copy workaround is unnecessary). `List`/`Dict`/classes etc. still move.
 - `--strict` consuming calls (Rust-style moves): passing a non-`Copy` local by value to a function / method /
@@ -36,6 +40,11 @@ there is no deprecation period.
 
 ### Fixed
 
+- `Shared[T]`/`Weak[T]` control block: the last strong drop and the last weak drop on two threads could both free the block (double free / use-after-free, reproduced by `tests/concurrency/rt/shared_weak_stress.c` under ASan and TSan). Counting now follows Rust's `Arc`: strong handles collectively hold one implicit weak reference and exactly one party frees the block.
+- `Once` could not make losing threads wait: `do_once()` returned `false` immediately, so they ran ahead while the winner was still initialising. `Once.call(f)` and `begin()`/`finish()` block them until initialisation completes.
+- Thread / ThreadPool / ThreadLocal / Coro / AsyncPool / AsyncTask handles were ARC-released at scope exit once `std.async` was imported (it declares them as classes), decrementing the runtime struct's first word — for `AsyncTask` the queued task's function pointer — so pool tasks could be lost or crash.
+- AsyncPool: a submission landing between a worker's empty scan and its park was a lost wakeup (the task could wait forever); the Chase–Lev deque slots are relaxed atomics and the publish is a release store (was a plain store + fence, a C11 data race TSan reported).
+- C library threads calling back into Tauraro raced on non-atomic refcounts (TSan, `tests/concurrency/ffi_foreign_thread.tr`).
 - Fewer leaks, with a use-after-free fixed on the way:
   - `opt.unwrap()` / `res.expect(..)` on an `Option`/`Result` *local or field* of `str` is no longer treated as a fresh value (print / f-string / argument temporaries released the str the box still owned: `print(o.unwrap())` twice was a heap-use-after-free, and `Result.ok(s)` + `print(r.unwrap())` double-released at scope exit).
   - A fresh instance used as the receiver of a method chain (`Calc.init().add(1).add(2)`) is bound to a temporary and released after the statement (every `return self` link used to leak a reference); skipped when the result could borrow from the receiver (value types, `Pointer`, `-> ref`, collections).

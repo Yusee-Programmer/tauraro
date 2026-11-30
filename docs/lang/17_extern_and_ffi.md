@@ -211,6 +211,14 @@ unsafe:
 A **non-capturing** callback needs neither — pass the top-level function directly (see the
 comparator in `examples/16_extern_and_ffi.tr`). See `examples/ffi_callbacks.tr` for both patterns.
 
+**Callbacks on C library threads.** Refcounts use plain increments until the runtime starts its
+first thread, then switch to atomic operations. A thread a C library creates (an event loop, an
+audio or network worker) is invisible to that switch, so handing C a callback — `c_callback(cb)`
+or `f as Pointer[void]` — switches refcounting to atomic before the C code can run it. If C
+threads reach Tauraro code some other way (an embedder calling `export def` functions from its
+own threads), call `enable_foreign_threads()` from `std.async.thread` once first, or
+`tauraro_enable_threads()` from C. The switch is one-way and idempotent.
+
 ---
 
 ## `extern "C":` Declarations

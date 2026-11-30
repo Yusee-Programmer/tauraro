@@ -118,6 +118,29 @@ from std.async.thread import Atomic
 | `a.decrement()` | Shorthand for `a.sub(1)` |
 | `a.free()` | Free the atomic |
 
+`Atomic[bool]` holds a flag: `Atomic.new(false)`, `f.store(true)`, and
+`f.load()` / `f.swap(v)` return `bool`.
+
+### Memory ordering
+
+Every operation is sequentially consistent unless you pass an ordering as a
+trailing argument (Rust's `Ordering`, C11's `memory_order`):
+
+```python
+from std.async.thread import Relaxed, Acquire, Release, AcqRel, SeqCst
+
+data.store(42, Relaxed)
+ready.store(true, Release)        # publish
+while not ready.load(Acquire):    # consume: sees data == 42
+    pass
+hits.add(1, Relaxed)
+ok = c.cas(cur, cur + 1, AcqRel)
+```
+
+`load`/`get`, `store`/`set`, `add`, `sub`, `swap` and `cas` accept it. An
+ordering that is not valid for the operation (a `Release` load, an `Acquire`
+store) is strengthened to the nearest valid one, never weakened.
+
 ### Example
 
 ```python

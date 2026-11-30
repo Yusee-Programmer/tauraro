@@ -1856,6 +1856,13 @@ def _lower_box_method(m: LModule, lf: LFunc, obj: Pointer[HirExpr], method: str,
         if method == "write": return _box_call(m, lf, bself, "_tr_rwlbox_write_get", margs, 0, 0)
         if method == "write_set": return _box_call(m, lf, bself, "_tr_rwlbox_write_set_unlock", margs, 1, -1)
     elif btn == "Atomic":
+        # explicit memory ordering as a trailing argument (see the C backend / tauraro_rt.h)
+        if margs.len == 1 and (method == "load" or method == "get"): return _box_call(m, lf, bself, "_tr_atomic_load_ord", margs, 1, 0)
+        if margs.len == 2 and (method == "store" or method == "set"): return _box_call(m, lf, bself, "_tr_atomic_store_ord", margs, 2, -1)
+        if margs.len == 2 and (method == "add" or method == "fetch_add"): return _box_call(m, lf, bself, "_tr_atomic_add_ord", margs, 2, 0)
+        if margs.len == 2 and (method == "sub" or method == "fetch_sub"): return _box_call(m, lf, bself, "_tr_atomic_sub_ord", margs, 2, 0)
+        if margs.len == 2 and (method == "swap" or method == "exchange"): return _box_call(m, lf, bself, "_tr_atomic_swap_ord", margs, 2, 0)
+        if margs.len == 3 and (method == "cas" or method == "compare_exchange"): return _box_call(m, lf, bself, "_tr_atomic_cas_ord", margs, 3, 4)
         if method == "load" or method == "get": return _box_call(m, lf, bself, "_tr_atomic_load", margs, 0, 0)
         if method == "store" or method == "set": return _box_call(m, lf, bself, "_tr_atomic_store", margs, 1, -1)
         if method == "add" or method == "fetch_add": return _box_call(m, lf, bself, "_tr_atomic_add", margs, 1, 0)
