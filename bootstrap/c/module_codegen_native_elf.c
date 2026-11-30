@@ -10,7 +10,7 @@ __attribute__((hot)) long long _index_of(List_TrStr* names, TrStr s) {
 #line 24 "src/codegen/native/elf.tr"
     while ((i < names->len)) {
 #line 25 "src/codegen/native/elf.tr"
-        if (({ TrStr _cmpa_t9430 = (List_TrStr_get(names, i)); TrStr _cmpb_t9431 = (s); _Bool _cmpr_t9432 = _tr_str_eqv(_cmpa_t9430, _cmpb_t9431); _tr_str_release(_cmpa_t9430); _cmpr_t9432; })) {
+        if (({ TrStr _cmpa_t9597 = (List_TrStr_get(names, i)); TrStr _cmpb_t9598 = (s); _Bool _cmpr_t9599 = _tr_str_eqv(_cmpa_t9597, _cmpb_t9598); _tr_str_release(_cmpa_t9597); _cmpr_t9599; })) {
 #line 25 "src/codegen/native/elf.tr"
             return i;
         }
@@ -86,9 +86,9 @@ __attribute__((hot)) bool write_elf_object(TrStr out_path, List_ptr* funcs, List
 #line 61 "src/codegen/native/elf.tr"
             tr->roff = (base + r->offset);
 #line 62 "src/codegen/native/elf.tr"
-            TrStr _sfo_t9433 = tr->sym;
+            TrStr _sfo_t9600 = tr->sym;
             tr->sym = _tr_str_retain(r->symbol);
-            _tr_str_release(_sfo_t9433);
+            _tr_str_release(_sfo_t9600);
 #line 63 "src/codegen/native/elf.tr"
             tr->kind = r->kind;
 #line 64 "src/codegen/native/elf.tr"
@@ -113,7 +113,7 @@ __attribute__((hot)) bool write_elf_object(TrStr out_path, List_ptr* funcs, List
 #line 74 "src/codegen/native/elf.tr"
         List_i64_append(str_off, rodata->len);
 #line 75 "src/codegen/native/elf.tr"
-        ({ TrStr _ord_t9434 = (List_TrStr_get(strings, sxi)); __auto_type _ord_t9435 = (List_i64_get(string_lens, sxi)); ByteBuf_cstr_len(rodata, _ord_t9434, _ord_t9435); _tr_str_release(_ord_t9434); });
+        ({ TrStr _ord_t9601 = (List_TrStr_get(strings, sxi)); __auto_type _ord_t9602 = (List_i64_get(string_lens, sxi)); ByteBuf_cstr_len(rodata, _ord_t9601, _ord_t9602); _tr_str_release(_ord_t9601); });
 #line 76 "src/codegen/native/elf.tr"
         sxi = (sxi + 1LL);
     }
@@ -160,7 +160,7 @@ __attribute__((hot)) bool write_elf_object(TrStr out_path, List_ptr* funcs, List
 #line 104 "src/codegen/native/elf.tr"
         long long noff = strtab->len;
 #line 105 "src/codegen/native/elf.tr"
-        ({ TrStr _apt_t9436 = _tr_str_retain(f2->name); ByteBuf_cstr(strtab, _apt_t9436); _tr_str_release(_apt_t9436); });
+        ({ TrStr _apt_t9603 = _tr_str_retain(f2->name); ByteBuf_cstr(strtab, _apt_t9603); _tr_str_release(_apt_t9603); });
 #line 106 "src/codegen/native/elf.tr"
         ByteBuf_u32(symtab, noff);
 #line 107 "src/codegen/native/elf.tr"
@@ -174,7 +174,7 @@ __attribute__((hot)) bool write_elf_object(TrStr out_path, List_ptr* funcs, List
 #line 111 "src/codegen/native/elf.tr"
         ByteBuf_u64(symtab, f2->code->len);
 #line 112 "src/codegen/native/elf.tr"
-        ({ TrStr _apt_t9437 = _tr_str_retain(f2->name); List_TrStr_append(sym_names, _apt_t9437); _tr_str_release(_apt_t9437); });
+        ({ TrStr _apt_t9604 = _tr_str_retain(f2->name); List_TrStr_append(sym_names, _apt_t9604); _tr_str_release(_apt_t9604); });
 #line 113 "src/codegen/native/elf.tr"
         fi = (fi + 1LL);
     }
@@ -231,7 +231,7 @@ __attribute__((hot)) bool write_elf_object(TrStr out_path, List_ptr* funcs, List
             ByteBuf_u64(rela, ((trr->str_idx * 8LL) - 4LL));
         } else if ((trr->kind == 4LL)) {
 #line 146 "src/codegen/native/elf.tr"
-            long long fsidx = ({ TrStr _apt_t9438 = _tr_str_retain(trr->sym); __auto_type _wr = ((_index_of(sym_names, _apt_t9438) + 3LL)); _tr_str_release(_apt_t9438); _wr; });
+            long long fsidx = ({ TrStr _apt_t9605 = _tr_str_retain(trr->sym); __auto_type _wr = ((_index_of(sym_names, _apt_t9605) + 3LL)); _tr_str_release(_apt_t9605); _wr; });
 #line 147 "src/codegen/native/elf.tr"
             ByteBuf_u64(rela, trr->roff);
 #line 148 "src/codegen/native/elf.tr"
@@ -240,7 +240,7 @@ __attribute__((hot)) bool write_elf_object(TrStr out_path, List_ptr* funcs, List
             ByteBuf_u64(rela, (0LL - 4LL));
         } else {
 #line 152 "src/codegen/native/elf.tr"
-            long long sidx = ({ TrStr _apt_t9439 = _tr_str_retain(trr->sym); __auto_type _wr = ((_index_of(sym_names, _apt_t9439) + 3LL)); _tr_str_release(_apt_t9439); _wr; });
+            long long sidx = ({ TrStr _apt_t9606 = _tr_str_retain(trr->sym); __auto_type _wr = ((_index_of(sym_names, _apt_t9606) + 3LL)); _tr_str_release(_apt_t9606); _wr; });
 #line 153 "src/codegen/native/elf.tr"
             ByteBuf_u64(rela, trr->roff);
 #line 154 "src/codegen/native/elf.tr"
@@ -394,7 +394,7 @@ __attribute__((hot)) bool write_elf_object(TrStr out_path, List_ptr* funcs, List
 #line 238 "src/codegen/native/elf.tr"
     _shdr(out, n_shstr, 3LL, 0LL, 0LL, shstr_off, shstr->len, 0LL, 0LL, 1LL, 0LL);
 #line 240 "src/codegen/native/elf.tr"
-    bool _trret2102 = ByteBuf_write_file(out, out_path);
+    bool _trret2114 = ByteBuf_write_file(out, out_path);
     _tr_obj_release(text, _trdrop_ByteBuf);
     List_ptr_free_obj(trelocs, _trdrop_TextReloc);
     List_i64_free(func_base);
@@ -406,6 +406,6 @@ __attribute__((hot)) bool write_elf_object(TrStr out_path, List_ptr* funcs, List
     _tr_obj_release(shstr, _trdrop_ByteBuf);
     _tr_obj_release(out, _trdrop_ByteBuf);
     List_TrStr_free(sym_names);
-    return _trret2102;
+    return _trret2114;
 }
 
