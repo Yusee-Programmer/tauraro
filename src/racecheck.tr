@@ -466,6 +466,28 @@ extend RcCk:
                     guards.set(gk, "")
                 gk = gk + 1
             if not simple:
+                # `with m.lock() as g:` holds `m` for the whole block: an `await` inside suspends with it
+                # held, and locks taken inside are ordered after it.
+                match sp.read():
+                    case Stmt.SWith(wl_items, _, wl_body):
+                        if wl_items.len == 1 and not _rc_nul(wl_items.get(0)):
+                            match wl_items.get(0).read():
+                                case Expr.EMethodCall(wl_o, wl_m, _):
+                                    mut wl_r = _rc_root(wl_o)
+                                    if wl_m == "lock" and wl_r != "":
+                                        if self.stmt_awaits(sp):
+                                            mut wl_pre = "W|"
+                                            if self.strict: wl_pre = ""
+                                            self.cur.msgs.push(wl_pre + self.where(line) + "[T-9] '" + wl_r + "' is locked by `with " + wl_r + ".lock()` across an `await` in the block: the coroutine suspends holding the lock, so any other task that locks '" + wl_r + "' meanwhile blocks the whole thread (a deadlock on a single-threaded scheduler).\n      FIX: move the `await` out of the `with` block (copy what you need out of the guard first).")
+                                        mut wl_held = Vec[str].init(2)
+                                        mut wl_j = 0
+                                        while wl_j < names.len:
+                                            if kinds.get(wl_j) == "Mutex" and state.get(wl_j) == 1: wl_held.push(names.get(wl_j))
+                                            wl_j = wl_j + 1
+                                        wl_held.push(wl_r)
+                                        self.rescan_held(wl_body, wl_held)
+                                case _: pass
+                    case _: pass
                 # Mutexes this block holds at a compound statement stay held inside its nested blocks:
                 # hand them to the nested scans so lock ORDER is followed through if / loops / try ...
                 mut heldv = Vec[str].init(1)

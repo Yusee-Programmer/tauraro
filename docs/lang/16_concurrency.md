@@ -36,11 +36,24 @@ Tauraro provides a layered concurrency model:
 | `[T-6]` | A borrow (`ref`/`mut ref`) crosses a thread boundary — it could dangle or race. Pass an owned value, `Shared[T]`, or `Mutex[T]` instead (like Rust's `thread::spawn` requiring `'static`) |
 | `[T-7]` | A **plain reference-counted class** crosses a thread boundary. Its refcount is non-atomic (`!Send`, exactly like Rust's `Rc`) so two threads retaining/releasing it would race the count. Checked **transitively** (through `Mutex`/`Vec`/`Dict`/fields). Use `Shared[T]` — the atomic `Arc` equivalent |
 | `[T-8]` | A **data race on plain shared state**: a spawned function (or anything it calls) touches a module-level `mut` that is not an `Atomic`/`Mutex`/`RwLock`/`Chan`, or mutates a plain field of an object several threads share (a `shared` handle, a `Shared[T]` parameter, or one value passed to more than one `spawn`/pool task or to a spawn in a loop) — directly, through a method (`spawn obj.method()` too), or through a helper function it hands the object to; the spawning function writing such a field while the workers run is flagged as well. **Function values** are followed conservatively: a function named as a value inside spawned code (`f = bump`, a callback argument) is assumed to be called by it, and a call through a value whose target is unknown there (a parameter, a global, a `def(...)` field, `handlers[i](x)`) is assumed to reach every function whose value is taken anywhere in the program; spawning a function value is treated the same way. The fix hint suggests an `Atomic`/`Mutex` or calling the function directly. `Shared[T]` makes only the refcount atomic, so field writes through it must go through `Atomic[T]`/`Mutex[T]` |
-| `[T-9]` | **Lock misuse** that deadlocks or is undefined, found in straight-line code: `Mutex.get()` twice with no `set()`/`unlock()` between, `RwLock.write()` while holding the read lock, `Thread.join()` twice, a guard (`g = m.get()` on a List/Dict/class payload) or a plain copy of it (`h = g`) used after `unlock()`/`set()`, lock-order inversion between spawned threads (module-level mutexes, and `Mutex` **parameters** named by spawn-argument position, so `spawn ab(m1, m2)` + `spawn ab(m2, m1)` is caught), plus warnings for a `Thread` handle that is never joined/detached and for lock-order inversion between functions that are not both spawned |
+| `[T-9]` | **Lock misuse** that deadlocks or is undefined, found in straight-line code: `Mutex.get()` twice with no `set()`/`unlock()` between, `RwLock.write()` while holding the read lock, `Thread.join()` twice, a guard (`g = m.get()` on a List/Dict/class payload) or a plain copy of it (`h = g`) used after `unlock()`/`set()`, lock-order inversion between spawned threads (module-level mutexes, and `Mutex` **parameters** named by spawn-argument position, so `spawn ab(m1, m2)` + `spawn ab(m2, m1)` is caught), a `Mutex` still locked across an `await` (a warning; an error under `--strict`), misuse of the lexical guard `with m.lock() as g:` (leaving the block early with `return`/`raise`/`break`/`continue`, or storing the guard or a heap field of it somewhere that outlives the block, appending it to an outer collection, or handing it to a spawned task), plus warnings for a `Thread` handle that is never joined/detached and for lock-order inversion between functions that are not both spawned |
 | `[T-11]` | `Shared[T]`/`Weak[T]` as the element type of a `Set`/`Dict`/`Map` — not supported (`List`/`Vec` are); wrap the handle in a small class |
 | `[T-10]` | A `shared` handle is passed to a worker whose parameter is the bare class — the thread would be handed the control block instead of the object. Declare the parameter `Shared[T]` |
 | `[T-6]` (closures) | Spawning a **closure value** (`f = lambda ...; spawn f(x)`) — it captures locals by reference into the spawning frame. Spawn a named `def` instead |
 | `[T-1]`/`[T-7]` (channels) | `Chan[T].send` of a non-`Sendable` payload (a `List`, `Dict`, plain data) or, under `--strict`, a plain rc class |
+
+**Lexical lock guard.** `with m.lock() as g:` locks the `Mutex` for the block, binds `g` to the
+protected value, and unlocks when the block ends, so the unlock cannot be forgotten:
+
+```python
+with m.lock() as items:
+    items.push(v)
+# unlocked here; `items` is out of scope
+```
+
+The guard cannot outlive the block: leaving early (`return`, `raise`, `break`, `continue`) and storing
+the guard, or a heap field of it, anywhere that outlives the block are `[T-9]` errors. An `await` inside
+the block holds the lock while other tasks run: a warning, an error under `--strict`.
 
 > **The concurrency guarantee.** `[T-1]`+`[T-2]` (only Sendable data crosses) with
 > `[T-6]` (no borrows cross) and `[T-7]` (no non-atomic refcount crosses) mean that

@@ -1148,6 +1148,178 @@ extend Sema:
         if ow != "":
             self.error("[V-1] method '" + cn + "." + m + "' is private to " + ow + ": it is declared without `pub`, so other modules cannot call it.\n      FIX: declare it `pub def " + m + "(...)` if it is part of the class's API, or call a public method instead.")
 
+    # ---- `with m.lock() as g:` lexical guard --------------------------------------
+    # Lowered as `if true: (mut g = m.get(); body; m.unlock())`. The guard may not outlive the block:
+    # leaving it early (return / raise / break / continue) would skip the unlock, and storing the guard
+    # (or a heap field of it) anywhere that outlives the block, appending it to an outer collection or
+    # handing it to a spawned task would let the protected object be used after the lock is released.
+    pub def _wl_is_path(self, e: Pointer[Expr]) -> bool:
+        if e as usize == 0 as usize: return false
+        match e.read():
+            case Expr.EIdent(_): return true
+            case Expr.EPropAccess(o, _): return self._wl_is_path(o)
+            case _: return false
+        return false
+
+    pub def _wl_root(self, e: Pointer[Expr]) -> str:
+        if e as usize == 0 as usize: return ""
+        match e.read():
+            case Expr.EIdent(n): return n
+            case Expr.EPropAccess(o, _): return self._wl_root(o)
+            case Expr.EIndex(o, _): return self._wl_root(o)
+            case _: return ""
+        return ""
+
+    # Type name of `e` when it is the guard (or an alias of it) or a projection `g.f...` of it; "" otherwise.
+    pub def _wl_path_ty(self, e: Pointer[Expr], guards: Vec[str], gtys: Vec[str]) -> str:
+        if e as usize == 0 as usize: return ""
+        match e.read():
+            case Expr.EIdent(n):
+                mut i = 0
+                while i < guards.len:
+                    if guards.get(i) == n: return gtys.get(i)
+                    i = i + 1
+                return ""
+            case Expr.EPropAccess(o, f):
+                mut ot = self._wl_path_ty(o, guards, gtys)
+                if ot == "": return ""
+                if self.classes.contains(ot):
+                    mut c = self.classes.get(ot)
+                    mut fi = 0
+                    while fi < c.fields.len:
+                        if c.fields.get(fi).name == f:
+                            if c.fields.get(fi).ty as usize == 0 as usize: return "?"
+                            return c.fields.get(fi).ty.read().name
+                        fi = fi + 1
+                return "?"
+            case _: return ""
+        return ""
+
+    # The guard, an alias of it, or a projection of it that is not plain data (a heap object reachable
+    # only while the lock is held).
+    pub def _wl_guardish(self, e: Pointer[Expr], guards: Vec[str], gtys: Vec[str]) -> bool:
+        mut t = self._wl_path_ty(e, guards, gtys)
+        if t == "": return false
+        mut is_id = false
+        match e.read():
+            case Expr.EIdent(_): is_id = true
+            case _: pass
+        if is_id: return true
+        return not (t == "int" or t == "float" or t == "bool" or t == "str" or t == "char" or t == "i8" or t == "i16" or t == "i32" or t == "i64" or t == "u8" or t == "u16" or t == "u32" or t == "u64" or t == "usize" or t == "f32" or t == "f64" or t == "byte")
+
+    pub def _wl_has(self, v: Vec[str], n: str) -> bool:
+        mut i = 0
+        while i < v.len:
+            if v.get(i) == n: return true
+            i = i + 1
+        return false
+
+    pub def _wl_scan(self, b: Block, guards: Vec[str], gtys: Vec[str], locals: Vec[str], depth: int, g: str, mx: str):
+        mut i = 0
+        while i < b.stmts.len:
+            mut sp = b.stmts.get(i)
+            i = i + 1
+            if sp as usize == 0 as usize: continue
+            match sp.read():
+                case Stmt.SLine(n): self.current_line = n
+                case Stmt.SReturn(_): self.error("[T-9] `return` inside `with " + mx + ".lock() as " + g + ":` leaves the block before the lock is released.\n      FIX: compute the result inside the block, store it in a variable declared before the `with`, and return after the block.")
+                case Stmt.SRaise(_): self.error("[T-9] `raise` inside `with " + mx + ".lock() as " + g + ":` leaves the block before the lock is released.\n      FIX: record the failure in a variable and raise after the block.")
+                case Stmt.SBreak(_):
+                    if depth == 0: self.error("[T-9] `break` inside `with " + mx + ".lock() as " + g + ":` leaves the block before the lock is released.\n      FIX: set a flag inside the block and break after it.")
+                case Stmt.SContinue:
+                    if depth == 0: self.error("[T-9] `continue` inside `with " + mx + ".lock() as " + g + ":` leaves the block before the lock is released.\n      FIX: set a flag inside the block and continue after it.")
+                case Stmt.SLet(ln, _, _, _, _, _, lv):
+                    locals.push(ln)
+                    if self._wl_guardish(lv, guards, gtys):
+                        gtys.push(self._wl_path_ty(lv, guards, gtys))
+                        guards.push(ln)
+                case Stmt.SAssign(t, v):
+                    mut tr = self._wl_root(t)
+                    if self._wl_guardish(v, guards, gtys) and tr != "" and not self._wl_has(locals, tr) and not self._wl_has(guards, tr):
+                        self.error("[T-9] the guard '" + g + "' of `with " + mx + ".lock()` (or a heap field of it) is stored in '" + tr + "', which outlives the block: it would be used after the lock is released (a data race).\n      FIX: copy the plain data you need out of '" + g + "' instead, or keep the work inside the block.")
+                case Stmt.SExpr(e):
+                    if e as usize != 0 as usize:
+                        match e.read():
+                            case Expr.EMethodCall(mo, mm, margs):
+                                if mm == "append" or mm == "push" or mm == "insert" or mm == "add" or mm == "set" or mm == "put" or mm == "send" or mm == "push_back":
+                                    mut mr = self._wl_root(mo)
+                                    mut ai = 0
+                                    while ai < margs.len:
+                                        if self._wl_guardish(margs.get(ai), guards, gtys) and mr != "" and not self._wl_has(locals, mr):
+                                            self.error("[T-9] the guard '" + g + "' of `with " + mx + ".lock()` (or a heap field of it) is put into '" + mr + "', which outlives the block: it would be used after the lock is released (a data race).\n      FIX: store a copy of the plain data instead, or keep the work inside the block.")
+                                        ai = ai + 1
+                            case _: pass
+                case Stmt.SSpawn(se):
+                    mut sargs = Vec[Pointer[Expr]].init(0)
+                    if se as usize != 0 as usize:
+                        match se.read():
+                            case Expr.ECall(_, ca): sargs = ca
+                            case Expr.EMethodCall(_, _, ca2): sargs = ca2
+                            case _: pass
+                    mut si = 0
+                    while si < sargs.len:
+                        if self._wl_guardish(sargs.get(si), guards, gtys): self.error("[T-9] the guard '" + g + "' of `with " + mx + ".lock()` is handed to a spawned task, which outlives the block: it would use the object after the lock is released (a data race).\n      FIX: pass the Mutex itself and lock it inside the task.")
+                        si = si + 1
+                case Stmt.SIf(_, tb, elifs, eb):
+                    self._wl_scan(tb, guards, gtys, locals, depth, g, mx)
+                    mut ei = 0
+                    while ei < elifs.len:
+                        if elifs.get(ei).body as usize != 0 as usize: self._wl_scan(elifs.get(ei).body.read(), guards, gtys, locals, depth, g, mx)
+                        ei = ei + 1
+                    self._wl_scan(eb, guards, gtys, locals, depth, g, mx)
+                case Stmt.SWhile(_, wb, _): self._wl_scan(wb, guards, gtys, locals, depth + 1, g, mx)
+                case Stmt.SFor(fv, _, fb, _, _):
+                    locals.push(fv)
+                    self._wl_scan(fb, guards, gtys, locals, depth + 1, g, mx)
+                case Stmt.SForUnpack(fvs, _, fub):
+                    mut fk = 0
+                    while fk < fvs.len:
+                        locals.push(fvs.get(fk))
+                        fk = fk + 1
+                    self._wl_scan(fub, guards, gtys, locals, depth + 1, g, mx)
+                case Stmt.SMatch(_, arms):
+                    mut ak = 0
+                    while ak < arms.len:
+                        if arms.get(ak).body as usize != 0 as usize: self._wl_scan(arms.get(ak).body.read(), guards, gtys, locals, depth, g, mx)
+                        ak = ak + 1
+                case Stmt.STry(tb2, cs, fb2):
+                    self._wl_scan(tb2, guards, gtys, locals, depth, g, mx)
+                    mut ck = 0
+                    while ck < cs.len:
+                        self._wl_scan(cs.get(ck).read().body.read(), guards, gtys, locals, depth, g, mx)
+                        ck = ck + 1
+                    self._wl_scan(fb2, guards, gtys, locals, depth, g, mx)
+                case Stmt.SUnsafe(ub): self._wl_scan(ub, guards, gtys, locals, depth, g, mx)
+                case Stmt.SWith(_, _, wb2): self._wl_scan(wb2, guards, gtys, locals, depth, g, mx)
+                case _: pass
+
+    pub def _lower_with_lock(self, obj: Pointer[Expr], g: str, body: Block) -> Pointer[HirStmt]:
+        mut mx = self._wl_root(obj)
+        if not self._wl_is_path(obj):
+            self.error("[T-9] `with ... .lock() as " + g + ":` needs the Mutex as a variable or field (it is locked and unlocked by name).\n      FIX: bind the Mutex to a variable first: `mut m = ...` then `with m.lock() as " + g + ":`.")
+        mut sl = self.current_line
+        mut guards = Vec[str].init(2)
+        guards.push(g)
+        mut gtys = Vec[str].init(2)
+        mut pe0 = self.errors.len
+        mut ph = self.lower_expr(obj)
+        while self.errors.len > pe0: self.errors.pop()
+        mut pty = hir_expr_type(ph)
+        mut ptn = "?"
+        if pty.args.len > 0 and pty.args.get(0) as usize != 0 as usize: ptn = pty.args.get(0).read().name
+        gtys.push(ptn)
+        mut locals = Vec[str].init(4)
+        if not self.infer_mode: self._wl_scan(body, guards, gtys, locals, 0, g, mx)
+        self.current_line = sl
+        mut blk = Block.init()
+        blk.push(box_astestmt(Stmt.SLet(g, Ownership.Own, true, false, false, Pointer[AstType](0), box_astexpr(Expr.EMethodCall(obj, "get", Vec[Pointer[Expr]].init(0))))))
+        mut bi = 0
+        while bi < body.stmts.len:
+            blk.push(body.stmts.get(bi))
+            bi = bi + 1
+        blk.push(box_astestmt(Stmt.SExpr(box_astexpr(Expr.EMethodCall(obj, "unlock", Vec[Pointer[Expr]].init(0))))))
+        return self.lower_stmt(box_astestmt(Stmt.SIf(box_astexpr(Expr.ELitBool(true)), blk, Vec[ElifClause].init(0), Block.init())))
+
     pub def error(self, msg: str):
         mut loc = ""
         if self.current_file.len() > 0:
@@ -9047,6 +9219,18 @@ extend Sema:
                 self.in_defer = sd_saved
                 return box_hirstmt(HirStmt.SDefer(_df_lowered))
             case Stmt.SWith(items, aliases, body):
+                # `with m.lock() as g:` -- a lexical Mutex guard: `g` is the locked payload for the
+                # block and the lock is released when the block ends (roadmap 3.3).
+                if items.len == 1 and aliases.len >= 1 and aliases.get(0) != "" and items.get(0) as usize != 0 as usize:
+                    match items.get(0).read():
+                        case Expr.EMethodCall(wl_obj, wl_m, wl_args):
+                            if wl_m == "lock" and wl_args.len == 0 and wl_obj as usize != 0 as usize:
+                                mut wl_e0 = self.errors.len
+                                mut wl_h = self.lower_expr(wl_obj)
+                                while self.errors.len > wl_e0: self.errors.pop()
+                                if hir_expr_type(wl_h).name == "Mutex":
+                                    return self._lower_with_lock(wl_obj, aliases.get(0), body)
+                        case _: pass
                 self.enter_scope()
                 mut h_items = Vec[Pointer[HirExpr]].init(items.len)
                 mut k = 0
