@@ -81,7 +81,7 @@ pub def print_version():
 
 pub def print_usage():
     print("Usage: tauraroc <file.tr> [options]")
-    print("       tauraroc fmt [-w] <file.tr>   Format source (stdout, or -w in place)")
+    print("       tauraroc fmt [-w|--check] <file.tr>   Format source (stdout, -w in place, --check: exit 1 if it would change)")
     print("       tauraroc lint <file.tr>       Analyze and report warnings/errors")
     print("       tauraroc doc <file|dir>... [-o DIR] [--html]   API docs (Markdown to stdout, or files in DIR)")
     print("       tauraroc cov <file.tr> [--lcov FILE] [--include-std]   Run with line coverage and report it")
@@ -1970,7 +1970,7 @@ pub def cleanup_build(build_dir: str, all_c_files: Vec[str]):
 # --- `tauraroc fmt` -----------------------------------------------------------
 # Parse a single source file (no module resolution) and re-emit it in canonical
 # form, preserving comments. Prints to stdout, or rewrites the file with -w.
-pub def run_fmt(path0: str, write_in_place: bool):
+pub def run_fmt(path0: str, write_in_place: bool, check: bool):
     mut path = path0
     if not file_exists(path) and not str_ends_with_dot_tr(path):
         path = path + ".tr"
@@ -1990,11 +1990,17 @@ pub def run_fmt(path0: str, write_in_place: bool):
         print("error: " + parser.error_count.to_str() + " parse error(s); not formatting " + path)
         _tr_exit(1)
     mut f = Formatter.init(lexer.comment_lines, lexer.comment_texts, lexer.comment_trailing)
+    f.decl_lines = parser.decl_lines
     mut formatted = f.format_program(prog)
     if f.unsupported:
         print("error: " + path + " uses a construct the formatter does not yet support; leaving it unchanged")
         _tr_exit(1)
-    if write_in_place:
+    if check:
+        # `fmt --check`: exit 1 (and name the file) if formatting would change it.
+        if formatted != source:
+            print("would reformat " + path)
+            _tr_exit(1)
+    elif write_in_place:
         write_file(path, formatted)
         print("formatted " + path)
     else:
@@ -2123,18 +2129,20 @@ pub def main(args: Vec[str]):
         _tr_exit(run_doc(doc_inputs, doc_out, doc_html))
     if subcmd == "fmt":
         mut write_in_place = false
+        mut fmt_check = false
         mut fpath = ""
         mut fk = 2
         while fk < args.len:
             mut fa = args.get(fk)
             if fa == "-w" or fa == "--write": write_in_place = true
+            elif fa == "--check": fmt_check = true
             elif not str_starts_with(fa, "-"):
                 if fpath == "": fpath = fa
             fk = fk + 1
         if fpath == "":
-            print("error: fmt requires a file: tauraroc fmt [-w] <file.tr>")
+            print("error: fmt requires a file: tauraroc fmt [-w | --check] <file.tr>")
             _tr_exit(1)
-        run_fmt(fpath, write_in_place)
+        run_fmt(fpath, write_in_place, fmt_check)
         _tr_exit(0)
 
     mut input_path  = ""

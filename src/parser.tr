@@ -107,6 +107,7 @@ pub class Parser:
     pub error_count: int   # number of parse errors emitted (0 = clean parse)
     pub aug_ctr: int       # counter for compound-assignment temporaries
     pub current_file: str  # source path, for diagnostic messages ("" if unknown)
+    pub decl_lines: Vec[int]  # source line of each top-level decl, parallel to Program.decls (for fmt)
     # `from module import name as alias` — bug #10 (nebula bugs.txt): a plain
     # Tauraro free function's alias silently did nothing (item.alias was only
     # ever READ back by fmt.tr's source formatter, never applied). Tauraro's
@@ -135,6 +136,7 @@ extend Parser:
         p.current_file = ""
         p.import_aliases = Map[str, str].init(8)
         p.pub_globals = Vec[str].init(0)
+        p.decl_lines = Vec[int].init(16)
         return p
 
     pub def peek(self) -> Token:
@@ -2820,6 +2822,7 @@ extend Parser:
                     case _:
                         pass
             if not self.at_end():
+                self.decl_lines.push(self.cur_line())
                 prog.push(self.parse_decl())
         return prog
 
