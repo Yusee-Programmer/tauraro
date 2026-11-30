@@ -33,10 +33,10 @@ weakens what `--strict` proves (the ARC floor still keeps the program memory-saf
 
 | ID | Gap | Mode | Status | Guarded by / notes |
 |---|---|---|---|---|
-| G-10 | `racecheck` follows only direct calls: a spawned function that writes a module-level `mut` through a function value (`f = bump; f()`) or a global `List.append` reached that way races under TSan (`p01`, `p06`). Roadmap 0.6 / 3.2. | default | open | |
-| G-11 | Guard tracking is per-name, so an aliased `Mutex.get()` guard used after `unlock()` is accepted (`p03`). Roadmap 0.6 / 3.3. | default | open | |
-| G-12 | Lock-order analysis covers module-level mutexes only; `ab(m1, m2)` and `ab(m2, m1)` spawned together deadlock (`p09b`). Roadmap 3.5. | default | partial | spawned module-level inversions are an error since `656f829` |
-| G-13 | A `Mutex` guard held across `await` compiles with no diagnostic (`p12b`). Roadmap 3.3. | default | open | |
+| G-10 | `racecheck` follows only direct calls: a spawned function that writes a module-level `mut` through a function value (`f = bump; f()`) or a global `List.append` reached that way races under TSan (`p01`, `p06`). Roadmap 0.6 / 3.2. | default | fixed (b053719) | `reject/race_global_via_fn_value*.tr`, `reject/race_global_list_via_fn_value.tr` |
+| G-11 | Guard tracking is per-name, so an aliased `Mutex.get()` guard used after `unlock()` is accepted (`p03`). Roadmap 0.6 / 3.3. | default | fixed (b053719) | `reject/guard_alias_after_unlock.tr` |
+| G-12 | Lock-order analysis covers module-level mutexes only; `ab(m1, m2)` and `ab(m2, m1)` spawned together deadlock (`p09b`). Roadmap 3.5. | default | partial | parameter-sensitive lock order since b053719 (`reject/lock_order_inversion_params.tr`) |
+| G-13 | A `Mutex` guard held across `await` compiles with no diagnostic (`p12b`). Roadmap 3.3. | default | fixed (b053719) | `reject/mutex_held_across_await.tr` |
 | G-14 | Sendable is nominal: `Mutex[T]`/`RwLock[T]` are Sendable for any `T`, `Shared[List[int]]` passes the spawn check (`p05`), there is no `Sync`, and `[T-3]` (unsynchronised mutable field in a Sendable class) is only a warning. Roadmap 3.1. | default | open | |
 | G-15 | `[T-7]` (a plain, non-atomically refcounted class crossing threads) is checked on `Chan.send` only under `--strict`, so default-mode code can race a refcount. Roadmap 3.5. | default | open | |
 | G-16 | A detached `Thread.spawn` given an owned `str`/collection whose source scope ends first can dangle (spec §5 item 1). Use `task_group`, `join`, or `Shared[T]`. Roadmap 3.4. | default | open | |
@@ -61,8 +61,8 @@ because every unproven borrow falls back to refcounting.
 
 | ID | Gap | Mode | Status | Guarded by / notes |
 |---|---|---|---|---|
-| G-30 | `pub` is not enforced across modules: a non-`pub` function can be imported and a non-`pub` field of an imported class assigned (`p27`, `p29`), so a safe wrapper around `unsafe:` code cannot rely on privacy. Roadmap 0.5. | default | open | |
-| G-31 | Any user file may write `# @trusted` and opt out of `[P-1]`/`[P-2]`, even under `--strict` (`u01`). Roadmap 0.6. | default | open | |
+| G-30 | `pub` is not enforced across modules: a non-`pub` function can be imported and a non-`pub` field of an imported class assigned (`p27`, `p29`), so a safe wrapper around `unsafe:` code cannot rely on privacy. Roadmap 0.5. | default | fixed (b053719) | `[V-1]`/`[V-2]`; `reject/private_*.tr` |
+| G-31 | Any user file may write `# @trusted` and opt out of `[P-1]`/`[P-2]`, even under `--strict` (`u01`). Roadmap 0.6. | default | fixed (b053719) | `[U-2]`, `--allow-trusted=<module>`; `reject/trusted_pragma_user_module.tr` |
 
 ## Type system and diagnostics
 
@@ -71,7 +71,7 @@ because every unproven borrow falls back to refcounting.
 | G-40 | Generic bodies are not checked against their bounds; bound satisfaction compares method names only; any one-letter class name passes every bound; generic interfaces and `v = idt(3)` fail late with `[ICE]`/`[C-1]`. Roadmap 4.1. | default | open | |
 | G-41 | `Option`/`Result`, `int` and `bool` matches are not checked for exhaustiveness (`p05`). Roadmap 0.4. | default | open | |
 | G-42 | Silent value changes: `c: int = 2.5` truncates despite Rule T-1, and `dict[missing]` returns `0`. Roadmap 4.3. | default | open | |
-| G-43 | About 2.5% of fuzzed invalid programs reach the C compiler and surface as `[C-1]` instead of a Tauraro diagnostic. The fuzzers now run in CI (`.github/workflows/fuzz.yml`). Roadmap 4.2. | default | partial | `tests/fuzz/ci_fuzz.sh` |
+| G-43 | About 2.5% of fuzzed invalid programs reach the C compiler and surface as `[C-1]` instead of a Tauraro diagnostic. The fuzzers now run in CI (`.github/workflows/fuzz.yml`). Roadmap 4.2. | default | partial | `tests/fuzz/ci_fuzz.sh` in the `verify` workflow |
 
 ## Verification and documentation
 

@@ -185,9 +185,8 @@ reached with **zero lifetime annotations**. Every escape is a labeled, greppable
 `UnsafeSendable` where a human took responsibility; code that compiles without one
 carries the full machine-checked guarantee — except for the open concurrency gaps
 (G-10..G-18 in [Known Soundness Gaps](10_known_soundness_gaps.md#concurrency)): the
-checks fire at named crossing points, so state reached through a function value or
-an alias, `Mutex[T]` over a non-Sendable `T`, and `Shared[T]` over an unsynchronised
-collection can still race.
+checks fire at named crossing points, so `Mutex[T]` over a non-Sendable `T` and
+`Shared[T]` over an unsynchronised collection can still race.
 
 **Not yet fully proven (the honest remainder):**
 

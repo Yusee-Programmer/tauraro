@@ -456,8 +456,7 @@ def worker():
 
 **FIX:** make the state an `Atomic[T]` (counters, flags) or a `Mutex[T]`/`RwLock[T]`
 (compound state), or pass it to the worker and return the result. The check follows
-direct calls and methods; see [Known Soundness Gaps](advanced/10_known_soundness_gaps.md)
-(G-10) for what it does not yet follow.
+direct calls, methods and (conservatively) function values.
 
 ---
 

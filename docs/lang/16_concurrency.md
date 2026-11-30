@@ -62,8 +62,8 @@ the block holds the lock while other tasks run: a warning, an error under `--str
 > *shape* as Rust's `Send`/`Sync`, with **zero lifetime annotations**. They catch the
 > common races at compile time. They are not yet a proof: the checks fire at named
 > crossing points rather than in the type system, so some programs still compile and
-> race (for example a global written through a function value inside a spawned
-> function, or `Shared[List[int]]` mutated from two threads). The normative statement
+> race (for example `Shared[List[int]]` mutated from two threads, or a `Mutex[T]`
+> over a non-Sendable `T`). The normative statement
 > is §5 of the [Safety Specification](advanced/09_safety_spec.md), and the open items
 > are listed in [Known Soundness Gaps](advanced/10_known_soundness_gaps.md#concurrency).
 > A framework that audits its own internals can opt a specific class out of
