@@ -2787,6 +2787,9 @@ pub def main(args: Vec[str]):
     # produce identical observable output; any divergence is an unsound elision.
     c_gen.no_elide = no_elide
     c_gen.tier_define = tier_define
+    # --debug / --strict: integer + - * overflow panics, like Rust's debug builds (release keeps the
+    # defined two's-complement wrap; wrapping_* / saturating_* / checked_* state an intended wrap).
+    c_gen.overflow_trap = debug_mode or strict_mode
     # Bare-metal boot architecture: a RISC-V cross target selects the RISC-V @entry
     # boot glue + linker script; everything else defaults to Cortex-M.
     if _tr_str_contains(target, "riscv"):

@@ -291,7 +291,10 @@ mut q = Point.from_float(1.5, 2.7)
 not an expression. You must use `ClassName()` (with parentheses) to allocate.
 
 **Forgetting to assign fields after `ClassName()`** — instances start zero-initialized. A `str`
-field will be an empty string, numeric fields will be `0`. Always set every field in `init`.
+field will be an empty string, numeric fields will be `0`. A collection field or a field holding
+another class or interface has no value yet (it is null), so reading it before assigning it - or
+calling a method that reads it first - is the compile error `[I-2]`, and storing `None` into such
+a field is `[M-7]` (type it `Option[T]` if it may be absent). Always set every field in `init`.
 
 ### Best Practices
 

@@ -314,6 +314,8 @@ pub class CGenerator:
     pub cur_ret_is_borrow: bool  # current function's return type is `ref` — returns a BORROW (no retain on return; the caller does not free it)
     pub cur_ret_ty: AstType      # current function's declared return type — used by SReturn to box a concrete class into an interface's dyn-dispatch wrapper (`Class_as_Iface`) when the signature says `-> SomeInterface`
     pub eliding_get_retain: bool # set while generating a PROVEN collection-element borrow's RHS (`ref T = coll.get(k)`) — the str-valued get returns the unboxed alias WITHOUT retaining (zero-copy borrow); the SLet also skips the release
+    pub cur_fn_is_lib: bool      # generating a std/core function body (no overflow trap there)
+    pub overflow_trap: bool      # --debug / --strict: integer + - * overflow panics (default release semantics wrap)
     pub no_elide: bool           # --no-elide: force pure ARC (drop ALL proven-borrow elision) — the differential-soundness oracle baseline
     pub tier_define: str         # --freestanding => "TAURARO_KERNEL" (no libc), --no-std => "TAURARO_NO_OS" (no OS); emitted as a #define before the runtime include so the tier build "just works" without a hand-passed -D
     pub bare_arch:   str         # bare-metal boot architecture for @entry glue + linker script: "cortex-m" (default) or "riscv" (selected by --target embedded-riscv*)
@@ -411,6 +413,8 @@ pub class CGenerator:
         g.cur_ret_ty = AstType.init("void")
         g.eliding_get_retain = false
         g.no_elide = false
+        g.overflow_trap = false
+        g.cur_fn_is_lib = false
         g.tier_define = ""
         g.bare_arch   = "cortex-m"
         g.cur_self_is_ptr = false
@@ -481,6 +485,14 @@ pub class CGenerator:
     # Emit a function body, then flush any defers that the body did not already
     # flush via an explicit trailing 'return'. defer statements run on function
     # exit; a void function that falls off the end must still run its defers.
+    # A function's body; std/core (is_lib) code keeps its intended wrap-around arithmetic even
+    # under the --debug / --strict overflow trap (hashes, PRNGs, checksums rely on it).
+    pub def gen_func_body_of(self, f: HirFunction):
+        mut saved = self.cur_fn_is_lib
+        self.cur_fn_is_lib = f.is_lib
+        self.gen_func_body(f.body, 1)
+        self.cur_fn_is_lib = saved
+
     pub def gen_func_body(self, body: HirBlock, indent: int):
         self.reset_defer_stack()
         self.defers_pre_flushed = false
@@ -1359,7 +1371,7 @@ pub class CGenerator:
         self.seed_params(f)
         self.cur_self_is_ptr = false
         self.w(sig + " {\n")
-        self.gen_func_body(f.body, 1)
+        self.gen_func_body_of(f)
         self.w("}\n\n")
         self.cur_class = old_class
         self.cur_func = old_func
@@ -1556,7 +1568,7 @@ pub class CGenerator:
             self.struct_buf = mono_method_body_sb
             self.proto_buf  = mono_method_body_sb
             self.w(sig + " {\n")
-            self.gen_func_body(m.body, 1)
+            self.gen_func_body_of(m)
             self.cur_self_is_ptr = old_self_is_ptr
             self.w("}\n\n")
             self.fn_mono_body.append(mono_method_body_sb.to_string().as_str())
@@ -1886,7 +1898,7 @@ pub class CGenerator:
         # @value_type method here takes a pointer self -> `self->field` in the body.
         self.cur_self_is_ptr = f.class_name != "" and self.value_types.contains(f.class_name) and self.vt_method_mutates_self(f)
         self.w(sig + " {\n")
-        self.gen_func_body(f.body, 1)
+        self.gen_func_body_of(f)
         self.cur_self_is_ptr = old_self_is_ptr
         self.w("}\n\n")
         self.cur_class = old_class
@@ -2050,7 +2062,7 @@ pub class CGenerator:
         self.seed_params(m)
         self.cur_self_is_ptr = self.value_types.contains(cls_name) and self.vt_method_mutates_self(m)
         self.w(sig + " {\n")
-        self.gen_func_body(m.body, 1)
+        self.gen_func_body_of(m)
         self.cur_self_is_ptr = old_self_is_ptr
         self.w("}\n\n")
         self.cur_class = old_class
@@ -5291,7 +5303,8 @@ pub class CGenerator:
         if op == "//" or op == "/" or op == "%":
             # Integer division / remainder: a zero divisor panics with a message and
             # INT_MIN / -1 wraps, instead of the hardware trap (SIGFPE / SIGILL) C gives.
-            if self.tier_define == "" and _is_int_type(lt_n) and _is_int_type(rt_n):
+            # (every tier, freestanding included: the runtime's _tr_idiv/_tr_panic exist there too)
+            if _is_int_type(lt_n) and _is_int_type(rt_n):
                 mut _dv_u = lt_n == "u64" or lt_n == "usize" or rt_n == "u64" or rt_n == "usize"
                 mut _dv_fn = "_tr_idiv"
                 if op == "%": _dv_fn = "_tr_imod"
@@ -5323,6 +5336,8 @@ pub class CGenerator:
             return "(strcmp(" + self.strz(ls) + ", " + self.strz(rs) + ") " + op + " 0)"
         if self.enums.contains(lt_n) and (op == "==" or op == "!="):
             return "(" + ls + ".tag " + op + " " + rs + ".tag)"
+        if self.overflow_trap and not self.cur_fn_is_lib and (op == "+" or op == "-" or op == "*") and _is_int_type(lt_n) and _is_int_type(rt_n):
+            return self.gen_checked_arith(op, l, r, ls, rs, "trap")
         if (op == "<<" or op == ">>") and (lt_n == "int" or lt_n == "i64" or lt_n == "u64" or lt_n == "usize" or lt_n == "isize" or lt_n == "i32" or lt_n == "u32" or lt_n == "i16" or lt_n == "u16" or lt_n == "i8" or lt_n == "u8") and _is_int_type(rt_n):
             # Shift counts are DEFINED: the count is masked to the operand width (like Rust's
             # release-mode `wrapping_shl`), so a count >= the width or a negative count is never C
@@ -5339,6 +5354,83 @@ pub class CGenerator:
         if op == "<<" and (lt_n == "int" or lt_n == "i64"):
             return "((long long)((unsigned long long)(" + ls + ") << (" + rs + ")))"
         return "(" + ls + " " + op + " " + rs + ")"
+
+    # The Tauraro integer type an arithmetic op on `l` and `r` is carried out in: the operands'
+    # common type, where an int LITERAL takes the other operand's type (`x + 1` with x: u8 is u8).
+    pub def arith_int_type(self, l: Pointer[HirExpr], r: Pointer[HirExpr]) -> str:
+        mut lt = self.resolve_generic_prim(hir_expr_type(l).name)
+        mut rt = self.resolve_generic_prim(hir_expr_type(r).name)
+        mut l_lit = false
+        mut r_lit = false
+        match l.read():
+            case HirExpr.ELitInt(_, _): l_lit = true
+            case _: pass
+        match r.read():
+            case HirExpr.ELitInt(_, _): r_lit = true
+            case _: pass
+        if r_lit and not l_lit: return lt
+        if l_lit and not r_lit: return rt
+        if lt == rt: return lt
+        if lt == "u64" or lt == "usize" or rt == "u64" or rt == "usize": return "u64"
+        return "int"
+
+    # Largest / smallest value of an integer type, as C constants (saturating arithmetic).
+    pub def int_type_limit(self, tn: str, want_max: bool) -> str:
+        if tn == "u8":
+            if want_max: return "((unsigned char)255)"
+            return "((unsigned char)0)"
+        if tn == "u16":
+            if want_max: return "((unsigned short)65535)"
+            return "((unsigned short)0)"
+        if tn == "u32":
+            if want_max: return "4294967295U"
+            return "0U"
+        if tn == "u64" or tn == "usize":
+            if want_max: return "18446744073709551615ULL"
+            return "0ULL"
+        if tn == "i8":
+            if want_max: return "((signed char)127)"
+            return "((signed char)-128)"
+        if tn == "i16":
+            if want_max: return "((short)32767)"
+            return "((short)-32768)"
+        if tn == "i32":
+            if want_max: return "2147483647"
+            return "(-2147483647 - 1)"
+        if want_max: return "9223372036854775807LL"
+        return "(-9223372036854775807LL - 1LL)"
+
+    # `a op b` on integers via __builtin_*_overflow. mode "trap": panic on overflow (--debug /
+    # --strict); "wrapping": the two's-complement wrapped result; "saturating": clamp to the
+    # type's range.
+    pub def gen_checked_arith(self, op: str, l: Pointer[HirExpr], r: Pointer[HirExpr], ls: str, rs: str, mode: str) -> str:
+        mut tn = self.arith_int_type(l, r)
+        if not _is_int_type(tn): tn = "int"
+        mut ct = self.type_to_c(AstType.init(tn))
+        mut bf = "__builtin_add_overflow"
+        if op == "-": bf = "__builtin_sub_overflow"
+        if op == "*": bf = "__builtin_mul_overflow"
+        mut t = self.next_temp()
+        mut a = "_ova" + t
+        mut b = "_ovb" + t
+        mut res = "_ovr" + t
+        mut head = "({ " + ct + " " + a + " = (" + ct + ")(" + ls + "); " + ct + " " + b + " = (" + ct + ")(" + rs + "); " + ct + " " + res + "; "
+        mut ov = bf + "(" + a + ", " + b + ", &" + res + ")"
+        if mode == "wrapping": return head + "(void)" + ov + "; " + res + "; })"
+        if mode == "saturating":
+            mut unsigned = tn == "u8" or tn == "u16" or tn == "u32" or tn == "u64" or tn == "usize"
+            mut hi = self.int_type_limit(tn, true)
+            mut lo = self.int_type_limit(tn, false)
+            mut pick = ""
+            if unsigned:
+                if op == "-": pick = lo
+                else: pick = hi
+            else:
+                if op == "+": pick = "(" + b + " > 0 ? " + hi + " : " + lo + ")"
+                elif op == "-": pick = "(" + b + " < 0 ? " + hi + " : " + lo + ")"
+                else: pick = "(((" + a + " < 0) != (" + b + " < 0)) ? " + lo + " : " + hi + ")"
+            return head + "if (" + ov + ") " + res + " = " + pick + "; " + res + "; })"
+        return head + "if (__builtin_expect(" + ov + ", 0)) _tr_overflow_trap(\"" + op + "\"); " + res + "; })"
 
     pub def gen_unary(self, op: str, expr: Pointer[HirExpr]) -> str:
         mut inner = self.gen_expr(expr)
@@ -6462,6 +6554,7 @@ pub class CGenerator:
             if tn == "f32": return "_tr_f32_to_str((double)(" + s + "))"
             return "_tr_float_to_str((double)(" + s + "))"
         if tn == "bool": return "((" + s + ") ? \"true\" : \"false\")"
+        if tn == "None": return "\"None\""
         if _is_str_type(tn): return self.strz(s)
         return "_tr_strz(_TR_AUTO_STR(" + s + "))"
 
@@ -6475,6 +6568,7 @@ pub class CGenerator:
             return "printf(\"%s\", _tr_f64_buf((double)(" + s + ")))"
         if ty_n == "bool": return "printf(\"%s\", (" + s + ") ? \"true\" : \"false\")"
         if ty_n == "char": return "printf(\"%c\", " + s + ")"
+        if ty_n == "None": return "printf(\"None\")"
         if ty_n == "Pointer": return "printf(\"0x%llx\", (unsigned long long)(uintptr_t)(" + s + "))"
         if ty_n == "List" or ty_n == "Vec" or ty_n == "Set" or ty_n == "Dict" or ty_n == "Map":
             return "({ char* _pcs = " + self.gen_collection_to_str(s, hir_expr_type(arg)) + "; printf(\"%s\", _pcs); _tr_free(_pcs); })"
@@ -7778,6 +7872,16 @@ pub class CGenerator:
             if method == "lcm" and args.len > 0:
                 return "_tr_int_lcm((long long)(" + obj_s + "), (long long)(" + self.gen_expr(args.get(0)) + "))"
 
+        # wrapping_add/sub/mul (two's-complement wrap) and saturating_add/sub/mul (clamp), in the
+        # receiver's own integer type: the explicit forms of what --debug / --strict trap on.
+        if _is_int_type(self.resolve_generic_prim(t_n)) and args.len == 1 and (method == "wrapping_add" or method == "wrapping_sub" or method == "wrapping_mul" or method == "saturating_add" or method == "saturating_sub" or method == "saturating_mul"):
+            mut _wop = "+"
+            if method.ends_with("_sub"): _wop = "-"
+            if method.ends_with("_mul"): _wop = "*"
+            mut _wmode = "wrapping"
+            if method.starts_with("saturating"): _wmode = "saturating"
+            mut _wl = box_hirexpr(HirExpr.EIdent("_", AstType.init(self.resolve_generic_prim(t_n)), false))
+            return self.gen_checked_arith(_wop, _wl, _wl, obj_s, self.gen_expr(args.get(0)), _wmode)
         # Checked arithmetic - returns Option[int]: Some(result) or None on overflow.
         if _is_int_type(t_n) or _is_int_type(t_n):
             if method == "checked_add" and args.len > 0:
@@ -8605,7 +8709,10 @@ pub class CGenerator:
                 if args.len > 0:
                     if is_idict: dkey = self.gen_expr(args.get(0))
                     else: dkey = self.dict_key_arg(args.get(0))
-                if method == "get" or method == "get_index":
+                if method == "get_index":
+                    mut vd_t = self.next_temp()
+                    return "({ __auto_type _vdd" + vd_t + " = (" + obj_s + "); __auto_type _vdk" + vd_t + " = (" + dkey + "); if (!" + dp + "_has(_vdd" + vd_t + ", _vdk" + vd_t + ")) _tr_key_missing(); " + dp + "_get(_vdd" + vd_t + ", _vdk" + vd_t + "); })"
+                if method == "get":
                     return dp + "_get(" + obj_s + ", " + dkey + ")"
                 if method == "set" or method == "insert":
                     return dp + "_set(" + obj_s + ", " + dkey + ", " + self.gen_expr(args.get(1)) + ")"
@@ -8658,7 +8765,9 @@ pub class CGenerator:
                 # does (see gen_tuple_to_str's use of the same helper).
                 mut _get_vty = self.resolve_generic_prim(call_ty.name)
                 if is_idict:
-                    mut iget_r = "_tr_idict_get(" + obj_s + ", " + self.gen_args(args) + ")"
+                    mut iget_fn = "_tr_idict_get("
+                    if method == "get_index": iget_fn = "_tr_idict_index("
+                    mut iget_r = iget_fn + obj_s + ", " + self.gen_args(args) + ")"
                     if _is_str_type(_get_vty):
                         if self.eliding_get_retain: return "_tr_str_unbox(" + iget_r + ")"
                         return "_tr_str_retain(_tr_str_unbox(" + iget_r + "))"
@@ -8669,7 +8778,9 @@ pub class CGenerator:
                     if c_ty_c != "void" and c_ty_c != "":
                         return "((" + c_ty_c + ")(uintptr_t)" + iget_r + ")"
                     return iget_r
-                mut mget_r = "_tr_dict_get(" + obj_s + ", " + self.dict_key_arg(args.get(0)) + ")"
+                mut mget_fn = "_tr_dict_get("
+                if method == "get_index": mget_fn = "_tr_dict_index("
+                mut mget_r = mget_fn + obj_s + ", " + self.dict_key_arg(args.get(0)) + ")"
                 if _is_str_type(_get_vty):
                     if self.eliding_get_retain: return "_tr_str_unbox(" + mget_r + ")"
                     return "_tr_str_retain(_tr_str_unbox(" + mget_r + "))"
@@ -8851,6 +8962,7 @@ pub class CGenerator:
                         self.wrap_temp_decls.push("__auto_type " + fs_t + " = (" + s + ")")
                     s = fs_t
                 mut ty_n: str = hir_expr_type(part.expr).name
+                if ty_n == "None": ty_n = "void"   # an untyped None renders as `None` (_TR_AUTO_STR)
                 mut spec = part.fmt_spec  # e.g. ".2f", ">10", "05d"
                 if part.spec_args.len > 0:
                     # f"{x:.{p}f}": each nested field becomes printf's `*`, and its
@@ -12901,6 +13013,13 @@ pub class CGenerator:
                 if val as usize != 0 as usize: self.scan_mono_expr(val)
             case HirStmt.SExpr(expr):
                 if expr as usize != 0 as usize: self.scan_mono_expr(expr)
+            case HirStmt.SAssign(atgt, aval):
+                # `v = idt(3)` (a bare first assignment declares v): the generic call's
+                # monomorph must be emitted like the `mut v = idt(3)` / SLet form.
+                if atgt as usize != 0 as usize: self.scan_mono_expr(atgt)
+                if aval as usize != 0 as usize: self.scan_mono_expr(aval)
+            case HirStmt.SMultiLet(_, _, mval):
+                if mval as usize != 0 as usize: self.scan_mono_expr(mval)
             case HirStmt.SReturn(val):
                 if val as usize != 0 as usize: self.scan_mono_expr(val)
             case HirStmt.SIf(cond_s, then_b, else_b):
@@ -12911,9 +13030,11 @@ pub class CGenerator:
             case HirStmt.SWhile(cond_s2, body):
                 if cond_s2 as usize != 0 as usize: self.scan_mono_expr(cond_s2)
                 self.scan_mono_block(body)
-            case HirStmt.SFor(_, _, body):
+            case HirStmt.SFor(_, fiter, body):
+                if fiter as usize != 0 as usize: self.scan_mono_expr(fiter)
                 self.scan_mono_block(body)
-            case HirStmt.SForUnpack(_, _, body):
+            case HirStmt.SForUnpack(_, fuiter, body):
+                if fuiter as usize != 0 as usize: self.scan_mono_expr(fuiter)
                 self.scan_mono_block(body)
             case HirStmt.SMatch(subj_s, arms):
                 if subj_s as usize != 0 as usize: self.scan_mono_expr(subj_s)
@@ -12923,6 +13044,10 @@ pub class CGenerator:
                     ai = ai + 1
             case HirStmt.STry(try_body, catches, finally_b):
                 self.scan_mono_block(try_body)
+                mut sci = 0
+                while sci < catches.len:
+                    self.scan_mono_block(catches.get(sci).read().body)
+                    sci = sci + 1
                 if finally_b as usize != 0 as usize:
                     self.scan_mono_block(finally_b)
             case HirStmt.SUnsafe(body):
@@ -13150,7 +13275,7 @@ pub class CGenerator:
                     self.seed_params(m)
                     self.cur_self_is_ptr = self.value_types.contains(c.name) and self.vt_method_mutates_self(m)
                     self.w(self.get_inline_attrs(m) + self.gen_func_sig(m, c.name) + " {\n")
-                    self.gen_func_body(m.body, 1)
+                    self.gen_func_body_of(m)
                     self.cur_self_is_ptr = false
                     self.w("}\n\n")
                     self.cur_class = ""
@@ -13177,7 +13302,7 @@ pub class CGenerator:
                 self.shared_vars = Map[str, str].init(8)
                 self.seed_params(m)
                 self.w(self.get_inline_attrs(m) + self.gen_func_sig(m, e.name) + " {\n")
-                self.gen_func_body(m.body, 1)
+                self.gen_func_body_of(m)
                 self.w("}\n\n")
                 self.cur_class = ""
                 self.cur_func  = ""
@@ -13259,7 +13384,7 @@ pub class CGenerator:
                         # example's own two-call boot convention.
                         mut _saved_buf9 = self.buf
                         self.buf = StringBuilder.init(256)
-                        self.gen_func_body(f.body, 1)
+                        self.gen_func_body_of(f)
                         mut _body_text9 = self.buf.to_string().as_str()
                         self.buf = _saved_buf9
                         if self._body_mentions_any(_body_text9, _risky_names):
@@ -13269,7 +13394,7 @@ pub class CGenerator:
                             self.w("    }\n")
                         self.w(_body_text9)
                     else:
-                        self.gen_func_body(f.body, 1)
+                        self.gen_func_body_of(f)
                     self.w("}\n\n")
                     self.cur_func  = ""
                     self.cur_class = ""
@@ -13336,7 +13461,7 @@ pub class CGenerator:
                 self.coll_local_idict = Map[str, bool].init(16)
                 self.coll_local_strval = Map[str, bool].init(16)
                 self.coll_local_vtcoll = Map[str, str].init(16)
-                self.gen_func_body(f.body, 1)
+                self.gen_func_body_of(f)
                 self.cur_func  = ""
             i = i + 1
 
@@ -13919,7 +14044,7 @@ pub class CGenerator:
                         self.seed_params(m)
                         self.cur_self_is_ptr = self.value_types.contains(c.name) and self.vt_method_mutates_self(m)
                         self.w(self.get_proto_attrs(m) + self.gen_func_sig(m, c.name) + " {\n")
-                        self.gen_func_body(m.body, 1)
+                        self.gen_func_body_of(m)
                         self.cur_self_is_ptr = false
                         self.w("}\n\n")
                         self.cur_class = ""
@@ -13947,7 +14072,7 @@ pub class CGenerator:
                         self.coll_local_vtcoll = Map[str, str].init(16)
                         self.seed_params(m)
                         self.w(self.get_proto_attrs(m) + self.gen_func_sig(m, e.name) + " {\n")
-                        self.gen_func_body(m.body, 1)
+                        self.gen_func_body_of(m)
                         self.w("}\n\n")
                         self.cur_class = ""
                         self.cur_func  = ""
@@ -13987,7 +14112,7 @@ pub class CGenerator:
                         self.seed_params(f)
                         self.cur_self_is_ptr = f.class_name != "" and self.value_types.contains(f.class_name) and self.vt_method_mutates_self(f)
                         self.w(self.get_proto_attrs(f) + self.gen_func_sig(f, f.class_name) + " {\n")
-                        self.gen_func_body(f.body, 1)
+                        self.gen_func_body_of(f)
                         self.cur_self_is_ptr = false
                         self.w("}\n\n")
                         self.cur_func  = ""
@@ -14071,7 +14196,7 @@ pub class CGenerator:
                                         self.seed_params(m)
                                         self.cur_self_is_ptr = self.value_types.contains(c.name) and self.vt_method_mutates_self(m)
                                         self.w(self.get_proto_attrs(m) + self.gen_func_sig(m, c.name) + " {\n")
-                                        self.gen_func_body(m.body, 1)
+                                        self.gen_func_body_of(m)
                                         self.cur_self_is_ptr = false
                                         self.w("}\n\n")
                                         self.cur_class = ""
@@ -14104,7 +14229,7 @@ pub class CGenerator:
                                         self.shared_vars = Map[str, str].init(8)
                                         self.seed_params(m)
                                         self.w(self.get_proto_attrs(m) + self.gen_func_sig(m, e.name) + " {\n")
-                                        self.gen_func_body(m.body, 1)
+                                        self.gen_func_body_of(m)
                                         self.w("}\n\n")
                                         self.cur_class = ""
                                         self.cur_func  = ""
@@ -14204,7 +14329,7 @@ pub class CGenerator:
                                     self.w("    }\n")
                                     mut _saved_buf10 = self.buf
                                     self.buf = StringBuilder.init(256)
-                                    self.gen_func_body(f.body, 1)
+                                    self.gen_func_body_of(f)
                                     mut _body_text10 = self.buf.to_string().as_str()
                                     self.buf = _saved_buf10
                                     if self._body_mentions_any(_body_text10, _risky_names2):
@@ -14214,7 +14339,7 @@ pub class CGenerator:
                                         self.w("    }\n")
                                     self.w(_body_text10)
                                 else:
-                                    self.gen_func_body(f.body, 1)
+                                    self.gen_func_body_of(f)
                                 self.cur_self_is_ptr = false
                                 self.w("}\n\n")
                                 self.cur_func  = ""
@@ -14288,7 +14413,7 @@ pub class CGenerator:
                         self.coll_local_idict = Map[str, bool].init(16)
                         self.coll_local_strval = Map[str, bool].init(16)
                         self.coll_local_vtcoll = Map[str, str].init(16)
-                        self.gen_func_body(f.body, 1)
+                        self.gen_func_body_of(f)
                         self.cur_func  = ""
                 i = i + 1
 

@@ -173,21 +173,27 @@ print(len(data))      # ERROR [M-1]: 'data' was moved into 'send' and is no long
 ### Compiler Rule T-1: No Implicit Coercion
 
 #### When to use `as`
-Use `as` every time you need a value in a different numeric type — widening, narrowing, signed
-to unsigned, float to int, or int to float. There are no exceptions: the compiler never converts
-between numeric types silently.
+Use `as` (or `int(x)` / `float(x)`) whenever a value must change numeric type in a way that can
+lose information: narrowing, signed to unsigned, or float to int. The one implicit conversion is
+the lossless widening of an `int` into a `float` context (`f: float = 3`, `1 if c else 2.5`).
 
 #### How it works
 
 ```python
 x: int = 10
-y: float = x          # ERROR: cannot assign int to float without explicit cast
-                       # (a dedicated diagnostic code for this is not yet
-                       # assigned — see "Reserved" in 19_compiler_errors.md)
+y: float = x           # OK: int widens to float (no information lost)
 
-y: float = x as float  # OK
-back: int = y as int   # OK — truncates toward zero
+b: float = 2.5
+c: int = b             # [E-5] a float is never truncated to an int implicitly
+c: int = int(b)        # OK: 2, truncates toward zero
+c: int = b as int      # OK: same, as a cast
+takes_int(2.5)         # [E-5] the argument expects 'int' but is given a float
+mut total = 0
+total = total + 1.5    # [E-5] 'total' holds an int but is assigned a float
 ```
+
+Before this rule was enforced the three lines marked `[E-5]` compiled and silently dropped the
+fraction (`c` printed `2`).
 
 **Why:** Implicit coercion is a major source of subtle bugs in C — integer overflow, sign
 extension, precision loss. Explicit casts make every conversion visible and auditable.

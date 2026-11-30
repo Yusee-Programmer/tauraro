@@ -6211,7 +6211,7 @@ static inline char* _tr__u8_s(unsigned char x)       { return _tr_int_to_str((lo
 static inline char* _tr__dbl_s(double x)             { return _tr_float_to_str(x); }
 static inline char* _tr__flt_s(float x)              { return _tr_f32_to_str((double)x); }
 static inline char* _tr__bool_s(bool x)              { return x ? "true" : "false"; }
-static inline char* _tr__ptr_s(void* x)              { return (char*)x; }
+static inline char* _tr__ptr_s(void* x)              { return x ? (char*)x : (char*)"None"; }
 static inline char* _tr__trstr_s(TrStr x)            { return x.data; }
 #define _TR_AUTO_STR(x) _Generic((x), \
     long long:          _tr__ll_s,  \
@@ -6796,6 +6796,11 @@ static inline long long _tr_ipow(long long b, long long e) {
     while (e > 0) { if (e & 1) r *= x; x *= x; e >>= 1; }
     return (long long)r;
 }
+/* --debug / --strict integer overflow trap (release builds wrap). */
+static inline void _tr_overflow_trap(const char* op) {
+    (void)op;
+    _tr_panic("integer overflow (use wrapping_add/_sub/_mul, saturating_* or checked_* for an intended wrap)");
+}
 static inline long long _tr_idiv(long long a, long long b) {
     if (__builtin_expect(b == 0, 0)) _tr_panic("integer division by zero");
     if (__builtin_expect(b == -1, 0)) return (long long)(0ULL - (unsigned long long)a);
@@ -7014,6 +7019,26 @@ static inline bool   _tr_idict_contains(TrIDict* d, long long k) {
     _TrIDictNode* n = d->buckets[(size_t)((unsigned long long)k % d->cap)];
     while (n) { if (n->key == k) return true; n = n->next; }
     return false;
+}
+/* `d[k]` (index syntax) on a missing key is an error, as in Python (KeyError) and Rust (panic):
+ * it used to read back a silent zero value. `.get_or(k, default)` / `k in d` are the checked forms. */
+static inline void _tr_key_missing(void) {
+    _TR_DIAG("KeyError: the key is not in the dict\n  help: use d.get_or(key, default), or test `key in d` / d.has(key) first\n");
+    _TR_TRAP();
+}
+static inline void* _tr_dict_index(TrMap* d, char* k) {
+    if (__builtin_expect(!_tr_dict_contains(d, k), 0)) {
+        _TR_DIAG("KeyError: key \"%s\" is not in the dict\n  help: use d.get_or(key, default), or test `key in d` / d.has(key) first\n", k ? k : "");
+        _TR_TRAP();
+    }
+    return Dict_get(d, k);
+}
+static inline void* _tr_idict_index(TrIDict* d, long long k) {
+    if (__builtin_expect(!_tr_idict_contains(d, k), 0)) {
+        _TR_DIAG("KeyError: key %lld is not in the dict\n  help: use d.get_or(key, default), or test `key in d` / d.has(key) first\n", k);
+        _TR_TRAP();
+    }
+    return _tr_idict_get(d, k);
 }
 static inline void   _tr_idict_remove(TrIDict* d, long long k) {
     if (!d) return;

@@ -13,6 +13,11 @@ there is no deprecation period.
 
 ### Added
 
+- Null safety ([M-7]): `None` can no longer reach a class, interface or enum handle by any route: `return None` from `-> A` (used to segfault), an argument, a field store or a reassignment, including a variable that only ever holds `None`. Only `Option[T]` holds `None`.
+- [I-2] field initialisation: a bare `C()` leaves collection fields **and class / interface-typed fields** null; reading one before it is set is rejected (also for an immutable `b = C()`), and so is a call to a method or function that certainly reads it first (per-callee summary over the straight-line body, following `self.m()` / `g(x)` calls), e.g. `b.add2(7)` reaching `self.items.append` on a fresh `Bag()`.
+- [E-1] exhaustiveness for the built-in `Option` (`Some`/`None`) and `Result` (`Ok`/`Err`), in `match` statements and expressions; a `match` expression over an `int`/`str`/`bool` value needs `case _:` (or both `true` and `false`).
+- Integer overflow trap under `--debug` and `--strict` (`+`/`-`/`*` panic with `integer overflow`, via `__builtin_*_overflow`; std/core code keeps wrapping); new `wrapping_add/_sub/_mul` and `saturating_add/_sub/_mul` integer methods. Default release semantics (two's-complement wrap) are unchanged.
+- Generic bounds: a bounded generic body may only call methods its bound interfaces declare (`[G-1]` at the definition site); structural bound satisfaction compares parameter counts and declared return types, not just names; a declared single-letter class (`class A`) no longer passes every bound.
 - **Module privacy is enforced** (`[V-1]`, `[V-2]`, roadmap 0.5): a non-`pub` function, class/enum/interface, module-level variable or method cannot be imported or used from another file, a non-`pub` field cannot be read or written there, and a class with non-`pub` fields cannot be built with `C()` outside its module. Module-level variables can now be declared `pub mut x = ...` / `pub const X = ...`. Interface-implementing methods and dunder hooks count as public. Breaking (pre-1.0, no deprecation period): `std.encoding.json.JsonRef` and the bindgen output (`pub class` / `pub const`) were made public accordingly. See `docs/lang/15_modules.md`.
 - `--allow-trusted=<module>`: honour that module's `# @trusted` pragma; the build prints a `note:` for every module trusted this way.
 - `[T-8]` follows function values in spawned code: a function named as a value there is assumed to be called, a call through an unknown function value (parameter, global, `def(...)` field, computed callee) or spawning a function value is assumed to reach every function whose value is taken in the program (roadmap 0.6b).
@@ -47,6 +52,12 @@ there is no deprecation period.
 
 ### Fixed
 
+- Rule T-1 is enforced: a float is never truncated to an int implicitly (`c: int = 2.5`, passing `2.5` to an `int` parameter, returning a float from `-> int`, assigning a float to an int variable are `[E-5]` with an `int(x)` fix hint); `1 if c else 2.5` is typed `float` (it truncated to `2`).
+- Definite initialisation through `match`: a variable assigned in the arms of a non-exhaustive `match` statement (e.g. an int match without `case _:`) is `[I-2]` when read afterwards (a class handle there stayed null); an exhaustive `match` on `Option`/`Result` whose arms all return satisfies `[F-3]`.
+- `d[key]` on a missing key panics with `KeyError: key "..." is not in the dict` (pointing to `get_or` / `in`) instead of returning a silent zero value.
+- Printing / formatting an untyped `None` prints `None` (was `(null)`).
+- Integer `/`, `//`, `%` are checked for a zero divisor on freestanding tiers too.
+- `v = idt(3)` (a bare first assignment from a generic call) emits the monomorph (was `[C-1]`); generic interfaces (`interface Iter[T]` with `-> Option[T]`, a `[I: Iter[int]]` consumer) generate code.
 - `Shared[T]`/`Weak[T]` control block: the last strong drop and the last weak drop on two threads could both free the block (double free / use-after-free, reproduced by `tests/concurrency/rt/shared_weak_stress.c` under ASan and TSan). Counting now follows Rust's `Arc`: strong handles collectively hold one implicit weak reference and exactly one party frees the block.
 - `Once` could not make losing threads wait: `do_once()` returned `false` immediately, so they ran ahead while the winner was still initialising. `Once.call(f)` and `begin()`/`finish()` block them until initialisation completes.
 - Thread / ThreadPool / ThreadLocal / Coro / AsyncPool / AsyncTask handles were ARC-released at scope exit once `std.async` was imported (it declares them as classes), decrementing the runtime struct's first word — for `AsyncTask` the queued task's function pointer — so pool tasks could be lost or crash.

@@ -73,6 +73,22 @@ so a negative exponent that is not a literal (`2 ** k` with `k = -1`) panics at 
 `negative exponent in integer power`; write `2.0 ** k` to get a float. A class can overload `**`
 with `__pow__`.
 
+**Integer overflow:** in a default (release) build `+`, `-` and `*` on integers wrap around in
+two's complement (defined behaviour, never C undefined behaviour), so `9223372036854775807 + 1`
+is `-9223372036854775808`, and `250 + 10` stored into a `u8` is `4`. Under `--debug` and `--strict` the same
+operations **panic** with `integer overflow`, like Rust's debug builds. Say which behaviour you
+want with the explicit methods, which act in the receiver's own type in every build mode:
+
+```python
+a: u8 = 250
+a.wrapping_add(10)      # 4    (also wrapping_sub / wrapping_mul)
+a.saturating_add(10)    # 255  (also saturating_sub / saturating_mul; clamps to the type's range)
+a.checked_add(10)       # Option.None on overflow, else Option.Some(result)
+```
+
+std/core code (hashes, PRNGs) keeps its wrap-around arithmetic in every mode. Integer division
+and remainder by zero panic in every build and on every target, freestanding tiers included.
+
 ### Common Mistakes
 
 ```python

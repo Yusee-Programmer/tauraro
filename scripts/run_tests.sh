@@ -346,6 +346,16 @@ printf 'def main():\n    x = 5\n    y = x * 2.5\n    print(x, y)\n    print(1.5e
 wtr="$(cd "$(dirname "$TAURAROC")" && pwd)/$(basename "$TAURAROC")"
 wout=$(cd "$diagdir" && rm -rf build && "$wtr" warn.tr -o warn 2>&1)
 if [ -n "$wout" ]; then diagfail="$diagfail [C compiler output leaked for a valid program: $(echo "$wout" | head -2 | tr '\n' ' ')]"; fi
+# Run-time traps that replaced silent value changes: d[missing] is a KeyError, and integer
+# overflow panics under --debug / --strict (release wraps).
+printf 'def main():\n    d = {"a": 1}\n    print(d["zz"])\n' > "$diagdir/keyerr.tr"
+rout=$(cd "$diagdir" && rm -rf build && "$wtr" keyerr.tr -o keyerr >/dev/null 2>&1 && ./keyerr 2>&1)
+case "$rout" in *"KeyError: key \"zz\" is not in the dict"*) ;; *) diagfail="$diagfail [d[missing] must raise KeyError, got: $(echo "$rout" | head -1)]";; esac
+printf 'def main():\n    x = 9223372036854775807\n    print(x + 1)\n' > "$diagdir/ovf.tr"
+rout=$(cd "$diagdir" && rm -rf build && "$wtr" ovf.tr -o ovf >/dev/null 2>&1 && ./ovf 2>&1)
+case "$rout" in *"-9223372036854775808"*) ;; *) diagfail="$diagfail [release integer overflow must wrap, got: $(echo "$rout" | head -1)]";; esac
+rout=$(cd "$diagdir" && rm -rf build && "$wtr" --strict ovf.tr -o ovfs >/dev/null 2>&1 && ./ovfs 2>&1)
+case "$rout" in *"integer overflow"*) ;; *) diagfail="$diagfail [--strict integer overflow must panic, got: $(echo "$rout" | head -1)]";; esac
 expect_diag "set unknown method" 'def main():\n    mut s: Set[int] = Set[int].init()\n    s.nope()\n' "[E-6] a Set has no method 'nope()'"
 expect_diag "universal-named user method arity" 'class A:\n    pub v: int\nextend A:\n    pub def as_str(self) -> str:\n        return "a"\ndef main():\n    mut a = A()\n    print(a.as_str(1))\n' "[E-4] 'A.as_str()' takes 0 arguments"
 expect_diag "str method arg kind" 'def main():\n    mut p = "a,b".split(42)\n' "[E-5] Type mismatch: argument 1 of 'str.split()'"

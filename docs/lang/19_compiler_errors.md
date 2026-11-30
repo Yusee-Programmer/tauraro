@@ -62,7 +62,7 @@ category, with its cause, a triggering example, and the fix.
 | [S-1] | Shared | `Shared[Self]` field creates a reference cycle |
 | [S-2] | Shared | A strong-ownership **cycle** among reference-counted classes (would leak). Break it with `Pointer[T]` or `Weak[T]` (non-owning edges). `--strict` only |
 | [I-1] | Interface / Init | (1) `implements` an undefined interface; (2) variable used before assignment |
-| [I-2] | Interface / Init | (1) Class missing an interface method; (2) variable not initialized on all paths |
+| [I-2] | Interface / Init | (1) Class missing an interface method; (2) variable not initialized on all paths; (3) collection / class-typed field used before it is set |
 | [I-3] | Interface | Method signature doesn't match the interface |
 | [L-1] | Lifetime | Local pointer may not outlive its function (returned, or stored into a parameter / field / global / container / out-pointer) |
 | [P-1] | Unsafe | `.write()` on a `Pointer` outside `unsafe:` |
@@ -261,6 +261,21 @@ mut x: int = 0               # use a real value when 'not set' is needed
 ```
 
 **FIX:** Use `Option[T]` as the type, or give the variable a real initial value.
+
+The same rule covers every other way a `None` can reach a class, interface or enum handle,
+because a handle is never null and a null one crashes on first use:
+
+```python
+def mk() -> Node:
+    return None          # M-7: the return value of 'mk' has type 'Node', which can never be None
+show(None)               # M-7: argument 1 of 'show()' has type 'Node' ...
+b.node = None            # M-7: the field 'node' of 'B' ...
+n = Node()
+n = None                 # M-7: 'n' ...
+```
+
+**FIX:** declare it `Option[Node]` and return `Option.Some(x)` / `Option.None` (a `match` reads
+the value), or pass a real `Node`.
 
 ---
 
@@ -752,6 +767,12 @@ def name(c: Color) -> str:
 
 **FIX:** Add a `Color.Blue` arm, or a wildcard `_:` arm.
 
+The built-in `Option` and `Result` are checked the same way: `match o:` with only a
+`case Option.Some(v):` arm is `[E-1] ... missing variant: None` (and a `Result` match needs
+`Err`). A `match` **expression** over an `int`, `str`, `float` or `bool` value has no value when
+no arm matches, so it needs a final `case _:` (a `bool` match may instead cover both `true` and
+`false`). A `match` *statement* over such values may still fall through, as in Python.
+
 ---
 
 ### [E-1] (2): Explicit Call to `main()`
@@ -1193,6 +1214,36 @@ def classify(n: int) -> int:
 
 **FIX:** Initialize `result` before the `if`, or ensure every branch assigns
 a value.
+
+A `match` statement counts as assigning a variable only when it is exhaustive (a `case _:`,
+both `true`/`false`, or every variant of an enum / `Option` / `Result`) and every arm that falls
+through assigns it: `match x: case 1: a = A()` may run no arm at all.
+
+### [I-2] (3): Field Used Before It Is Set
+
+**Message:** `Field 'a' of 'b' is used before it is set: a bare `b = Class()` leaves collection and class-typed fields null.`
+
+`ClassName()` allocates a zero-initialised instance. Numbers, `bool` and `str` fields get a
+usable zero value, but a collection field (`List`/`Dict`/`Set`) or a field holding another class
+or an interface is null until it is assigned. Reading one before it is set is rejected, and so
+is calling a method or function that certainly reads it first (the check follows the callee's
+straight-line body and the methods it calls on the same object):
+
+```python
+class Bag:
+    pub items: List[int]
+    pub def add(self, x: int):
+        self.items.append(x)
+def main():
+    mut b = Bag()
+    b.add(1)           # I-2: the call 'b.add()' reads 'items', which is still null
+```
+
+A field that the callee (or a method it calls) assigns before reading it is fine, as is any
+field assigned before the call.
+
+**FIX:** assign the field first (`b.items = []`), give it a default in the class, build the
+object through an `init` that sets every field, or type it `Option[T]` if it may be absent.
 
 ---
 

@@ -336,16 +336,20 @@ def count_words_typed(words: List[str]) -> Dict[str, int]:
 
 ### Common Mistakes
 
-**Calling `.get()` without checking `.has()` first:**
+**Reading a missing key:**
 ```python
-mut cfg: Dict = {}
-mut val = cfg.get("host")    # undefined behavior if "host" was never set
+mut cfg: Dict[str, str] = {}
+mut val = cfg["host"]        # panics: KeyError: key "host" is not in the dict
+mut v2 = cfg.get("host")     # undefined value if "host" was never set
 ```
 Fix:
 ```python
-if cfg.has("host"):
-    mut val = cfg.get("host")
+mut val = cfg.get_or("host", "localhost")
+if "host" in cfg:            # or cfg.has("host")
+    val = cfg["host"]
 ```
+Indexing (`d[k]`) on a missing key stops the program with a `KeyError` message, like Python's
+`KeyError` and Rust's `HashMap` index panic (it used to return a silent zero value).
 
 **Storing numbers in untyped `Dict` without converting to string:**
 ```python
@@ -781,10 +785,10 @@ Fix: Convert explicitly: `for x in floats: ints.append(x as int)`
 ### Dict missing key
 
 ```python
-mut cfg: Dict = {}
-mut val = cfg.get("host")    # undefined behavior if "host" not set
+mut cfg: Dict[str, str] = {}
+mut val = cfg["host"]        # panics: KeyError: key "host" is not in the dict
 ```
-Fix: `if cfg.has("host"): val = cfg.get("host")`
+Fix: `val = cfg.get_or("host", "")`, or `if "host" in cfg: val = cfg["host"]`
 
 ### Out-of-bounds list access
 

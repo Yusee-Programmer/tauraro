@@ -518,10 +518,15 @@ you have provably handled all variants.
 ### How it works
 
 The compiler enforces exhaustive matching: a `match` over an enum that misses a variant (and has
-no `case _:`) is a compile error. Guarded arms (`case X if cond:`) never count as covering.
+no `case _:`) is a compile error. Guarded arms (`case X if cond:`) never count as covering. The
+built-in `Option` (`Some`/`None`) and `Result` (`Ok`/`Err`) are checked the same way, and a `match`
+*expression* over an `int`/`str`/`bool` value needs a `case _:` (or, for `bool`, both `true` and
+`false`), because otherwise it has no value. Only top-level variants are checked: a nested
+pattern's payload is not.
 
 ```python
-# RISKY — if Direction gains a new variant (e.g. Up), it falls through silently
+# ERROR [E-1] — East and West are not covered (if Direction later gains a variant, every
+# match that does not list it, and has no `case _:`, stops compiling)
 match d:
     case Direction.North: go_north()
     case Direction.South: go_south()
