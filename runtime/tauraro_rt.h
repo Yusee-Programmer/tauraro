@@ -818,7 +818,11 @@ extern int _tr_mt_active;
  * _TR_MT_ON whenever it hands C a callback (`c_callback(...)`, `f as Pointer[void]`); an embedder
  * that calls exported Tauraro functions from several threads calls this once, before starting
  * them (also reachable from Tauraro as std.async.thread.enable_foreign_threads()). Idempotent. */
-_TR_XLINK void tauraro_enable_threads(void) { _TR_MT_ON(); }
+#ifdef _TR_MAIN
+void tauraro_enable_threads(void) { _TR_MT_ON(); }   /* external: callable from embedding C */
+#else
+void tauraro_enable_threads(void);
+#endif
 
 /* Init-once guard for lazily created process singletons (default pools): a tiny spin lock, only
  * taken on the first use, so two threads cannot both create the pool. */

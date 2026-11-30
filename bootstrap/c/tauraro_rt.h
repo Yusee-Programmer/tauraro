@@ -813,6 +813,16 @@ extern int _tr_mt_active;
 #  define _TR_RC_INC(p) ((*(p))++)
 #  define _TR_RC_DEC(p) (--(*(p)))
 #endif
+/* Threads the runtime did not start (a C library's worker calling back into Tauraro, an embedder
+ * calling `export def` functions from its own threads) need atomic refcounts too. Codegen calls
+ * _TR_MT_ON whenever it hands C a callback (`c_callback(...)`, `f as Pointer[void]`); an embedder
+ * that calls exported Tauraro functions from several threads calls this once, before starting
+ * them (also reachable from Tauraro as std.async.thread.enable_foreign_threads()). Idempotent. */
+#ifdef _TR_MAIN
+void tauraro_enable_threads(void) { _TR_MT_ON(); }   /* external: callable from embedding C */
+#else
+void tauraro_enable_threads(void);
+#endif
 
 /* Init-once guard for lazily created process singletons (default pools): a tiny spin lock, only
  * taken on the first use, so two threads cannot both create the pool. */
@@ -1100,45 +1110,65 @@ static inline TrStr _tr_chan_str_take(long long v) {
 /* Control block for Shared[T] (Rc) and Weak[T]. The payload is destroyed when the
  * STRONG count hits 0; the block itself lingers until the WEAK count is also 0, so
  * a Weak[T] can safely observe liveness / attempt upgrade without dangling. This is
- * what lets Weak[T] break an ownership CYCLE with no leak and no use-after-free. */
+ * what lets Weak[T] break an ownership CYCLE with no leak and no use-after-free.
+ *
+ * Counting follows Rust's Arc exactly: the strong handles COLLECTIVELY hold one implicit
+ * weak reference (weakcount starts at 1). The last strong drop destroys the payload and then
+ * releases that implicit weak; whichever party takes weakcount to 0 (the last strong drop or
+ * the last Weak drop) is the ONLY one that frees the block. The old scheme (each side freeing
+ * when it saw the other count at 0) let the last strong drop and the last weak drop on two
+ * threads both free the block, or touch it after the other freed it
+ * (tests/concurrency/rt/shared_weak_stress.c reproduced both under ASan and TSan).
+ * Orderings: increments relaxed (a handle can only be cloned from a live one); decrements
+ * acq_rel (Arc's release + acquire fence, written as one RMW so ThreadSanitizer, which does not
+ * model standalone fences, sees the edge), so every other handle's prior accesses happen-before
+ * the payload drop / block free. */
 typedef struct _TrSharedBox {
     _Atomic(int) refcount;    /* strong */
-    _Atomic(int) weakcount;   /* outstanding Weak[T] handles */
+    _Atomic(int) weakcount;   /* outstanding Weak[T] handles + 1 while any strong handle lives */
     void* data;
     void (*drop)(void*);      /* payload field-drop (_trdrop_T); NULL → plain free */
 } _TrSharedBox;
 
 static inline _TrSharedBox* _tr_shared_new(void* data, void (*drop)(void*)) {
     _TrSharedBox* b = (_TrSharedBox*)_tr_checked_alloc(sizeof(_TrSharedBox));
-    atomic_store(&b->refcount, 1);
-    atomic_store(&b->weakcount, 0);
+    atomic_init(&b->refcount, 1);
+    atomic_init(&b->weakcount, 1);    /* the implicit weak held by all strong handles */
     b->data = data;
     b->drop = drop;
     return b;
 }
 static inline _TrSharedBox* _tr_shared_clone(_TrSharedBox* b) {
-    if (b) { atomic_fetch_add(&b->refcount, 1); }
+    if (b) { atomic_fetch_add_explicit(&b->refcount, 1, memory_order_relaxed); }
     return b;
+}
+/* Release one weak reference (a Weak[T] handle, or the strong side's implicit one). */
+static inline void _tr_shared_weak_release(_TrSharedBox* b) {
+    if (atomic_fetch_sub_explicit(&b->weakcount, 1, memory_order_acq_rel) == 1) {
+        _tr_free(b);
+    }
 }
 static inline void _tr_shared_drop(_TrSharedBox* b) {
     if (!b) return;
-    if (atomic_fetch_sub(&b->refcount, 1) == 1) {
+    if (atomic_fetch_sub_explicit(&b->refcount, 1, memory_order_acq_rel) == 1) {
         /* Release the payload: a plain-ARC class (drop set) releases its owned
          * fields + struct via the refcount; otherwise a plain free. */
-        if (b->drop) { _tr_obj_release(b->data, b->drop); } else { _tr_free(b->data); }
+        void* d = b->data;
         b->data = NULL;
-        /* Keep the (payload-less) block alive while any Weak[T] still points here,
-         * so their is_alive()/upgrade() read a valid refcount==0 instead of freed memory. */
-        if (atomic_load(&b->weakcount) == 0) { _tr_free(b); }
+        if (b->drop) { _tr_obj_release(d, b->drop); } else { _tr_free(d); }
+        /* Now give up the strong side's implicit weak: frees the block iff no Weak[T] remains. */
+        _tr_shared_weak_release(b);
     }
 }
 /* ── Weak[T] — non-owning reference to a Shared[T] box (does NOT keep it alive) ── */
 typedef struct _TrWeakBox {
     _TrSharedBox* box;
 } _TrWeakBox;
+/* Called with a live strong handle (downgrade) or a live weak handle (clone), so the block
+ * is guaranteed allocated here and weakcount >= 1. */
 static inline _TrWeakBox* _tr_weak_new(_TrSharedBox* b) {
     _TrWeakBox* w = (_TrWeakBox*)_tr_checked_alloc(sizeof(_TrWeakBox));
-    if (b) atomic_fetch_add(&b->weakcount, 1);
+    if (b) atomic_fetch_add_explicit(&b->weakcount, 1, memory_order_relaxed);
     w->box = b;
     return w;
 }
@@ -1150,26 +1180,23 @@ static inline _TrWeakBox* _tr_weak_clone(_TrWeakBox* w) {
 }
 static inline bool _tr_weak_is_alive(_TrWeakBox* w) {
     if (!w || !w->box) return false;
-    return atomic_load(&w->box->refcount) > 0;
+    return atomic_load_explicit(&w->box->refcount, memory_order_acquire) > 0;
 }
+/* Upgrade: increment the strong count only if it is still non-zero (never resurrect a
+ * dropped payload). Acquire on success pairs with the release decrements, like Arc. */
 static inline _TrSharedBox* _tr_weak_upgrade(_TrWeakBox* w) {
     if (!w || !w->box) return NULL;
-    int old = atomic_load(&w->box->refcount);
+    int old = atomic_load_explicit(&w->box->refcount, memory_order_relaxed);
     do { if (old <= 0) return NULL; }
-    while (!atomic_compare_exchange_weak(&w->box->refcount, &old, old + 1));
+    while (!atomic_compare_exchange_weak_explicit(&w->box->refcount, &old, old + 1,
+                                                  memory_order_acquire, memory_order_relaxed));
     return w->box;
 }
-/* Drop a Weak[T]: decrement the box's weak count; if the payload is already gone
- * (strong==0) and this was the last weak handle, reclaim the block. Also frees the
- * small weak handle itself. */
+/* Drop a Weak[T]: release its weak reference (the block is freed iff that was the last weak
+ * reference, the strong side's implicit one included). Also frees the small weak handle. */
 static inline void _tr_weak_drop(_TrWeakBox* w) {
     if (!w) return;
-    _TrSharedBox* b = w->box;
-    if (b) {
-        if (atomic_fetch_sub(&b->weakcount, 1) == 1 && atomic_load(&b->refcount) <= 0) {
-            _tr_free(b);
-        }
-    }
+    if (w->box) _tr_shared_weak_release(w->box);
     _tr_free(w);
 }
 
@@ -1765,19 +1792,33 @@ static void _tr_barrier_wait(_TrBarrier* b) {
 }
 static void _tr_barrier_free(_TrBarrier* b) { if(!b)return; DeleteCriticalSection(&b->mu); free(b); }
 
-/* ── Run-once guard: lockless atomic CAS — zero kernel object, zero heap mutex */
-typedef struct { _Atomic int done; } _TrOnce;
+/* ── Run-once guard (std.async.once.Once) ── three states, like Rust's std::sync::Once:
+ *   INCOMPLETE (0) -> RUNNING (1, one thread is running the initialiser) -> COMPLETE (2).
+ * `_tr_once_begin` returns true to exactly one caller, which runs the initialiser and then calls
+ * `_tr_once_finish`; every other caller BLOCKS until the state is COMPLETE (the old single-CAS
+ * guard let losing threads run ahead while initialisation was still in progress). The fast path
+ * (already complete) is one acquire load. `_tr_once_abort` returns a RUNNING guard to
+ * INCOMPLETE and wakes the waiters so one of them retries (an initialiser that failed).
+ * `_tr_once_do` is the legacy claim API: true exactly once, never runs anything itself; it moves
+ * INCOMPLETE straight to COMPLETE, and a caller that finds a `begin`/`call` initialiser RUNNING
+ * waits for it before returning false. Waiting is a mutex + condition variable (portable:
+ * pthreads on Linux/macOS/Termux/BSD, CRITICAL_SECTION + CONDITION_VARIABLE on Windows);
+ * the state is re-checked under the lock, so a wakeup cannot be lost. */
+typedef struct { _Atomic int state; CRITICAL_SECTION mu; CONDITION_VARIABLE cv; } _TrOnce;
 static _TrOnce* _tr_once_new(void) {
     _TrOnce* o = (_TrOnce*)calloc(1, sizeof(_TrOnce));
-    atomic_init(&o->done, 0); return o;
+    atomic_init(&o->state, 0); InitializeCriticalSection(&o->mu); InitializeConditionVariable(&o->cv); return o;
 }
-static bool _tr_once_do(_TrOnce* o) {
-    int z = 0;
-    return atomic_compare_exchange_strong_explicit(&o->done, &z, 1,
-        memory_order_acq_rel, memory_order_relaxed);
+static void _tr_once_wait_while(_TrOnce* o, int st) {
+    EnterCriticalSection(&o->mu);
+    while (atomic_load_explicit(&o->state, memory_order_acquire) == st) SleepConditionVariableCS(&o->cv, &o->mu, INFINITE);
+    LeaveCriticalSection(&o->mu);
 }
-static void _tr_once_free(_TrOnce* o) { if (o) free(o); }
-
+static void _tr_once_set(_TrOnce* o, int st) {
+    EnterCriticalSection(&o->mu); atomic_store_explicit(&o->state, st, memory_order_release);
+    WakeAllConditionVariable(&o->cv); LeaveCriticalSection(&o->mu);
+}
+static void _tr_once_free(_TrOnce* o) { if (!o) return; DeleteCriticalSection(&o->mu); free(o); }
 /* ── Timer / Ticker ──────────────────────────────────────────────────── */
 typedef struct { _TrChan* ch; long long ms; int periodic; volatile int stopped; CRITICAL_SECTION stop_mu; } _TrTimerState;
 static DWORD WINAPI _tr_timer_thread_fn(LPVOID arg) {
@@ -1929,18 +1970,14 @@ static void _tr_barrier_wait(_TrBarrier* b) {
 }
 static void _tr_barrier_free(_TrBarrier* b) { if (b) TAURARO_FREE(b); }
 
-/* _TrOnce: zero-cost run-once guard via atomic CAS — no mutex, no OS object */
-typedef struct { _Atomic int done; } _TrOnce;
+/* _TrOnce (no threads): the same three-state guard; nothing can be waiting on another thread. */
+typedef struct { _Atomic int state; } _TrOnce;
 static _TrOnce* _tr_once_new(void) {
     _TrOnce* o = (_TrOnce*)TAURARO_CALLOC(1, sizeof(_TrOnce));
-    atomic_init(&o->done, 0); return o;
+    atomic_init(&o->state, 0); return o;
 }
-static bool _tr_once_do(_TrOnce* o) {
-    if (!o) return false;
-    int z = 0;
-    return atomic_compare_exchange_strong_explicit(&o->done, &z, 1,
-        memory_order_acq_rel, memory_order_relaxed);
-}
+static void _tr_once_wait_while(_TrOnce* o, int st) { (void)o; (void)st; }
+static void _tr_once_set(_TrOnce* o, int st) { atomic_store_explicit(&o->state, st, memory_order_release); }
 static void _tr_once_free(_TrOnce* o) { if (o) TAURARO_FREE(o); }
 
 typedef struct { _TrChan* ch; long long ms; int periodic; volatile int stopped; } _TrTimerState;
@@ -2148,18 +2185,33 @@ static void _tr_barrier_wait(_TrBarrier* b) {
 }
 static void _tr_barrier_free(_TrBarrier* b) { if(!b)return; pthread_mutex_destroy(&b->mu); pthread_cond_destroy(&b->cv); free(b); }
 
-/* _TrOnce: lockless atomic CAS — no pthread_mutex, no heap lock object */
-typedef struct { _Atomic int done; } _TrOnce;
+/* ── Run-once guard (std.async.once.Once) ── three states, like Rust's std::sync::Once:
+ *   INCOMPLETE (0) -> RUNNING (1, one thread is running the initialiser) -> COMPLETE (2).
+ * `_tr_once_begin` returns true to exactly one caller, which runs the initialiser and then calls
+ * `_tr_once_finish`; every other caller BLOCKS until the state is COMPLETE (the old single-CAS
+ * guard let losing threads run ahead while initialisation was still in progress). The fast path
+ * (already complete) is one acquire load. `_tr_once_abort` returns a RUNNING guard to
+ * INCOMPLETE and wakes the waiters so one of them retries (an initialiser that failed).
+ * `_tr_once_do` is the legacy claim API: true exactly once, never runs anything itself; it moves
+ * INCOMPLETE straight to COMPLETE, and a caller that finds a `begin`/`call` initialiser RUNNING
+ * waits for it before returning false. Waiting is a mutex + condition variable (portable:
+ * pthreads on Linux/macOS/Termux/BSD, CRITICAL_SECTION + CONDITION_VARIABLE on Windows);
+ * the state is re-checked under the lock, so a wakeup cannot be lost. */
+typedef struct { _Atomic int state; pthread_mutex_t mu; pthread_cond_t cv; } _TrOnce;
 static _TrOnce* _tr_once_new(void) {
     _TrOnce* o = (_TrOnce*)calloc(1, sizeof(_TrOnce));
-    atomic_init(&o->done, 0); return o;
+    atomic_init(&o->state, 0); pthread_mutex_init(&o->mu, NULL); pthread_cond_init(&o->cv, NULL); return o;
 }
-static bool _tr_once_do(_TrOnce* o) {
-    int z = 0;
-    return atomic_compare_exchange_strong_explicit(&o->done, &z, 1,
-        memory_order_acq_rel, memory_order_relaxed);
+static void _tr_once_wait_while(_TrOnce* o, int st) {
+    pthread_mutex_lock(&o->mu);
+    while (atomic_load_explicit(&o->state, memory_order_acquire) == st) pthread_cond_wait(&o->cv, &o->mu);
+    pthread_mutex_unlock(&o->mu);
 }
-static void _tr_once_free(_TrOnce* o) { if (o) free(o); }
+static void _tr_once_set(_TrOnce* o, int st) {
+    pthread_mutex_lock(&o->mu); atomic_store_explicit(&o->state, st, memory_order_release);
+    pthread_cond_broadcast(&o->cv); pthread_mutex_unlock(&o->mu);
+}
+static void _tr_once_free(_TrOnce* o) { if (!o) return; pthread_mutex_destroy(&o->mu); pthread_cond_destroy(&o->cv); free(o); }
 
 typedef struct { _TrChan* ch; long long ms; int periodic; volatile int stopped; pthread_mutex_t stop_mu; } _TrTimerState;
 static void* _tr_timer_thread_fn(void* arg) {
@@ -2432,6 +2484,26 @@ _TR_XLINK bool _tr_atomic_cas_acqrel(_TrAtomic* a, long long exp, long long des)
     return atomic_compare_exchange_strong_explicit(&a->val, &exp, des, memory_order_acq_rel, memory_order_relaxed);
 }
 
+/* Atomic[T]: ordering passed as a trailing argument, `a.load(Acquire)` / `a.store(v, Release)` /
+ * `a.add(v, Relaxed)` / `a.cas(e, d, AcqRel)` (std.async.thread: Relaxed=0 Acquire=2 Release=3
+ * AcqRel=4 SeqCst=5, the C11 memory_order numbering). An ordering that is invalid for the
+ * operation (a Release load, an Acquire store, an unknown value) is STRENGTHENED to the nearest
+ * valid one, never weakened, so a wrong constant can cost speed but not correctness. Calls
+ * without the argument stay sequentially consistent. */
+static inline memory_order _tr_mo_load(long long o)  { return o == 0 ? memory_order_relaxed : (o == 2 || o == 1) ? memory_order_acquire : o == 4 ? memory_order_acquire : memory_order_seq_cst; }
+static inline memory_order _tr_mo_store(long long o) { return o == 0 ? memory_order_relaxed : (o == 3 || o == 4) ? memory_order_release : memory_order_seq_cst; }
+static inline memory_order _tr_mo_rmw(long long o)   { return o == 0 ? memory_order_relaxed : (o == 1 || o == 2) ? memory_order_acquire : o == 3 ? memory_order_release : o == 4 ? memory_order_acq_rel : memory_order_seq_cst; }
+/* CAS failure ordering: no stronger than the success ordering and never release (C11 rule). */
+static inline memory_order _tr_mo_fail(long long o)  { return o == 5 || (o < 0 || o > 5) ? memory_order_seq_cst : (o == 2 || o == 4 || o == 1) ? memory_order_acquire : memory_order_relaxed; }
+_TR_XLINK long long _tr_atomic_load_ord(_TrAtomic* a, long long o)              { return atomic_load_explicit(&a->val, _tr_mo_load(o)); }
+_TR_XLINK void      _tr_atomic_store_ord(_TrAtomic* a, long long v, long long o) { atomic_store_explicit(&a->val, v, _tr_mo_store(o)); }
+_TR_XLINK long long _tr_atomic_add_ord(_TrAtomic* a, long long v, long long o)   { return atomic_fetch_add_explicit(&a->val, v, _tr_mo_rmw(o)); }
+_TR_XLINK long long _tr_atomic_sub_ord(_TrAtomic* a, long long v, long long o)   { return atomic_fetch_sub_explicit(&a->val, v, _tr_mo_rmw(o)); }
+_TR_XLINK long long _tr_atomic_swap_ord(_TrAtomic* a, long long v, long long o)  { return atomic_exchange_explicit(&a->val, v, _tr_mo_rmw(o)); }
+_TR_XLINK bool _tr_atomic_cas_ord(_TrAtomic* a, long long exp, long long des, long long o) {
+    return atomic_compare_exchange_strong_explicit(&a->val, &exp, des, _tr_mo_rmw(o), _tr_mo_fail(o));
+}
+
 /* ── Thread object: joinable OS-thread handle with panic recovery ──── */
 typedef struct {
     _TrThread     handle;
@@ -2584,8 +2656,53 @@ _TR_XLINK void  _tr_barrier_wait_h(char* b)                                { _tr
 _TR_XLINK void  _tr_barrier_free_h(char* b)                                { _tr_barrier_free((_TrBarrier*)b); }
 
 /* Once */
+/* Once — platform-independent state machine over the per-platform wait/set above */
+static bool _tr_once_begin(_TrOnce* o) {
+    if (!o) return false;
+    for (;;) {
+        int st = atomic_load_explicit(&o->state, memory_order_acquire);
+        if (st == 2) return false;
+        if (st == 0) {
+            int z = 0;
+            if (atomic_compare_exchange_strong_explicit(&o->state, &z, 1, memory_order_acquire, memory_order_acquire)) return true;
+            continue;
+        }
+        _tr_once_wait_while(o, 1);   /* RUNNING elsewhere: block until finish/abort */
+    }
+}
+static void _tr_once_finish(_TrOnce* o) { if (o) _tr_once_set(o, 2); }
+static void _tr_once_abort(_TrOnce* o)  { if (o) _tr_once_set(o, 0); }
+static bool _tr_once_is_done(_TrOnce* o) { return o && atomic_load_explicit(&o->state, memory_order_acquire) == 2; }
+static void _tr_once_wait(_TrOnce* o) {
+    if (!o) return;
+    while (atomic_load_explicit(&o->state, memory_order_acquire) != 2) {
+        _tr_once_wait_while(o, 1);
+        if (atomic_load_explicit(&o->state, memory_order_acquire) == 0) _tr_once_wait_while(o, 0);
+    }
+}
+static bool _tr_once_do(_TrOnce* o) {
+    if (!o) return false;
+    for (;;) {
+        int st = atomic_load_explicit(&o->state, memory_order_acquire);
+        if (st == 2) return false;
+        if (st == 0) {
+            int z = 0;
+            if (atomic_compare_exchange_strong_explicit(&o->state, &z, 2, memory_order_acq_rel, memory_order_acquire)) {
+                _tr_once_set(o, 2);   /* wake anyone already blocked in wait() */
+                return true;
+            }
+            continue;
+        }
+        _tr_once_wait_while(o, 1);
+    }
+}
 _TR_XLINK char* _tr_once_new_h(void)                                       { return (char*)_tr_once_new(); }
 _TR_XLINK bool  _tr_once_do_h(char* o)                                     { return _tr_once_do((_TrOnce*)o); }
+_TR_XLINK bool  _tr_once_begin_h(char* o)                                  { return _tr_once_begin((_TrOnce*)o); }
+_TR_XLINK void  _tr_once_finish_h(char* o)                                 { _tr_once_finish((_TrOnce*)o); }
+_TR_XLINK void  _tr_once_abort_h(char* o)                                  { _tr_once_abort((_TrOnce*)o); }
+_TR_XLINK bool  _tr_once_is_done_h(char* o)                                { return _tr_once_is_done((_TrOnce*)o); }
+_TR_XLINK void  _tr_once_wait_h(char* o)                                   { _tr_once_wait((_TrOnce*)o); }
 _TR_XLINK void  _tr_once_free_h(char* o)                                   { _tr_once_free((_TrOnce*)o); }
 
 /* Timer / Ticker */
@@ -4982,8 +5099,12 @@ static int _tr_co_await_timeout(_TrCoro* target, long long ms, long long* out) {
  * has no reactor registration or in-flight try-frame to worry about. */
 #define _TR_DEQUE_CAP 1024
 
+/* Slots are relaxed atomics: a thief may read a slot while the owner rewrites it (the CAS on
+ * `top` then discards the stale value), which with plain loads/stores is a C11 data race even
+ * though the algorithm never uses the torn value. Relaxed atomic access costs nothing extra on
+ * x86/arm64; the bottom/top orderings carry the happens-before. */
 typedef struct {
-    void*         buf[_TR_DEQUE_CAP];
+    _Atomic(void*) buf[_TR_DEQUE_CAP];
     _Atomic long long top;    /* thieves CAS this end */
     _Atomic long long bottom; /* owner-only push/pop end */
 } _TrDeque;
@@ -4999,11 +5120,11 @@ static int _tr_deque_push(_TrDeque* dq, void* item) {
     long long b = atomic_load_explicit(&dq->bottom, memory_order_relaxed);
     long long t = atomic_load_explicit(&dq->top, memory_order_acquire);
     if (b - t >= _TR_DEQUE_CAP) return 0;
-    dq->buf[(size_t)b % _TR_DEQUE_CAP] = item;
-    /* Publish the slot write before publishing the new bottom, so a thief
-     * that observes the incremented bottom also sees the slot's contents. */
-    atomic_thread_fence(memory_order_release);
-    atomic_store_explicit(&dq->bottom, b + 1, memory_order_relaxed);
+    atomic_store_explicit(&dq->buf[(size_t)b % _TR_DEQUE_CAP], item, memory_order_relaxed);
+    /* Publish the slot write (and the task it points to) before publishing the new bottom, so a
+     * thief that acquire-loads the incremented bottom also sees them. A release STORE rather than
+     * fence + relaxed store: same cost, and visible to ThreadSanitizer (which ignores fences). */
+    atomic_store_explicit(&dq->bottom, b + 1, memory_order_release);
     return 1;
 }
 
@@ -5023,7 +5144,7 @@ static void* _tr_deque_pop(_TrDeque* dq) {
         atomic_store_explicit(&dq->bottom, t, memory_order_relaxed);
         return NULL;
     }
-    void* item = dq->buf[(size_t)b % _TR_DEQUE_CAP];
+    void* item = atomic_load_explicit(&dq->buf[(size_t)b % _TR_DEQUE_CAP], memory_order_relaxed);
     if (t == b) {
         /* Exactly one element left: races with any concurrent thief for
          * this same slot via CAS on `top`. */
@@ -5046,7 +5167,7 @@ static void* _tr_deque_steal(_TrDeque* dq) {
     atomic_thread_fence(memory_order_seq_cst);
     long long b = atomic_load_explicit(&dq->bottom, memory_order_acquire);
     if (t >= b) return NULL;
-    void* item = dq->buf[(size_t)t % _TR_DEQUE_CAP];
+    void* item = atomic_load_explicit(&dq->buf[(size_t)t % _TR_DEQUE_CAP], memory_order_relaxed);
     long long expected = t;
     if (!atomic_compare_exchange_strong_explicit(&dq->top, &expected, t + 1,
             memory_order_seq_cst, memory_order_relaxed)) {
@@ -5128,6 +5249,7 @@ typedef struct _TrAsyncPool {
     _TrCondMutex    parkcv;     /* idle-worker park/wake */
     _Atomic int    shutdown;
     _Atomic long long rr;       /* round-robin submission counter */
+    _Atomic long long epoch;    /* bumped (under parkcv) by every submission: lost-wakeup guard */
 } _TrAsyncPool;
 
 /* One worker's attempt to find ONE runnable task without blocking: its
@@ -5153,16 +5275,17 @@ static void* _tr_pool_worker_main(void* arg) {
     _tr_tl_pool_worker = self;
     _tr_thread_crash_init();
     for (;;) {
+        /* Snapshot the submission epoch BEFORE looking for work: a task submitted after the
+         * snapshot bumps it, so the park below cannot sleep through that task's signal. (The old
+         * loop waited unconditionally: a submission landing between the empty find_work pass and
+         * the lock was a lost wakeup, and with every worker parked the task never ran.) */
+        long long seen = atomic_load_explicit(&pool->epoch, memory_order_acquire);
         _TrAsyncTask* t = _tr_pool_find_work(pool, self);
         if (t) { _tr_asynctask_run_and_complete(t); continue; }
-        if (pool->shutdown) break;
-        /* Nothing anywhere on this pass: park briefly. Re-checked in a
-         * loop (standard condvar usage) since a task can arrive, and a
-         * submitter can signal, between our last empty check and the
-         * lock below - the timeout is just a safety net against a missed
-         * wakeup race, not the primary mechanism. */
+        if (atomic_load(&pool->shutdown)) break;
         _tr_condmutex_lock(&pool->parkcv);
-        if (!pool->shutdown) _tr_condmutex_wait(&pool->parkcv);
+        while (!atomic_load(&pool->shutdown) && atomic_load_explicit(&pool->epoch, memory_order_acquire) == seen)
+            _tr_condmutex_wait(&pool->parkcv);
         _tr_condmutex_unlock(&pool->parkcv);
     }
     return NULL;
@@ -5205,6 +5328,7 @@ static _TrAsyncTask* _tr_asyncpool_spawn(_TrAsyncPool* pool, _tr_coro_fn fn, voi
         _tr_chan_send(pool->injector, (long long)(uintptr_t)t);
     }
     _tr_condmutex_lock(&pool->parkcv);
+    atomic_fetch_add_explicit(&pool->epoch, 1, memory_order_release);
     _tr_condmutex_signal(&pool->parkcv);
     _tr_condmutex_unlock(&pool->parkcv);
     return t;
@@ -5212,8 +5336,8 @@ static _TrAsyncTask* _tr_asyncpool_spawn(_TrAsyncPool* pool, _tr_coro_fn fn, voi
 
 static void _tr_asyncpool_free(_TrAsyncPool* pool) {
     if (!pool) return;
-    pool->shutdown = 1;
     _tr_condmutex_lock(&pool->parkcv);
+    atomic_store(&pool->shutdown, 1);   /* under the lock: a worker re-checks it there before waiting */
     /* Wake every parked worker, not just one - shutdown needs all of them
      * to observe `shutdown` and exit, not just whichever one wakes first. */
     for (int i = 0; i < pool->n_workers; i++) _tr_condmutex_signal(&pool->parkcv);
