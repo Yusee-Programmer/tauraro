@@ -65,7 +65,7 @@ fi
 if [ $SEED_CHECK -eq 1 ]; then
     echo "==> seed freshness: stage2 --emit c vs bootstrap/c"
     rm -rf build
-    "$WORK/stage2" src/main.tr --emit c
+    "$WORK/stage2" src/main.tr --emit c > /dev/null
     cp runtime/tauraro_llvm.c build/module_tauraro_llvm.c
     if diff -rq build bootstrap/c > "$WORK/seed.diff"; then
         echo "==> seed OK: bootstrap/c matches the C the current compiler emits"
