@@ -2297,6 +2297,7 @@ typedef struct Parser {
     long long error_count;
     long long aug_ctr;
     TrStr current_file;
+    List_i64* decl_lines;
     TrMap* import_aliases;
     List_TrStr* pub_globals;
 } Parser;
@@ -3354,6 +3355,7 @@ typedef struct Formatter {
     long long ci;
     bool unsupported;
     bool in_fstring;
+    List_i64* decl_lines;
 } Formatter;
 static void _trdrop_Formatter(void* vp) {
     Formatter* self = (Formatter*)vp; (void)self;
@@ -4991,6 +4993,8 @@ __attribute__((hot)) List_TrStr* check_data_races(Program* prog, List_TrStr* dec
 __attribute__((hot)) TrStr _rc_site_lock(RcCk* ck, RcFn* f, RcSite* s, TrStr key, long long off);
 __attribute__((hot)) TrStr _rc_lock_show(TrStr n);
 __attribute__((hot)) void _rc_param_lock_order(RcCk* ck);
+__attribute__((hot)) TrStr fmt_int_lit(long long v);
+__attribute__((hot)) TrStr fmt_hex_escape(long long c);
 __attribute__((malloc,returns_nonnull,hot)) Formatter* Formatter_init(List_i64* c_lines, List_TrStr* c_texts, List_bool* c_trailing);
 __attribute__((hot)) TrStr Formatter_pad(Formatter* self);
 __attribute__((hot)) void Formatter_line(Formatter* self, TrStr text);
@@ -5678,7 +5682,7 @@ __attribute__((hot)) long long compile_c_to_exe(TrStr c_path, TrStr exe_path, Tr
 __attribute__((hot)) void _print_diag(TrStr level, TrStr msg);
 __attribute__((hot)) void delete_file(TrStr path);
 __attribute__((hot)) void cleanup_build(TrStr build_dir, List_TrStr* all_c_files);
-__attribute__((hot)) void run_fmt(TrStr path0, bool write_in_place);
+__attribute__((hot)) void run_fmt(TrStr path0, bool write_in_place, bool check);
 
 __attribute__((malloc,returns_nonnull,hot)) Lexer* Lexer_init(TrStr source);
 __attribute__((hot)) void Lexer_push_loc(Lexer* self);
