@@ -37,7 +37,10 @@ for src in tests/concurrency/*.tr; do
     name="$(basename "$src" .tr)"
     rm -rf build
     "$TAURAROC" "$src" --emit c >/dev/null 2>&1 || { echo "FAIL  $name (emit)"; fail=1; continue; }
-    "$CC" -O1 $SAN -I build/include -o "build/$name.exe" $(find build -name '*.c') $LIBS >/dev/null 2>&1 \
+    # a test may bring a C "library" next to it (<name>.shim.c), e.g. one that calls back into
+    # Tauraro from a thread the runtime did not start
+    shim=""; [ -f "tests/concurrency/$name.shim.c" ] && shim="tests/concurrency/$name.shim.c"
+    "$CC" -O1 $SAN -I build/include -o "build/$name.exe" $(find build -name '*.c') $shim $LIBS >/dev/null 2>&1 \
         || { echo "FAIL  $name (compile)"; fail=1; continue; }
     out="$($TMO "build/$name.exe" 2>&1)"; rc=$?
     if [ $rc -eq 0 ] && echo "$out" | grep -q "OK"; then echo "PASS  $name  |  $out"

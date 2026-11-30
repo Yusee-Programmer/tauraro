@@ -3183,7 +3183,9 @@ pub class CGenerator:
                     # expression) and pick whichever field is non-null.
                     if cast_src_ty == "def" or cast_src_ty == "lambda":
                         mut _fv_c_ty = self.type_to_c(target_ty)
-                        return "({ TrFnVal __fv = (" + self.gen_expr(expr) + "); (" + _fv_c_ty + ")(__fv.env ? __fv.env : (void*)__fv.fn); })"
+                        # A function pointer handed to C may be called from a foreign thread:
+                        # switch refcounting to atomic first (see c_callback).
+                        return "({ TrFnVal __fv = (" + self.gen_expr(expr) + "); _TR_MT_ON(); (" + _fv_c_ty + ")(__fv.env ? __fv.env : (void*)__fv.fn); })"
                 # Pointer[T] -> def(...)->R / lambda: the reverse of the case
                 # above. A raw pointer (e.g. a dynamically-loaded native
                 # function, `SDL_GL_GetProcAddress`-style) has no env/closure
@@ -4458,6 +4460,10 @@ pub class CGenerator:
         # genuine user heap class with an emitted _trdrop_Box. Excluding it by name was a
         # collision bug that left user classes named Box un-dropped (leaked F-1/F-3/F-4).
         if tn == "Vec" or tn == "Map" or tn == "List" or tn == "Dict" or tn == "Set" or tn == "Mutex" or tn == "RwLock" or tn == "Atomic" or tn == "Shared" or tn == "Option" or tn == "Result" or tn == "Chan" or tn == "StringBuilder" or tn == "StringObj": return false
+        # Runtime thread/pool/coroutine handles (std declares them as empty classes so the names
+        # import): their C value is a runtime struct with no refcount header, so an ARC release
+        # would decrement its first word (a queued task's fn pointer) - see sema._is_rc_class.
+        if tn == "Thread" or tn == "ThreadPool" or tn == "ThreadLocal" or tn == "Coro" or tn == "AsyncPool" or tn == "AsyncTask": return false
         return true
 
     # Class-instance analogue of str_retain_wrap: retain when a heap-class value
@@ -5685,9 +5691,12 @@ pub class CGenerator:
         # user passes the closure itself as the C API's userdata (`cb as Pointer[void]`) and
         # this trampoline uses it as the env. Only the closure's TYPE is used here (the value
         # is supplied separately as userdata), so bind the closure to a local first.
+        # Handing C a callback means C code (possibly on a thread the runtime never started, e.g.
+        # a libuv / audio / gRPC worker) may run Tauraro code: switch refcounting to atomic first
+        # (_TR_MT_ON), exactly as starting a Tauraro thread does.
         if base_callee == "c_callback":
             if args.len == 1:
-                return self.cb_trampoline(hir_expr_type(args.get(0)))
+                return "(_TR_MT_ON(), " + self.cb_trampoline(hir_expr_type(args.get(0))) + ")"
             return "((void*)0)"
 
         # ord / chr - character conversions
@@ -7566,6 +7575,30 @@ pub class CGenerator:
                 mut at_v = "0LL"
                 if args.len > 0: at_v = "(long long)(" + self.gen_expr(args.get(0)) + ")"
                 return "_tr_atomic_new(" + at_v + ")"
+            # Explicit memory ordering as a trailing argument (sema checks the arity):
+            # load(o) / store(v, o) / add(v, o) / sub(v, o) / swap(v, o) / cas(e, d, o).
+            mut _ord_n = 0 - 1
+            if method == "load" or method == "get": _ord_n = 0
+            elif method == "store" or method == "set" or method == "add" or method == "fetch_add" or method == "sub" or method == "fetch_sub" or method == "swap" or method == "exchange": _ord_n = 1
+            elif method == "cas" or method == "compare_exchange": _ord_n = 2
+            mut _at_bool = call_ty.name == "bool" and (method == "load" or method == "get" or method == "swap" or method == "exchange")
+            if _ord_n >= 0 and args.len == _ord_n + 1:
+                mut _ord_fn = "_tr_atomic_load_ord"
+                if method == "store" or method == "set": _ord_fn = "_tr_atomic_store_ord"
+                elif method == "add" or method == "fetch_add": _ord_fn = "_tr_atomic_add_ord"
+                elif method == "sub" or method == "fetch_sub": _ord_fn = "_tr_atomic_sub_ord"
+                elif method == "swap" or method == "exchange": _ord_fn = "_tr_atomic_swap_ord"
+                elif method == "cas" or method == "compare_exchange": _ord_fn = "_tr_atomic_cas_ord"
+                mut _ord_call = _ord_fn + "(" + obj_s
+                mut _oi = 0
+                while _oi <= _ord_n:
+                    _ord_call = _ord_call + ", (long long)(" + self.gen_expr(args.get(_oi)) + ")"
+                    _oi = _oi + 1
+                _ord_call = _ord_call + ")"
+                if _at_bool: return "(" + _ord_call + " != 0)"
+                return _ord_call
+            if _at_bool and (method == "load" or method == "get"): return "(_tr_atomic_load(" + obj_s + ") != 0)"
+            if _at_bool and (method == "swap" or method == "exchange") and args.len > 0: return "(_tr_atomic_swap(" + obj_s + ", (long long)(" + self.gen_expr(args.get(0)) + ")) != 0)"
             if method == "load" or method == "get": return "_tr_atomic_load(" + obj_s + ")"
             if method == "store" or method == "set":
                 mut at_sv = "0LL"

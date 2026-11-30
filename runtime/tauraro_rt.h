@@ -813,6 +813,12 @@ extern int _tr_mt_active;
 #  define _TR_RC_INC(p) ((*(p))++)
 #  define _TR_RC_DEC(p) (--(*(p)))
 #endif
+/* Threads the runtime did not start (a C library's worker calling back into Tauraro, an embedder
+ * calling `export def` functions from its own threads) need atomic refcounts too. Codegen calls
+ * _TR_MT_ON whenever it hands C a callback (`c_callback(...)`, `f as Pointer[void]`); an embedder
+ * that calls exported Tauraro functions from several threads calls this once, before starting
+ * them (also reachable from Tauraro as std.async.thread.enable_foreign_threads()). Idempotent. */
+_TR_XLINK void tauraro_enable_threads(void) { _TR_MT_ON(); }
 
 /* Init-once guard for lazily created process singletons (default pools): a tiny spin lock, only
  * taken on the first use, so two threads cannot both create the pool. */
@@ -2472,6 +2478,26 @@ _TR_XLINK long long _tr_atomic_sub_release(_TrAtomic* a, long long v) { return a
 _TR_XLINK bool _tr_atomic_cas_weak(_TrAtomic* a, long long exp, long long des)   { return atomic_compare_exchange_weak(&a->val, &exp, des); }
 _TR_XLINK bool _tr_atomic_cas_acqrel(_TrAtomic* a, long long exp, long long des) {
     return atomic_compare_exchange_strong_explicit(&a->val, &exp, des, memory_order_acq_rel, memory_order_relaxed);
+}
+
+/* Atomic[T]: ordering passed as a trailing argument, `a.load(Acquire)` / `a.store(v, Release)` /
+ * `a.add(v, Relaxed)` / `a.cas(e, d, AcqRel)` (std.async.thread: Relaxed=0 Acquire=2 Release=3
+ * AcqRel=4 SeqCst=5, the C11 memory_order numbering). An ordering that is invalid for the
+ * operation (a Release load, an Acquire store, an unknown value) is STRENGTHENED to the nearest
+ * valid one, never weakened, so a wrong constant can cost speed but not correctness. Calls
+ * without the argument stay sequentially consistent. */
+static inline memory_order _tr_mo_load(long long o)  { return o == 0 ? memory_order_relaxed : (o == 2 || o == 1) ? memory_order_acquire : o == 4 ? memory_order_acquire : memory_order_seq_cst; }
+static inline memory_order _tr_mo_store(long long o) { return o == 0 ? memory_order_relaxed : (o == 3 || o == 4) ? memory_order_release : memory_order_seq_cst; }
+static inline memory_order _tr_mo_rmw(long long o)   { return o == 0 ? memory_order_relaxed : (o == 1 || o == 2) ? memory_order_acquire : o == 3 ? memory_order_release : o == 4 ? memory_order_acq_rel : memory_order_seq_cst; }
+/* CAS failure ordering: no stronger than the success ordering and never release (C11 rule). */
+static inline memory_order _tr_mo_fail(long long o)  { return o == 5 || (o < 0 || o > 5) ? memory_order_seq_cst : (o == 2 || o == 4 || o == 1) ? memory_order_acquire : memory_order_relaxed; }
+_TR_XLINK long long _tr_atomic_load_ord(_TrAtomic* a, long long o)              { return atomic_load_explicit(&a->val, _tr_mo_load(o)); }
+_TR_XLINK void      _tr_atomic_store_ord(_TrAtomic* a, long long v, long long o) { atomic_store_explicit(&a->val, v, _tr_mo_store(o)); }
+_TR_XLINK long long _tr_atomic_add_ord(_TrAtomic* a, long long v, long long o)   { return atomic_fetch_add_explicit(&a->val, v, _tr_mo_rmw(o)); }
+_TR_XLINK long long _tr_atomic_sub_ord(_TrAtomic* a, long long v, long long o)   { return atomic_fetch_sub_explicit(&a->val, v, _tr_mo_rmw(o)); }
+_TR_XLINK long long _tr_atomic_swap_ord(_TrAtomic* a, long long v, long long o)  { return atomic_exchange_explicit(&a->val, v, _tr_mo_rmw(o)); }
+_TR_XLINK bool _tr_atomic_cas_ord(_TrAtomic* a, long long exp, long long des, long long o) {
+    return atomic_compare_exchange_strong_explicit(&a->val, &exp, des, _tr_mo_rmw(o), _tr_mo_fail(o));
 }
 
 /* ── Thread object: joinable OS-thread handle with panic recovery ──── */
@@ -5069,8 +5095,12 @@ static int _tr_co_await_timeout(_TrCoro* target, long long ms, long long* out) {
  * has no reactor registration or in-flight try-frame to worry about. */
 #define _TR_DEQUE_CAP 1024
 
+/* Slots are relaxed atomics: a thief may read a slot while the owner rewrites it (the CAS on
+ * `top` then discards the stale value), which with plain loads/stores is a C11 data race even
+ * though the algorithm never uses the torn value. Relaxed atomic access costs nothing extra on
+ * x86/arm64; the bottom/top orderings carry the happens-before. */
 typedef struct {
-    void*         buf[_TR_DEQUE_CAP];
+    _Atomic(void*) buf[_TR_DEQUE_CAP];
     _Atomic long long top;    /* thieves CAS this end */
     _Atomic long long bottom; /* owner-only push/pop end */
 } _TrDeque;
@@ -5086,11 +5116,11 @@ static int _tr_deque_push(_TrDeque* dq, void* item) {
     long long b = atomic_load_explicit(&dq->bottom, memory_order_relaxed);
     long long t = atomic_load_explicit(&dq->top, memory_order_acquire);
     if (b - t >= _TR_DEQUE_CAP) return 0;
-    dq->buf[(size_t)b % _TR_DEQUE_CAP] = item;
-    /* Publish the slot write before publishing the new bottom, so a thief
-     * that observes the incremented bottom also sees the slot's contents. */
-    atomic_thread_fence(memory_order_release);
-    atomic_store_explicit(&dq->bottom, b + 1, memory_order_relaxed);
+    atomic_store_explicit(&dq->buf[(size_t)b % _TR_DEQUE_CAP], item, memory_order_relaxed);
+    /* Publish the slot write (and the task it points to) before publishing the new bottom, so a
+     * thief that acquire-loads the incremented bottom also sees them. A release STORE rather than
+     * fence + relaxed store: same cost, and visible to ThreadSanitizer (which ignores fences). */
+    atomic_store_explicit(&dq->bottom, b + 1, memory_order_release);
     return 1;
 }
 
@@ -5110,7 +5140,7 @@ static void* _tr_deque_pop(_TrDeque* dq) {
         atomic_store_explicit(&dq->bottom, t, memory_order_relaxed);
         return NULL;
     }
-    void* item = dq->buf[(size_t)b % _TR_DEQUE_CAP];
+    void* item = atomic_load_explicit(&dq->buf[(size_t)b % _TR_DEQUE_CAP], memory_order_relaxed);
     if (t == b) {
         /* Exactly one element left: races with any concurrent thief for
          * this same slot via CAS on `top`. */
@@ -5133,7 +5163,7 @@ static void* _tr_deque_steal(_TrDeque* dq) {
     atomic_thread_fence(memory_order_seq_cst);
     long long b = atomic_load_explicit(&dq->bottom, memory_order_acquire);
     if (t >= b) return NULL;
-    void* item = dq->buf[(size_t)t % _TR_DEQUE_CAP];
+    void* item = atomic_load_explicit(&dq->buf[(size_t)t % _TR_DEQUE_CAP], memory_order_relaxed);
     long long expected = t;
     if (!atomic_compare_exchange_strong_explicit(&dq->top, &expected, t + 1,
             memory_order_seq_cst, memory_order_relaxed)) {
@@ -5215,6 +5245,7 @@ typedef struct _TrAsyncPool {
     _TrCondMutex    parkcv;     /* idle-worker park/wake */
     _Atomic int    shutdown;
     _Atomic long long rr;       /* round-robin submission counter */
+    _Atomic long long epoch;    /* bumped (under parkcv) by every submission: lost-wakeup guard */
 } _TrAsyncPool;
 
 /* One worker's attempt to find ONE runnable task without blocking: its
@@ -5240,16 +5271,17 @@ static void* _tr_pool_worker_main(void* arg) {
     _tr_tl_pool_worker = self;
     _tr_thread_crash_init();
     for (;;) {
+        /* Snapshot the submission epoch BEFORE looking for work: a task submitted after the
+         * snapshot bumps it, so the park below cannot sleep through that task's signal. (The old
+         * loop waited unconditionally: a submission landing between the empty find_work pass and
+         * the lock was a lost wakeup, and with every worker parked the task never ran.) */
+        long long seen = atomic_load_explicit(&pool->epoch, memory_order_acquire);
         _TrAsyncTask* t = _tr_pool_find_work(pool, self);
         if (t) { _tr_asynctask_run_and_complete(t); continue; }
-        if (pool->shutdown) break;
-        /* Nothing anywhere on this pass: park briefly. Re-checked in a
-         * loop (standard condvar usage) since a task can arrive, and a
-         * submitter can signal, between our last empty check and the
-         * lock below - the timeout is just a safety net against a missed
-         * wakeup race, not the primary mechanism. */
+        if (atomic_load(&pool->shutdown)) break;
         _tr_condmutex_lock(&pool->parkcv);
-        if (!pool->shutdown) _tr_condmutex_wait(&pool->parkcv);
+        while (!atomic_load(&pool->shutdown) && atomic_load_explicit(&pool->epoch, memory_order_acquire) == seen)
+            _tr_condmutex_wait(&pool->parkcv);
         _tr_condmutex_unlock(&pool->parkcv);
     }
     return NULL;
@@ -5292,6 +5324,7 @@ static _TrAsyncTask* _tr_asyncpool_spawn(_TrAsyncPool* pool, _tr_coro_fn fn, voi
         _tr_chan_send(pool->injector, (long long)(uintptr_t)t);
     }
     _tr_condmutex_lock(&pool->parkcv);
+    atomic_fetch_add_explicit(&pool->epoch, 1, memory_order_release);
     _tr_condmutex_signal(&pool->parkcv);
     _tr_condmutex_unlock(&pool->parkcv);
     return t;
@@ -5299,8 +5332,8 @@ static _TrAsyncTask* _tr_asyncpool_spawn(_TrAsyncPool* pool, _tr_coro_fn fn, voi
 
 static void _tr_asyncpool_free(_TrAsyncPool* pool) {
     if (!pool) return;
-    pool->shutdown = 1;
     _tr_condmutex_lock(&pool->parkcv);
+    atomic_store(&pool->shutdown, 1);   /* under the lock: a worker re-checks it there before waiting */
     /* Wake every parked worker, not just one - shutdown needs all of them
      * to observe `shutdown` and exit, not just whichever one wakes first. */
     for (int i = 0; i < pool->n_workers; i++) _tr_condmutex_signal(&pool->parkcv);

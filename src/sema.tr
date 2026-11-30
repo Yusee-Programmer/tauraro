@@ -2509,6 +2509,13 @@ extend Sema:
             self.error("[E-1] No method '" + method + "' found on type '" + cls + "'.\n      FIX: check the spelling; see the " + cls + " method list in docs/lang/16_concurrency.md.")
             return
         if want == 99: return
+        # Atomic: the plain ops take an optional trailing memory ordering (an int from
+        # std.async.thread: Relaxed / Acquire / Release / AcqRel / SeqCst).
+        if cls == "Atomic" and hl.len == want + 1 and (method == "load" or method == "get" or method == "store" or method == "set" or method == "add" or method == "fetch_add" or method == "sub" or method == "fetch_sub" or method == "swap" or method == "exchange" or method == "cas" or method == "compare_exchange"):
+            mut _ofam = self.firm_family(hl.get(want))
+            if _ofam != "" and _ofam != "int":
+                self.error("[E-5] Type mismatch: the memory ordering passed to 'Atomic." + method + "()' must be an ordering constant (an int) but is " + self.family_word(_ofam) + ".\n      FIX: from std.async.thread import Acquire, Release, Relaxed, AcqRel, SeqCst - e.g. a." + method + "(..., Acquire).")
+            want = want + 1
         if want != hl.len:
             mut pl = "s"
             if want == 1: pl = ""
@@ -3391,6 +3398,11 @@ extend Sema:
         if not self.classes.contains(n): return false
         if not self.classes.get(n).is_class: return false
         if n == "Vec" or n == "Map" or n == "List" or n == "Dict" or n == "Set" or ((n == "Box") and not self.classes.contains("Box")) or n == "Mutex" or n == "RwLock" or n == "Atomic" or n == "Shared" or n == "Weak" or n == "Option" or n == "Result" or n == "Chan" or n == "StringBuilder" or n == "StringObj": return false
+        # Runtime thread/pool/coroutine handles: std declares them as empty `pub class`es so the
+        # names import, but their C representation is a runtime struct (_TrThreadObj, _TrAsyncTask,
+        # _TrAsyncPool, ...) with NO refcount header - an ARC release decremented the struct's
+        # first word (a running task's fn pointer) and could free it under the worker.
+        if n == "Thread" or n == "ThreadPool" or n == "ThreadLocal" or n == "Coro" or n == "AsyncPool" or n == "AsyncTask": return false
         if self.ptr_aliased.contains(n): return false
         return true
 
@@ -11831,6 +11843,9 @@ extend Sema:
                 elif hobj_ty.name == "Atomic":
                     if method == "load" or method == "get" or method == "add" or method == "sub" or method == "swap" or method == "exchange" or method == "fetch_add" or method == "fetch_sub" or method == "load_relaxed" or method == "load_acquire" or method == "load_seqcst" or method == "add_relaxed" or method == "add_release" or method == "add_acqrel" or method == "sub_relaxed" or method == "sub_release":
                         ret_ty = AstType.init("int")
+                        # Atomic[bool]: loads / swaps read back a bool (codegen normalises to 0/1)
+                        if hobj_ty.args.len > 0 and hobj_ty.args.get(0).read().name == "bool" and (method == "load" or method == "get" or method == "swap" or method == "exchange" or method == "load_relaxed" or method == "load_acquire" or method == "load_seqcst"):
+                            ret_ty = AstType.init("bool")
                     elif method == "cas" or method == "compare_exchange" or method == "cas_weak" or method == "cas_acqrel":
                         ret_ty = AstType.init("bool")
                     elif method == "store" or method == "set" or method == "store_relaxed" or method == "store_release" or method == "store_seqcst":

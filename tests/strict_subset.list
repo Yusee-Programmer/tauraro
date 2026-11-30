@@ -39,7 +39,9 @@ examples/regions.tr
 examples/RULES.tr
 examples/term_demo.tr
 examples/zero_copy_views.tr
+tests/concurrency/async_pool_steal.tr
 tests/concurrency/atomic_cas.tr
+tests/concurrency/atomic_order_bool.tr
 tests/concurrency/lazy_value.tr
 tests/concurrency/once_blocks_losers.tr
 tests/concurrency/chan_pipeline.tr
