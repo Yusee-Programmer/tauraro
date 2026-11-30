@@ -205,9 +205,16 @@ NLL-precise (liveness-driven, path-aware), cross-block and cross-function:
 | **`[L-6]`** | An outer `ref` local that was assigned a local of an inner block / loop iteration is read after that local went out of scope. |
 | **`[L-4]`** | A returned borrow's region must be the declared one (or proven longer-lived via `where … outlives …`). |
 
-Method-mutability is **inferred**: a method counts as mutating only if it stores
-into `self.<field>`. So getters like `counter.value()` are allowed on a shared
-borrow; `counter.bump()` (which writes a field) is not. Zero false positives.
+Method-mutability is **inferred**, transitively: a method counts as mutating if it
+stores into `self.<field>`, calls a builtin mutator on a collection field
+(`self.items.append(x)`), or calls a mutating method of `self` or of a class-typed
+field (`self.add(x)`, `self.inner.bump()`) — computed to a fixpoint over the whole
+program. So getters like `counter.value()` are allowed on a shared borrow;
+`counter.bump()` (which writes a field, perhaps through a helper) is not.
+
+Borrow-ness is carried by the callee's signature, not the binding: `r = head(xs)`
+where `head` returns `ref str from xs` borrows `xs` exactly like `r: ref str =
+head(xs)`, with no annotation at the call site.
 
 ```python
 # Under --strict:

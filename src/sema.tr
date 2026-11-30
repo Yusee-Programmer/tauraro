@@ -198,6 +198,73 @@ def _stmt_mutates_self(s: Pointer[Stmt]) -> bool:
         case Stmt.SDefer(inner): return _stmt_mutates_self(inner)
         case _: return false
 
+# ---- transitive mutation summaries (roadmap 2.4, --strict [B-2]/[B-3]) --------------------
+# The method calls a method body makes on `self`, as "m" for `self.m(..)` and "f.m" for
+# `self.f.m(..)`. Statement-level expression positions (expression statements, let /
+# assignment / return values); a call nested inside another expression is not seen.
+def _self_call_of(e: Pointer[Expr], out: Vec[str]):
+    if e as usize == 0 as usize: return
+    match e.read():
+        case Expr.EMethodCall(obj, m, _):
+            if obj as usize == 0 as usize: return
+            match obj.read():
+                case Expr.EIdent(on):
+                    if on == "self": out.push(m)
+                case Expr.EPropAccess(po, pf):
+                    if po as usize != 0 as usize:
+                        match po.read():
+                            case Expr.EIdent(pon):
+                                if pon == "self": out.push(pf + "." + m)
+                            case _: pass
+                case _: pass
+        case _: pass
+
+def _block_self_calls(b: Block, out: Vec[str]):
+    mut i = 0
+    while i < b.stmts.len:
+        _stmt_self_calls(b.stmts.get(i), out)
+        i = i + 1
+
+def _pblock_self_calls(pb: Pointer[Block], out: Vec[str]):
+    if pb as usize == 0 as usize: return
+    _block_self_calls(pb.read(), out)
+
+def _stmt_self_calls(s: Pointer[Stmt], out: Vec[str]):
+    if s as usize == 0 as usize: return
+    match s.read():
+        case Stmt.SExpr(e): _self_call_of(e, out)
+        case Stmt.SLet(_, _, _, _, _, _, v): _self_call_of(v, out)
+        case Stmt.SAssign(_, v): _self_call_of(v, out)
+        case Stmt.SReturn(v): _self_call_of(v, out)
+        case Stmt.SIf(_, then_b, elifs, else_b):
+            _block_self_calls(then_b, out)
+            mut i = 0
+            while i < elifs.len:
+                _pblock_self_calls(elifs.get(i).body, out)
+                i = i + 1
+            _block_self_calls(else_b, out)
+        case Stmt.SWhile(_, body, _): _block_self_calls(body, out)
+        case Stmt.SFor(_, _, body, _, _): _block_self_calls(body, out)
+        case Stmt.SForUnpack(_, _, body): _block_self_calls(body, out)
+        case Stmt.SUnsafe(body): _block_self_calls(body, out)
+        case Stmt.SWith(_, _, body): _block_self_calls(body, out)
+        case Stmt.STaskGroup(body): _block_self_calls(body, out)
+        case Stmt.SGpuBlock(body): _block_self_calls(body, out)
+        case Stmt.SMatch(_, arms):
+            mut i = 0
+            while i < arms.len:
+                _pblock_self_calls(arms.get(i).body, out)
+                i = i + 1
+        case Stmt.STry(try_body, catches, finally_b):
+            _block_self_calls(try_body, out)
+            mut i = 0
+            while i < catches.len:
+                _pblock_self_calls(catches.get(i).read().body, out)
+                i = i + 1
+            _block_self_calls(finally_b, out)
+        case Stmt.SDefer(inner): _stmt_self_calls(inner, out)
+        case _: pass
+
 # ---- alias-assignment pre-scan (bug log: early-exit/alias double free) -------------------
 # `v = h.items` / `v = other` / `v = coll.get(i)` re-points a local collection at memory it does
 # NOT own. The local's drop decision is taken at each exit (return/break/continue) from the flags
@@ -537,6 +604,8 @@ pub class Sema:
                                         # (class/enum/interface `from r`) — feeds the L-2 check
     pub cur_func_borrowers: Vec[str]   # outlives engine: cross-fn ref-borrow edges (borrowers ...)
     pub cur_func_sources:   Vec[str]   # ... and immediate sources) collected during lower_func
+    pub cur_func_chk_borrowers: Vec[str]  # --strict CHECK-only borrow edges (roadmap 2.1): added to the
+    pub cur_func_chk_sources:   Vec[str]  # borrow check after elision is decided, so codegen is unchanged
     pub strict_mode: bool               # --strict: alloc outside unsafe -> hard [U-1] error
     pub no_heap: bool                   # --no-heap: reject heap-allocating constructs -> [H-1] error (bare-metal zero-heap guarantee)
     pub heap_boxes_tuples: bool         # true when the selected backend heap-allocates tuples/enums (llvm/native). The C backend keeps them as stack value structs, so under --no-heap it allows them; the other backends must reject them to keep the zero-heap guarantee honest.
@@ -714,6 +783,8 @@ extend Sema:
         s.current_region_params  = Vec[str].init(0)
         s.cur_func_borrowers     = Vec[str].init(0)
         s.cur_func_sources       = Vec[str].init(0)
+        s.cur_func_chk_borrowers = Vec[str].init(0)
+        s.cur_func_chk_sources   = Vec[str].init(0)
         s.strict_mode            = false
         s.no_heap                = false
         s.heap_boxes_tuples      = false
@@ -2269,6 +2340,74 @@ extend Sema:
         mut vb = "were"
         if nargs == 1: vb = "was"
         self.error("[E-4] '" + fam + "." + method + "()' takes " + want_s + " argument" + pl + " but " + nargs.to_str() + " " + vb + " given.\n      FIX: see the built-in method list in the language docs.")
+
+    # Roadmap 2.4 (--strict): make `mutating_methods` TRANSITIVE. A method also mutates
+    # self when it calls a mutating method on self (`self.add(x)`), a builtin mutator on a
+    # collection field (`self.items.append(x)`), or a mutating method of a class-typed
+    # field (`self.inner.bump()`). Iterated to a fixpoint over every class method.
+    pub def close_mutating_methods(self, prog: Program):
+        # Parallel arrays: method key "Type.m" (repeated) and one self-call per entry.
+        mut ck = Vec[str].init(32)
+        mut cc = Vec[str].init(32)
+        mut i = 0
+        while i < prog.decls.len:
+            match prog.decls.get(i).read():
+                case Decl.DClass(mc):
+                    mut mmi = 0
+                    while mmi < mc.methods.len:
+                        mut cl = Vec[str].init(2)
+                        _block_self_calls(mc.methods.get(mmi).body, cl)
+                        mut cj = 0
+                        while cj < cl.len:
+                            ck.push(mc.name + "." + mc.methods.get(mmi).name)
+                            cc.push(cl.get(cj))
+                            cj = cj + 1
+                        mmi = mmi + 1
+                case Decl.DExtend(mtarget, mmethods):
+                    mut emi = 0
+                    while emi < mmethods.len:
+                        mut cl2 = Vec[str].init(2)
+                        _block_self_calls(mmethods.get(emi).body, cl2)
+                        mut cj2 = 0
+                        while cj2 < cl2.len:
+                            ck.push(mtarget + "." + mmethods.get(emi).name)
+                            cc.push(cl2.get(cj2))
+                            cj2 = cj2 + 1
+                        emi = emi + 1
+                case _: pass
+            i = i + 1
+        mut changed = true
+        mut rounds = 0
+        while changed and rounds < 64:
+            changed = false
+            rounds = rounds + 1
+            mut k = 0
+            while k < ck.len:
+                mut key = ck.get(k)
+                if not self.mutating_methods.contains(key):
+                    mut kd = key.find(".")
+                    if kd > 0 and self._self_call_mutates(key.slice(0, kd), cc.get(k)):
+                        self.mutating_methods.insert(key, true)
+                        changed = true
+                k = k + 1
+
+    pub def _self_call_mutates(self, cls: str, call: str) -> bool:
+        mut dot = call.find(".")
+        if dot < 0: return self.mutating_methods.contains(cls + "." + call)
+        mut fname = call.slice(0, dot)
+        mut m = call.slice(dot + 1, call.len())
+        if not self.classes.contains(cls): return false
+        mut c = self.classes.get(cls)
+        mut fi = 0
+        while fi < c.fields.len:
+            mut fld = c.fields.get(fi)
+            if fld.name == fname and fld.ty as usize != 0 as usize:
+                mut tn = fld.ty.read().name
+                if tn == "List" or tn == "Vec" or tn == "Dict" or tn == "Map" or tn == "Set" or tn == "Deque":
+                    return _is_coll_mutator(m) or m == "set"
+                return self.mutating_methods.contains(tn + "." + m)
+            fi = fi + 1
+        return false
 
     # True when class `cls_name` (or a base class) declares a field named `name`.
     pub def class_has_field(self, cls_name: str, name: str) -> bool:
@@ -4538,6 +4677,26 @@ extend Sema:
 
     # [L-5] True iff `obj.field` names a `ref` (borrow) field. Sound: returns false
     # whenever the object's class or the field can't be resolved (never over-flags).
+    # The argument a call `f(.., x, ..)` borrows from when f returns `ref T from p` or a
+    # borrow-holding `T from p` (p = x's position): x's name, else "".
+    pub def _call_borrow_source(self, val: Pointer[Expr]) -> str:
+        if val as usize == 0 as usize: return ""
+        match val.read():
+            case Expr.ECall(cb_callee, cb_args):
+                if cb_callee as usize == 0 as usize: return ""
+                match cb_callee.read():
+                    case Expr.EIdent(cb_fn):
+                        mut cb_sym = self.resolve(cb_fn)
+                        if cb_sym.name != "" and cb_sym.ty as usize != 0 as usize:
+                            mut cb_ret = cb_sym.ty.read()
+                            if (cb_ret.is_borrow or cb_ret.from_regions.len > 0) and cb_ret.from_index >= 0 and cb_ret.from_index < cb_args.len:
+                                match cb_args.get(cb_ret.from_index).read():
+                                    case Expr.EIdent(cb_src): return cb_src
+                                    case _: pass
+                    case _: pass
+            case _: pass
+        return ""
+
     pub def field_is_borrow(self, obj: Pointer[Expr], field: str) -> bool:
         if obj as usize == 0 as usize: return false
         mut cls_name = ""
@@ -5440,6 +5599,7 @@ extend Sema:
                             emi = emi + 1
                     case _: pass
                 i = i + 1
+            self.close_mutating_methods(prog)
 
         # Module-level globals whose type is NOT a plain literal (`mut h = Holder()`,
         # `mut n = make()`, `mut t = [1, 2]`) cannot be pre-registered by NAME+TYPE above:
@@ -7970,6 +8130,8 @@ extend Sema:
         # outlives engine: collect cross-fn ref-borrow edges while lowering the body.
         self.cur_func_borrowers = Vec[str].init(2)
         self.cur_func_sources   = Vec[str].init(2)
+        self.cur_func_chk_borrowers = Vec[str].init(0)
+        self.cur_func_chk_sources   = Vec[str].init(0)
         mut saved_alias_assigned = self.alias_assigned
         mut saved_defer_names = self.defer_names
         mut saved_unset_fields = self.unset_fields
@@ -7991,6 +8153,13 @@ extend Sema:
         if self.strict_mode:
             # [B-4] Fail closed (roadmap 0.2): a function the MIR checks cannot fully
             # analyse is an error under --strict, never a silent skip of [B-1]/[B-2]/[B-3].
+            # Roadmap 2.1: borrows carried through un-annotated bindings (`r = head(xs)`)
+            # join the CHECK only (elision was already decided above without them).
+            mut _cki = 0
+            while _cki < self.cur_func_chk_borrowers.len:
+                hf.borrow_borrowers.push(self.cur_func_chk_borrowers.get(_cki))
+                hf.borrow_sources.push(self.cur_func_chk_sources.get(_cki))
+                _cki = _cki + 1
             if not f.is_lib:
                 mut _unk = mir_unchecked_kind(hf)
                 if _unk != "":
@@ -9071,6 +9240,15 @@ extend Sema:
                                 self.unset_track(sa_decl_name, val)
                                 self._mark_open_if_empty(sa_decl_name, hv)
                                 self._mark_handle_borrow(sa_decl_name, val, hv)
+                                # Roadmap 2.1 (--strict): `r = f(xs)` where f returns `ref .. from p`
+                                # (or a `T from p` borrow holder) makes r borrow that argument, exactly
+                                # like `mut r = f(xs)` / `r: ref T = f(xs)` — the borrow is part of the
+                                # callee's return type, so the binding needs no annotation.
+                                if self.strict_mode:
+                                    mut _ib_src = self._call_borrow_source(val)
+                                    if _ib_src != "":
+                                        self.cur_func_chk_borrowers.push(sa_decl_name)
+                                        self.cur_func_chk_sources.push(_ib_src)
                                 # Like `mut x = expr`: remember what the new binding is CERTAIN to hold.
                                 mut _ib_firm = self.firm_family(hv)
                                 mut _ib_ty = self.firm_type(hv)

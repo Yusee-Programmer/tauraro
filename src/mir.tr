@@ -148,6 +148,7 @@ pub class BorrowEdge:
     pub is_exclusive: bool # a `mut x: ref T` (exclusive/mutable borrow) vs `x: ref T` (shared/read-only)
     pub decl_idx: int      # index of the statement in decl_block that creates the borrow (-1 = unknown)
     pub path: str          # borrowed sub-place of `source` ("" = the whole object; "name" for `c.name`)
+    pub check_only: bool   # recorded for the --strict borrow CHECK only, never used to elide
     pub via_collection: bool # borrows a COLLECTION ELEMENT (`ref T = coll.get(k)` / `coll[i]`):
                              # eliding the retain is sound only if `source` is also never
                              # MUTATED while the borrower is live (a mutation can free the
@@ -237,6 +238,7 @@ extend MirBuilder:
         e.is_exclusive = exclusive
         e.path = ""
         e.via_collection = false
+        e.check_only = false
         self.borrows.push(e)
 
     # As record_borrow, but for a COLLECTION-ELEMENT borrow (`ref T = coll.get(k)`).
@@ -249,6 +251,7 @@ extend MirBuilder:
         e.is_exclusive = exclusive
         e.path = ""
         e.via_collection = true
+        e.check_only = false
         self.borrows.push(e)
 
     # Borrow of a sub-place (`ref T = c.name`): behaves like a collection-element borrow
@@ -263,6 +266,7 @@ extend MirBuilder:
         e.is_exclusive = exclusive
         e.path = path
         e.via_collection = true
+        e.check_only = false
         self.borrows.push(e)
 
     # Record a write through `root.path` performed by the statement just pushed.
@@ -370,6 +374,14 @@ def lower_stmts(b: MirBuilder, hb: HirBlock):
                             # `ref T = coll[i]` borrows the indexed element.
                             match iobj.read():
                                 case HirExpr.EIdent(cnm2, _, _): b.record_coll_borrow(nm, cnm2, _slet_mut or slet_ty.is_mut_borrow)
+                                case HirExpr.EPropAccess(_, _, _):
+                                    # `ref T = c.items[i]` borrows an element of the sub-place
+                                    # `c.items` (roadmap 2.4: so `c.reset()` while it is live is
+                                    # caught). Check-only: it never enables an elision.
+                                    mut ib_root = _pl_root(iobj)
+                                    if ib_root != "":
+                                        b.record_path_borrow(nm, ib_root, _pl_path(iobj), _slet_mut or slet_ty.is_mut_borrow)
+                                        b.borrows.get(b.borrows.len - 1).check_only = true
                                 case _: pass
                         case _: pass
             case HirStmt.SAssign(tgt, val):
@@ -748,6 +760,8 @@ pub def lower_function(hf: HirFunction) -> MirFunction:
         he.source   = hf.borrow_sources.get(hbi)
         he.path = ""
         he.decl_idx = -1
+        he.check_only = false
+        he.via_collection = false
         he.decl_block = -1   # sema doesn't know the MIR block → skip per-point, use
                              # only the (always-valid) cross-block liveness check
         mf.borrows.push(he)
@@ -1370,6 +1384,7 @@ pub def mir_proven_borrows(hf: HirFunction) -> Vec[str]:
         # edges (decl_block==-1, from a `-> ref` call) whose source provably outlives
         # the borrower by cross-block liveness. Both are sound to elide.
         mut proven = outl.get(i)
+        if edge.check_only: proven = false
         # Collection-element borrow (`ref T = coll.get(k)` / `coll[i]`): eliding the
         # retain is sound ONLY if the source collection is not touched anywhere the
         # borrower is still live — any read/write/pass could mutate it and free the
