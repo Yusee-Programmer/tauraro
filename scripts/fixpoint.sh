@@ -20,23 +20,10 @@ SEED_CHECK=1
 CC="${CC:-cc}"
 WORK="${WORK:-$ROOT/fixpoint_work}"
 rm -rf "$WORK"; mkdir -p "$WORK"
-case "$(uname -s)" in
-    Linux)  LIBS="-lm -lpthread -lrt"; CFLAGS="-std=gnu11 -D_GNU_SOURCE -D_XOPEN_SOURCE=700" ;;
-    Darwin) LIBS="-lm"; CFLAGS="" ;;
-    *)      LIBS="-lm -lpthread"; CFLAGS="-D_GNU_SOURCE" ;;
-esac
 
 t0=$(date +%s)
 echo "==> stage0: $CC bootstrap/c (parallel)"
-# Compile each seed file to an object in parallel, then link (the seed is ~8 MB of C).
-mkdir -p "$WORK/obj"
-JOBS="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)}"
-export CC CFLAGS WORK
-find bootstrap/c -name '*.c' | awk '{ printf "%s\t%s/obj/%06d.o\n", $0, ENVIRON["WORK"], NR }' > "$WORK/objs.txt"
-# shellcheck disable=SC2016
-tr '\t' '\n' < "$WORK/objs.txt" | xargs -n 2 -P "$JOBS" sh -c '$CC -O1 -w -fno-strict-aliasing -Ibootstrap/c $CFLAGS -c "$0" -o "$1"'
-# shellcheck disable=SC2046
-"$CC" -o "$WORK/stage0" $(cut -f2 "$WORK/objs.txt") $LIBS
+CC="$CC" bash scripts/stage0.sh "$WORK/stage0"
 
 # build <compiler> <out>: compile src/main.tr with <compiler> from the repo root.
 build() {

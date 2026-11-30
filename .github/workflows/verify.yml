@@ -52,8 +52,7 @@ jobs:
       - name: Build tauraroc (stage0 from bootstrap/c, then stage1)
         run: |
           set -e
-          gcc -O1 -w -fno-strict-aliasing -Ibootstrap/c -std=gnu11 -D_GNU_SOURCE -D_XOPEN_SOURCE=700 \
-              $(find bootstrap/c -name '*.c') -o stage0 -lm -lpthread -lrt
+          CC=gcc bash scripts/stage0.sh ./stage0
           ./stage0 src/main.tr -o tauraroc --link runtime/tauraro_llvm.c
           rm -rf build stage0
           ./tauraroc --version
@@ -86,8 +85,7 @@ jobs:
       - name: Build tauraroc
         run: |
           set -e
-          gcc -O1 -w -fno-strict-aliasing -Ibootstrap/c -std=gnu11 -D_GNU_SOURCE -D_XOPEN_SOURCE=700 \
-              $(find bootstrap/c -name '*.c') -o stage0 -lm -lpthread -lrt
+          CC=gcc bash scripts/stage0.sh ./stage0
           ./stage0 src/main.tr -o tauraroc --link runtime/tauraro_llvm.c
           rm -rf build stage0
       - name: Fuzz (long run, date-seeded)
