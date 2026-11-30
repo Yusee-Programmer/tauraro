@@ -2015,6 +2015,28 @@ extend Sema:
                                 break
                             ti2 = ti2 + 1
                 case _: pass
+        # `f(xs)` with `xs: List[str]` (certain) into a `List[int]` parameter: the element types of two
+        # collections of the same kind must agree (scalar families only - certain facts, so no false positive).
+        if (exp_ty.name == "List" or exp_ty.name == "Vec" or exp_ty.name == "Set" or exp_ty.name == "Dict" or exp_ty.name == "Map") and exp_ty.args.len > 0 and not _is_invalid_ptr(e as usize):
+            match e.read():
+                case HirExpr.EIdent(_, _, _):
+                    mut cft = self.firm_type(e)
+                    if cft.args.len == 0 and (cft.name == "List" or cft.name == "Dict"):
+                        # the kind is certain; take the element types from the variable's inferred type
+                        mut hty = hir_expr_type(e)
+                        if hty.name == cft.name: cft = hty
+                    mut same_kind = cft.name == exp_ty.name or ((cft.name == "List" or cft.name == "Vec") and (exp_ty.name == "List" or exp_ty.name == "Vec")) or ((cft.name == "Dict" or cft.name == "Map") and (exp_ty.name == "Dict" or exp_ty.name == "Map"))
+                    if same_kind and cft.args.len == exp_ty.args.len:
+                        mut cai = 0
+                        while cai < cft.args.len:
+                            mut want_f = self.decl_family(exp_ty.args.get(cai).read())
+                            mut got_f = self.decl_family(cft.args.get(cai).read())
+                            mut scal = (want_f == "int" or want_f == "float" or want_f == "bool" or want_f == "str") and (got_f == "int" or got_f == "float" or got_f == "bool" or got_f == "str")
+                            if scal and self.family_mismatch(want_f, got_f):
+                                self.error("[E-5] Type mismatch: " + what + " expects '" + self.io_ty_str(exp_ty) + "' but is given a '" + self.io_ty_str(cft) + "'.\n      FIX: pass a collection whose element type matches, or convert the elements first.")
+                                return
+                            cai = cai + 1
+                case _: pass
         # (checked inside unsafe: too - these are plain type / arity facts)
         mut ef = self.decl_family(exp_ty)
         mut af = self.firm_family(e)
