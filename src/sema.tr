@@ -453,6 +453,12 @@ pub class Sema:
     pub tr_calls:            Vec[str]        # `_tr_*` runtime-intrinsic names called without a declaration (checked by the driver against the runtime header)
     pub tr_call_where:       Vec[str]        # "file:line" of each
     pub decl_files:          Vec[str]        # source file of each prog.decls entry (parallel; empty = every decl is in current_file)
+    # Module privacy ([V-1] items, [V-2] fields): "f:name" / "c:name" / "g:name" / "m:Class.meth" /
+    # "F:Class.field" / "P:Class" (has private fields) -> the one file allowed to use it ("" = public or ambiguous).
+    pub priv_owner:          Map[str, str]
+    pub priv_seen:           Map[str, bool]
+    pub priv_pub_globals:    Map[str, bool]  # "file|name" of `pub` module-level variables
+    pub priv_on:             bool
     pub current_func_name:  str
     pub current_class_name: str
     pub none_globals: Map[str, bool]   # module-level `mut x = None` (untyped) globals
@@ -618,6 +624,10 @@ extend Sema:
         s.type_alias_elem = Map[str, str].init(32)
         s.current_file    = ""
         s.decl_files      = Vec[str].init(1)
+        s.priv_owner      = Map[str, str].init(64)
+        s.priv_seen       = Map[str, bool].init(8)
+        s.priv_pub_globals = Map[str, bool].init(8)
+        s.priv_on         = false
         s.tr_calls        = Vec[str].init(1)
         s.tr_call_where   = Vec[str].init(1)
         s.current_func_name  = ""
@@ -993,6 +1003,150 @@ extend Sema:
             return "Pointer[T]: raw pointer to a T (C T*); use unsafe: for arithmetic."
         else:
             return "No info available for '" + name + "'."
+
+    # -- Module privacy ([V-1] / [V-2]) ---------------------------------------
+    # Everything is private to its source file unless declared `pub` (docs/lang/15_modules.md): a non-pub
+    # function, class, enum, interface, module-level variable or method cannot be used from another module,
+    # a non-pub field cannot be read or written there, and a class with non-pub fields cannot be built
+    # field-by-field (`C()`) outside its module. The unity build merges every module into one namespace,
+    # so the owner file of each private name is recorded here and every use is checked against it.
+    pub def priv_set(self, key: str, file: str):
+        if self.priv_owner.contains(key):
+            if self.priv_owner.get(key) != file: self.priv_owner.insert(key, "")
+            return
+        self.priv_owner.insert(key, file)
+
+    pub def priv_set_pub(self, key: str):
+        self.priv_owner.insert(key, "")
+
+    pub def priv_class(self, c: ClassDef, df: str):
+        if c.is_public: self.priv_set_pub("c:" + c.name)
+        else: self.priv_set("c:" + c.name, df)
+        mut fi = 0
+        while fi < c.fields.len:
+            mut fd = c.fields.get(fi)
+            if fd.is_public: self.priv_set_pub("F:" + c.name + "." + fd.name)
+            else:
+                self.priv_set("F:" + c.name + "." + fd.name, df)
+                self.priv_set("P:" + c.name, df)
+            fi = fi + 1
+        mut mi = 0
+        while mi < c.methods.len:
+            self.priv_method(c.name, c.methods.get(mi), df)
+            mi = mi + 1
+
+    pub def priv_method(self, cn: str, m: FunctionDef, df: str):
+        # dunder hooks (`__str__`, `__eq__`, ...) are invoked by the language itself
+        if m.is_public or m.name.starts_with("__"): self.priv_set_pub("m:" + cn + "." + m.name)
+        else: self.priv_set("m:" + cn + "." + m.name, df)
+
+    pub def build_privacy(self, prog: Program):
+        if self.decl_files.len != prog.decls.len: return
+        mut i = 0
+        while i < prog.decls.len:
+            mut df = self.decl_files.get(i)
+            match prog.decls.get(i).read():
+                case Decl.DFunction(f):
+                    if f.is_public or f.is_extern or f.name == "main": self.priv_set_pub("f:" + f.name)
+                    else: self.priv_set("f:" + f.name, df)
+                case Decl.DClass(c): self.priv_class(c, df)
+                case Decl.DActor(c2): self.priv_class(c2, df)
+                case Decl.DEnum(e):
+                    if e.is_public: self.priv_set_pub("c:" + e.name)
+                    else: self.priv_set("c:" + e.name, df)
+                    mut emi = 0
+                    while emi < e.methods.len:
+                        self.priv_method(e.name, e.methods.get(emi), df)
+                        emi = emi + 1
+                case Decl.DInterface(it):
+                    if it.is_public: self.priv_set_pub("c:" + it.name)
+                    else: self.priv_set("c:" + it.name, df)
+                case Decl.DExtend(et, ems):
+                    mut xmi = 0
+                    while xmi < ems.len:
+                        self.priv_method(et, ems.get(xmi), df)
+                        xmi = xmi + 1
+                case Decl.DExtern(_, efs):
+                    mut xfi = 0
+                    while xfi < efs.len:
+                        self.priv_set_pub("f:" + efs.get(xfi).name)
+                        xfi = xfi + 1
+                case Decl.DTopLevelStmt(gs):
+                    match gs.read():
+                        case Stmt.SLet(gn, _, _, _, _, _, _):
+                            if self.priv_pub_globals.contains(df + "|" + gn): self.priv_set_pub("g:" + gn)
+                            else: self.priv_set("g:" + gn, df)
+                        case _: pass
+                case _: pass
+            i = i + 1
+        self.priv_on = true
+
+    # Owner file when using `key` from the current file is a privacy violation, else "".
+    pub def priv_violation(self, key: str) -> str:
+        if not self.priv_on or self.infer_mode: return ""
+        if not self.priv_owner.contains(key): return ""
+        mut ow = self.priv_owner.get(key)
+        if ow == "" or ow == self.current_file: return ""
+        mut seen_k = self.current_file + ":" + self.current_line.to_str() + ":" + key
+        if self.priv_seen.contains(seen_k): return ""
+        self.priv_seen.insert(seen_k, true)
+        return ow
+
+    # A bare name (call, value, constructor) that is not a local variable.
+    pub def priv_use_name(self, n: str, is_call: bool):
+        if not self.priv_on or self.infer_mode or n == "" or self.is_local_var(n): return
+        mut ow = self.priv_violation("f:" + n)
+        if ow != "":
+            self.error("[V-1] function '" + n + "' is private to " + ow + ": it is declared without `pub`, so other modules cannot use it.\n      FIX: add `pub` to its declaration (`pub def " + n + "(...)`) if it is part of that module's API, or call one of its public functions instead.")
+            return
+        ow = self.priv_violation("c:" + n)
+        if ow != "":
+            self.error("[V-1] type '" + n + "' is private to " + ow + ": it is declared without `pub`, so other modules cannot use it.\n      FIX: declare it `pub` if it is part of that module's API.")
+            return
+        if is_call:
+            ow = self.priv_violation("P:" + n)
+            if ow != "":
+                self.error("[V-2] class '" + n + "' has private fields (" + self.priv_field_list(n) + "), so `" + n + "()` cannot build it outside " + ow + ": that would bypass the module's own initialisation of those fields.\n      FIX: use the module's public constructor (e.g. `" + n + ".init(...)`), or declare the fields `pub` if callers may set them.")
+                return
+        ow = self.priv_violation("g:" + n)
+        if ow != "":
+            self.error("[V-1] module-level variable '" + n + "' is private to " + ow + ": it is declared without `pub`, so other modules cannot read or write it.\n      FIX: declare it `pub` (`pub mut " + n + " = ...`) if it is part of that module's API, or go through a public function of that module.")
+
+    pub def priv_field_list(self, cn: str) -> str:
+        if not self.classes.contains(cn): return ""
+        mut c = self.classes.get(cn)
+        mut out = ""
+        mut fi = 0
+        while fi < c.fields.len:
+            if not c.fields.get(fi).is_public:
+                if out != "": out = out + ", "
+                out = out + c.fields.get(fi).name
+            fi = fi + 1
+        return out
+
+    pub def priv_use_field(self, cn: str, prop: str):
+        mut ow = self.priv_violation("F:" + cn + "." + prop)
+        if ow != "":
+            self.error("[V-2] field '" + prop + "' of class '" + cn + "' is private to " + ow + ": it is declared without `pub`, so code in other modules cannot read or write it.\n      FIX: use a public method of '" + cn + "', or declare the field `pub " + prop + ": ...` if it is part of the class's API.")
+
+    pub def priv_use_method(self, cn: str, m: str):
+        if not self.priv_on or self.infer_mode: return
+        if not self.priv_owner.contains("m:" + cn + "." + m): return
+        # a method that implements an interface method is part of that interface's (public) contract
+        if self.classes.contains(cn):
+            mut c = self.classes.get(cn)
+            mut ii = 0
+            while ii < c.iface_names.len:
+                if self.interfaces.contains(c.iface_names.get(ii)):
+                    mut idef = self.interfaces.get(c.iface_names.get(ii))
+                    mut imi = 0
+                    while imi < idef.methods.len:
+                        if idef.methods.get(imi).name == m: return
+                        imi = imi + 1
+                ii = ii + 1
+        mut ow = self.priv_violation("m:" + cn + "." + m)
+        if ow != "":
+            self.error("[V-1] method '" + cn + "." + m + "' is private to " + ow + ": it is declared without `pub`, so other modules cannot call it.\n      FIX: declare it `pub def " + m + "(...)` if it is part of the class's API, or call a public method instead.")
 
     pub def error(self, msg: str):
         mut loc = ""
@@ -4774,6 +4928,7 @@ extend Sema:
 
         # [N-5] must run before register_decl, which appends `extend` methods to their class.
         self.check_duplicate_decls(prog)
+        self.build_privacy(prog)
         mut i = 0
         mut root_file = self.current_file
         while i < prog.decls.len:
@@ -4832,6 +4987,7 @@ extend Sema:
         mut pre_global_hir = Map[int, Pointer[HirStmt]].init(4)
         mut pgi = 0
         while pgi < prog.decls.len:
+            if self.decl_files.len == prog.decls.len: self.current_file = self.decl_files.get(pgi)
             match prog.decls.get(pgi).read():
                 case Decl.DTopLevelStmt(pgs):
                     match pgs.read():
@@ -4841,6 +4997,7 @@ extend Sema:
                         case _: pass
                 case _: pass
             pgi = pgi + 1
+        self.current_file = root_file
 
         i = 0
         while i < prog.decls.len:
@@ -9986,6 +10143,7 @@ extend Sema:
             case Expr.ELitChar(v): return box_hirexpr(HirExpr.ELitChar(v, AstType.init("char")))
             case Expr.ELitNone: return box_hirexpr(HirExpr.ELitNone(AstType.init("None")))
             case Expr.EIdent(name):
+                if self.priv_on: self.priv_use_name(name, false)
                 mut sym = self.resolve(name)
                 mut ty = sym.ty.read()
                 # [N-3] Undefined name: not a scope/global symbol, not a function/
@@ -10195,6 +10353,15 @@ extend Sema:
                         case Expr.ELitFloat(_lc2): self.error("[E-5] Type mismatch: a number is not callable.\n      FIX: put an operator between the number and the parenthesised value, or call a function by name.")
                         case Expr.ELitStr(_lc3, _lc3b): self.error("[E-5] Type mismatch: a string is not callable.\n      FIX: put an operator between the string and the parenthesised value, or call a function by name.")
                         case Expr.ELitBool(_lc4): self.error("[E-5] Type mismatch: a bool is not callable.\n      FIX: put an operator between the value and the parenthesised value, or call a function by name.")
+                        case _: pass
+                if callee as usize != 0 as usize and self.priv_on:
+                    match callee.read():
+                        case Expr.EIdent(pv_n): self.priv_use_name(pv_n, true)
+                        case Expr.EIndex(pv_b, _):
+                            if pv_b as usize != 0 as usize:
+                                match pv_b.read():
+                                    case Expr.EIdent(pv_n2): self.priv_use_name(pv_n2, true)
+                                    case _: pass
                         case _: pass
                 if callee as usize != 0 as usize:
                     match callee.read():
@@ -11576,6 +11743,7 @@ extend Sema:
                 elif self.classes.contains(hobj_ty.name):
                     mut _cls = self.classes.get(hobj_ty.name)
                     mut _hty_n = hobj_ty.name
+                    if self.priv_on: self.priv_use_method(_hty_n, method)
                     mut _is_builtin_dispatch = _hty_n == "Thread" or _hty_n == "Atomic" or _hty_n == "ThreadLocal" or _hty_n == "ThreadPool" or _hty_n == "Mutex" or _hty_n == "RwLock" or _hty_n == "Chan" or _hty_n == "Channel" or _hty_n == "Shared" or _hty_n == "Weak" or _hty_n == "StringBuilder" or _hty_n == "OS" or _hty_n == "Process" or _hty_n == "Env" or _hty_n == "Hash" or _hty_n == "File" or _hty_n == "AsyncPool" or _hty_n == "AsyncTask"
                     # Env/OS/Process/File are plain std classes whose every method is declared in source,
                     # so a misspelt method on them is still a clean early error.
@@ -11785,6 +11953,7 @@ extend Sema:
                 mut _pa_cn = hobj_ty_n
                 # a shared handle forwards field reads to the class it wraps (`flags: Shared[Flags]` -> `flags.port`)
                 if (_pa_cn == "Shared" or _pa_cn == "Arc" or _pa_cn == "Rc") and hobj_ty_full.args.len == 1: _pa_cn = hobj_ty_full.args.get(0).read().name
+                if self.priv_on: self.priv_use_field(_pa_cn, prop)
                 if self.classes.contains(_pa_cn) and not self.ambiguous_classes.contains(_pa_cn) and _pa_cn != "Result" and _pa_cn != "Option" and not self.is_builtin_dispatch_class(_pa_cn):
                     if not self.class_has_field(_pa_cn, prop) and not self.class_method_exists(_pa_cn, prop) and not self.is_universal_method(prop):
                         self.error("[E-7] Type '" + _pa_cn + "' has no field '" + prop + "'.\n      FIX: check the spelling, or declare 'pub " + prop + ": <type>' in the class.")

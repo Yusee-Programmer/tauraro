@@ -74,6 +74,14 @@ pub class ModuleResolver:
     pub import_errors:    Vec[str]   # "file:line: [N-7] ..." for unresolved imports
     pub pending_syms:     Vec[str]   # "file|line|module|name" for `from m import name`, checked once everything is loaded
     pub last_found:       bool       # set by resolve_module_path
+    # `# @trusted` is honoured only for std/ and the compiler's own sources, or for a module named by
+    # `--allow-trusted=<module>` (reported in trust_notes); elsewhere it is ignored with a warning.
+    pub allow_trusted:    Vec[str]
+    pub allow_used:       Vec[bool]
+    pub trust_notes:      Vec[str]
+    pub trust_warnings:   Vec[str]
+    pub root_cache:       Map[str, bool]
+    pub pub_globals:      Vec[str]   # "file|name" of every `pub` module-level variable
 
 extend ModuleResolver:
     pub def init() -> ModuleResolver:
@@ -90,6 +98,12 @@ extend ModuleResolver:
         r.import_errors    = Vec[str].init(0)
         r.pending_syms     = Vec[str].init(0)
         r.last_found       = true
+        r.allow_trusted    = Vec[str].init(0)
+        r.allow_used       = Vec[bool].init(0)
+        r.trust_notes      = Vec[str].init(0)
+        r.trust_warnings   = Vec[str].init(0)
+        r.root_cache       = Map[str, bool].init(8)
+        r.pub_globals      = Vec[str].init(8)
         r.search_paths.push(".")
         r.search_paths.push("tauraro")
         r.search_paths.push("..")
@@ -265,13 +279,81 @@ extend ModuleResolver:
         if n == "Shared" or n == "Weak" or n == "Chan" or n == "Channel" or n == "Atomic" or n == "Mutex" or n == "RwLock" or n == "Thread" or n == "ThreadPool" or n == "ThreadLocal" or n == "StringBuilder" or n == "StringObj" or n == "Bytes" or n == "String" or n == "Any" or n == "Future" or n == "Task" or n == "AsyncTask" or n == "AsyncPool": return true
         return false
 
+    # Visibility of `name` among the declarations of module `mod`: 1 public (or not privacy-checked),
+    # 0 declared there only without `pub`, -1 not declared there.
+    pub def _import_visibility(self, mod: str, name: str) -> int:
+        mut mfile = ""
+        mut mi = 0
+        while mi < self.mod_dot_paths.len:
+            if self.mod_dot_paths.get(mi) == mod and mi < self.mod_file_paths.len: mfile = self.mod_file_paths.get(mi)
+            mi = mi + 1
+        mut res = 0 - 1
+        mut k = 0
+        while k < self.all_decls.len and k < self.all_decl_modules.len:
+            if self.all_decl_modules.get(k) == mod:
+                mut hit = 0 - 1
+                match self.all_decls.get(k).read():
+                    case Decl.DFunction(f):
+                        if f.name == name:
+                            hit = 0
+                            if f.is_public: hit = 1
+                    case Decl.DClass(c):
+                        if c.name == name:
+                            hit = 0
+                            if c.is_public: hit = 1
+                    case Decl.DActor(c2):
+                        if c2.name == name:
+                            hit = 0
+                            if c2.is_public: hit = 1
+                    case Decl.DEnum(e):
+                        if e.name == name:
+                            hit = 0
+                            if e.is_public: hit = 1
+                    case Decl.DInterface(it):
+                        if it.name == name:
+                            hit = 0
+                            if it.is_public: hit = 1
+                    case Decl.DDecoratorDef(df):
+                        if df.name == name:
+                            hit = 0
+                            if df.is_public: hit = 1
+                    case Decl.DTypeAlias(an, _):
+                        if an == name: hit = 1
+                    case Decl.DExtern(_, efs):
+                        mut ei = 0
+                        while ei < efs.len:
+                            if efs.get(ei).name == name: hit = 1
+                            ei = ei + 1
+                    case Decl.DTopLevelStmt(gs):
+                        match gs.read():
+                            case Stmt.SLet(gn, _, _, _, _, _, _):
+                                if gn == name:
+                                    hit = 0
+                                    if mfile == "" or self._has_str(self.pub_globals, mfile + "|" + gn): hit = 1
+                            case _: pass
+                    case _: pass
+                if hit == 1: return 1
+                if hit == 0: res = 0
+            k = k + 1
+        return res
+
+    pub def _has_str(self, v: Vec[str], s: str) -> bool:
+        mut i = 0
+        while i < v.len:
+            if v.get(i) == s: return true
+            i = i + 1
+        return false
+
     # [N-7] `from m import name` where `name` is declared nowhere in the loaded program.
+    # [V-1] `from m import name` where `name` is one of m's private (non-`pub`) declarations.
     pub def check_imported_symbols(self):
         mut k = 0
         while k < self.pending_syms.len:
             mut parts = self.pending_syms.get(k).split("|")
             if parts.len == 4:
                 mut nm = parts.get(3)
+                if nm != "*" and nm != "" and self._import_visibility(parts.get(2), nm) == 0:
+                    self.import_errors.push(parts.get(0) + ":" + parts.get(1) + ": [V-1] '" + nm + "' is private to module '" + parts.get(2) + "': it is declared without `pub`, so it cannot be imported.\n      FIX: add `pub` to its declaration if it is part of '" + parts.get(2) + "''s API, or use one of the module's public names instead.")
                 if nm != "*" and nm != "" and not self._import_builtin_word(nm) and not self._program_declares(nm):
                     mut sub = parts.get(2).replace(".", "/") + "/" + nm
                     mut found_sub = false
@@ -330,18 +412,22 @@ extend ModuleResolver:
         # pragma near the top (the compiler's own systems modules use this — like Rust's
         # `unsafe` internals in std). User modules are NOT trusted → their raw pointer
         # derefs need `unsafe:`.
-        mut file_trusted = self._path_is_lib(path) or self._source_is_trusted(source)
+        mut file_trusted = self._path_is_lib(path) or self._trust_pragma_honoured(path, source)
 
         _tr_set_ice_ctx("parsing " + path)
         mut lexer   = Lexer.init(source)
         mut tokens  = lexer.tokenize()
-        self._dedupe_private_fns(tokens, path, is_root, self._source_is_trusted(source))
+        self._dedupe_private_fns(tokens, path, is_root, file_trusted)
         mut parser  = Parser.init(tokens, lexer.token_lines)
         parser.current_file = path
         parser.cols = lexer.token_cols
         parser.src_text = source
         mut prog    = parser.parse_program()
         self.parse_errors = self.parse_errors + parser.error_count
+        mut pgi = 0
+        while pgi < parser.pub_globals.len:
+            self.pub_globals.push(path + "|" + parser.pub_globals.get(pgi))
+            pgi = pgi + 1
 
         # Scan declarations: load imported modules first, then collect decls.
         mut i = 0
@@ -468,8 +554,73 @@ extend ModuleResolver:
 
     # True when `path` is under the trusted standard library (std/ or the bootstrap
     # core/ stdlib) — those modules are the audited unsafe core, exempt from [P-2].
+    # Only a directory named `std` of a real Tauraro tree (its parent holds runtime/tauraro_rt.h, as in
+    # the repo and the SDK layout) counts: a user directory that merely contains "std/" or "core/" in
+    # its name is not the audited library.
     pub def _path_is_lib(self, path: str) -> bool:
-        return self._contains(path, "std/") or self._contains(path, "std\\") or self._contains(path, "core/") or self._contains(path, "core\\")
+        return self._under_tauraro_dir(path, "std")
+
+    # True when an ancestor directory of `path` is named `seg` and its parent is a Tauraro tree.
+    pub def _under_tauraro_dir(self, path: str, seg: str) -> bool:
+        mut n = path.len()
+        mut start = 0
+        mut i = 0
+        while i < n:
+            mut c = path.char_at(i)
+            if c == 47 or c == 92:
+                if i > start and path.slice(start, i) == seg:
+                    mut parent = "."
+                    if start > 0: parent = path.slice(0, start - 1)
+                    if self._is_tauraro_root(parent): return true
+                start = i + 1
+            i = i + 1
+        return false
+
+    pub def _is_tauraro_root(self, dir: str) -> bool:
+        if self.root_cache.contains(dir): return self.root_cache.get(dir)
+        mut ok = file_exists(dir + "/runtime/tauraro_rt.h")
+        self.root_cache.insert(dir, ok)
+        return ok
+
+    # Does this module's `# @trusted` pragma take effect? Only for the standard library and the
+    # compiler's own sources (src/, tools/ of a Tauraro tree), or when the build names the module with
+    # `--allow-trusted=<module>`. A user module's pragma is ignored (with a warning), so it keeps the
+    # raw-pointer rule [P-2] and the --strict checks.
+    pub def _trust_pragma_honoured(self, path: str, source: str) -> bool:
+        if not self._source_is_trusted(source): return false
+        if self._path_is_lib(path) or self._under_tauraro_dir(path, "src") or self._under_tauraro_dir(path, "tools"): return true
+        mut base = self.base_of_path(path)
+        if base.ends_with(".tr"): base = base.slice(0, base.len() - 3)
+        mut noext = path
+        if noext.ends_with(".tr"): noext = noext.slice(0, noext.len() - 3)
+        mut ai = 0
+        while ai < self.allow_trusted.len:
+            mut want = self.allow_trusted.get(ai)
+            if want == path or want == noext or (self.current_mod != "" and want == self.current_mod) or (self.current_mod == "" and want == base):
+                self.allow_used.set(ai, true)
+                self.trust_notes.push("module '" + want + "' (" + path + ") is trusted by --allow-trusted: its raw-pointer code is exempt from [P-2] and from the --strict checks.")
+                return true
+            ai = ai + 1
+        mut tl = self._line_of(source, "@trusted")
+        self.trust_warnings.push(path + ":" + tl.to_str() + ": [U-2] the `# @trusted` pragma of this module is ignored: only the standard library and the compiler's own modules may declare themselves trusted, so its raw-pointer code is still checked ([P-2], and the --strict checks).\n      FIX: put raw-pointer operations in `unsafe:` blocks, or vouch for the module explicitly with `--allow-trusted=" + self._mod_label(path) + "`.")
+        return false
+
+    pub def _mod_label(self, path: str) -> str:
+        if self.current_mod != "": return self.current_mod
+        mut base = self.base_of_path(path)
+        if base.ends_with(".tr"): base = base.slice(0, base.len() - 3)
+        return base
+
+    # 1-based line of the first occurrence of `needle` in `source` (1 if absent).
+    pub def _line_of(self, source: str, needle: str) -> int:
+        mut at = source.index_of(needle)
+        if at < 0: return 1
+        mut ln = 1
+        mut i = 0
+        while i < at:
+            if source.char_at(i) == 10: ln = ln + 1
+            i = i + 1
+        return ln
 
     # True if the module source carries the `# @trusted` pragma near the top.
     pub def _source_is_trusted(self, source: str) -> bool:

@@ -28,6 +28,14 @@ leak-free as well as memory-safe.
 > they *are* the audited unsafe core that implements the safe abstractions. User
 > code never needs `@trusted`; reach for a safe type (`List[T]`, `str`, `StrView`)
 > instead.
+>
+> The pragma is honoured **only** for modules under the `std/` directory and the
+> compiler's own `src/` / `tools/` directories of a Tauraro tree (the directory that
+> holds `runtime/tauraro_rt.h`). In any other module it is ignored with the warning
+> `[U-2]`, so the module keeps `[P-2]` and the `--strict` checks. To vouch for a
+> module of your own explicitly, pass `--allow-trusted=<module>` (the dotted import
+> path, or the root file's name); the build prints a `note:` naming every module
+> trusted this way, so the trust boundary stays visible and auditable.
 
 ---
 

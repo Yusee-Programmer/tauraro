@@ -422,7 +422,7 @@ extend JsonDoc:
 # traffic). The view must not outlive the doc; under --strict the region checker
 # proves that, and in default mode the doc always outlives its refs by construction.
 @value_type
-class JsonRef:
+pub class JsonRef:
     pub doc: ref JsonDoc
     pub idx: int
 

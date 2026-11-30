@@ -400,6 +400,7 @@ pub class FieldDef:
     pub name: str
     pub ty: Pointer[AstType]
     pub default_val: Pointer[Expr]  
+    pub is_public: bool   # `pub name: T` - readable/writable from other modules
 
 extend FieldDef:
     pub def init(name: str, ty: Pointer[AstType]) -> FieldDef:
@@ -407,6 +408,7 @@ extend FieldDef:
         fd.name = name
         fd.ty = ty
         fd.default_val = Pointer[Expr](0)
+        fd.is_public = false
         return fd
 
 pub class ClassDef:

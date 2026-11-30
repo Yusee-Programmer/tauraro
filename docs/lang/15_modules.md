@@ -264,11 +264,24 @@ extend Circle:
 | `pub class C` with `pub x` | Yes `pub` on field | Field accessible |
 | Method in `extend` without `pub` | No | Not callable from other modules |
 | Method in `extend` with `pub` | Yes | Callable from other modules |
+| Module-level `mut x = ...` | No | No |
+| `pub mut x = ...` / `pub const X = ...` | Yes | Yes |
 
-**Compiler error for visibility violation:**
+Privacy is per **source file** and is enforced by the compiler. Two further rules
+follow from it:
+
+- A class with any non-`pub` field cannot be built with the bare `C()` constructor
+  outside its own file (that would leave the private fields to the caller); provide a
+  `pub def init(...)` instead.
+- A method that implements an interface method, and the dunder hooks (`__str__`,
+  `__eq__`, ...), are public through the interface or the language itself.
+
+**Compiler errors for visibility violations** (`[V-1]` for items, `[V-2]` for fields):
 ```
-ERROR: function '_deg_to_rad' in module 'math.geometry' is private
-  FIX: add 'pub' to the declaration, or access it through a public interface
+error: [V-1] function '_deg_to_rad' is private to math/geometry.tr: it is declared without `pub`, so other modules cannot use it.
+  = help: add `pub` to its declaration (`pub def _deg_to_rad(...)`) if it is part of that module's API, or call one of its public functions instead.
+error: [V-2] field 'cached_area' of class 'Circle' is private to math/geometry.tr: ...
+error: [V-1] '_deg_to_rad' is private to module 'math.geometry': it is declared without `pub`, so it cannot be imported.
 ```
 
 ### Common Mistakes with Visibility

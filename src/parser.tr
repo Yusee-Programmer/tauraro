@@ -120,6 +120,7 @@ pub class Parser:
     # every identifier reference) so a local variable/parameter that happens
     # to share a name with some OTHER file's alias is never rewritten.
     pub import_aliases: Map[str, str]
+    pub pub_globals: Vec[str]   # module-level `pub mut x = ...` / `pub x = ...` names (visible to other modules)
 
 extend Parser:
     pub def init(tokens: Vec[Token], lines: Vec[int]) -> Parser:
@@ -133,6 +134,7 @@ extend Parser:
         p.aug_ctr = 0
         p.current_file = ""
         p.import_aliases = Map[str, str].init(8)
+        p.pub_globals = Vec[str].init(0)
         return p
 
     pub def peek(self) -> Token:
@@ -2968,7 +2970,16 @@ extend Parser:
                         pass
             case _:
                 pass
-        return box_decl(Decl.DTopLevelStmt(self.parse_stmt()))
+        mut tl_stmt = self.parse_stmt()
+        if is_public and tl_stmt as usize != 0 as usize:
+            match tl_stmt.read():
+                case Stmt.SLet(pg_name, _, _, _, _, _, _): self.pub_globals.push(pg_name)
+                case Stmt.SAssign(pg_t, _):
+                    match pg_t.read():
+                        case Expr.EIdent(pg_n): self.pub_globals.push(pg_n)
+                        case _: pass
+                case _: pass
+        return box_decl(Decl.DTopLevelStmt(tl_stmt))
 
     # Parse:
     #   from module import Name
@@ -3309,7 +3320,9 @@ extend Parser:
                         if self.peek() == Token.Colon:
                             self.pos = self.pos + 1
                             ity = box_asttype(self.parse_type())
-                        c.fields.push(FieldDef.init(ifn, ity))
+                        mut ifd = FieldDef.init(ifn, ity)
+                        ifd.is_public = in_pub
+                        c.fields.push(ifd)
                     case _:
                         inl = False
                 match self.peek():
@@ -3401,6 +3414,7 @@ extend Parser:
                                 fty.from_regions.push(frgn2)
                         ty_ptr = box_asttype(fty)
                     mut fld = FieldDef.init(fname, ty_ptr)
+                    fld.is_public = is_p
                     c.fields.push(fld)
                     self.expect_newline()
                 case Token.KwPass:

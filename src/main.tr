@@ -123,6 +123,7 @@ pub def print_usage():
     print("  --debug           Compile with ASAN and bounds-check assertions")
     print("  --coverage        Instrument for line coverage (gcov data mapped to .tr lines)")
     print("  --strict          Treat alloc/dealloc outside 'unsafe:' as a hard error [U-1]")
+    print("  --allow-trusted=<module>  Honour that module's `# @trusted` pragma (std/ and compiler modules only by default) [U-2]")
     print("  --checked-pointers  Range-check raw Pointer[T] offset/index against the alloc block in release builds (implied by --strict)")
     print("  --no-heap         Reject heap types (List/Dict/Set/heap class/dynamic str) [H-1] — structurally")
     print("                    zero-heap for bare metal; value-types/fixed-arrays/pointers/StrView only")
@@ -2147,6 +2148,7 @@ pub def main(args: Vec[str]):
     mut cov_mode    = false              # --coverage / `tauraroc cov`: gcov instrumentation with #line mapping to .tr
     mut cov_lcov    = ""                 # --lcov <file>: also write an LCOV tracefile (cov)
     mut cov_std     = false              # --include-std: report std/ modules too (cov)
+    mut allow_trusted = Vec[str].init(0)  # --allow-trusted=<module>: honour that module's `# @trusted` pragma (printed in the build summary)
 
     # `tauraroc lint <file>` runs resolution + semantic analysis and reports
     # warnings/errors without producing an executable (like --check, but framed
@@ -2237,6 +2239,11 @@ pub def main(args: Vec[str]):
             _tr_setenv("TAURARO_PTR_CHECK", "1")
         elif arg == "--no-elide":
             no_elide = true
+        elif str_starts_with(arg, "--allow-trusted="):
+            allow_trusted.push(arg.slice(16, arg.len()))
+        elif arg == "--allow-trusted" and i + 1 < args.len:
+            i = i + 1
+            allow_trusted.push(args.get(i))
         elif arg == "--no-auto-cpp":
             no_auto_cpp = true
         elif arg == "--export-cpp":
@@ -2309,8 +2316,27 @@ pub def main(args: Vec[str]):
         while epi < ep_count:
             resolver.add_search_path(get_path_env_entry(tauraro_path_env, epi))
             epi = epi + 1
+    mut at_k = 0
+    while at_k < allow_trusted.len:
+        resolver.allow_trusted.push(allow_trusted.get(at_k))
+        resolver.allow_used.push(false)
+        at_k = at_k + 1
     mut prog = resolver.resolve_main(input_path)
     resolver.check_imported_symbols()
+    # Build summary of the trust boundary: every module trusted on the command line is named, and an
+    # ignored user `# @trusted` pragma is a warning (the module keeps the raw-pointer checks).
+    mut tn_k = 0
+    while tn_k < resolver.trust_notes.len:
+        print(c_cyan("note") + ": " + resolver.trust_notes.get(tn_k))
+        tn_k = tn_k + 1
+    mut tw_k = 0
+    while tw_k < resolver.trust_warnings.len:
+        _print_diag("warning", resolver.trust_warnings.get(tw_k))
+        tw_k = tw_k + 1
+    mut tu_k = 0
+    while tu_k < resolver.allow_trusted.len:
+        if not resolver.allow_used.get(tu_k): _print_diag("warning", "[U-2] --allow-trusted=" + resolver.allow_trusted.get(tu_k) + " names no loaded module that carries a `# @trusted` pragma; it has no effect.\n      FIX: use the dotted module path as written in the import (or the root file's name), and add `# @trusted` near the top of that module.")
+        tu_k = tu_k + 1
     if resolver.import_errors.len > 0 and resolver.parse_errors == 0:
         mut ie = 0
         while ie < resolver.import_errors.len:
@@ -2346,6 +2372,10 @@ pub def main(args: Vec[str]):
     # zero-heap guarantee honest (see [H-1] in sema.check_no_heap / the ETuple case).
     sema.heap_boxes_tuples = (backend != "c")
     sema.current_file = input_path   # track source file for error messages
+    mut pg_k = 0
+    while pg_k < resolver.pub_globals.len:
+        sema.priv_pub_globals.insert(resolver.pub_globals.get(pg_k), true)
+        pg_k = pg_k + 1
     # Which file each declaration came from, so an error inside an imported module names that module's
     # file (the declarations of every module are merged into one program).
     if resolver.all_decl_modules.len == prog.decls.len:
@@ -2366,7 +2396,7 @@ pub def main(args: Vec[str]):
     while infer_mi < infer_msgs.len:
         sema.errors.push(infer_msgs.get(infer_mi))
         infer_mi = infer_mi + 1
-    mut race_msgs = check_data_races(prog, sema.decl_files, input_path)
+    mut race_msgs = check_data_races(prog, sema.decl_files, input_path, strict_mode)
     mut race_mi = 0
     while race_mi < race_msgs.len:
         mut race_m = race_msgs.get(race_mi)

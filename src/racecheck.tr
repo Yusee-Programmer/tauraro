@@ -10,6 +10,11 @@
 #          (a `shared` handle, or one value handed to more than one spawn).
 #   [T-6]  a closure VALUE is spawned: it captures its environment by reference into the
 #          spawning frame, which the new thread would race on and outlive.
+#          A function VALUE called in spawned code (`f = bump; f()`, a callback parameter, a
+#          `def(...)` field) hides its target, so the call is assumed to reach every function whose
+#          value is taken anywhere in the program, and a function named as a value inside spawned
+#          code is assumed to be called by it (conservative until thread-safety effects on function
+#          types land).
 #   [T-9]  straight-line lock misuse that deadlocks or is undefined: Mutex.get() twice with no
 #          set()/unlock() between, RwLock.write() while this thread holds the read lock,
 #          Thread.join() twice.
@@ -65,6 +70,7 @@ class RcFn:
     pub touched_after: Vec[bool] # ... after a spawn statement of this same function
     pub touched_line: Vec[int]
     pub calls:    Vec[str]       # plain `f(...)` callees
+    pub vcalls:   Vec[str]       # calls through a function VALUE (a local/param/global holding a function, or a computed callee)
     pub sites:    Vec[RcSite]    # spawn sites
     pub closures: Vec[str]       # locals bound to a lambda
     pub shvars:   Vec[str]       # locals bound with `shared`
@@ -73,6 +79,7 @@ class RcFn:
     pub mcrecv:   Vec[str]       # `r.m(...)` receiver ident
     pub mcname:   Vec[str]       # ... method name
     pub msgs:     Vec[str]       # findings already formatted
+    pub awaits:   int            # `await` expressions seen
 
 def _rc_new_fn(name: str, file: str, line: int, is_lib: bool) -> RcFn:
     mut f = RcFn()
@@ -102,6 +109,7 @@ def _rc_new_fn(name: str, file: str, line: int, is_lib: bool) -> RcFn:
     f.touched_after = Vec[bool].init(4)
     f.touched_line = Vec[int].init(4)
     f.calls = Vec[str].init(4)
+    f.vcalls = Vec[str].init(1)
     f.sites = Vec[RcSite].init(2)
     f.closures = Vec[str].init(1)
     f.shvars = Vec[str].init(1)
@@ -110,6 +118,7 @@ def _rc_new_fn(name: str, file: str, line: int, is_lib: bool) -> RcFn:
     f.mcrecv = Vec[str].init(2)
     f.mcname = Vec[str].init(2)
     f.msgs = Vec[str].init(1)
+    f.awaits = 0
     return f
 
 pub class RcCk:
@@ -125,13 +134,26 @@ pub class RcCk:
     pub cur_line: int
     pub loop_depth: int
     pub seen_spawn: bool
+    pub strict:   bool
     pub msgs:     Vec[str]
+    pub rnote:    Vec[str]       # parallel to the last reach(): how each function was reached ("" = by a direct call)
+    pub vtaken:   Vec[int]       # functions whose value is taken somewhere (possible targets of a function-value call)
+    pub vtaken_ok: bool
+    pub fnmap:    Map[str, int]
+    pub top_idents: Vec[str]     # identifiers named by module-level initialisers (`mut handler = bump`)
 
 def _rc_sync_ty(n: str) -> bool:
     return n == "Atomic" or n == "Mutex" or n == "RwLock" or n == "Chan" or n == "ThreadLocal" or n == "Thread" or n == "ThreadPool" or n == "AsyncPool" or n == "Shared" or n == "Weak" or n == "WaitGroup" or n == "Semaphore" or n == "Once" or n == "Barrier" or n == "Condvar" or n == "Channel"
 
 def _rc_mut_method(m: str) -> bool:
     return m == "push" or m == "pop" or m == "insert" or m == "remove" or m == "clear" or m == "append" or m == "extend" or m == "set" or m == "add" or m == "put" or m == "sort" or m == "reverse" or m == "update" or m == "delete" or m == "push_back" or m == "pop_back" or m == "truncate" or m == "swap"
+
+def _rc_idx_has(v: Vec[int], x: int) -> bool:
+    mut i = 0
+    while i < v.len:
+        if v.get(i) == x: return true
+        i = i + 1
+    return false
 
 def _rc_has(v: Vec[str], s: str) -> bool:
     mut i = 0
@@ -297,6 +319,19 @@ extend RcCk:
         self.seen_spawn = ss
         return _rc_has(tmp.idents, name)
 
+    # Does statement `sp` contain an `await`?
+    pub def stmt_awaits(self, sp: Pointer[Stmt]) -> bool:
+        mut tmp = _rc_new_fn("", self.cur.file, self.cur.line, true)
+        mut saved = self.cur
+        mut sl = self.cur_line
+        mut ss = self.seen_spawn
+        self.cur = tmp
+        self.stmt(sp)
+        self.cur = saved
+        self.cur_line = sl
+        self.seen_spawn = ss
+        return tmp.awaits > 0
+
     pub def note(self, name: str, w: bool):
         if _rc_has(self.cur.locals, name) or _rc_has(self.cur.params, name): return
         self.cur.touched.push(name)
@@ -354,6 +389,16 @@ extend RcCk:
         while self.cur.msgs.len > n0: self.cur.msgs.pop()
         self.held_for.remove(key)
 
+    # Lock-order key of a mutex name in the current function: the global's own name, "@<i>" for its i-th
+    # parameter, "" for a local (only ever locked by this thread's frame).
+    pub def lock_key(self, n: str) -> str:
+        mut pi = self.cur.params.len - 1
+        while pi >= 0:
+            if self.cur.params.get(pi) == n: return "@" + pi.to_str()
+            pi = pi - 1
+        if _rc_has(self.cur.locals, n): return ""
+        return n
+
     pub def lock_scan(self, b: Block):
         mut names = Vec[str].init(2)
         mut state = Vec[int].init(2)     # Mutex: 1 locked; RwLock: 1 read-held, 2 write-held; Thread: 1 joined
@@ -370,6 +415,7 @@ extend RcCk:
         mut guards = Vec[str].init(1)    # names bound from Mutex.get() on a heap payload
         mut gmx = Vec[str].init(1)
         mut grel = Vec[bool].init(1)
+        mut aw_warned = Vec[str].init(1)
         mut line = self.cur.line
         mut i = 0
         while i < b.stmts.len:
@@ -397,6 +443,22 @@ extend RcCk:
                             case _: pass
                 case _: simple = false
             if is_line: continue
+            # [T-9] a Mutex still locked by this coroutine when it suspends at `await` (warning; error
+            # under --strict): every other task of this thread that locks it deadlocks meanwhile.
+            mut aw_k = 0
+            mut aw_any = false
+            while aw_k < names.len:
+                if kinds.get(aw_k) == "Mutex" and state.get(aw_k) == 1: aw_any = true
+                aw_k = aw_k + 1
+            if aw_any and self.stmt_awaits(sp):
+                aw_k = 0
+                while aw_k < names.len:
+                    if kinds.get(aw_k) == "Mutex" and state.get(aw_k) == 1 and not _rc_has(aw_warned, names.get(aw_k)):
+                        aw_warned.push(names.get(aw_k))
+                        mut aw_pre = "W|"
+                        if self.strict: aw_pre = ""
+                        self.cur.msgs.push(aw_pre + self.where(line) + "[T-9] '" + names.get(aw_k) + "' is still locked (by `" + names.get(aw_k) + ".get()`) across this `await`: the coroutine suspends holding the lock, so any other task that locks '" + names.get(aw_k) + "' meanwhile blocks the whole thread (a deadlock on a single-threaded scheduler).\n      FIX: release it with `" + names.get(aw_k) + ".set(..)` / `" + names.get(aw_k) + ".unlock()` before the `await`, or copy the data out and lock again afterwards.")
+                    aw_k = aw_k + 1
             mut gk = 0
             while gk < guards.len:
                 if grel.get(gk) and guards.get(gk) != "" and self.mentions(sp, guards.get(gk)):
@@ -417,6 +479,21 @@ extend RcCk:
                 kinds = Vec[str].init(2)
                 continue
             if _rc_nul(call): continue
+            # `h = g` copies a live guard: the alias names the same lock-protected object, so it is
+            # tracked exactly like `g` (a use of `h` after the unlock is the same race)
+            if letname != "":
+                match call.read():
+                    case Expr.EIdent(gsrc):
+                        mut ga = 0
+                        mut gn0 = guards.len
+                        while ga < gn0:
+                            if guards.get(ga) == gsrc and not grel.get(ga) and gsrc != letname:
+                                guards.push(letname)
+                                gmx.push(gmx.get(ga))
+                                grel.push(false)
+                                break
+                            ga = ga + 1
+                    case _: pass
             match call.read():
                 case Expr.EMethodCall(o, m, margs):
                     mut r = ""
@@ -449,15 +526,19 @@ extend RcCk:
                             mut gj2 = 0
                             while gj2 < names.len:
                                 if kinds.get(gj2) == "Mutex" and state.get(gj2) == 1 and names.get(gj2) != r:
-                                    if not (_rc_has(self.cur.locals, r) or _rc_has(self.cur.params, r) or _rc_has(self.cur.locals, names.get(gj2)) or _rc_has(self.cur.params, names.get(gj2))):
+                                    # a module-level mutex is named by itself; a Mutex PARAMETER by its position
+                                    # ("@0"), so each spawn site can map the order onto its own arguments
+                                    mut lk_a = self.lock_key(names.get(gj2))
+                                    mut lk_b = self.lock_key(r)
+                                    if lk_a != "" and lk_b != "":
                                         mut pdup = false
                                         mut pdk = 0
                                         while pdk < self.cur.pairs_a.len:
-                                            if self.cur.pairs_a.get(pdk) == names.get(gj2) and self.cur.pairs_b.get(pdk) == r: pdup = true
+                                            if self.cur.pairs_a.get(pdk) == lk_a and self.cur.pairs_b.get(pdk) == lk_b: pdup = true
                                             pdk = pdk + 1
                                         if not pdup:
-                                            self.cur.pairs_a.push(names.get(gj2))
-                                            self.cur.pairs_b.push(r)
+                                            self.cur.pairs_a.push(lk_a)
+                                            self.cur.pairs_b.push(lk_b)
                                 gj2 = gj2 + 1
                             mut pa = self.ltarg_of(self.cur, r)
                             mut ci0 = self.find_class(pa)
@@ -690,6 +771,8 @@ extend RcCk:
                     match c.read():
                         case Expr.EIdent(fnm):
                             self.cur.calls.push(fnm)
+                            # calling a local / parameter / module-level variable: a function VALUE
+                            if _rc_has(self.cur.locals, fnm) or _rc_has(self.cur.params, fnm) or _rc_has(self.gnames, fnm): self.cur.vcalls.push(fnm)
                             mut cai = 0
                             while cai < args.len:
                                 match args.get(cai).read():
@@ -712,7 +795,22 @@ extend RcCk:
                                             self.record_site(t2, a2, 0)
                                         case _: pass
                                     ai = ai + 1
-                        case _: self.expr(c)
+                        case _:
+                            # `make[int](x)` names a generic function / class directly; any other computed
+                            # callee (`handlers[i](x)`, `get_cb()(x)`) is a function value
+                            mut gen_direct = ""
+                            match c.read():
+                                case Expr.EIndex(gc, _):
+                                    if not _rc_nul(gc):
+                                        match gc.read():
+                                            case Expr.EIdent(gcn):
+                                                if not (_rc_has(self.cur.locals, gcn) or _rc_has(self.cur.params, gcn) or _rc_has(self.gnames, gcn)): gen_direct = gcn
+                                            case _: pass
+                                case _: pass
+                            if gen_direct != "": self.cur.calls.push(gen_direct)
+                            else:
+                                self.cur.vcalls.push("")
+                                self.expr(c)
                 self.exprs(args)
             case Expr.EMethodCall(o, m, args):
                 self.expr(o)
@@ -785,7 +883,9 @@ extend RcCk:
                 self.expr(a)
                 self.expr(b)
                 self.expr(c)
-            case Expr.EAwait(x): self.expr(x)
+            case Expr.EAwait(x):
+                self.cur.awaits = self.cur.awaits + 1
+                self.expr(x)
             case Expr.EYield(x): self.expr(x)
             case Expr.ETry(tb, catches, fb):
                 self.block(tb)
@@ -923,24 +1023,86 @@ extend RcCk:
             i = i + 1
         return false
 
-    # Collect every function reachable from fns[ti] through plain `f(...)` calls.
+    # Index of the user function `name` through a name -> index map (built once, after every function is added).
+    pub def fn_index(self, name: str) -> int:
+        if not self.vtaken_ok: self.value_taken()
+        if self.fnmap.contains(name): return self.fnmap.get(name)
+        return 0 - 1
+
+    # Functions whose VALUE is taken somewhere in user code (named outside a call position): the possible
+    # targets of a call through a function value.
+    pub def value_taken(self) -> Vec[int]:
+        if self.vtaken_ok: return self.vtaken
+        self.vtaken_ok = true
+        self.fnmap = Map[str, int].init(64)
+        mut fi = self.fns.len - 1
+        while fi >= 0:
+            if not self.fns.get(fi).is_lib: self.fnmap.insert(self.fns.get(fi).name, fi)
+            fi = fi - 1
+        self.vtaken = Vec[int].init(4)
+        mut i = 0
+        while i < self.fns.len:
+            mut f = self.fns.get(i)
+            if not f.is_lib:
+                mut j = 0
+                while j < f.idents.len:
+                    mut nm = f.idents.get(j)
+                    if self.fnmap.contains(nm) and not _rc_has(f.locals, nm) and not _rc_has(f.params, nm):
+                        mut ni = self.fnmap.get(nm)
+                        if not _rc_idx_has(self.vtaken, ni): self.vtaken.push(ni)
+                    j = j + 1
+            i = i + 1
+        mut tj = 0
+        while tj < self.top_idents.len:
+            mut tn = self.top_idents.get(tj)
+            if self.fnmap.contains(tn):
+                mut tni = self.fnmap.get(tn)
+                if not _rc_idx_has(self.vtaken, tni): self.vtaken.push(tni)
+            tj = tj + 1
+        return self.vtaken
+
+    # Does class `cn` have a FIELD named `m` (so `obj.m(..)` calls a stored function value)?
+    pub def has_field(self, cn: str, m: str) -> bool:
+        mut ci = self.find_class(cn)
+        if ci < 0: return false
+        mut cls = self.classes.get(ci)
+        mut i = 0
+        while i < cls.fields.len:
+            if cls.fields.get(i).name == m: return true
+            i = i + 1
+        return false
+
+    pub def reach_add(self, seen: Vec[int], ni: int, note: str):
+        if ni < 0 or _rc_idx_has(seen, ni): return
+        seen.push(ni)
+        self.rnote.push(note)
+
+    # Collect every function reachable from fns[ti] through plain `f(...)` calls, methods resolved by
+    # receiver type, functions named as values in reached code, and -- for a call through a function value
+    # -- every function whose value is taken anywhere. self.rnote says how each one was reached.
     pub def reach(self, ti: int) -> Vec[int]:
+        mut seeds = Vec[int].init(1)
+        seeds.push(ti)
+        return self.reach_from(seeds, "")
+
+    pub def reach_from(self, seeds: Vec[int], note0: str) -> Vec[int]:
         mut seen = Vec[int].init(8)
-        seen.push(ti)
+        self.rnote = Vec[str].init(8)
+        mut si = 0
+        while si < seeds.len:
+            self.reach_add(seen, seeds.get(si), note0)
+            si = si + 1
         mut k = 0
         while k < seen.len:
             mut f = self.fns.get(seen.get(k))
+            mut pnote = self.rnote.get(k)
             mut ci = 0
             while ci < f.calls.len:
-                mut ni = self.find_fn(f.calls.get(ci))
-                if ni >= 0:
-                    mut dup = false
-                    mut q = 0
-                    while q < seen.len:
-                        if seen.get(q) == ni: dup = true
-                        q = q + 1
-                    if not dup: seen.push(ni)
+                self.reach_add(seen, self.fn_index(f.calls.get(ci)), pnote)
                 ci = ci + 1
+            mut vname = ""
+            mut has_v = f.vcalls.len > 0
+            if has_v: vname = f.vcalls.get(0)
             mut mci = 0
             while mci < f.mcrecv.len:
                 mut rcv = f.mcrecv.get(mci)
@@ -956,15 +1118,37 @@ extend RcCk:
                             if self.gnames.get(gj) == rcv: rcn = self.gtn.get(gj)
                             gj = gj + 1
                 if rcn != "":
-                    mut mni = self.find_fn(rcn + "." + f.mcname.get(mci))
-                    if mni >= 0:
-                        mut dup2 = false
-                        mut q2 = 0
-                        while q2 < seen.len:
-                            if seen.get(q2) == mni: dup2 = true
-                            q2 = q2 + 1
-                        if not dup2: seen.push(mni)
+                    mut mni = self.fn_index(rcn + "." + f.mcname.get(mci))
+                    if mni >= 0: self.reach_add(seen, mni, pnote)
+                    elif self.has_field(rcn, f.mcname.get(mci)):
+                        # `obj.cb(..)` where `cb` is a `def(..)`-typed field: a function value
+                        if not has_v: vname = rcv + "." + f.mcname.get(mci)
+                        has_v = true
                 mci = mci + 1
+            # a function named as a VALUE in reached code may be called by it (`f = bump; f()`, a callback argument)
+            mut ii = 0
+            while ii < f.idents.len:
+                mut nm = f.idents.get(ii)
+                mut ni = self.fn_index(nm)
+                if ni >= 0 and not _rc_has(f.locals, nm) and not _rc_has(f.params, nm):
+                    mut n2 = pnote
+                    if n2 == "": n2 = "'" + f.name + "' uses the function '" + nm + "' as a value, so the thread may call it"
+                    self.reach_add(seen, ni, n2)
+                ii = ii + 1
+            if has_v:
+                # a call through a function value whose target is unknown here: assume any function whose value
+                # is taken somewhere in the program
+                mut vt = self.value_taken()
+                mut vi = 0
+                while vi < vt.len:
+                    mut n3 = pnote
+                    if n3 == "":
+                        mut shown = vname
+                        if shown == "": shown = "a computed callee"
+                        else: shown = "'" + shown + "'"
+                        n3 = "'" + f.name + "' calls the function value " + shown + ", which may be '" + self.fns.get(vt.get(vi)).name + "'"
+                    self.reach_add(seen, vt.get(vi), n3)
+                    vi = vi + 1
             k = k + 1
         return seen
 
@@ -977,7 +1161,18 @@ extend RcCk:
             self.analyze_method_site(f, s)
             return
         mut ti = self.find_fn(s.target)
-        if ti < 0: return
+        if ti < 0:
+            # spawning a function VALUE (a local / parameter / global holding a function): it may be any
+            # function whose value is taken in the program
+            if s.target != "" and (_rc_has(f.locals, s.target) or _rc_has(f.params, s.target) or _rc_has(self.gnames, s.target)):
+                mut vt = self.value_taken()
+                mut vi = 0
+                while vi < vt.len:
+                    mut one = Vec[int].init(1)
+                    one.push(vt.get(vi))
+                    self.check_globals_reach(f, s, self.reach_from(one, "the spawned function value '" + s.target + "' may be '" + self.fns.get(vt.get(vi)).name + "'"), s.target)
+                    vi = vi + 1
+            return
         self.check_globals(f, s, ti, s.target)
         # [T-8] plain-field mutation through an object shared by several threads
         mut tf = self.fns.get(ti)
@@ -1051,7 +1246,9 @@ extend RcCk:
             k = k + 1
 
     pub def check_globals(self, f: RcFn, s: RcSite, ti: int, label: str):
-        mut reach = self.reach(ti)
+        self.check_globals_reach(f, s, self.reach(ti), label)
+
+    pub def check_globals_reach(self, f: RcFn, s: RcSite, reach: Vec[int], label: str):
         # [T-8] module-level mutable state reachable from the spawned function
         mut gi = 0
         while gi < self.gnames.len:
@@ -1061,13 +1258,22 @@ extend RcCk:
                 mut rd = false
                 mut called = false
                 mut mwrites = false
+                mut wdirect = false
+                mut wnote = ""
+                mut wfn = ""
                 mut ri = 0
                 while ri < reach.len:
                     mut rf = self.fns.get(reach.get(ri))
                     mut ti2 = 0
                     while ti2 < rf.touched.len:
                         if rf.touched.get(ti2) == g:
-                            if rf.touched_w.get(ti2): wr = true
+                            if rf.touched_w.get(ti2):
+                                wr = true
+                                if ri < self.rnote.len and self.rnote.get(ri) != "":
+                                    if wnote == "":
+                                        wnote = self.rnote.get(ri)
+                                        wfn = rf.name
+                                else: wdirect = true
                             else: rd = true
                         ti2 = ti2 + 1
                     if self.find_class(self.gtn.get(gi)) >= 0:
@@ -1094,7 +1300,9 @@ extend RcCk:
                                 if of.touched.get(oi) == g and of.touched_w.get(oi) and of.touched_after.get(oi): wr = true
                                 oi = oi + 1
                         fi = fi + 1
-                if wr:
+                if wr and not wdirect and wnote != "":
+                    self.msgs.push(self.where2(f, s.line) + "[T-8] the spawned function '" + label + "' may write the module-level mutable '" + g + "' through a function value: " + wnote + ", and '" + wfn + "' writes '" + g + "', which is plain data shared by every thread (a data race).\n      FIX: make '" + g + "' an `Atomic[T]` or a `Mutex[T]`/`RwLock[T]`, or call '" + wfn + "' directly instead of through a function value so the race checker can follow it.")
+                elif wr:
                     self.msgs.push(self.where2(f, s.line) + "[T-8] the spawned function '" + label + "' uses the module-level mutable '" + g + "', which is plain data shared by every thread: concurrent access is a data race.\n      FIX: make '" + g + "' an `Atomic[T]` (counters/flags), a `Mutex[T]`/`RwLock[T]` (compound state), or pass the state to the thread explicitly.")
                 elif rd:
                     pass
@@ -1151,7 +1359,8 @@ extend RcCk:
 
 
 def _rc_path_lib(p: str) -> bool:
-    return p.contains("std/") or p.contains("core/") or p.contains("std\\") or p.contains("core\\")
+    # a `std` directory segment (the standard library); a user directory merely named "...std/" is not
+    return p.starts_with("std/") or p.starts_with("std\\") or p.contains("/std/") or p.contains("\\std\\") or p.contains("/std\\")
 
 def _rc_ifaces_sendable(c: ClassDef) -> bool:
     mut i = 0
@@ -1160,8 +1369,9 @@ def _rc_ifaces_sendable(c: ClassDef) -> bool:
         i = i + 1
     return false
 
-pub def check_data_races(prog: Program, decl_files: Vec[str], input_path: str) -> Vec[str]:
+pub def check_data_races(prog: Program, decl_files: Vec[str], input_path: str, strict: bool) -> Vec[str]:
     mut ck = RcCk()
+    ck.strict = strict
     ck.held_for = Map[str, Vec[str]].init(8)
     ck.fns = Vec[RcFn].init(16)
     ck.classes = Vec[ClassDef].init(8)
@@ -1171,6 +1381,11 @@ pub def check_data_races(prog: Program, decl_files: Vec[str], input_path: str) -
     ck.gsync = Vec[bool].init(4)
     ck.gtn = Vec[str].init(4)
     ck.msgs = Vec[str].init(2)
+    ck.rnote = Vec[str].init(1)
+    ck.vtaken = Vec[int].init(1)
+    ck.vtaken_ok = false
+    ck.fnmap = Map[str, int].init(1)
+    ck.top_idents = Vec[str].init(1)
     ck.cur = _rc_new_fn("", input_path, 0, true)
     ck.cur = _rc_new_fn("", input_path, 0, true)
     mut i = 0
@@ -1198,6 +1413,17 @@ pub def check_data_races(prog: Program, decl_files: Vec[str], input_path: str) -
         mut lib = _rc_path_lib(df)
         match prog.decls.get(i).read():
             case Decl.DTopLevelStmt(sp):
+                if not lib:
+                    # function names a module-level initialiser takes as values are function-value targets
+                    mut tsv = ck.cur
+                    mut tmpf = _rc_new_fn("", df, 0, true)
+                    ck.cur = tmpf
+                    ck.stmt(sp)
+                    ck.cur = tsv
+                    mut tk = 0
+                    while tk < tmpf.idents.len:
+                        ck.top_idents.push(tmpf.idents.get(tk))
+                        tk = tk + 1
                 match sp.read():
                     case Stmt.SLet(name, _, is_mut, is_const, _, ty, v):
                         if not lib: ck.add_global(name, is_mut, is_const, ty, v, df)
@@ -1258,7 +1484,7 @@ pub def check_data_races(prog: Program, decl_files: Vec[str], input_path: str) -
                 mut qf = ck.fns.get(qi)
                 mut qk = 0
                 while qk < qf.pairs_a.len:
-                    if qf.pairs_a.get(qk) == pf.pairs_b.get(pk) and qf.pairs_b.get(qk) == pf.pairs_a.get(pk):
+                    if qf.pairs_a.get(qk) == pf.pairs_b.get(pk) and qf.pairs_b.get(qk) == pf.pairs_a.get(pk) and not pf.pairs_a.get(pk).starts_with("@") and not pf.pairs_b.get(pk).starts_with("@"):
                         # Both functions are SPAWNED somewhere (two threads can really run them at once):
                         # the opposite acquisition order is a provable deadlock hazard -> error. Otherwise
                         # (only one is a thread entry, or neither) it stays a warning.
@@ -1269,4 +1495,81 @@ pub def check_data_races(prog: Program, decl_files: Vec[str], input_path: str) -
                 qi = qi + 1
             pk = pk + 1
         pi = pi + 1
+    _rc_param_lock_order(ck)
     return ck.msgs
+
+# The concrete mutex a lock key names at spawn site `s` of function `f` (target parameters start at `off`):
+# "" when the argument is not a plain variable.
+def _rc_site_lock(ck: RcCk, f: RcFn, s: RcSite, key: str, off: int) -> str:
+    if not key.starts_with("@"): return key
+    mut idx = key.slice(1, key.len()).to_int() - off
+    if idx < 0 or idx >= s.args.len or _rc_nul(s.args.get(idx)): return ""
+    match s.args.get(idx).read():
+        case Expr.EIdent(an):
+            if _rc_has(f.locals, an) or _rc_has(f.params, an): return f.name + "::" + an
+            return an
+        case _: return ""
+    return ""
+
+def _rc_lock_show(n: str) -> str:
+    mut i = 0
+    while i + 1 < n.len():
+        if n.slice(i, i + 2) == "::": return n.slice(i + 2, n.len())
+        i = i + 1
+    return n
+
+# Lock-order inversion over Mutex PARAMETERS: each spawn site maps the target's parameter positions onto
+# its own arguments, so `spawn ab(m1, m2)` + `spawn ab(m2, m1)` (or a site in a loop) is a deadlock.
+def _rc_param_lock_order(ck: RcCk):
+    mut ea = Vec[str].init(4)     # concrete pair: held ...
+    mut eb = Vec[str].init(4)     # ... then acquired
+    mut ep = Vec[bool].init(4)    # derived from a parameter
+    mut esite = Vec[int].init(4)  # site id
+    mut eloop = Vec[bool].init(4)
+    mut ewho = Vec[str].init(4)
+    mut eloc = Vec[str].init(4)
+    mut sid = 0
+    mut fi = 0
+    while fi < ck.fns.len:
+        mut f = ck.fns.get(fi)
+        if not f.is_lib:
+            mut sj = 0
+            while sj < f.sites.len:
+                mut s = f.sites.get(sj)
+                sid = sid + 1
+                mut tname = s.target
+                if s.recv != "":
+                    mut cn = ck.lclass(f, s.recv)
+                    tname = ""
+                    if cn != "": tname = cn + "." + s.meth
+                mut ti = 0 - 1
+                if tname != "": ti = ck.find_fn(tname)
+                if ti >= 0:
+                    mut tf = ck.fns.get(ti)
+                    mut off = 0
+                    if tf.params.len > 0 and tf.params.get(0) == "self": off = 1
+                    mut pk = 0
+                    while pk < tf.pairs_a.len:
+                        mut ka = tf.pairs_a.get(pk)
+                        mut kb = tf.pairs_b.get(pk)
+                        mut ca = _rc_site_lock(ck, f, s, ka, off)
+                        mut cb = _rc_site_lock(ck, f, s, kb, off)
+                        if ca != "" and cb != "" and ca != cb:
+                            ea.push(ca)
+                            eb.push(cb)
+                            ep.push(ka.starts_with("@") or kb.starts_with("@"))
+                            esite.push(sid)
+                            eloop.push(s.in_loop)
+                            ewho.push(tname)
+                            eloc.push(f.file + ":" + s.line.to_str())
+                        pk = pk + 1
+                sj = sj + 1
+        fi = fi + 1
+    mut i = 0
+    while i < ea.len:
+        mut j = i + 1
+        while j < ea.len:
+            if (ep.get(i) or ep.get(j)) and ea.get(i) == eb.get(j) and eb.get(i) == ea.get(j) and (esite.get(i) != esite.get(j) or eloop.get(i)):
+                ck.msgs.push(eloc.get(i) + ": [T-9] lock-order inversion: the thread spawned here runs '" + ewho.get(i) + "', which locks '" + _rc_lock_show(ea.get(i)) + "' then '" + _rc_lock_show(eb.get(i)) + "', while the thread spawned at " + eloc.get(j) + " (running '" + ewho.get(j) + "') locks them in the opposite order: the two threads can deadlock.\n      FIX: always acquire the mutexes in one global order (pass them to every thread in the same order, or order them inside '" + ewho.get(i) + "').")
+            j = j + 1
+        i = i + 1

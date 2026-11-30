@@ -13,6 +13,11 @@ there is no deprecation period.
 
 ### Added
 
+- **Module privacy is enforced** (`[V-1]`, `[V-2]`, roadmap 0.5): a non-`pub` function, class/enum/interface, module-level variable or method cannot be imported or used from another file, a non-`pub` field cannot be read or written there, and a class with non-`pub` fields cannot be built with `C()` outside its module. Module-level variables can now be declared `pub mut x = ...` / `pub const X = ...`. Interface-implementing methods and dunder hooks count as public. Breaking (pre-1.0, no deprecation period): `std.encoding.json.JsonRef` and the bindgen output (`pub class` / `pub const`) were made public accordingly. See `docs/lang/15_modules.md`.
+- `--allow-trusted=<module>`: honour that module's `# @trusted` pragma; the build prints a `note:` for every module trusted this way.
+- `[T-8]` follows function values in spawned code: a function named as a value there is assumed to be called, a call through an unknown function value (parameter, global, `def(...)` field, computed callee) or spawning a function value is assumed to reach every function whose value is taken in the program (roadmap 0.6b).
+- `[T-9]` tracks a Mutex guard through plain copies (`h = g` used after the unlock), and lock-order inversion is parameter-sensitive: `Mutex` parameters are named by spawn-argument position, so `spawn ab(m1, m2)` + `spawn ab(m2, m1)` is an error.
+
 - Under `--strict`, `str` is a `Copy` type: passing, appending, storing or wrapping a `str` no longer consumes it (the `str(x)` copy workaround is unnecessary). `List`/`Dict`/classes etc. still move.
 - `--strict` consuming calls (Rust-style moves): passing a non-`Copy` local by value to a function / method /
   constructor, `append`/`insert`/`send`, a field or element store, `Some(x)`/`Ok(x)`/tuple/list/dict construction,
@@ -37,6 +42,7 @@ there is no deprecation period.
   - A lambda literal passed to a parameter the callee only borrows has its heap env freed after the call; a closure local that only got a heap env because it was passed to such a parameter uses a stack env; a closure returned by a function whose every `return` builds a fresh closure, bound by the caller and never consumed, has its env freed at scope exit.
   - `mut o = Option.some(str_expr)` frees its box at scope exit when `o` is never passed on.
   - 11 more tests are LEAKS=1-clean and gated (`tests/asan_clean.list`), including the new `tests/regression/arc_borrowed_args.tr`.
+- `# @trusted` is honoured only for std/ and the compiler's own `src/`/`tools/` (a directory next to `runtime/tauraro_rt.h`); in a user module it is ignored with the warning `[U-2]`, so the module keeps `[P-2]` and the `--strict` checks (it used to let any file opt out). A user directory whose name merely contains `std/` or `core/` is no longer treated as the trusted standard library.
 - macOS: the system trust store now also merges the roots from the system keychain (`security find-certificate -p SystemRootCertificates.keychain`): `/etc/ssl/cert.pem` is a stale bundle that no longer contains the root `example.com` chains to (CI's `57_net_https` failed on macOS for the previously green commit b700ddf as well when re-run). `57_net_https` reports a failed connect as SKIP instead of failing when the environment offers no usable roots / network.
 - Fuzz-found late `[C-1]` errors are now diagnostics: a nested `def main()` (duplicated line) is `[N-2]`; `H()` for an undeclared one-letter class is `[N-3]` (it was taken for a type parameter); `n * "s"` has type `str` so `f(2 * "s")` with an `int` parameter is `[E-5]`; binding the result of a builtin collection mutator (`x = xs.append(1)`, `st = set()` followed by a continued `.add(5)` line) is `[E-5]`.
 - Arithmetic on a module-level `mut g = None` that is never given a real value is `[E-5]` (was a late `[C-1]`). `g = m.get()` on a Mutex/RwLock marks the guard as a borrow of the lock's payload (a double release under ASan otherwise).

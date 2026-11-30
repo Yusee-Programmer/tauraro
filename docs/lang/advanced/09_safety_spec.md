@@ -120,7 +120,10 @@ same containment contract as Rust, with zero lifetime annotations. Unsafe blocks
 the *only* place the floor's guarantees are delegated to the author. The compiler's
 own source and the standard library — the audited code that *implements* the safe
 abstractions — opt out of `[P-2]` with the `# @trusted` module pragma; user code
-never needs it.
+never needs it. The pragma is honoured only for those roots (std/, and the compiler's
+src/ and tools/ next to `runtime/`), or for a module explicitly named by
+`--allow-trusted=<module>`, which the build reports; elsewhere it is ignored with
+the warning `[U-2]`.
 
 ---
 

@@ -48,6 +48,8 @@ category, with its cause, a triggering example, and the fix.
 | [N-3] | Name | Name is not defined |
 | [N-6] | Name | Unknown, self, enum, interface or cyclic base class |
 | [N-7] | Name | Missing module or imported symbol |
+| [V-1] | Visibility | A non-`pub` function, class/enum/interface, module-level variable or method used (or imported) from another module |
+| [V-2] | Visibility | A non-`pub` field read or written from another module, or `C()` building a class with non-`pub` fields outside its module |
 | [N-8] | Name | `break`/`continue` outside a loop, `return` outside a function |
 | [N-9] | Name | An interface instantiated like a class (`I()`) |
 | [N-10] | Name | An executable program without a `main` function |
@@ -69,6 +71,7 @@ category, with its cause, a triggering example, and the fix.
 | [P-5] | Unsafe | Calling an `extern` function that has a raw `Pointer` parameter outside `unsafe:` (`--strict` only) |
 | [P-4] | Unsafe | (warning) an `alloc[]` block that is never `dealloc`'d / returned / stored on some path (leak) |
 | [U-1] | Unsafe | `alloc`/`dealloc`/`alloc_array` outside `unsafe:` (with `--strict`) |
+| [U-2] | Unsafe | (warning) a `# @trusted` pragma outside std/ and the compiler sources is ignored; name the module with `--allow-trusted=<module>` to honour it |
 
 See [13 — Memory and Ownership](13_memory_and_ownership.md) for the conceptual
 model behind the M-series and L-1.
@@ -736,6 +739,22 @@ that the type does not declare.
 
 **FIX:** Check the spelling and module path; add the directory to `TAURARO_PATH`.
 
+### [V-1] Private Item Used From Another Module
+
+**Message:** `function 'secret' is private to geometry.tr: it is declared without `pub`, so other modules cannot use it.` (also for types, module-level variables, methods, and `from m import name`)
+
+**Cause:** Everything is private to its source file unless declared `pub` (see [15 — Modules](15_modules.md#visibility-pub)). The unity build merges all modules into one namespace, so the compiler records each private name's owner file and rejects every use from another file. Methods that implement an interface method, and dunder hooks (`__str__`, ...), count as public.
+
+**FIX:** Add `pub` to the declaration if it is part of the module's API (`pub def`, `pub class`, `pub mut x = ...`), or go through one of the module's public functions.
+
+### [V-2] Private Field Used From Another Module
+
+**Message:** `field 'bal' of class 'Acct' is private to bank.tr: ...` / `class 'Acct' has private fields (bal), so `Acct()` cannot build it outside bank.tr ...`
+
+**Cause:** A field declared without `pub` can only be read or written by code in the class's own file. Building such a class with the bare `Acct()` constructor from outside would leave its private fields to the caller, bypassing the module's own initialisation, so that is rejected as well. This is what lets a module keep invariants (a length, a capacity, a raw pointer guarded by them) that its `unsafe:` code relies on.
+
+**FIX:** Use the class's public methods and constructor (`Acct.init(...)`), or declare the field `pub` if callers may legitimately set it.
+
 ### [N-8] Statement Outside Its Context
 
 **Message:** `` `break` outside a loop. `` (also `continue`, and `return` outside a function)
@@ -1065,7 +1084,8 @@ indexing is bounds-checked, and the **only** way to reach undefined behavior is 
 explicit `unsafe:` block. That is the same contract as Rust, but with **zero
 lifetime annotations**. Trusted standard-library / compiler code opts out of `[P-2]`
 via the `# @trusted` module pragma (the audited unsafe core); user code never needs
-it.
+it. The pragma is honoured only for std/ and the compiler's own sources (or a module
+named by `--allow-trusted=<module>`); anywhere else it is ignored with `[U-2]`.
 
 **FIX:** Wrap the deref/arithmetic in `unsafe:` — or, better, use a safe abstraction
 (`List[T]`, `str`, `StrView`, a slice) that does the bounds checking for you.

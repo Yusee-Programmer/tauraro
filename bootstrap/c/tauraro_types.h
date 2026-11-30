@@ -2172,6 +2172,7 @@ typedef struct FieldDef {
     TrStr name;
     AstType** ty;
     Expr* default_val;
+    bool is_public;
 } FieldDef;
 static void _trdrop_FieldDef(void* vp) {
     FieldDef* self = (FieldDef*)vp; (void)self;
@@ -2297,12 +2298,14 @@ typedef struct Parser {
     long long aug_ctr;
     TrStr current_file;
     TrMap* import_aliases;
+    List_TrStr* pub_globals;
 } Parser;
 static void _trdrop_Parser(void* vp) {
     Parser* self = (Parser*)vp; (void)self;
     _tr_str_release(self->src_text);
     _tr_str_release(self->current_file);
     Dict_free_strval(self->import_aliases);
+    List_TrStr_free(self->pub_globals);
 }
 #endif
 
@@ -2322,6 +2325,12 @@ typedef struct ModuleResolver {
     List_TrStr* import_errors;
     List_TrStr* pending_syms;
     bool last_found;
+    List_TrStr* allow_trusted;
+    List_bool* allow_used;
+    List_TrStr* trust_notes;
+    List_TrStr* trust_warnings;
+    TrMap* root_cache;
+    List_TrStr* pub_globals;
 } ModuleResolver;
 static void _trdrop_ModuleResolver(void* vp) {
     ModuleResolver* self = (ModuleResolver*)vp; (void)self;
@@ -2335,6 +2344,12 @@ static void _trdrop_ModuleResolver(void* vp) {
     Dict_free_strval(self->fn_owner);
     List_TrStr_free(self->import_errors);
     List_TrStr_free(self->pending_syms);
+    List_TrStr_free(self->allow_trusted);
+    List_bool_free(self->allow_used);
+    List_TrStr_free(self->trust_notes);
+    List_TrStr_free(self->trust_warnings);
+    Dict_free(self->root_cache);
+    List_TrStr_free(self->pub_globals);
 }
 #endif
 
@@ -2990,6 +3005,10 @@ typedef struct Sema {
     List_TrStr* tr_calls;
     List_TrStr* tr_call_where;
     List_TrStr* decl_files;
+    TrMap* priv_owner;
+    TrMap* priv_seen;
+    TrMap* priv_pub_globals;
+    bool priv_on;
     TrStr current_func_name;
     TrStr current_class_name;
     TrMap* none_globals;
@@ -3118,6 +3137,9 @@ static void _trdrop_Sema(void* vp) {
     List_TrStr_free(self->tr_calls);
     List_TrStr_free(self->tr_call_where);
     List_TrStr_free(self->decl_files);
+    Dict_free_strval(self->priv_owner);
+    Dict_free(self->priv_seen);
+    Dict_free(self->priv_pub_globals);
     _tr_str_release(self->current_func_name);
     _tr_str_release(self->current_class_name);
     Dict_free(self->none_globals);
@@ -3229,6 +3251,7 @@ typedef struct RcFn {
     List_bool* touched_after;
     List_i64* touched_line;
     List_TrStr* calls;
+    List_TrStr* vcalls;
     List_ptr* sites;
     List_TrStr* closures;
     List_TrStr* shvars;
@@ -3237,6 +3260,7 @@ typedef struct RcFn {
     List_TrStr* mcrecv;
     List_TrStr* mcname;
     List_TrStr* msgs;
+    long long awaits;
 } RcFn;
 static void _trdrop_RcFn(void* vp) {
     RcFn* self = (RcFn*)vp; (void)self;
@@ -3263,6 +3287,7 @@ static void _trdrop_RcFn(void* vp) {
     List_bool_free(self->touched_after);
     List_i64_free(self->touched_line);
     List_TrStr_free(self->calls);
+    List_TrStr_free(self->vcalls);
     List_ptr_free_obj(self->sites, _trdrop_RcSite);
     List_TrStr_free(self->closures);
     List_TrStr_free(self->shvars);
@@ -3290,7 +3315,13 @@ typedef struct RcCk {
     long long cur_line;
     long long loop_depth;
     bool seen_spawn;
+    bool strict;
     List_TrStr* msgs;
+    List_TrStr* rnote;
+    List_i64* vtaken;
+    bool vtaken_ok;
+    TrMap* fnmap;
+    List_TrStr* top_idents;
 } RcCk;
 static void _trdrop_RcCk(void* vp) {
     RcCk* self = (RcCk*)vp; (void)self;
@@ -3304,6 +3335,10 @@ static void _trdrop_RcCk(void* vp) {
     List_TrStr_free(self->gtn);
     _tr_obj_release(self->cur, _trdrop_RcFn);
     List_TrStr_free(self->msgs);
+    List_TrStr_free(self->rnote);
+    List_i64_free(self->vtaken);
+    Dict_free(self->fnmap);
+    List_TrStr_free(self->top_idents);
 }
 #endif
 
@@ -4329,11 +4364,18 @@ __attribute__((hot)) Program* ModuleResolver_resolve_main(ModuleResolver* self, 
 __attribute__((hot)) long long ModuleResolver__import_line(ModuleResolver* self, TrStr source, TrStr mod_path);
 __attribute__((hot)) bool ModuleResolver__program_declares(ModuleResolver* self, TrStr name);
 __attribute__((hot)) bool ModuleResolver__import_builtin_word(ModuleResolver* self, TrStr n);
+__attribute__((hot)) long long ModuleResolver__import_visibility(ModuleResolver* self, TrStr mod, TrStr name);
+__attribute__((hot)) bool ModuleResolver__has_str(ModuleResolver* self, List_TrStr* v, TrStr s);
 __attribute__((hot)) void ModuleResolver_check_imported_symbols(ModuleResolver* self);
 __attribute__((hot)) void ModuleResolver_resolve_file(ModuleResolver* self, TrStr path, bool is_root);
 __attribute__((hot)) void ModuleResolver__dedupe_private_fns(ModuleResolver* self, List_Token* tokens, TrStr path, bool is_root, bool trusted);
 __attribute__((hot)) TrStr ModuleResolver__path_tag(ModuleResolver* self, TrStr path);
 __attribute__((hot)) bool ModuleResolver__path_is_lib(ModuleResolver* self, TrStr path);
+__attribute__((hot)) bool ModuleResolver__under_tauraro_dir(ModuleResolver* self, TrStr path, TrStr seg);
+__attribute__((hot)) bool ModuleResolver__is_tauraro_root(ModuleResolver* self, TrStr dir);
+__attribute__((hot)) bool ModuleResolver__trust_pragma_honoured(ModuleResolver* self, TrStr path, TrStr source);
+__attribute__((hot)) TrStr ModuleResolver__mod_label(ModuleResolver* self, TrStr path);
+__attribute__((hot)) long long ModuleResolver__line_of(ModuleResolver* self, TrStr source, TrStr needle);
 __attribute__((hot)) bool ModuleResolver__source_is_trusted(ModuleResolver* self, TrStr source);
 __attribute__((hot)) bool ModuleResolver__contains(ModuleResolver* self, TrStr hay, TrStr needle);
 __attribute__((hot)) void ModuleResolver__mark_decl_lib(ModuleResolver* self, Decl* dp);
@@ -4564,6 +4606,16 @@ __attribute__((hot)) TrStr Sema_io_ty_str(Sema* self, AstType* ty);
 __attribute__((hot)) TrStr Sema_io_doc_of(Sema* self, Block* body);
 __attribute__((hot)) TrStr Sema_io_func_sig(Sema* self, FunctionDef* f);
 __attribute__((hot)) TrStr Sema_build_inspect_str(Sema* self, TrStr name);
+__attribute__((hot)) void Sema_priv_set(Sema* self, TrStr key, TrStr file);
+__attribute__((hot)) void Sema_priv_set_pub(Sema* self, TrStr key);
+__attribute__((hot)) void Sema_priv_class(Sema* self, ClassDef* c, TrStr df);
+__attribute__((hot)) void Sema_priv_method(Sema* self, TrStr cn, FunctionDef* m, TrStr df);
+__attribute__((hot)) void Sema_build_privacy(Sema* self, Program* prog);
+__attribute__((hot)) TrStr Sema_priv_violation(Sema* self, TrStr key);
+__attribute__((hot)) void Sema_priv_use_name(Sema* self, TrStr n, bool is_call);
+__attribute__((hot)) TrStr Sema_priv_field_list(Sema* self, TrStr cn);
+__attribute__((hot)) void Sema_priv_use_field(Sema* self, TrStr cn, TrStr prop);
+__attribute__((hot)) void Sema_priv_use_method(Sema* self, TrStr cn, TrStr m);
 __attribute__((hot)) void Sema_error(Sema* self, TrStr msg);
 __attribute__((hot)) bool Sema_is_sendable_type(Sema* self, TrStr ty_name);
 __attribute__((hot)) bool Sema_is_sendable_ty(Sema* self, AstType* ty);
@@ -4869,6 +4921,7 @@ __attribute__((hot)) bool _rc_spawned(RcCk* ck, TrStr name);
 __attribute__((hot)) RcFn* _rc_new_fn(TrStr name, TrStr file, long long line, bool is_lib);
 __attribute__((hot)) bool _rc_sync_ty(TrStr n);
 __attribute__((hot)) bool _rc_mut_method(TrStr m);
+__attribute__((hot)) bool _rc_idx_has(List_i64* v, long long x);
 __attribute__((hot)) bool _rc_has(List_TrStr* v, TrStr s);
 __attribute__((hot)) bool _rc_nul(Expr* p);
 __attribute__((hot)) TrStr _rc_root(Expr* e);
@@ -4885,6 +4938,7 @@ __attribute__((hot)) TrStr RcCk_ltarg_of(RcCk* self, RcFn* f, TrStr name);
 __attribute__((hot)) TrStr RcCk_lclass(RcCk* self, RcFn* f, TrStr name);
 __attribute__((hot)) long long RcCk_ldepth_of(RcCk* self, RcFn* f, TrStr name);
 __attribute__((hot)) bool RcCk_mentions(RcCk* self, Stmt* sp, TrStr name);
+__attribute__((hot)) bool RcCk_stmt_awaits(RcCk* self, Stmt* sp);
 __attribute__((hot)) void RcCk_note(RcCk* self, TrStr name, bool w);
 __attribute__((hot)) void RcCk_wpath(RcCk* self, Expr* target);
 __attribute__((hot)) void RcCk_block(RcCk* self, Block* b);
@@ -4892,6 +4946,7 @@ __attribute__((hot)) void RcCk_pblock(RcCk* self, Block** pb);
 __attribute__((hot)) void RcCk_declare(RcCk* self, TrStr name);
 __attribute__((hot)) void RcCk_inherit_held(RcCk* self, Stmt* sp, List_TrStr* held);
 __attribute__((hot)) void RcCk_rescan_held(RcCk* self, Block* nb, List_TrStr* held);
+__attribute__((hot)) TrStr RcCk_lock_key(RcCk* self, TrStr n);
 __attribute__((hot)) void RcCk_lock_scan(RcCk* self, Block* b);
 __attribute__((hot)) void RcCk_stmt(RcCk* self, Stmt* sp);
 __attribute__((hot)) void RcCk_spawn_expr(RcCk* self, Expr* e);
@@ -4906,18 +4961,27 @@ __attribute__((hot)) void RcCk_add_global(RcCk* self, TrStr name, bool is_mut, b
 __attribute__((hot)) long long RcCk_find_fn(RcCk* self, TrStr name);
 __attribute__((hot)) long long RcCk_find_class(RcCk* self, TrStr name);
 __attribute__((hot)) bool RcCk_field_plain(RcCk* self, TrStr cn, TrStr prop);
+__attribute__((hot)) long long RcCk_fn_index(RcCk* self, TrStr name);
+__attribute__((hot)) List_i64* RcCk_value_taken(RcCk* self);
+__attribute__((hot)) bool RcCk_has_field(RcCk* self, TrStr cn, TrStr m);
+__attribute__((hot)) void RcCk_reach_add(RcCk* self, List_i64* seen, long long ni, TrStr note);
 __attribute__((hot)) List_i64* RcCk_reach(RcCk* self, long long ti);
+__attribute__((hot)) List_i64* RcCk_reach_from(RcCk* self, List_i64* seeds, TrStr note0);
 __attribute__((hot)) void RcCk_analyze_site(RcCk* self, RcFn* f, RcSite* s);
 __attribute__((hot)) void RcCk_analyze_method_site(RcCk* self, RcFn* f, RcSite* s);
 __attribute__((hot)) void RcCk_check_parent_writes(RcCk* self, RcFn* f, RcSite* s, TrStr an);
 __attribute__((hot)) void RcCk_check_globals(RcCk* self, RcFn* f, RcSite* s, long long ti, TrStr label);
+__attribute__((hot)) void RcCk_check_globals_reach(RcCk* self, RcFn* f, RcSite* s, List_i64* reach, TrStr label);
 __attribute__((hot)) TrStr RcCk_param_write_prop(RcCk* self, long long fi, TrStr pname, TrStr cn, long long depth);
 __attribute__((hot)) void RcCk_check_shared_writes(RcCk* self, RcFn* f, RcSite* s, RcFn* tf, long long ai, TrStr an);
 __attribute__((hot)) void RcCk_shared_msg(RcCk* self, RcFn* f, RcSite* s, RcFn* tf, TrStr cn, TrStr prop, TrStr an);
 __attribute__((hot)) TrStr RcCk_where2(RcCk* self, RcFn* f, long long line);
 __attribute__((hot)) bool _rc_path_lib(TrStr p);
 __attribute__((hot)) bool _rc_ifaces_sendable(ClassDef* c);
-__attribute__((hot)) List_TrStr* check_data_races(Program* prog, List_TrStr* decl_files, TrStr input_path);
+__attribute__((hot)) List_TrStr* check_data_races(Program* prog, List_TrStr* decl_files, TrStr input_path, bool strict);
+__attribute__((hot)) TrStr _rc_site_lock(RcCk* ck, RcFn* f, RcSite* s, TrStr key, long long off);
+__attribute__((hot)) TrStr _rc_lock_show(TrStr n);
+__attribute__((hot)) void _rc_param_lock_order(RcCk* ck);
 __attribute__((malloc,returns_nonnull,hot)) Formatter* Formatter_init(List_i64* c_lines, List_TrStr* c_texts, List_bool* c_trailing);
 __attribute__((hot)) TrStr Formatter_pad(Formatter* self);
 __attribute__((hot)) void Formatter_line(Formatter* self, TrStr text);
