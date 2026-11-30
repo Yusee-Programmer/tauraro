@@ -27,7 +27,7 @@ weakens what `--strict` proves (the ARC floor still keeps the program memory-saf
 | G-03 | `[I-2]` misses fields initialised through a method call, giving a null access (`b14`, `b15`). Roadmap 0.4. | default | open | |
 | G-04 | Leaks: `List`/`Dict`/`Set` are not refcounted, so a collection that escapes its local, nested collections (`List[List[int]]`), collections of `Option`/generic elements, generic enums, maybe-moved locals and strong reference cycles (default mode) are never freed. About 130 of the ~170 sanitizer test programs are on `tests/asan_leak_allow.list`. Leaks are memory-safe, but the docs used to promise none. Roadmap 1.2–1.3. | default | open | `tests/asan_leak_allow.list` size |
 | G-05 | User `__del__` / `drop` methods never run. Roadmap 1.5. | default | open | |
-| G-06 | `Shared[T]`/`Weak[T]`: the last strong drop and the last weak drop on different threads can both free the control block (found by reading the code; not reproduced). Roadmap 0.3. | default | open | |
+| G-06 | `Shared[T]`/`Weak[T]`: the last strong drop and the last weak drop on different threads can both free the control block (found by reading the code; not reproduced). Roadmap 0.3. | default | fixed (101d67f) | strong handles hold one implicit weak; `tests/concurrency/rt` stress harness |
 
 ## Concurrency
 
@@ -40,8 +40,8 @@ weakens what `--strict` proves (the ARC floor still keeps the program memory-saf
 | G-14 | Sendable is nominal: `Mutex[T]`/`RwLock[T]` are Sendable for any `T`, `Shared[List[int]]` passes the spawn check (`p05`), there is no `Sync`, and `[T-3]` (unsynchronised mutable field in a Sendable class) is only a warning. Roadmap 3.1. | default | open | |
 | G-15 | `[T-7]` (a plain, non-atomically refcounted class crossing threads) is checked on `Chan.send` only under `--strict`, so default-mode code can race a refcount. Roadmap 3.5. | default | open | |
 | G-16 | A detached `Thread.spawn` given an owned `str`/collection whose source scope ends first can dangle (spec §5 item 1). Use `task_group`, `join`, or `Shared[T]`. Roadmap 3.4. | default | open | |
-| G-17 | `Once.do_once()` returns `false` to losing threads immediately, so they can run ahead of the initialisation. Roadmap 0.3. | default | open | |
-| G-18 | The work-stealing deque's buffer slots are plain loads/stores (formally a C11 data race). Roadmap 3.5. | default | open | |
+| G-17 | `Once.do_once()` returns `false` to losing threads immediately, so they can run ahead of the initialisation. Roadmap 0.3. | default | fixed (101d67f) | three-state blocking `Once`; `tests/concurrency/rt/once_stress.c` |
+| G-18 | The work-stealing deque's buffer slots are plain loads/stores (formally a C11 data race). Roadmap 3.5. | default | fixed (cb77dce) | relaxed-atomic slots + release-store publish |
 | G-19 | `UnsafeSendable` cores are trusted, not proven (by design, like `unsafe impl Send`). | — | by design | |
 
 ## `--strict` completeness
