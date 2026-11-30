@@ -527,7 +527,9 @@ def pf_expr(cx: PfCtx, e: Pointer[HirExpr], st: PfState):
                 pf_use_msg(cx, nm)
                 pf_kill(st, nm)
             if not cx.noesc and pf_has(st.own, nm): st.own = pf_drop_under(st.own, nm)
-            if pf_has(st.inval, nm):
+            # only a raw pointer into the buffer dangles; another List handle aliasing the same list
+            # (`L0 = L1`) shares it and stays valid after the list grows
+            if pf_has(st.inval, nm) and (hir_expr_type(e).name == "Pointer" or hir_expr_type(e).name == "RawPtr"):
                 cx.err("[M-6] '" + nm + "' points into the buffer of a List that was grown, shrunk or cleared after the pointer was taken; the buffer may have moved or been freed, so the pointer dangles.\n      FIX: take the pointer (`l as Pointer[T]`) again after the last mutation of the list, or index the list instead of holding a raw pointer.")
                 st.inval = pf_drop_under(st.inval, nm)
         case HirExpr.EPropAccess(o, p, _):

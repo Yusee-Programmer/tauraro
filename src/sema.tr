@@ -2162,6 +2162,11 @@ extend Sema:
                         if conc.args.len == 0 and conc.name != "" and self.decl_family(conc) != "" and not self.classes.contains(conc.name):
                             self.check_expr_assignable(conc, hl.get(ti), "argument " + (ti + 1).to_str() + " of '" + rty.name + "." + method + "()' (T = " + conc.name + ")")
                     gj = gj + 1
+                # a parameter of a concrete scalar type (`n: int`) on a generic class's method
+                mut pnm = pty.read().name
+                mut pfam = self.decl_family(pty.read())
+                if (pfam == "int" or pfam == "float" or pfam == "bool" or pfam == "str") and pnm != "" and not cd.generics.contains(pnm):
+                    self.check_expr_assignable(pty.read(), hl.get(ti), "argument " + (ti + 1).to_str() + " of '" + rty.name + "." + method + "()'")
             ti = ti + 1
 
     pub def is_builtin_decorator(self, n: str) -> bool:
@@ -2471,6 +2476,9 @@ extend Sema:
                 self.error("[E-5] Type mismatch: a " + bf + " is indexed with a float, but the index must be an int.\n      FIX: convert it: int(x).")
             if (bf == "List" or bf == "str") and (xf == "str" or xf == "List" or xf == "Dict"):
                 self.error("[E-5] Type mismatch: a " + bf + " is indexed with " + self.family_word(xf) + ", but the index must be an int.\n      FIX: use an integer index (for a dict, declare it as a Dict).")
+            elif bf == "" and bty.name == "List" and not self.classes.contains("List") and (xf == "str" or xf == "float" or xf == "List" or xf == "Dict"):
+                # a list whose family is not recorded (e.g. a comprehension result) but whose type is a List
+                self.error("[E-5] Type mismatch: a List is indexed with " + self.family_word(xf) + ", but the index must be an int.\n      FIX: use an integer index (for a dict, declare it as a Dict).")
         return r
 
     # Method names the code generator implements for List / Set / Dict receivers (kept in step with
