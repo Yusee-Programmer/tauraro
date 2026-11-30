@@ -2852,8 +2852,11 @@ pub class CGenerator:
                 while _csf < c.fields.len:
                     mut _csfld = c.fields.get(_csf)
                     # A `ref T` field OWNS its value at runtime (roadmap 0.1, see
-                    # _store_target_is_borrow_field): released like a plain field.
-                    if _is_str_type(self.resolve_generic_prim(_csfld.ty.name)):
+                    # _store_target_is_borrow_field): released like a plain field,
+                    # except in a trusted std class (a zero-cost borrowed view).
+                    if _csfld.ty.is_borrow and self._class_is_trusted(c.name):
+                        _csf = _csf + 1
+                    elif _is_str_type(self.resolve_generic_prim(_csfld.ty.name)):
                         self.ws("    _tr_str_release(self->" + _c_field(_csfld.name) + ");\n")
                         _csf = _csf + 1
                     elif _csfld.ty.name == "Weak":
@@ -4725,8 +4728,36 @@ pub class CGenerator:
     # codegen yet ([L-5] only rejects owned sources), so nothing is elided: this
     # fails closed. (Previously every `ref` field store skipped the retain, and
     # `h.r = local; return h` was a default-mode heap use-after-free.)
+    #
+    # The one exception is a class of the TRUSTED std/core library (every method is_lib):
+    # its `ref` fields stay zero-cost borrowed views (e.g. std JsonRef.doc, a navigation
+    # handle into its JsonDoc), on the audited-std contract that the view never outlives
+    # its source — the same trust std's `unsafe` cores get. User classes never qualify.
     pub def _store_target_is_borrow_field(self, t: Pointer[HirExpr]) -> bool:
+        if _is_invalid_ptr(t as usize): return false
+        match t.read():
+            case HirExpr.EPropAccess(obj, prop, _):
+                mut on = hir_expr_type(obj).name
+                if not self._class_is_trusted(on): return false
+                mut cls = self.classes.get(on)
+                mut fi = 0
+                while fi < cls.fields.len:
+                    if cls.fields.get(fi).name == prop:
+                        return cls.fields.get(fi).ty.is_borrow
+                    fi = fi + 1
+            case _: pass
         return false
+
+    # A class declared by the trusted std/core library: it has methods and all are is_lib.
+    pub def _class_is_trusted(self, cn: str) -> bool:
+        if not self.classes.contains(cn): return false
+        mut cls = self.classes.get(cn)
+        if cls.methods.len == 0: return false
+        mut mi = 0
+        while mi < cls.methods.len:
+            if not cls.methods.get(mi).is_lib: return false
+            mi = mi + 1
+        return true
 
     # Assignment target is a `Weak[T]` class FIELD (not a `ref` borrow field).
     # `obj.f = <str>` where obj is a plain refcounted heap-class instance reached through a
@@ -11956,7 +11987,7 @@ pub class CGenerator:
                             mut _ad_fi = 0
                             while _ad_fi < _ad_cls.fields.len:
                                 mut _ad_fld = _ad_cls.fields.get(_ad_fi)
-                                if _is_str_type(self.resolve_generic_prim(_ad_fld.ty.name)):
+                                if _is_str_type(self.resolve_generic_prim(_ad_fld.ty.name)) and not (_ad_fld.ty.is_borrow and self._class_is_trusted(adc)):
                                     mut _ad_tmp = "_ad_f" + self.next_temp()
                                     self.w(pad + "TrStr " + _ad_tmp + " = " + _adn_safe + "->" + _c_field(_ad_fld.name) + ";\n")
                                     _ad_tmps.push(_ad_tmp)
