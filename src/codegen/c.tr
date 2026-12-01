@@ -3883,7 +3883,10 @@ pub class CGenerator:
     pub def str_retain_wrap(self, e: Pointer[HirExpr], s: str, is_return: bool) -> str:
         if _is_invalid_ptr(e as usize): return s
         mut ety = hir_expr_type(e)
-        if ety.name != "str": return s
+        # In a generic monomorph the expression's type is the parameter (`T`): resolve it, so
+        # `return self.v` in `Box[str].get()` retains exactly like the non-generic body does
+        # (else the caller over-releases the field's buffer: use-after-free).
+        if ety.name != "str" and not (is_return and _is_str_type(self.resolve_generic_prim(ety.name))): return s
         match e.read():
             case HirExpr.EIdent(nm, _, _):
                 if is_return and self.str_local_names.contains(nm): return s
@@ -4915,7 +4918,8 @@ pub class CGenerator:
 
     # Name of the per-class field-drop function (releases owned str/class fields).
     pub def obj_drop_fn(self, tn: str) -> str:
-        return "_trdrop_" + tn
+        # Inside a generic monomorph a class-typed parameter (`T`) names its concrete class.
+        return "_trdrop_" + self.resolve_generic_tyname(tn)
 
     # F-4: build a stable SPEC string "kind|keykind|typename" for a Mutex collection
     # payload type (or "" if we can't free it here — conservative, a leak not a
@@ -11388,7 +11392,12 @@ pub class CGenerator:
                     case _: pass
                 if _assign_rhs == "": _assign_rhs = self.gen_expr(v)
                 _assign_rhs = self.flush_wraps(_assign_rhs, false)
-                if hir_expr_type(t).name == "str":
+                mut _gen_str_field = false
+                if hir_expr_type(t).name != "str" and _is_str_type(self.resolve_generic_prim(hir_expr_type(t).name)):
+                    match t.read():
+                        case HirExpr.EPropAccess(_, _, _): _gen_str_field = true
+                        case _: pass
+                if hir_expr_type(t).name == "str" or _gen_str_field:
                     match t.read():
                         case HirExpr.EIdent(_an, _, _):
                             if self.str_local_names.contains(_an):
@@ -11421,6 +11430,13 @@ pub class CGenerator:
                             # leaks). Only OWNING str fields retain.
                             if not self._store_target_is_borrow_field(t):
                                 _assign_rhs = self.str_retain_wrap(v, _assign_rhs, false)
+                                if _gen_str_field and hir_expr_type(v).name != "str":
+                                    # Generic monomorph (`b.v = v` with T = str): the field
+                                    # co-owns, so retain a named value exactly like the
+                                    # non-generic body (str_retain_wrap sees only `T`).
+                                    match v.read():
+                                        case HirExpr.EIdent(_, _, _): _assign_rhs = "_tr_str_retain(" + _assign_rhs + ")"
+                                        case _: pass
                                 if self._expr_is_borrow_call(v):
                                     _assign_rhs = "_tr_str_retain(" + _assign_rhs + ")"   # field must OWN: retain borrow
                                 match v.read():

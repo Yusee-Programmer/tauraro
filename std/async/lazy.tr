@@ -36,10 +36,7 @@ extend Lazy[T]:
             _lazy_init_fn = self.init_fn
             self.value = _lazy_init_fn()
             self.once.finish()
-        # through a local: a bare `return self.value` in a generic body currently skips the
-        # str/class retain the non-generic path emits (the caller then over-releases)
-        mut r = self.value
-        return r
+        return self.value
 
     # True once the value has been computed.
     pub def is_ready(self) -> bool:
