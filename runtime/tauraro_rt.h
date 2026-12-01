@@ -4514,7 +4514,9 @@ _TR_GLOBAL _TR_THREAD_LOCAL _TrExcChain* _tr_root_exc_chain;
  * dropped. It retains the object and parks the reference here; the function that
  * made the upgrade call drains back to its entry mark at exit (cleanup attribute),
  * so the object lives at least as long as that function's frame. */
-typedef struct { void* p; void (*drop)(void*); } _TrArEnt;
+struct _TrDropDesc;
+static void _tr_drop_val(void* p, const struct _TrDropDesc* d);
+typedef struct { void* p; void (*drop)(void*); const struct _TrDropDesc* desc; } _TrArEnt;
 _TR_GLOBAL _TR_THREAD_LOCAL _TrArEnt* _tr_ar_buf;
 _TR_GLOBAL _TR_THREAD_LOCAL size_t _tr_ar_len;
 _TR_GLOBAL _TR_THREAD_LOCAL size_t _tr_ar_cap;
@@ -4526,11 +4528,28 @@ static inline void* _tr_ar_retain(void* p, void (*drop)(void*)) {
         _tr_ar_cap = _tr_ar_cap ? _tr_ar_cap * 2 : 16;
         _tr_ar_buf = (_TrArEnt*)realloc(_tr_ar_buf, _tr_ar_cap * sizeof(_TrArEnt));
     }
-    _tr_ar_buf[_tr_ar_len].p = p; _tr_ar_buf[_tr_ar_len].drop = drop; _tr_ar_len++;
+    _tr_ar_buf[_tr_ar_len].p = p; _tr_ar_buf[_tr_ar_len].drop = drop; _tr_ar_buf[_tr_ar_len].desc = NULL; _tr_ar_len++;
     return p;
 }
+/* Collections: park ONE reference to `p` (described by `d`) until the current frame exits.
+ * _tr_ar_coll takes over a reference the caller already owns (a field's displaced value);
+ * _tr_ar_coll_retain adds one (an alias bound to a local that is not otherwise released). */
+static inline void* _tr_ar_coll(void* p, const struct _TrDropDesc* d) {
+    if (!p || !d) return p;
+    if (_tr_ar_len == _tr_ar_cap) {
+        _tr_ar_cap = _tr_ar_cap ? _tr_ar_cap * 2 : 16;
+        _tr_ar_buf = (_TrArEnt*)realloc(_tr_ar_buf, _tr_ar_cap * sizeof(_TrArEnt));
+    }
+    _tr_ar_buf[_tr_ar_len].p = p; _tr_ar_buf[_tr_ar_len].drop = NULL; _tr_ar_buf[_tr_ar_len].desc = d; _tr_ar_len++;
+    return p;
+}
+static inline void* _tr_ar_coll_retain(void* p, const struct _TrDropDesc* d) {
+    if (!p || !d) return p;
+    _TR_RC_INC(&((size_t*)p)[3]);
+    return _tr_ar_coll(p, d);
+}
 static inline void _tr_ar_drain(size_t mark) {
-    while (_tr_ar_len > mark) { _TrArEnt e = _tr_ar_buf[--_tr_ar_len]; _tr_obj_release(e.p, e.drop); }
+    while (_tr_ar_len > mark) { _TrArEnt e = _tr_ar_buf[--_tr_ar_len]; if (e.desc) _tr_drop_val(e.p, e.desc); else _tr_obj_release(e.p, e.drop); }
 }
 static inline void _tr_ar_cleanup(size_t* mark) { _tr_ar_drain(*mark); }
 
@@ -10287,6 +10306,65 @@ static int64_t _tr_iset_is_subset(_TrISet* a, _TrISet* b) {
  * layout, so a generic header view + element-size + per-element formatter
  * is enough to render "[1, 2, 3]" / "{'a': 1}" style output for any T. */
 typedef struct { void* data; size_t len; size_t capacity; size_t __rc; } _TrListHdr;
+
+/* ── Deep collection release (drop glue for every collection type) ──────────
+ * Codegen describes a collection type with a static descriptor tree and calls
+ * _tr_drop_val(p, desc) to release ONE reference. When it was the last one, every
+ * owned element / value is released recursively (nested collections, class
+ * instances, boxed strs, Shared/Weak handles) before the header is freed. */
+typedef struct _TrDropDesc {
+    int k;                              /* _TR_DK_* */
+    const struct _TrDropDesc* e;        /* element (list/set) or value (dict) descriptor; NULL = nothing owned */
+    void (*fn)(void*);                  /* _TR_DK_OBJ: the class's _trdrop_T (may be NULL) */
+} _TrDropDesc;
+enum {
+    _TR_DK_OBJ = 1,      /* refcounted class instance */
+    _TR_DK_STRBOX,       /* heap box holding a TrStr (dict str values) */
+    _TR_DK_LIST_FLAT,    /* list of scalars (any List_<prim>): header + buffer */
+    _TR_DK_LIST_STR,     /* List_TrStr */
+    _TR_DK_LIST_PTR,     /* List_ptr: elements are pointers described by e */
+    _TR_DK_DICT,         /* Dict/TrMap/_TrSet (str keys): values described by e */
+    _TR_DK_IDICT,        /* TrIDict/_TrISet (int keys): values described by e */
+    _TR_DK_PSET,         /* _TrPtrSet: elements described by e */
+    _TR_DK_SHARED,       /* Shared[T] handle */
+    _TR_DK_WEAK          /* Weak[T] handle */
+};
+static void _tr_drop_val(void* p, const _TrDropDesc* d) {
+    if (!p || !d) return;
+    switch (d->k) {
+    case _TR_DK_OBJ: _tr_obj_release(p, d->fn); return;
+    case _TR_DK_STRBOX: _tr_str_release(*(TrStr*)p); _tr_free(p); return;
+    case _TR_DK_SHARED: _tr_shared_drop((_TrSharedBox*)p); return;
+    case _TR_DK_WEAK: _tr_weak_drop((_TrWeakBox*)p); return;
+    case _TR_DK_LIST_STR: List_TrStr_free((List_TrStr*)p); return;
+    case _TR_DK_LIST_FLAT: {
+        _TrListHdr* l = (_TrListHdr*)p;
+        if (!_tr_coll_last_ref(&l->__rc)) return;
+        _tr_free(l->data); _tr_free(l); return; }
+    case _TR_DK_LIST_PTR: {
+        List_ptr* l = (List_ptr*)p;
+        if (!_tr_coll_last_ref(&l->__rc)) return;
+        if (d->e) for (size_t i = 0; i < l->len; i++) _tr_drop_val(l->data[i], d->e);
+        l->__rc = 0; List_ptr_free(l); return; }
+    case _TR_DK_DICT: {
+        Dict* m = (Dict*)p;
+        if (!_tr_coll_last_ref(&m->__rc)) return;
+        if (d->e) for (size_t i = 0; i < m->cap; i++) for (_DictNode* n = m->buckets[i]; n; n = n->next) { _tr_drop_val(n->value, d->e); n->value = NULL; }
+        m->__rc = 0; Dict_free(m); return; }
+    case _TR_DK_IDICT: {
+        TrIDict* m = (TrIDict*)p;
+        if (!_tr_coll_last_ref(&m->__rc)) return;
+        if (d->e) for (size_t i = 0; i < m->cap; i++) for (_TrIDictNode* n = m->buckets[i]; n; n = n->next) { _tr_drop_val(n->value, d->e); n->value = NULL; }
+        m->__rc = 0; _tr_idict_free(m); return; }
+    case _TR_DK_PSET: {
+        _TrPtrSet* s = (_TrPtrSet*)p;
+        if (!_tr_coll_last_ref(&s->__rc)) return;
+        if (d->e) for (size_t i = 0; i < s->cap; i++) for (_TrPSetNode* n = s->buckets[i]; n; n = n->next) _tr_drop_val(n->elem, d->e);
+        s->__rc = 0; _tr_pset_free(s); return; }
+    default: return;
+    }
+}
+
 typedef char* (*_TrElemFmt)(const void* elem);
 
 static char* _tr_sb_init(size_t* cap) { *cap = 64; char* b = (char*)_tr_checked_alloc(*cap); b[0] = '\0'; return b; }

@@ -300,6 +300,7 @@ pub class CGenerator:
     pub enum_local_names: Map[str, bool]  # enum-typed locals in the current function that OWN a fresh enum value (dropped at scope exit)
     pub class_local_names: Map[str, bool]  # heap-class-typed locals in current function that OWN a refcount (released at scope exit; reset in seed_params)
     pub class_local_mono: Map[str, str]    # heap-class local name -> its monomorphized C prefix (e.g. "Buffer_f64") so SAutoDrop's free()/drop call uses the mono name, not the bare generic ("Buffer")
+    pub coll_fresh: Map[str, bool]   # collection-ownership inference (sema HirFunction.returns_fresh_coll): fn key ("name" or "Class.method") -> every return yields a FRESH collection the caller owns
     pub tuple_fresh: Map[str, bool]  # tuple-ownership inference (sema HirFunction.returns_fresh_tuple): fn key ("name" or "Class.method") -> every return builds a FRESH tuple whose str/class slots the result owns
     pub tup_ret_addr: usize          # address of the tuple literal that is the direct operand of the `return` being generated (class locals move into it instead of being retained)
     pub fn_owned: Map[str, bool]  # return-ownership inference (from sema HirFunction.returns_owned): fn key ("name" or "Class.method") -> returns an OWNED heap-class ref; drives _obj_expr_owns_ref
@@ -399,6 +400,7 @@ pub class CGenerator:
         g.enum_local_names = Map[str, bool].init(16)
         g.class_local_mono = Map[str, str].init(16)
         g.fn_owned = Map[str, bool].init(64)
+        g.coll_fresh = Map[str, bool].init(64)
         g.tuple_fresh = Map[str, bool].init(64)
         g.tup_ret_addr = 0 as usize
         g.raw_aliased = Map[str, bool].init(32)
@@ -2884,13 +2886,13 @@ pub class CGenerator:
                         # (raw_aliased) are excluded by is_heap_class_tn.
                         self.ws("    _tr_obj_release(self->" + _c_field(_csfld.name) + ", " + self.obj_drop_fn(_csfld.ty.name) + ");\n")
                         _csf = _csf + 1
-                    elif self._is_coll_type_name(_csfld.ty.name) and self.coll_field_owned.contains(c.name + "." + _csfld.name) and not self.coll_field_disq.contains(_csfld.name):
-                        # Uniquely-owned collection field (only ever assigned a fresh
-                        # collection, name never aliased): free it, releasing any owned
-                        # heap-class elements/values. Aliased collection fields are left
-                        # alone (collections aren't refcounted → freeing would double-free).
-                        mut _cfree = self._coll_field_free_call("self->" + _c_field(_csfld.name), _csfld.ty)
-                        if _cfree != "": self.ws("    " + _cfree + ";\n")
+                    elif self._is_builtin_coll_tn(_csfld.ty.name) and self.is_heap_class_tn(c.name):
+                        # A collection field OWNS one reference (every store is +1: a fresh
+                        # value moves in, anything else is retained, see coll_store_val), so
+                        # the owner's drop releases it; the last reference tears the
+                        # collection down together with its owned elements (drop glue).
+                        mut _cfree = self.coll_release_stmt("self->" + _c_field(_csfld.name), _csfld.ty)
+                        if _cfree != "": self.ws("    " + _cfree + "\n")
                         _csf = _csf + 1
                     else:
                         _csf = _csf + 1
@@ -3941,6 +3943,12 @@ pub class CGenerator:
     pub def _is_coll_type_name(self, n: str) -> bool:
         return n == "List" or n == "Vec" or n == "Dict" or n == "Map" or n == "Set"
 
+    # A builtin runtime collection (type_to_c maps it to a List_*/Dict/TrIDict/set header). A
+    # user class named `Set` shadows the builtin (List/Vec/Dict/Map never do, see type_to_c).
+    pub def _is_builtin_coll_tn(self, n: str) -> bool:
+        if n == "Set": return not self.classes.contains("Set")
+        return n == "List" or n == "Vec" or n == "Dict" or n == "Map"
+
     # True for an expression that builds a FRESH, uniquely-owned collection: a
     # literal (`[..]`/`{..}`), a comprehension, or a `List/Dict/Set/Map[..].init/new()`.
     # Anything else (an ident, a field read, an arbitrary call) may ALIAS an existing
@@ -4398,6 +4406,138 @@ pub class CGenerator:
             return ""
         return ""
 
+    # ── Collection ARC: drop glue for every collection type (roadmap 1.2) ─────────────
+    # A C expression for the `const _TrDropDesc*` describing how to release ONE reference to a
+    # value of type `ty` held in a pointer-sized slot: "0" = nothing owned (scalars, bit-cast
+    # into the slot), "" = not describable here (value-type inline collections, Option/Result/
+    # tuple/enum slots, unresolved generic params): the caller keeps its shallow behaviour.
+    pub def drop_desc(self, ty: AstType) -> str:
+        mut decls = Vec[str].init(2)
+        return self._dd_wrap(self._dd_val(ty, decls), decls)
+
+    # Descriptor of a List/Vec/Dict/Map/Set value itself ("" for inline value-type collections).
+    pub def coll_desc(self, ty: AstType) -> str:
+        mut decls = Vec[str].init(2)
+        return self._dd_wrap(self._dd_coll(ty, decls), decls)
+
+    # The descriptors are static-storage objects (the autorelease stack keeps a pointer to one
+    # past the statement that parked a value): a GNU statement expression declaring each node
+    # of the tree as a block-scope `static const`, yielding the root's address.
+    pub def _dd_wrap(self, root: str, decls: Vec[str]) -> str:
+        if root == "" or root == "0": return root
+        mut out = "({ "
+        mut i = 0
+        while i < decls.len:
+            out = out + decls.get(i) + " "
+            i = i + 1
+        return out + root + "; })"
+
+    pub def _dd_mk(self, k: str, e: str, f: str, decls: Vec[str]) -> str:
+        mut nm = "_tdd" + self.next_temp()
+        decls.push("static const _TrDropDesc " + nm + " = {" + k + ", " + e + ", " + f + "};")
+        return "&" + nm
+
+    pub def _dd_val(self, ty: AstType, decls: Vec[str]) -> str:
+        if ty as usize == 0 as usize: return ""
+        mut n = self.resolve_generic_tyname(ty.name)
+        mut np = self.resolve_generic_prim(n)
+        if _is_int_type(np) or _is_float_type(np) or np == "int" or np == "float" or np == "bool" or np == "char": return "0"
+        if _is_str_type(np): return self._dd_mk("_TR_DK_STRBOX", "0", "0", decls)
+        if n == "Shared": return self._dd_mk("_TR_DK_SHARED", "0", "0", decls)
+        if n == "Weak": return self._dd_mk("_TR_DK_WEAK", "0", "0", decls)
+        if self._is_builtin_coll_tn(n) and ty.name == n: return self._dd_coll(ty, decls)
+        if self.is_heap_class_tn(n) and not self.has_method(n, "free") and not self.interfaces.contains(n):
+            return self._dd_mk("_TR_DK_OBJ", "0", self.obj_drop_fn(n), decls)
+        return ""
+
+    # Descriptor of an ELEMENT / VALUE slot of a collection. Nested collections are not yet
+    # co-owned by their container (inserts and copies do not retain them), so they are not
+    # released through it ("0"): a nested collection still leaks instead of double-freeing.
+    pub def _dd_elem(self, ty: AstType, decls: Vec[str]) -> str:
+        if ty as usize == 0 as usize: return "0"
+        if self._is_builtin_coll_tn(self.resolve_generic_tyname(ty.name)): return "0"
+        mut d = self._dd_val(ty, decls)
+        if d == "": return "0"
+        return d
+
+    pub def _dd_coll(self, ty: AstType, decls: Vec[str]) -> str:
+        mut n = ty.name
+        if n == "List" or n == "Vec":
+            if ty.args.len == 0: return self._dd_mk("_TR_DK_LIST_PTR", "0", "0", decls)
+            mut et = ty.args.get(0).read()
+            if self.value_types.contains(et.name) or self.enums.contains(et.name): return ""
+            mut sfx = self.list_elem_suffix(et.name)
+            if sfx == "str": return self._dd_mk("_TR_DK_LIST_STR", "0", "0", decls)
+            if sfx == "TrTuple" or sfx == "TrFnVal": return ""
+            if sfx != "ptr": return self._dd_mk("_TR_DK_LIST_FLAT", "0", "0", decls)
+            mut le = self._dd_elem(et, decls)
+            return self._dd_mk("_TR_DK_LIST_PTR", le, "0", decls)
+        if n == "Dict" or n == "Map":
+            mut ik = false
+            if ty.args.len > 0:
+                mut kn = ty.args.get(0).read().name
+                ik = _is_int_type(kn) or kn == "int" or kn == "i64" or kn == "usize"
+            mut vd = "0"
+            if ty.args.len > 1:
+                mut vt = ty.args.get(1).read()
+                if self.value_types.contains(vt.name) and vt.args.len == 0: return ""
+                vd = self._dd_elem(vt, decls)
+            if ik: return self._dd_mk("_TR_DK_IDICT", vd, "0", decls)
+            return self._dd_mk("_TR_DK_DICT", vd, "0", decls)
+        if n == "Set":
+            if ty.args.len > 0:
+                mut se = ty.args.get(0).read()
+                if self.value_types.contains(se.name) and se.args.len == 0: return ""
+                if _is_int_type(se.name) or se.name == "int" or se.name == "i64" or se.name == "usize": return self._dd_mk("_TR_DK_IDICT", "0", "0", decls)
+                if self.is_heap_class_tn(se.name):
+                    mut pe = self._dd_elem(se, decls)
+                    return self._dd_mk("_TR_DK_PSET", pe, "0", decls)
+            return self._dd_mk("_TR_DK_DICT", "0", "0", decls)
+        return ""
+
+    # C statement releasing one reference to the collection `c` of type `ty` (deep: owned
+    # elements / values are released when it was the last reference), or "" when the type
+    # has no descriptor.
+    pub def coll_release_stmt(self, c: str, ty: AstType) -> str:
+        mut d = self.coll_desc(ty)
+        if d == "": return ""
+        return "_tr_drop_val((void*)(" + c + "), " + d + ");"
+
+    # True for a collection-typed expression that yields a reference nobody else holds (+1
+    # the consumer takes over): a literal / comprehension / constructor, a call to a user
+    # function or method (every collection-returning user function returns +1, see
+    # coll_return_wrap), or a builtin that builds a new collection. Anything else (a local,
+    # a parameter, a field, an element, an unknown call) is a borrow the consumer retains.
+    pub def _coll_expr_fresh(self, e: Pointer[HirExpr]) -> bool:
+        if _is_invalid_ptr(e as usize): return false
+        if self._is_fresh_coll_expr(e): return true
+        match e.read():
+            case HirExpr.EListComp(_, _, _): return true
+            case HirExpr.ECall(callee, _, _):
+                match callee.read():
+                    case HirExpr.EIdent(cn, _, _):
+                        if self.functions.contains(cn) or self.decl_vars.contains(cn): return self.coll_fresh.contains(cn) and self.coll_fresh.get(cn)
+                        return cn == "list" or cn == "sorted" or cn == "reversed"
+                    case _: return false
+            case HirExpr.EMethodCall(recv, m, _, _):
+                mut rt = hir_expr_type(recv).name
+                if self._is_builtin_coll_tn(rt):
+                    return m == "copy" or m == "clone" or m == "keys" or m == "values" or m == "reversed" or m == "reversed_copy" or m == "slice" or m == "to_list"
+                if rt == "str":
+                    return m == "split" or m == "splitlines" or m == "lines" or m == "split_whitespace"
+                match recv.read():
+                    case HirExpr.EIdent(rn, _, _):
+                        if self.classes.contains(rn): rt = rn
+                    case _: pass
+                mut k = rt + "." + m
+                return self.coll_fresh.contains(k) and self.coll_fresh.get(k)
+            case _: return false
+
+    # `s` (the C for collection expression `e`) as a +1 reference for an owning slot.
+    pub def coll_store_val(self, e: Pointer[HirExpr], s: str) -> str:
+        if self._coll_expr_fresh(e): return s
+        return "((" + self.type_to_c(hir_expr_type(e)) + ")_tr_coll_retain(" + s + "))"
+
     # [REVERTED / deferred -- see bug2.txt BUG A/B final writeup] This helper
     # was an attempt to let a REAL user/stdlib generic class literally named
     # Map/Dict/List/Vec (e.g. std/core/map.tr's own from-scratch
@@ -4606,6 +4746,12 @@ pub class CGenerator:
         if self.fn_owned.contains(key):
             if not self.fn_owned.get(key): nv = false
         self.fn_owned.insert(key, nv)
+
+    # Register a fn/method's collection freshness; on a key collision the NON-fresh verdict wins.
+    pub def _reg_coll_fresh(self, key: str, v: bool):
+        mut nv = v
+        if self.coll_fresh.contains(key) and not self.coll_fresh.get(key): nv = false
+        self.coll_fresh.insert(key, nv)
 
     # Register a fn/method's tuple freshness; on a key collision the NON-fresh verdict wins.
     pub def _reg_tuple_fresh(self, key: str, v: bool):
@@ -5683,6 +5829,10 @@ pub class CGenerator:
         match callee.read():
             case HirExpr.EIdent(_kl_n, _, _):
                 if _kl_n == "kernel_launch": return self.gen_kernel_launch(args)
+                # sema's collection-ARC intrinsic (apply_borrow_drops): the local bound to an alias
+                # takes its own reference.
+                if _kl_n == "_tr_coll_retain" and args.len == 1:
+                    return "((" + self.type_to_c(call_ty) + ")_tr_coll_retain(" + self.gen_expr(args.get(0)) + "))"
             case _: pass
 
         mut callee_s = self.gen_expr(callee)
@@ -11416,6 +11566,25 @@ pub class CGenerator:
                     case _: pass
                 if _assign_rhs == "": _assign_rhs = self.gen_expr(v)
                 _assign_rhs = self.flush_wraps(_assign_rhs, false)
+                # Collection field of a class: the field owns ONE reference (its _trdrop_T releases
+                # it), so a borrowed value is retained and a fresh one moves in. The displaced value
+                # is parked on the frame's autorelease stack rather than released on the spot: a
+                # borrowed alias in this frame or a caller's (a parameter, a loop over the old list)
+                # may still read it, and it is released when this function returns.
+                match t.read():
+                    case HirExpr.EPropAccess(_cfs_o, _, _):
+                        if self._is_builtin_coll_tn(hir_expr_type(t).name) and not hir_expr_type(t).is_borrow and not self._store_target_is_borrow_field(t) and self.classes.contains(hir_expr_type(_cfs_o).name):
+                            mut _cfs_d = self.coll_desc(hir_expr_type(t))
+                            mut _cfs_new = self.coll_store_val(v, _assign_rhs)
+                            mut _cfs_l = self.gen_expr(t)
+                            if _cfs_d == "":
+                                self.w(pad + _cfs_l + " = " + _cfs_new + ";\n")
+                            else:
+                                self.fn_uses_ar = true
+                                mut _cfs_t = self.next_temp()
+                                self.w(pad + "{ void* _cfn" + _cfs_t + " = (void*)(" + _cfs_new + "); void* _cfo" + _cfs_t + " = (void*)(" + _cfs_l + "); " + _cfs_l + " = (" + self.type_to_c(hir_expr_type(t)) + ")_cfn" + _cfs_t + "; _tr_ar_coll(_cfo" + _cfs_t + ", " + _cfs_d + "); }\n")
+                            return
+                    case _: pass
                 mut _gen_str_field = false
                 if hir_expr_type(t).name != "str" and _is_str_type(self.resolve_generic_prim(hir_expr_type(t).name)):
                     match t.read():
@@ -12823,9 +12992,11 @@ pub class CGenerator:
             if pf.class_name == "":
                 self._reg_fn_owned(pf.name, pf.returns_owned)
                 self._reg_tuple_fresh(pf.name, pf.returns_fresh_tuple)
+                self._reg_coll_fresh(pf.name, pf.returns_fresh_coll)
             else:
                 self._reg_fn_owned(pf.class_name + "." + pf.name, pf.returns_owned)
                 self._reg_tuple_fresh(pf.class_name + "." + pf.name, pf.returns_fresh_tuple)
+                self._reg_coll_fresh(pf.class_name + "." + pf.name, pf.returns_fresh_coll)
             i = i + 1
         # Class/enum methods live in their container's method list (not always in
         # prog.functions) — register those too, keyed "Class.method".
@@ -12836,6 +13007,7 @@ pub class CGenerator:
             while rocm < roc.methods.len:
                 self._reg_fn_owned(roc.name + "." + roc.methods.get(rocm).name, roc.methods.get(rocm).returns_owned)
                 self._reg_tuple_fresh(roc.name + "." + roc.methods.get(rocm).name, roc.methods.get(rocm).returns_fresh_tuple)
+                self._reg_coll_fresh(roc.name + "." + roc.methods.get(rocm).name, roc.methods.get(rocm).returns_fresh_coll)
                 rocm = rocm + 1
             i = i + 1
         i = 0
