@@ -576,13 +576,13 @@ pub class CGenerator:
     pub def ensure_list_type(self, n: str):
         if self.list_type_done.contains(n): return
         self.list_type_done.insert(n, true)
-        self.wlt("typedef struct List_" + n + " { " + n + "* data; size_t len; size_t capacity; } List_" + n + ";\n")
-        self.wlt("static inline List_" + n + "* List_" + n + "_new(void) { List_" + n + "* l=(List_" + n + "*)malloc(sizeof(List_" + n + ")); l->data=(" + n + "*)malloc(sizeof(" + n + ")*8); l->len=0; l->capacity=8; return l; }\n")
+        self.wlt("typedef struct List_" + n + " { " + n + "* data; size_t len; size_t capacity; size_t __rc; } List_" + n + ";\n")
+        self.wlt("static inline List_" + n + "* List_" + n + "_new(void) { List_" + n + "* l=(List_" + n + "*)malloc(sizeof(List_" + n + ")); l->__rc=0; l->data=(" + n + "*)malloc(sizeof(" + n + ")*8); l->len=0; l->capacity=8; return l; }\n")
         self.wlt("static inline void List_" + n + "_append(List_" + n + "* l, " + n + " val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(" + n + "*)realloc(l->data,sizeof(" + n + ")*l->capacity); } l->data[l->len++]=val; }\n")
         self.wlt("static inline void List_" + n + "_reserve(List_" + n + "* l, long long cap) { if(l && (size_t)cap > l->capacity){ l->data=(" + n + "*)realloc(l->data,sizeof(" + n + ")*(size_t)cap); l->capacity=(size_t)cap; } }\n")
         self.wlt("static inline " + n + " List_" + n + "_get(List_" + n + "* l, long long i) { _tr_bounds_check(i, l->len); return l->data[i]; }\n")
         self.wlt("static inline " + n + " List_" + n + "_pop(List_" + n + "* l) { if(!l||l->len==0) return (" + n + "){0}; l->len--; return l->data[l->len]; }\n")
-        self.wlt("static inline void List_" + n + "_free(List_" + n + "* l) { if(l){ free(l->data); free(l); } }\n")
+        self.wlt("static inline void List_" + n + "_free(List_" + n + "* l) { if(l && _tr_coll_last_ref(&l->__rc)){ free(l->data); free(l); } }\n")
 
     # Typed inline dict: Dict_<kc>_<vname> stores the value-type struct BY VALUE in
     # the node (no void* boxing, no per-entry heap copy) - like Rust's HashMap<K,V>.
@@ -608,14 +608,14 @@ pub class CGenerator:
             keystore = "strdup(key)"
             keyfree = "if(n->key) _tr_free(n->key); "
         self.wlt("typedef struct " + node + " { " + ktype + " key; " + vname + " value; struct " + node + "* next; } " + node + ";\n")
-        self.wlt("typedef struct { " + node + "** buckets; size_t cap; size_t len; } " + dn + ";\n")
-        self.wlt("static inline " + dn + "* " + dn + "_new(long long c){ (void)c; " + dn + "* d=(" + dn + "*)malloc(sizeof(" + dn + ")); d->cap=0; d->len=0; d->buckets=NULL; return d; }\n")
+        self.wlt("typedef struct { " + node + "** buckets; size_t cap; size_t len; size_t __rc; } " + dn + ";\n")
+        self.wlt("static inline " + dn + "* " + dn + "_new(long long c){ (void)c; " + dn + "* d=(" + dn + "*)malloc(sizeof(" + dn + ")); d->__rc=0; d->cap=0; d->len=0; d->buckets=NULL; return d; }\n")
         self.wlt("static inline void " + dn + "_set(" + dn + "* d, " + ktype + " key, " + vname + " val){ if(!d) return; if(d->cap==0){ d->cap=16; d->buckets=(" + node + "**)calloc(16,sizeof(" + node + "*)); } size_t i=" + hashexpr + "; " + node + "* n=d->buckets[i]; while(n){ if(" + keyeq + "){ n->value=val; return; } n=n->next; } " + node + "* nd=(" + node + "*)malloc(sizeof(" + node + ")); nd->key=" + keystore + "; nd->value=val; nd->next=d->buckets[i]; d->buckets[i]=nd; d->len++; if(d->len > d->cap - (d->cap>>2)){ size_t nc=d->cap*2; " + node + "** nb=(" + node + "**)calloc(nc,sizeof(" + node + "*)); if(nb){ for(size_t k=0;k<d->cap;k++){ " + node + "* m=d->buckets[k]; while(m){ " + node + "* nx=m->next; size_t j=" + rehash_expr + "; m->next=nb[j]; nb[j]=m; m=nx; } } free(d->buckets); d->buckets=nb; d->cap=nc; } } }\n")
         self.wlt("static inline " + vname + " " + dn + "_get(" + dn + "* d, " + ktype + " key){ if(!d||d->cap==0) return (" + vname + "){0}; size_t i=" + hashexpr + "; " + node + "* n=d->buckets[i]; while(n){ if(" + keyeq + ") return n->value; n=n->next; } return (" + vname + "){0}; }\n")
         self.wlt("static inline bool " + dn + "_has(" + dn + "* d, " + ktype + " key){ if(!d||d->cap==0) return false; size_t i=" + hashexpr + "; " + node + "* n=d->buckets[i]; while(n){ if(" + keyeq + ") return true; n=n->next; } return false; }\n")
         self.wlt("static inline long long " + dn + "_len(" + dn + "* d){ return d?(long long)d->len:0LL; }\n")
         self.wlt("static inline void " + dn + "_remove(" + dn + "* d, " + ktype + " key){ if(!d||d->cap==0) return; size_t i=" + hashexpr + "; " + node + "* n=d->buckets[i]; " + node + "* p=NULL; while(n){ if(" + keyeq + "){ if(p) p->next=n->next; else d->buckets[i]=n->next; " + keyfree + "_tr_free(n); if(d->len>0)d->len--; return; } p=n; n=n->next; } }\n")
-        self.wlt("static inline void " + dn + "_free(" + dn + "* d){ if(!d) return; for(size_t i=0;i<d->cap;i++){ " + node + "* n=d->buckets[i]; while(n){ " + node + "* nx=n->next; " + keyfree + "_tr_free(n); n=nx; } } _tr_free(d->buckets); _tr_free(d); }\n")
+        self.wlt("static inline void " + dn + "_free(" + dn + "* d){ if(!d || !_tr_coll_last_ref(&d->__rc)) return; for(size_t i=0;i<d->cap;i++){ " + node + "* n=d->buckets[i]; while(n){ " + node + "* nx=n->next; " + keyfree + "_tr_free(n); n=nx; } } _tr_free(d->buckets); _tr_free(d); }\n")
         self.wlt("static inline void " + dn + "_clear(" + dn + "* d){ if(!d) return; for(size_t i=0;i<d->cap;i++){ " + node + "* n=d->buckets[i]; while(n){ " + node + "* nx=n->next; " + keyfree + "_tr_free(n); n=nx; } if(d->buckets) d->buckets[i]=NULL; } d->len=0; }\n")
         self.wlt("static inline List_" + vname + "* " + dn + "_values(" + dn + "* d){ List_" + vname + "* l=List_" + vname + "_new(); if(d){ for(size_t i=0;i<d->cap;i++){ " + node + "* n=d->buckets[i]; while(n){ List_" + vname + "_append(l,n->value); n=n->next; } } } return l; }\n")
         if is_str:
@@ -632,14 +632,14 @@ pub class CGenerator:
         self.ensure_list_type(vname)            # for .to_list() -> List_<vname>
         mut node = "_SN_" + vname
         self.wlt("typedef struct " + node + " { " + vname + " elem; struct " + node + "* next; } " + node + ";\n")
-        self.wlt("typedef struct { " + node + "** buckets; size_t cap; size_t len; } " + sn + ";\n")
+        self.wlt("typedef struct { " + node + "** buckets; size_t cap; size_t len; size_t __rc; } " + sn + ";\n")
         self.wlt("static inline size_t " + sn + "_hash(" + vname + " e, size_t cap){ unsigned char* p=(unsigned char*)&e; size_t h=5381; for(size_t i=0;i<sizeof(" + vname + ");i++) h=h*33+p[i]; return h%cap; }\n")
-        self.wlt("static inline " + sn + "* " + sn + "_new(long long c){ (void)c; " + sn + "* s=(" + sn + "*)malloc(sizeof(" + sn + ")); s->cap=0; s->len=0; s->buckets=NULL; return s; }\n")
+        self.wlt("static inline " + sn + "* " + sn + "_new(long long c){ (void)c; " + sn + "* s=(" + sn + "*)malloc(sizeof(" + sn + ")); s->__rc=0; s->cap=0; s->len=0; s->buckets=NULL; return s; }\n")
         self.wlt("static inline void " + sn + "_add(" + sn + "* s, " + vname + " e){ if(!s) return; if(s->cap==0){ s->cap=16; s->buckets=(" + node + "**)calloc(16,sizeof(" + node + "*)); } size_t i=" + sn + "_hash(e,s->cap); " + node + "* n=s->buckets[i]; while(n){ if(memcmp(&n->elem,&e,sizeof(" + vname + "))==0) return; n=n->next; } " + node + "* nd=(" + node + "*)malloc(sizeof(" + node + ")); nd->elem=e; nd->next=s->buckets[i]; s->buckets[i]=nd; s->len++; }\n")
         self.wlt("static inline bool " + sn + "_contains(" + sn + "* s, " + vname + " e){ if(!s||s->cap==0) return false; size_t i=" + sn + "_hash(e,s->cap); " + node + "* n=s->buckets[i]; while(n){ if(memcmp(&n->elem,&e,sizeof(" + vname + "))==0) return true; n=n->next; } return false; }\n")
         self.wlt("static inline void " + sn + "_remove(" + sn + "* s, " + vname + " e){ if(!s||s->cap==0) return; size_t i=" + sn + "_hash(e,s->cap); " + node + "* n=s->buckets[i]; " + node + "* p=NULL; while(n){ if(memcmp(&n->elem,&e,sizeof(" + vname + "))==0){ if(p)p->next=n->next; else s->buckets[i]=n->next; _tr_free(n); if(s->len>0)s->len--; return; } p=n; n=n->next; } }\n")
         self.wlt("static inline long long " + sn + "_len(" + sn + "* s){ return s?(long long)s->len:0LL; }\n")
-        self.wlt("static inline void " + sn + "_free(" + sn + "* s){ if(!s) return; for(size_t i=0;i<s->cap;i++){ " + node + "* n=s->buckets[i]; while(n){ " + node + "* nx=n->next; _tr_free(n); n=nx; } } _tr_free(s->buckets); _tr_free(s); }\n")
+        self.wlt("static inline void " + sn + "_free(" + sn + "* s){ if(!s || !_tr_coll_last_ref(&s->__rc)) return; for(size_t i=0;i<s->cap;i++){ " + node + "* n=s->buckets[i]; while(n){ " + node + "* nx=n->next; _tr_free(n); n=nx; } } _tr_free(s->buckets); _tr_free(s); }\n")
         self.wlt("static inline void " + sn + "_clear(" + sn + "* s){ if(!s) return; for(size_t i=0;i<s->cap;i++){ " + node + "* n=s->buckets[i]; while(n){ " + node + "* nx=n->next; _tr_free(n); n=nx; } if(s->buckets)s->buckets[i]=NULL; } s->len=0; }\n")
         self.wlt("static inline List_" + vname + "* " + sn + "_to_list(" + sn + "* s){ List_" + vname + "* l=List_" + vname + "_new(); if(s){ for(size_t i=0;i<s->cap;i++){ " + node + "* n=s->buckets[i]; while(n){ List_" + vname + "_append(l,n->elem); n=n->next; } } } return l; }\n")
 

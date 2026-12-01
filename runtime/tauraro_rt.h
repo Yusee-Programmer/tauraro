@@ -833,6 +833,20 @@ static inline void _tr_init_lock(void) {
 }
 static inline void _tr_init_unlock(void) { atomic_store_explicit(&_tr_init_lock_flag, 0, memory_order_release); }
 
+/* ── Collection ARC (List/Set/Dict headers) ─────────────────────────────────
+ * Every collection header ends in `size_t __rc` at offset 3*sizeof(void*) (lists/sets:
+ * {data,len,capacity,__rc}; hash maps/sets: {buckets,cap,len,__rc}). It counts the EXTRA
+ * owners: 0 = uniquely owned (a fresh or zero-initialised header is valid as-is). A store
+ * that makes a second owner retains; every *_free is a release that tears the collection
+ * down only when the last owner lets go. */
+static inline int _tr_coll_last_ref(size_t* rc) { return _TR_RC_DEC(rc) == (size_t)-1; }
+static inline void* _tr_coll_retain(void* p) {
+    if (p) _TR_RC_INC(&((size_t*)p)[3]);
+    return p;
+}
+/* True when `p` has more than one owner (in-place mutation must not assume uniqueness). */
+static inline int _tr_coll_shared(void* p) { return p && ((size_t*)p)[3] != 0; }
+
 /* ── Class-instance ARC ──────────────────────────────────────────────────────
  * A heap class instance carries a refcount as its FIRST member (`size_t __rc`,
  * so it sits at offset 0). Instances are shared by retain/released by scope-exit
@@ -6833,7 +6847,7 @@ static inline bool _tr_contains(const char* haystack, const char* needle) {
 /* ── Dict (hash map: str → void*) ───────────────────────────────────── */
 
 typedef struct _DictNode { char* key; void* value; struct _DictNode* next; } _DictNode;
-typedef struct { _DictNode** buckets; size_t cap; size_t len; } Dict;
+typedef struct { _DictNode** buckets; size_t cap; size_t len; size_t __rc; } Dict;
 
 static size_t _dict_hash(const char* k, size_t cap) {
     size_t h=5381; unsigned char c;
@@ -6841,7 +6855,7 @@ static size_t _dict_hash(const char* k, size_t cap) {
     return h%cap;
 }
 static Dict* Dict_new(void) {
-    Dict* d=(Dict*)malloc(sizeof(Dict)); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_DICT_INC();
+    Dict* d=(Dict*)malloc(sizeof(Dict)); d->__rc=0; _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_DICT_INC();
     /* Lazy buckets: an empty dict allocates no bucket array (cap=0). The 16-slot
        array is created on first insert. Saves one alloc per dict that stays
        empty - e.g. an HttpRequest's headers/params maps when a handler reads no
@@ -6913,7 +6927,7 @@ static void      Dict_remove(Dict* d, char* key) {
     }
 }
 static void      Dict_free(Dict* d) {
-    if (!d) return;
+    if (!d || !_tr_coll_last_ref(&d->__rc)) return;
     _TR_MEMCOUNT_DICT_DEC();
     for (size_t i=0; i<d->cap; i++) {
         _DictNode* n=d->buckets[i];
@@ -6925,7 +6939,7 @@ static void      Dict_free(Dict* d) {
    _tr_str_box(TrStr)-allocated boxes (#54): unbox+release the TrStr, then
    free the box itself, before freeing the node/key/buckets/struct. */
 static void      Dict_free_strval(Dict* d) {
-    if (!d) return;
+    if (!d || !_tr_coll_last_ref(&d->__rc)) return;
     _TR_MEMCOUNT_DICT_DEC();
     for (size_t i=0; i<d->cap; i++) {
         _DictNode* n=d->buckets[i];
@@ -6942,7 +6956,7 @@ static void      Dict_free_strval(Dict* d) {
 /* Dict[str, HeapClass]: values are owned refcounted instances (void*); the dict
    co-owns each (insert-retain), so release each before freeing nodes/keys/struct. */
 static void      Dict_free_objval(Dict* d, void(*drop)(void*)) {
-    if (!d) return;
+    if (!d || !_tr_coll_last_ref(&d->__rc)) return;
     _TR_MEMCOUNT_DICT_DEC();
     for (size_t i=0; i<d->cap; i++) {
         _DictNode* n=d->buckets[i];
@@ -6978,7 +6992,7 @@ static inline long long _tr_dict_len(TrMap* d) { return Dict_len(d); }
 
 /* ── Int-keyed Dict (Dict[int, V]) ────────────────────────────────────── */
 typedef struct _TrIDictNode { long long key; void* value; struct _TrIDictNode* next; } _TrIDictNode;
-typedef struct { _TrIDictNode** buckets; size_t cap; size_t len; } TrIDict;
+typedef struct { _TrIDictNode** buckets; size_t cap; size_t len; size_t __rc; } TrIDict;
 static inline TrIDict* _tr_idict_new(long long cap_hint) {
     size_t cap = (size_t)(cap_hint > 8 ? cap_hint : 8);
     TrIDict* d = (TrIDict*)calloc(1, sizeof(TrIDict));
@@ -7070,63 +7084,63 @@ typedef struct { void* fn; void* env; } TrFnVal;
 
 /* List_TrFnVal: vector of function values (Vec[def(...)->R]). Predefined
  * here so codegen needn't lazily emit it (mirrors List_TrTuple below). */
-typedef struct { TrFnVal* data; size_t len; size_t capacity; } List_TrFnVal;
-static inline List_TrFnVal* List_TrFnVal_new(void) { List_TrFnVal* l=(List_TrFnVal*)malloc(sizeof(List_TrFnVal)); l->data=(TrFnVal*)malloc(sizeof(TrFnVal)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
+typedef struct { TrFnVal* data; size_t len; size_t capacity; size_t __rc; } List_TrFnVal;
+static inline List_TrFnVal* List_TrFnVal_new(void) { List_TrFnVal* l=(List_TrFnVal*)malloc(sizeof(List_TrFnVal)); l->__rc=0; l->data=(TrFnVal*)malloc(sizeof(TrFnVal)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
 static inline void List_TrFnVal_append(List_TrFnVal* l, TrFnVal val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(TrFnVal*)realloc(l->data,sizeof(TrFnVal)*l->capacity); } l->data[l->len++]=val; }
 static inline TrFnVal List_TrFnVal_get(List_TrFnVal* l, long long i) { _tr_bounds_check(i, l->len); return l->data[i]; }
 static inline TrFnVal List_TrFnVal_pop(List_TrFnVal* l) { if(!l||l->len==0){ TrFnVal z={0}; return z; } l->len--; return l->data[l->len]; }
 static inline void List_TrFnVal_set(List_TrFnVal* l, long long i, TrFnVal v) { if(l&&(size_t)i<l->len) l->data[i]=v; }
-static inline void List_TrFnVal_free(List_TrFnVal* l) { if(l){ _tr_free(l->data); _tr_free(l); } }
+static inline void List_TrFnVal_free(List_TrFnVal* l) { if(l && _tr_coll_last_ref(&l->__rc)){ _tr_free(l->data); _tr_free(l); } }
 
 /* ── Built-in Tuple (up to 8 elements, all stored as long long) ────────── */
 typedef struct { long long data[8]; } TrTuple;
 
 /* List_TrTuple: vector of builtin tuples (Vec[Tuple]). Predefined here so the
    codegen needn't lazily emit it (which races the types-header global decls). */
-typedef struct { TrTuple* data; size_t len; size_t capacity; } List_TrTuple;
-static inline List_TrTuple* List_TrTuple_new(void) { List_TrTuple* l=(List_TrTuple*)malloc(sizeof(List_TrTuple)); l->data=(TrTuple*)malloc(sizeof(TrTuple)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
+typedef struct { TrTuple* data; size_t len; size_t capacity; size_t __rc; } List_TrTuple;
+static inline List_TrTuple* List_TrTuple_new(void) { List_TrTuple* l=(List_TrTuple*)malloc(sizeof(List_TrTuple)); l->__rc=0; l->data=(TrTuple*)malloc(sizeof(TrTuple)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
 static inline void List_TrTuple_append(List_TrTuple* l, TrTuple val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(TrTuple*)realloc(l->data,sizeof(TrTuple)*l->capacity); } l->data[l->len++]=val; }
 static inline TrTuple List_TrTuple_get(List_TrTuple* l, long long i) { _tr_bounds_check(i, l->len); return l->data[i]; }
 static inline TrTuple List_TrTuple_pop(List_TrTuple* l) { if(!l||l->len==0) return (TrTuple){0}; l->len--; return l->data[l->len]; }
 static inline void List_TrTuple_set(List_TrTuple* l, long long i, TrTuple v) { if(l&&(size_t)i<l->len) l->data[i]=v; }
-static inline void List_TrTuple_free(List_TrTuple* l) { if(l){ _tr_free(l->data); _tr_free(l); } }
+static inline void List_TrTuple_free(List_TrTuple* l) { if(l && _tr_coll_last_ref(&l->__rc)){ _tr_free(l->data); _tr_free(l); } }
 
 /* ── List types (bootstrap) ───────────────────────────────────────── */
 
-typedef struct { long long* __restrict__ data; size_t len; size_t capacity; } List_i64;
-static inline List_i64* List_i64_new(void) { List_i64* l=(List_i64*)malloc(sizeof(List_i64)); l->data=(long long*)malloc(sizeof(long long)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
+typedef struct { long long* __restrict__ data; size_t len; size_t capacity; size_t __rc; } List_i64;
+static inline List_i64* List_i64_new(void) { List_i64* l=(List_i64*)malloc(sizeof(List_i64)); l->__rc=0; l->data=(long long*)malloc(sizeof(long long)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
 static inline void List_i64_append(List_i64* l, long long val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(long long*)TAURARO_REALLOC(l->data,sizeof(long long)*l->capacity); } l->data[l->len++]=val; }
 static inline bool List_i64_contains(List_i64* l, long long val) { for (size_t i = 0; i < l->len; i++) { if (l->data[i] == val) return true; } return false; }
 static inline long long List_i64_pop(List_i64* l) { if(!l||l->len==0) return 0LL; l->len--; return l->data[l->len]; }
 static inline void List_i64_set(List_i64* l, long long i, long long v) { if(l&&(size_t)i<l->len) l->data[i]=v; }
 static inline long long List_i64_get(List_i64* l, long long i) { if(l&&(size_t)i<l->len) return l->data[i]; return 0LL; }
-static inline void List_i64_free(List_i64* l) { if(l){ _tr_free(l->data); _tr_free(l); } }
+static inline void List_i64_free(List_i64* l) { if(l && _tr_coll_last_ref(&l->__rc)){ _tr_free(l->data); _tr_free(l); } }
 
-typedef struct { double* __restrict__ data; size_t len; size_t capacity; } List_f64;
-static inline List_f64* List_f64_new(void) { List_f64* l=(List_f64*)malloc(sizeof(List_f64)); l->data=(double*)malloc(sizeof(double)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
+typedef struct { double* __restrict__ data; size_t len; size_t capacity; size_t __rc; } List_f64;
+static inline List_f64* List_f64_new(void) { List_f64* l=(List_f64*)malloc(sizeof(List_f64)); l->__rc=0; l->data=(double*)malloc(sizeof(double)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
 static inline void List_f64_append(List_f64* l, double val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(double*)realloc(l->data,sizeof(double)*l->capacity); } l->data[l->len++]=val; }
 static inline double List_f64_pop(List_f64* l) { if(!l||l->len==0) return 0.0; l->len--; return l->data[l->len]; }
-static inline void List_f64_free(List_f64* l) { if(l){ _tr_free(l->data); _tr_free(l); } }
+static inline void List_f64_free(List_f64* l) { if(l && _tr_coll_last_ref(&l->__rc)){ _tr_free(l->data); _tr_free(l); } }
 
 /* Undefine the forward-declaration macros before the real typedef */
 #undef List_str
 #undef List_i64
 #undef List_f64
 #undef List_ptr
-typedef struct { char** data; size_t len; size_t capacity; } List_str;
-static inline List_str* List_str_new(void) { List_str* l=(List_str*)malloc(sizeof(List_str)); l->data=(char**)malloc(sizeof(char*)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
+typedef struct { char** data; size_t len; size_t capacity; size_t __rc; } List_str;
+static inline List_str* List_str_new(void) { List_str* l=(List_str*)malloc(sizeof(List_str)); l->__rc=0; l->data=(char**)malloc(sizeof(char*)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
 static inline void List_str_append(List_str* l, char* val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(char**)TAURARO_REALLOC(l->data,sizeof(char*)*l->capacity); } l->data[l->len++]=val; }
 static inline char* List_str_pop(List_str* l) { if(!l||l->len==0) return NULL; l->len--; return l->data[l->len]; }
-static inline void List_str_free(List_str* l) { if(l){ _tr_free(l->data); _tr_free(l); } }
+static inline void List_str_free(List_str* l) { if(l && _tr_coll_last_ref(&l->__rc)){ _tr_free(l->data); _tr_free(l); } }
 
 /* ── List_TrStr: refcounted-string element container ──
  * Parallel to List_str (char**); element is the 16-byte TrStr fat
  * pointer. append() retains, free() releases every element. */
-typedef struct { TrStr* data; size_t len; size_t capacity; } List_TrStr;
-static inline List_TrStr* List_TrStr_new(void) { List_TrStr* l=(List_TrStr*)malloc(sizeof(List_TrStr)); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_LIST_INC(); l->data=(TrStr*)malloc(sizeof(TrStr)*8); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
+typedef struct { TrStr* data; size_t len; size_t capacity; size_t __rc; } List_TrStr;
+static inline List_TrStr* List_TrStr_new(void) { List_TrStr* l=(List_TrStr*)malloc(sizeof(List_TrStr)); l->__rc=0; _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_LIST_INC(); l->data=(TrStr*)malloc(sizeof(TrStr)*8); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
 static inline void List_TrStr_append(List_TrStr* l, TrStr val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(TrStr*)realloc(l->data,sizeof(TrStr)*l->capacity); } l->data[l->len++]=_tr_str_retain(val); }
 static inline TrStr List_TrStr_pop(List_TrStr* l) { if(!l||l->len==0) return _tr_str_lit(""); l->len--; return l->data[l->len]; }
-static inline void List_TrStr_free(List_TrStr* l) { if(l){ _TR_MEMCOUNT_LIST_DEC(); for(size_t i=0;i<l->len;i++) _tr_str_release(l->data[i]); _tr_free(l->data); _tr_free(l); } }
+static inline void List_TrStr_free(List_TrStr* l) { if(l && _tr_coll_last_ref(&l->__rc)){ _TR_MEMCOUNT_LIST_DEC(); for(size_t i=0;i<l->len;i++) _tr_str_release(l->data[i]); _tr_free(l->data); _tr_free(l); } }
 /* Append without retaining: transfers ownership of `val`'s existing
  * reference to the list (used when `val` was just allocated with rc=1
  * specifically for this insertion, e.g. _tr_str_split tokens). */
@@ -7180,71 +7194,71 @@ static int64_t _tr_list_all_TrStr(List_TrStr* l, _tr_pred_trstr_fn p) {
     return 1LL;
 }
 
-typedef struct { void** data; size_t len; size_t capacity; } List_ptr;
-static inline List_ptr* List_ptr_new(void) { List_ptr* l=(List_ptr*)malloc(sizeof(List_ptr)); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_LIST_INC(); l->data=(void**)malloc(sizeof(void*)*8); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
+typedef struct { void** data; size_t len; size_t capacity; size_t __rc; } List_ptr;
+static inline List_ptr* List_ptr_new(void) { List_ptr* l=(List_ptr*)malloc(sizeof(List_ptr)); l->__rc=0; _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_LIST_INC(); l->data=(void**)malloc(sizeof(void*)*8); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
 static inline void List_ptr_append(List_ptr* l, void* val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(void**)TAURARO_REALLOC(l->data,sizeof(void*)*l->capacity); } l->data[l->len++]=val; }
 static inline void* List_ptr_pop(List_ptr* l) { if(!l||l->len==0) return NULL; l->len--; return l->data[l->len]; }
-static inline void List_ptr_free(List_ptr* l) { if(l){ _TR_MEMCOUNT_LIST_DEC(); _tr_free(l->data); _tr_free(l); } }
+static inline void List_ptr_free(List_ptr* l) { if(l && _tr_coll_last_ref(&l->__rc)){ _TR_MEMCOUNT_LIST_DEC(); _tr_free(l->data); _tr_free(l); } }
 /* Free a List_ptr whose elements are owned refcounted heap-class instances:
    release each element (via its _trdrop_T) before freeing the buffer. The list
    co-owns each element (append retains), so this balances the count. */
-static inline void List_ptr_free_obj(List_ptr* l, void(*drop)(void*)) { if(l){ for(size_t _i=0;_i<l->len;_i++){ _tr_obj_release(l->data[_i], drop); } _TR_MEMCOUNT_LIST_DEC(); _tr_free(l->data); _tr_free(l); } }
+static inline void List_ptr_free_obj(List_ptr* l, void(*drop)(void*)) { if(l && _tr_coll_last_ref(&l->__rc)){ for(size_t _i=0;_i<l->len;_i++){ _tr_obj_release(l->data[_i], drop); } _TR_MEMCOUNT_LIST_DEC(); _tr_free(l->data); _tr_free(l); } }
 
-typedef struct { _Bool* data; size_t len; size_t capacity; } List_bool;
-static inline List_bool* List_bool_new(void) { List_bool* l=(List_bool*)malloc(sizeof(List_bool)); l->data=(_Bool*)malloc(sizeof(_Bool)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
+typedef struct { _Bool* data; size_t len; size_t capacity; size_t __rc; } List_bool;
+static inline List_bool* List_bool_new(void) { List_bool* l=(List_bool*)malloc(sizeof(List_bool)); l->__rc=0; l->data=(_Bool*)malloc(sizeof(_Bool)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
 static inline void List_bool_append(List_bool* l, _Bool val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(_Bool*)realloc(l->data,sizeof(_Bool)*l->capacity); } l->data[l->len++]=val; }
 static inline _Bool List_bool_get(List_bool* l, long long i) { _tr_bounds_check(i, l->len); return l->data[i]; }
 static inline void List_bool_set(List_bool* l, long long i, _Bool v) { _tr_bounds_check(i, l->len); l->data[i] = v; }
-static inline void List_bool_free(List_bool* l) { if(l){ _tr_free(l->data); _tr_free(l); } }
+static inline void List_bool_free(List_bool* l) { if(l && _tr_coll_last_ref(&l->__rc)){ _tr_free(l->data); _tr_free(l); } }
 
-typedef struct { int8_t* data; size_t len; size_t capacity; } List_i8;
-static inline List_i8* List_i8_new(void) { List_i8* l=(List_i8*)malloc(sizeof(List_i8)); l->data=(int8_t*)malloc(sizeof(int8_t)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
+typedef struct { int8_t* data; size_t len; size_t capacity; size_t __rc; } List_i8;
+static inline List_i8* List_i8_new(void) { List_i8* l=(List_i8*)malloc(sizeof(List_i8)); l->__rc=0; l->data=(int8_t*)malloc(sizeof(int8_t)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
 static inline void List_i8_append(List_i8* l, int8_t val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(int8_t*)realloc(l->data,sizeof(int8_t)*l->capacity); } l->data[l->len++]=val; }
 static inline int8_t List_i8_get(List_i8* l, long long i) { _tr_bounds_check(i, l->len); return l->data[i]; }
 static inline void List_i8_set(List_i8* l, long long i, int8_t v) { _tr_bounds_check(i, l->len); l->data[i] = v; }
-static inline void List_i8_free(List_i8* l) { if(l){ _tr_free(l->data); _tr_free(l); } }
+static inline void List_i8_free(List_i8* l) { if(l && _tr_coll_last_ref(&l->__rc)){ _tr_free(l->data); _tr_free(l); } }
 
-typedef struct { int* data; size_t len; size_t capacity; } List_i32;
-static inline List_i32* List_i32_new(void) { List_i32* l=(List_i32*)malloc(sizeof(List_i32)); l->data=(int*)malloc(sizeof(int)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
+typedef struct { int* data; size_t len; size_t capacity; size_t __rc; } List_i32;
+static inline List_i32* List_i32_new(void) { List_i32* l=(List_i32*)malloc(sizeof(List_i32)); l->__rc=0; l->data=(int*)malloc(sizeof(int)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
 static inline void List_i32_append(List_i32* l, int val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(int*)realloc(l->data,sizeof(int)*l->capacity); } l->data[l->len++]=val; }
 static inline int List_i32_get(List_i32* l, long long i) { _tr_bounds_check(i, l->len); return l->data[i]; }
 static inline void List_i32_set(List_i32* l, long long i, int v) { _tr_bounds_check(i, l->len); l->data[i] = v; }
-static inline void List_i32_free(List_i32* l) { if(l){ _tr_free(l->data); _tr_free(l); } }
+static inline void List_i32_free(List_i32* l) { if(l && _tr_coll_last_ref(&l->__rc)){ _tr_free(l->data); _tr_free(l); } }
 
-typedef struct { uint64_t* data; size_t len; size_t capacity; } List_u64;
-static inline List_u64* List_u64_new(void) { List_u64* l=(List_u64*)malloc(sizeof(List_u64)); l->data=(uint64_t*)malloc(sizeof(uint64_t)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
+typedef struct { uint64_t* data; size_t len; size_t capacity; size_t __rc; } List_u64;
+static inline List_u64* List_u64_new(void) { List_u64* l=(List_u64*)malloc(sizeof(List_u64)); l->__rc=0; l->data=(uint64_t*)malloc(sizeof(uint64_t)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
 static inline void List_u64_append(List_u64* l, uint64_t val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(uint64_t*)realloc(l->data,sizeof(uint64_t)*l->capacity); } l->data[l->len++]=val; }
 static inline uint64_t List_u64_get(List_u64* l, long long i) { _tr_bounds_check(i, l->len); return l->data[i]; }
 static inline void List_u64_set(List_u64* l, long long i, uint64_t v) { _tr_bounds_check(i, l->len); l->data[i] = v; }
-static inline void List_u64_free(List_u64* l) { if(l){ _tr_free(l->data); _tr_free(l); } }
+static inline void List_u64_free(List_u64* l) { if(l && _tr_coll_last_ref(&l->__rc)){ _tr_free(l->data); _tr_free(l); } }
 
-typedef struct { uint16_t* data; size_t len; size_t capacity; } List_u16;
-static inline List_u16* List_u16_new(void) { List_u16* l=(List_u16*)malloc(sizeof(List_u16)); l->data=(uint16_t*)malloc(sizeof(uint16_t)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
+typedef struct { uint16_t* data; size_t len; size_t capacity; size_t __rc; } List_u16;
+static inline List_u16* List_u16_new(void) { List_u16* l=(List_u16*)malloc(sizeof(List_u16)); l->__rc=0; l->data=(uint16_t*)malloc(sizeof(uint16_t)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
 static inline void List_u16_append(List_u16* l, uint16_t val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(uint16_t*)realloc(l->data,sizeof(uint16_t)*l->capacity); } l->data[l->len++]=val; }
 static inline uint16_t List_u16_get(List_u16* l, long long i) { _tr_bounds_check(i, l->len); return l->data[i]; }
 static inline void List_u16_set(List_u16* l, long long i, uint16_t v) { _tr_bounds_check(i, l->len); l->data[i] = v; }
-static inline void List_u16_free(List_u16* l) { if(l){ _tr_free(l->data); _tr_free(l); } }
+static inline void List_u16_free(List_u16* l) { if(l && _tr_coll_last_ref(&l->__rc)){ _tr_free(l->data); _tr_free(l); } }
 
-typedef struct { short* data; size_t len; size_t capacity; } List_i16;
-static inline List_i16* List_i16_new(void) { List_i16* l=(List_i16*)malloc(sizeof(List_i16)); l->data=(short*)malloc(sizeof(short)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
+typedef struct { short* data; size_t len; size_t capacity; size_t __rc; } List_i16;
+static inline List_i16* List_i16_new(void) { List_i16* l=(List_i16*)malloc(sizeof(List_i16)); l->__rc=0; l->data=(short*)malloc(sizeof(short)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
 static inline void List_i16_append(List_i16* l, short val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(short*)realloc(l->data,sizeof(short)*l->capacity); } l->data[l->len++]=val; }
 static inline short List_i16_get(List_i16* l, long long i) { _tr_bounds_check(i, l->len); return l->data[i]; }
 static inline void List_i16_set(List_i16* l, long long i, short v) { _tr_bounds_check(i, l->len); l->data[i] = v; }
-static inline void List_i16_free(List_i16* l) { if(l){ _tr_free(l->data); _tr_free(l); } }
+static inline void List_i16_free(List_i16* l) { if(l && _tr_coll_last_ref(&l->__rc)){ _tr_free(l->data); _tr_free(l); } }
 
-typedef struct { float* data; size_t len; size_t capacity; } List_f32;
-static inline List_f32* List_f32_new(void) { List_f32* l=(List_f32*)malloc(sizeof(List_f32)); l->data=(float*)malloc(sizeof(float)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
+typedef struct { float* data; size_t len; size_t capacity; size_t __rc; } List_f32;
+static inline List_f32* List_f32_new(void) { List_f32* l=(List_f32*)malloc(sizeof(List_f32)); l->__rc=0; l->data=(float*)malloc(sizeof(float)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
 static inline void List_f32_append(List_f32* l, float val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(float*)realloc(l->data,sizeof(float)*l->capacity); } l->data[l->len++]=val; }
 static inline float List_f32_get(List_f32* l, long long i) { _tr_bounds_check(i, l->len); return l->data[i]; }
 static inline void List_f32_set(List_f32* l, long long i, float v) { _tr_bounds_check(i, l->len); l->data[i] = v; }
-static inline void List_f32_free(List_f32* l) { if(l){ _tr_free(l->data); _tr_free(l); } }
+static inline void List_f32_free(List_f32* l) { if(l && _tr_coll_last_ref(&l->__rc)){ _tr_free(l->data); _tr_free(l); } }
 
-typedef struct { char* data; size_t len; size_t capacity; } List_char;
-static inline List_char* List_char_new(void) { List_char* l=(List_char*)malloc(sizeof(List_char)); l->data=(char*)malloc(sizeof(char)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
+typedef struct { char* data; size_t len; size_t capacity; size_t __rc; } List_char;
+static inline List_char* List_char_new(void) { List_char* l=(List_char*)malloc(sizeof(List_char)); l->__rc=0; l->data=(char*)malloc(sizeof(char)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
 static inline void List_char_append(List_char* l, char val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(char*)realloc(l->data,sizeof(char)*l->capacity); } l->data[l->len++]=val; }
 static inline char List_char_get(List_char* l, long long i) { _tr_bounds_check(i, l->len); return l->data[i]; }
 static inline void List_char_set(List_char* l, long long i, char v) { _tr_bounds_check(i, l->len); l->data[i] = v; }
-static inline void List_char_free(List_char* l) { if(l){ _tr_free(l->data); _tr_free(l); } }
+static inline void List_char_free(List_char* l) { if(l && _tr_coll_last_ref(&l->__rc)){ _tr_free(l->data); _tr_free(l); } }
 
 /* ── Dict[str,V] key/value iteration (after List types are defined) ─────── */
 /* Returns keys as TrStr's whose `.data` is shallow-aliased to the Dict's
@@ -7370,15 +7384,15 @@ static inline List_ptr* _tr_idict_items(TrIDict* d) {
     return out;
 }
 
-typedef struct { uint8_t* data; size_t len; size_t capacity; } List_u8;
-static inline List_u8* List_u8_new(void) { List_u8* l=(List_u8*)malloc(sizeof(List_u8)); l->data=(uint8_t*)malloc(sizeof(uint8_t)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
+typedef struct { uint8_t* data; size_t len; size_t capacity; size_t __rc; } List_u8;
+static inline List_u8* List_u8_new(void) { List_u8* l=(List_u8*)malloc(sizeof(List_u8)); l->__rc=0; l->data=(uint8_t*)malloc(sizeof(uint8_t)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
 static inline void List_u8_append(List_u8* l, uint8_t val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(uint8_t*)realloc(l->data,sizeof(uint8_t)*l->capacity); } l->data[l->len++]=val; }
 static inline uint8_t List_u8_get(List_u8* l, long long i) { _tr_bounds_check(i, l->len); return l->data[i]; }
 static inline void List_u8_set(List_u8* l, long long i, uint8_t v) { _tr_bounds_check(i, l->len); l->data[i] = v; }
-static inline void List_u8_free(List_u8* l) { if(l){ _tr_free(l->data); _tr_free(l); } }
+static inline void List_u8_free(List_u8* l) { if(l && _tr_coll_last_ref(&l->__rc)){ _tr_free(l->data); _tr_free(l); } }
 
 static inline List_u8* _tr_bytes_new(const uint8_t* data, size_t len) {
-    List_u8* l = (List_u8*)malloc(sizeof(List_u8));
+    List_u8* l = (List_u8*)malloc(sizeof(List_u8)); l->__rc = 0;
     l->len = len;
     l->capacity = len > 0 ? len : 8;
     l->data = (uint8_t*)TAURARO_ALLOC(l->capacity);
@@ -7386,10 +7400,10 @@ static inline List_u8* _tr_bytes_new(const uint8_t* data, size_t len) {
     return l;
 }
 
-typedef struct { uint32_t* data; size_t len; size_t capacity; } List_u32;
-static inline List_u32* List_u32_new(void) { List_u32* l=(List_u32*)malloc(sizeof(List_u32)); l->data=(uint32_t*)malloc(sizeof(uint32_t)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
+typedef struct { uint32_t* data; size_t len; size_t capacity; size_t __rc; } List_u32;
+static inline List_u32* List_u32_new(void) { List_u32* l=(List_u32*)malloc(sizeof(List_u32)); l->__rc=0; l->data=(uint32_t*)malloc(sizeof(uint32_t)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
 static inline void List_u32_append(List_u32* l, uint32_t val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(uint32_t*)realloc(l->data,sizeof(uint32_t)*l->capacity); } l->data[l->len++]=val; }
-static inline void List_u32_free(List_u32* l) { if(l){ _tr_free(l->data); _tr_free(l); } }
+static inline void List_u32_free(List_u32* l) { if(l && _tr_coll_last_ref(&l->__rc)){ _tr_free(l->data); _tr_free(l); } }
 /* Pre-size a List to an EXACT capacity in one allocation (grows only; never shrinks).
  * Mirrors C's calloc for known-size arrays (e.g. a sieve): reserving up front means the
  * fill loop never reallocs, so peak memory == the final buffer — no doubling slack and
@@ -7508,33 +7522,33 @@ static inline bool List_i32_contains(List_i32* l, int v) { if(!l) return false; 
 static inline int List_i32_pop(List_i32* l) { if(!l||l->len==0) return 0; l->len--; return l->data[l->len]; }
 
 
-typedef struct { long long* data; size_t len; size_t capacity; } Set_i64;
-static inline Set_i64* Set_i64_new(void) { Set_i64* l=(Set_i64*)malloc(sizeof(Set_i64)); l->data=(long long*)malloc(sizeof(long long)*8); l->len=0; l->capacity=8; return l; }
+typedef struct { long long* data; size_t len; size_t capacity; size_t __rc; } Set_i64;
+static inline Set_i64* Set_i64_new(void) { Set_i64* l=(Set_i64*)malloc(sizeof(Set_i64)); l->__rc=0; l->data=(long long*)malloc(sizeof(long long)*8); l->len=0; l->capacity=8; return l; }
 static inline void Set_i64_add(Set_i64* l, long long val) { 
     for (size_t i = 0; i < l->len; i++) { if (l->data[i] == val) return; }
     if(l->len==l->capacity){ l->capacity*=2; l->data=(long long*)TAURARO_REALLOC(l->data,sizeof(long long)*l->capacity); } l->data[l->len++]=val; 
 }
-static inline void Set_i64_free(Set_i64* l) { if(l){ _tr_free(l->data); _tr_free(l); } }
+static inline void Set_i64_free(Set_i64* l) { if(l && _tr_coll_last_ref(&l->__rc)){ _tr_free(l->data); _tr_free(l); } }
 static inline _Bool Set_i64_contains(Set_i64* l, long long v) { if(!l) return 0; for(size_t i=0;i<l->len;i++) if(l->data[i]==v) return 1; return 0; }
 static inline long long Set_i64_len(Set_i64* l) { return l ? (long long)l->len : 0LL; }
 static inline _Bool Set_i64_is_empty(Set_i64* l) { return !l || l->len==0; }
 static inline void Set_i64_remove(Set_i64* l, long long v) { if(!l) return; for(size_t i=0;i<l->len;i++) if(l->data[i]==v){ for(size_t j=i;j+1<l->len;j++) l->data[j]=l->data[j+1]; l->len--; return; } }
 
-typedef struct { void** data; size_t len; size_t capacity; } Set_ptr;
-static inline Set_ptr* Set_ptr_new(void) { Set_ptr* l=(Set_ptr*)malloc(sizeof(Set_ptr)); l->data=(void**)malloc(sizeof(void*)*8); l->len=0; l->capacity=8; return l; }
+typedef struct { void** data; size_t len; size_t capacity; size_t __rc; } Set_ptr;
+static inline Set_ptr* Set_ptr_new(void) { Set_ptr* l=(Set_ptr*)malloc(sizeof(Set_ptr)); l->__rc=0; l->data=(void**)malloc(sizeof(void*)*8); l->len=0; l->capacity=8; return l; }
 static inline void Set_ptr_add(Set_ptr* l, void* val) { 
     for (size_t i = 0; i < l->len; i++) { if (l->data[i] == val) return; }
     if(l->len==l->capacity){ l->capacity*=2; l->data=(void**)TAURARO_REALLOC(l->data,sizeof(void*)*l->capacity); } l->data[l->len++]=val; 
 }
-static inline void Set_ptr_free(Set_ptr* l) { if(l){ _tr_free(l->data); _tr_free(l); } }
+static inline void Set_ptr_free(Set_ptr* l) { if(l && _tr_coll_last_ref(&l->__rc)){ _tr_free(l->data); _tr_free(l); } }
 
-typedef struct { char** data; size_t len; size_t capacity; } Set_str;
-static inline Set_str* Set_str_new(void) { Set_str* l=(Set_str*)malloc(sizeof(Set_str)); l->data=(char**)malloc(sizeof(char*)*8); l->len=0; l->capacity=8; return l; }
+typedef struct { char** data; size_t len; size_t capacity; size_t __rc; } Set_str;
+static inline Set_str* Set_str_new(void) { Set_str* l=(Set_str*)malloc(sizeof(Set_str)); l->__rc=0; l->data=(char**)malloc(sizeof(char*)*8); l->len=0; l->capacity=8; return l; }
 static inline void Set_str_add(Set_str* l, char* val) { 
     for (size_t i = 0; i < l->len; i++) { if (strcmp(l->data[i], val) == 0) return; }
     if(l->len==l->capacity){ l->capacity*=2; l->data=(char**)TAURARO_REALLOC(l->data,sizeof(char*)*l->capacity); } l->data[l->len++]=val; 
 }
-static inline void Set_str_free(Set_str* l) { if(l){ _tr_free(l->data); _tr_free(l); } }
+static inline void Set_str_free(Set_str* l) { if(l && _tr_coll_last_ref(&l->__rc)){ _tr_free(l->data); _tr_free(l); } }
 static inline _Bool Set_str_contains(Set_str* l, const char* v) { if(!l||!v) return 0; for(size_t i=0;i<l->len;i++) if(l->data[i]&&strcmp(l->data[i],v)==0) return 1; return 0; }
 static inline long long Set_str_len(Set_str* l) { return l ? (long long)l->len : 0LL; }
 static inline _Bool Set_str_is_empty(Set_str* l) { return !l || l->len==0; }
@@ -10003,7 +10017,7 @@ static void _tr_idict_clear(TrIDict* m) {
    the struct itself. Mirrors Dict_free() but for the int-keyed node layout
    (whose key is a long long, not a heap string). */
 static void _tr_idict_free(TrIDict* d) {
-    if (!d) return;
+    if (!d || !_tr_coll_last_ref(&d->__rc)) return;
     for (size_t i=0;i<d->cap;i++) {
         _TrIDictNode* n=d->buckets[i];
         while(n){ _TrIDictNode* nx=n->next; _tr_free(n); n=nx; }
@@ -10014,7 +10028,7 @@ static void _tr_idict_free(TrIDict* d) {
    _tr_str_box(TrStr)-allocated boxes (#54): unbox+release the TrStr, then
    free the box itself, before freeing the node/buckets/struct. */
 static void _tr_idict_free_strval(TrIDict* d) {
-    if (!d) return;
+    if (!d || !_tr_coll_last_ref(&d->__rc)) return;
     for (size_t i=0;i<d->cap;i++) {
         _TrIDictNode* n=d->buckets[i];
         while(n){
@@ -10029,7 +10043,7 @@ static void _tr_idict_free_strval(TrIDict* d) {
 /* Dict[int, HeapClass]: values are owned refcounted instances stored directly as
    void* (the dict co-owns each via insert-retain) — release each before teardown. */
 static void _tr_idict_free_objval(TrIDict* d, void(*drop)(void*)) {
-    if (!d) return;
+    if (!d || !_tr_coll_last_ref(&d->__rc)) return;
     for (size_t i=0;i<d->cap;i++) {
         _TrIDictNode* n=d->buckets[i];
         while(n){ _TrIDictNode* nx=n->next; _tr_obj_release(n->value, drop); _tr_free(n); n=nx; }
@@ -10136,13 +10150,15 @@ static inline void List_ptr_clone_weak_from(List_ptr* l, size_t from) {
 }
 /* List[Shared[T]]: every slot owns one strong handle. */
 static inline void List_ptr_free_shared(List_ptr* l) {
-    if (!l) return;
+    if (!l || !_tr_coll_last_ref(&l->__rc)) return;
+    l->__rc = 0;   /* last reference: List_ptr_free below frees */
     for (size_t i=0;i<l->len;i++) _tr_shared_drop((_TrSharedBox*)l->data[i]);
     List_ptr_free(l);
 }
 /* List[Weak[T]]: every slot owns one weak handle. */
 static inline void List_ptr_free_weak(List_ptr* l) {
-    if (!l) return;
+    if (!l || !_tr_coll_last_ref(&l->__rc)) return;
+    l->__rc = 0;   /* last reference: List_ptr_free below frees */
     for (size_t i=0;i<l->len;i++) _tr_weak_drop((_TrWeakBox*)l->data[i]);
     List_ptr_free(l);
 }
@@ -10150,9 +10166,9 @@ static inline void List_ptr_free_weak(List_ptr* l) {
 /* Set[HeapClass] — hash set of heap instances keyed by POINTER IDENTITY. The set
    OWNS each element (add retains); _tr_pset_free_obj releases them on teardown. */
 typedef struct _TrPSetNode { void* elem; struct _TrPSetNode* next; } _TrPSetNode;
-typedef struct { _TrPSetNode** buckets; size_t cap; size_t len; } _TrPtrSet;
+typedef struct { _TrPSetNode** buckets; size_t cap; size_t len; size_t __rc; } _TrPtrSet;
 static inline _TrPtrSet* _tr_pset_new(int64_t cap) {
-    _TrPtrSet* s=(_TrPtrSet*)_tr_checked_alloc(sizeof(_TrPtrSet));
+    _TrPtrSet* s=(_TrPtrSet*)_tr_checked_alloc(sizeof(_TrPtrSet)); s->__rc=0;
     s->cap = cap>0?(size_t)cap:16; s->len=0;
     s->buckets=(_TrPSetNode**)_tr_checked_alloc(sizeof(_TrPSetNode*)*s->cap);
     for(size_t i=0;i<s->cap;i++) s->buckets[i]=NULL;
@@ -10181,12 +10197,12 @@ static inline void _tr_pset_clear(_TrPtrSet* s) {
     s->len=0;
 }
 static inline void _tr_pset_free(_TrPtrSet* s) {
-    if(!s) return;
+    if(!s || !_tr_coll_last_ref(&s->__rc)) return;
     for(size_t i=0;i<s->cap;i++){ _TrPSetNode* n=s->buckets[i]; while(n){ _TrPSetNode* nx=n->next; _tr_free(n); n=nx; } }
     _tr_free(s->buckets); _tr_free(s);
 }
 static inline void _tr_pset_free_obj(_TrPtrSet* s, void(*drop)(void*)) {
-    if(!s) return;
+    if(!s || !_tr_coll_last_ref(&s->__rc)) return;
     for(size_t i=0;i<s->cap;i++){ _TrPSetNode* n=s->buckets[i]; while(n){ _TrPSetNode* nx=n->next; _tr_obj_release(n->elem, drop); _tr_free(n); n=nx; } }
     _tr_free(s->buckets); _tr_free(s);
 }
@@ -10270,7 +10286,7 @@ static int64_t _tr_iset_is_subset(_TrISet* a, _TrISet* b) {
  * All List_T / Set_T headers share the same {data; size_t len; size_t cap}
  * layout, so a generic header view + element-size + per-element formatter
  * is enough to render "[1, 2, 3]" / "{'a': 1}" style output for any T. */
-typedef struct { void* data; size_t len; size_t capacity; } _TrListHdr;
+typedef struct { void* data; size_t len; size_t capacity; size_t __rc; } _TrListHdr;
 typedef char* (*_TrElemFmt)(const void* elem);
 
 static char* _tr_sb_init(size_t* cap) { *cap = 64; char* b = (char*)_tr_checked_alloc(*cap); b[0] = '\0'; return b; }
