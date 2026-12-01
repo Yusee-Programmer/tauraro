@@ -59,10 +59,8 @@ jobs:
       - name: Formatter gate (tests/fmt fixtures are fmt --check clean; fmt idempotent on std/ + src/)
         run: bash scripts/fmt_check.sh ./tauraroc
       - name: Fuzz (fixed seeds; fails on any [C-1]/[ICE]/raw C error/crash)
-        # NON-BLOCKING until this step has been green on master: a failure still shows in
-        # the log and uploads the failing cases, but does not fail the job. Remove this
-        # line to make it a hard gate.
-        continue-on-error: true
+        # Blocking since its first green run on master (f7e1eb5). The fixed seeds make a
+        # failure reproducible: `python3 tests/fuzz/badprog.py <seed> 1` (or tokfuzz.py / run2.py).
         id: fuzz
         env:
           TAURAROC: ${{ github.workspace }}/tauraroc
