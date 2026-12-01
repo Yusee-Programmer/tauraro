@@ -11618,6 +11618,10 @@ extend Sema:
                                 self.check_explicit_type_arg_count(gn, idx)
                                 if gn == "alloc" or gn == "dealloc":
                                     if not self.cur_fn_is_lib: self.pf_trigger = true
+                                    if gn == "alloc" and hl.len >= 1:
+                                        mut _al_f = self.firm_family(hl.get(0))
+                                        if _al_f == "str" or _al_f == "float" or _al_f == "bool" or _al_f == "List" or _al_f == "Dict" or _al_f == "Tuple" or _al_f == "None" or _al_f == "Option" or _al_f == "class":
+                                            self.error("[E-5] Type mismatch: the element count of alloc[T](n) must be an int but is " + self.family_word(_al_f) + ".\n      FIX: pass the number of elements, e.g. alloc[int](16) (convert with int(x) if needed).")
                                     match idx.read():
                                         case Expr.EIdent(tn):
                                             ret_ty = AstType.init("Pointer")
