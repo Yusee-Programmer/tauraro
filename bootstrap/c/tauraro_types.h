@@ -2684,6 +2684,7 @@ typedef struct BorrowEdge {
     bool is_exclusive;
     long long decl_idx;
     TrStr path;
+    bool check_only;
     bool via_collection;
 } BorrowEdge;
 static void _trdrop_BorrowEdge(void* vp) {
@@ -2722,11 +2723,13 @@ typedef struct MirFunction {
     List_ptr* borrows;
     List_ptr* pwrites;
     bool complete;
+    TrStr unchecked;
 } MirFunction;
 static void _trdrop_MirFunction(void* vp) {
     MirFunction* self = (MirFunction*)vp; (void)self;
     _tr_str_release(self->name);
     _tr_obj_release(self->unsafe_pinned, _trdrop_LiveSet);
+    _tr_str_release(self->unchecked);
 }
 #endif
 
@@ -2757,6 +2760,9 @@ typedef struct MirBuilder {
     List_i64* loop_break;
     List_ptr* borrows;
     List_ptr* pwrites;
+    List_ptr* defers;
+    long long in_defer;
+    TrStr unchecked;
 } MirBuilder;
 static void _trdrop_MirBuilder(void* vp) {
     MirBuilder* self = (MirBuilder*)vp; (void)self;
@@ -2764,6 +2770,8 @@ static void _trdrop_MirBuilder(void* vp) {
     _tr_obj_release(self->unsafe_pinned, _trdrop_LiveSet);
     List_i64_free(self->loop_continue);
     List_i64_free(self->loop_break);
+    List_ptr_free(self->defers);
+    _tr_str_release(self->unchecked);
 }
 #endif
 
@@ -3086,6 +3094,8 @@ typedef struct Sema {
     List_TrStr* current_region_params;
     List_TrStr* cur_func_borrowers;
     List_TrStr* cur_func_sources;
+    List_TrStr* cur_func_chk_borrowers;
+    List_TrStr* cur_func_chk_sources;
     bool strict_mode;
     bool no_heap;
     bool heap_boxes_tuples;
@@ -3176,6 +3186,8 @@ static void _trdrop_Sema(void* vp) {
     _tr_str_release(self->current_func_ret_family);
     List_TrStr_free(self->cur_func_borrowers);
     List_TrStr_free(self->cur_func_sources);
+    List_TrStr_free(self->cur_func_chk_borrowers);
+    List_TrStr_free(self->cur_func_chk_sources);
     Dict_free(self->mutating_methods);
     Dict_free(self->fn_tuple_fresh);
     Dict_free(self->fn_ret_owned);
@@ -4410,6 +4422,7 @@ __attribute__((hot)) bool _is_mutating_call_on(HirExpr* val, TrStr source, TrMap
 __attribute__((hot)) MirStmt* box_mirstmt(MirStmt s);
 __attribute__((hot)) MirTerm* box_mirterm(MirTerm t);
 __attribute__((malloc,returns_nonnull,hot)) MirBuilder* MirBuilder_init();
+__attribute__((hot)) void MirBuilder_mark_unchecked(MirBuilder* self, TrStr kind);
 __attribute__((hot)) void MirBuilder_record_borrow(MirBuilder* self, TrStr borrower, TrStr source, bool exclusive);
 __attribute__((hot)) void MirBuilder_record_coll_borrow(MirBuilder* self, TrStr borrower, TrStr source, bool exclusive);
 __attribute__((hot)) void MirBuilder_record_path_borrow(MirBuilder* self, TrStr borrower, TrStr source, TrStr path, bool exclusive);
@@ -4421,6 +4434,7 @@ __attribute__((hot)) void MirBuilder_set_term(MirBuilder* self, MirTerm t);
 __attribute__((hot)) bool MirBuilder_terminated(MirBuilder* self);
 __attribute__((malloc,returns_nonnull,hot)) MirProgram* MirProgram_init();
 __attribute__((hot)) void lower_stmts(MirBuilder* b, HirBlock* hb);
+__attribute__((hot)) void lower_defers(MirBuilder* b);
 __attribute__((hot)) MirFunction* lower_function(HirFunction* hf);
 __attribute__((hot)) MirProgram* lower_program(HirProgram* hir);
 __attribute__((hot)) bool set_contains(List_TrStr* v, TrStr s);
@@ -4458,6 +4472,7 @@ __attribute__((hot)) bool _pwrite_hits(List_ptr* pws, long long blk, long long i
 __attribute__((hot)) List_bool* _reach_from(MirFunction* mf, long long start);
 __attribute__((hot)) long long _decl_index(MirBlock* blk, TrStr name);
 __attribute__((hot)) bool borrower_live_after(MirBlock* blk, long long after_idx, TrStr name, LiveSet* lo);
+__attribute__((hot)) TrStr mir_unchecked_kind(HirFunction* hf);
 __attribute__((hot)) List_TrStr* mir_borrow_conflicts(HirFunction* hf, TrMap* mutating_methods);
 __attribute__((hot)) List_TrStr* mir_shared_ref_param_violations(HirFunction* hf, TrMap* mutating_methods);
 __attribute__((hot)) TrStr _b3_root_ident(HirExpr* e);
@@ -4589,6 +4604,10 @@ __attribute__((hot)) bool _hl_has_float(List_ptr* hl);
 __attribute__((hot)) bool _block_mutates_self(Block* b);
 __attribute__((hot)) bool _pblock_mutates_self(Block** pb);
 __attribute__((hot)) bool _stmt_mutates_self(Stmt* s);
+__attribute__((hot)) void _self_call_of(Expr* e, List_TrStr* out);
+__attribute__((hot)) void _block_self_calls(Block* b, List_TrStr* out);
+__attribute__((hot)) void _pblock_self_calls(Block** pb, List_TrStr* out);
+__attribute__((hot)) void _stmt_self_calls(Stmt* s, List_TrStr* out);
 __attribute__((hot)) bool _rhs_is_alias(Expr* e);
 __attribute__((hot)) void _block_alias_assigns(Block* b, TrMap* out);
 __attribute__((hot)) void _pblock_alias_assigns(Block** pb, TrMap* out);
@@ -4668,6 +4687,8 @@ __attribute__((hot)) void Sema_check_explicit_type_arg_count(Sema* self, TrStr g
 __attribute__((hot)) void Sema_check_str_method_arg_kinds(Sema* self, TrStr method, List_ptr* hl);
 __attribute__((hot)) long long Sema_builtin_method_range(Sema* self, TrStr fam, TrStr method);
 __attribute__((hot)) void Sema_check_builtin_method_arity(Sema* self, TrStr fam, TrStr method, long long nargs);
+__attribute__((hot)) void Sema_close_mutating_methods(Sema* self, Program* prog);
+__attribute__((hot)) bool Sema__self_call_mutates(Sema* self, TrStr cls, TrStr call);
 __attribute__((hot)) bool Sema_class_has_field(Sema* self, TrStr cls_name, TrStr name);
 __attribute__((hot)) bool Sema_class_has_field_d(Sema* self, TrStr cls_name, TrStr name, long long depth);
 __attribute__((hot)) bool Sema_is_rt_builtin_class(Sema* self, TrStr n);
@@ -4766,6 +4787,7 @@ __attribute__((hot)) void Sema__esc_end(Sema* self, long long block_id, bool who
 __attribute__((hot)) void Sema_set_borrows_region(Sema* self, TrStr name, TrStr region);
 __attribute__((hot)) TrStr Sema_compute_region(Sema* self, Expr* e);
 __attribute__((hot)) bool Sema_region_outlives(Sema* self, TrStr longer, TrStr shorter);
+__attribute__((hot)) TrStr Sema__call_borrow_source(Sema* self, Expr* val);
 __attribute__((hot)) bool Sema_field_is_borrow(Sema* self, Expr* obj, TrStr field);
 __attribute__((hot)) void Sema_mark_str_arg(Sema* self, HirExpr* e);
 __attribute__((hot)) void Sema_mark_escaped_str_args(Sema* self, HirExpr* e);
@@ -5858,6 +5880,7 @@ __attribute__((hot)) bool CGenerator__enum_expr_fresh(CGenerator* self, HirExpr*
 __attribute__((hot)) bool CGenerator__obj_expr_owns_ref(CGenerator* self, HirExpr* e);
 __attribute__((hot)) bool CGenerator__is_user_borrow_wrapper_call(CGenerator* self, HirExpr* e);
 __attribute__((hot)) bool CGenerator__store_target_is_borrow_field(CGenerator* self, HirExpr* t);
+__attribute__((hot)) bool CGenerator__class_is_trusted(CGenerator* self, TrStr cn);
 __attribute__((hot)) bool CGenerator__str_field_target_ok(CGenerator* self, HirExpr* t);
 __attribute__((hot)) bool CGenerator__pure_path(CGenerator* self, HirExpr* e);
 __attribute__((hot)) bool CGenerator__store_is_weak_field(CGenerator* self, HirExpr* t);
