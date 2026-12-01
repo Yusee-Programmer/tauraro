@@ -23,8 +23,8 @@ weakens what `--strict` proves (the ARC floor still keeps the program memory-saf
 | ID | Gap | Mode | Status | Guarded by / notes |
 |---|---|---|---|---|
 | G-01 | A class field declared `ref str` / `ref Node` skips the retain on store; storing a local into it and returning the object is a heap use-after-free (`p09`, `p13`). Roadmap 0.1. | default | open | |
-| G-02 | `return None` from a `-> Class` function compiles and segfaults; a class-typed field left uninitialised is null; an unannotated `o = None` prints `(null)` (`p06b`, `p06c`, `p10d`). `[M-7]` fires only at annotated declarations. Roadmap 0.4. | default | open | |
-| G-03 | `[I-2]` misses fields initialised through a method call, giving a null access (`b14`, `b15`). Roadmap 0.4. | default | open | |
+| G-02 | `return None` from a `-> Class` function compiles and segfaults; a class-typed field left uninitialised is null; an unannotated `o = None` prints `(null)` (`p06b`, `p06c`, `p10d`). `[M-7]` fires only at annotated declarations. Roadmap 0.4. | default | fixed | `[M-7]` on return / argument / field store / assignment, `[I-2]` for class-typed fields, untyped `None` prints `None`; `reject/none_*.tr`, `reject/unset_class_field_read.tr` |
+| G-03 | `[I-2]` misses fields initialised through a method call, giving a null access (`b14`, `b15`). Roadmap 0.4. | default | fixed | per-callee `[I-2]` summaries (certain reads in the straight-line prefix); `reject/unset_field_read_via_*.tr`, `accept/unset_field_set_by_method.tr` |
 | G-04 | Leaks: `List`/`Dict`/`Set` are not refcounted, so a collection that escapes its local, nested collections (`List[List[int]]`), collections of `Option`/generic elements, generic enums, maybe-moved locals and strong reference cycles (default mode) are never freed. About 130 of the ~170 sanitizer test programs are on `tests/asan_leak_allow.list`. Leaks are memory-safe, but the docs used to promise none. Roadmap 1.2–1.3. | default | open | `tests/asan_leak_allow.list` size |
 | G-05 | User `__del__` / `drop` methods never run. Roadmap 1.5. | default | open | |
 | G-06 | `Shared[T]`/`Weak[T]`: the last strong drop and the last weak drop on different threads can both free the control block (found by reading the code; not reproduced). Roadmap 0.3. | default | fixed (101d67f) | strong handles hold one implicit weak; `tests/concurrency/rt` stress harness |
@@ -68,9 +68,9 @@ because every unproven borrow falls back to refcounting.
 
 | ID | Gap | Mode | Status | Guarded by / notes |
 |---|---|---|---|---|
-| G-40 | Generic bodies are not checked against their bounds; bound satisfaction compares method names only; any one-letter class name passes every bound; generic interfaces and `v = idt(3)` fail late with `[ICE]`/`[C-1]`. Roadmap 4.1. | default | open | |
-| G-41 | `Option`/`Result`, `int` and `bool` matches are not checked for exhaustiveness (`p05`). Roadmap 0.4. | default | open | |
-| G-42 | Silent value changes: `c: int = 2.5` truncates despite Rule T-1, and `dict[missing]` returns `0`. Roadmap 4.3. | default | open | |
+| G-40 | Generic bodies are not checked against their bounds; bound satisfaction compares method names only; any one-letter class name passes every bound; generic interfaces and `v = idt(3)` fail late with `[ICE]`/`[C-1]`. Roadmap 4.1. | default | partial | definition-site `[G-1]` for methods outside the bounds, arity/return-type-compared satisfaction, declared one-letter classes checked, `v = idt(3)` and generic interfaces generate code; unbounded generics are still template-checked late |
+| G-41 | `Option`/`Result`, `int` and `bool` matches are not checked for exhaustiveness (`p05`). Roadmap 0.4. | default | fixed (top level) | `[E-1]` for `Option`/`Result`; match expressions over int/str/bool need `case _:`; nested payload patterns are not checked |
+| G-42 | Silent value changes: `c: int = 2.5` truncates despite Rule T-1, and `dict[missing]` returns `0`. Roadmap 4.3. | default | fixed | float->int is `[E-5]`; `d[k]` on a missing key panics (KeyError); `--debug`/`--strict` trap integer overflow (`wrapping_*`/`saturating_*` for intent) |
 | G-43 | About 2.5% of fuzzed invalid programs reach the C compiler and surface as `[C-1]` instead of a Tauraro diagnostic. The fuzzers now run in CI (`.github/workflows/fuzz.yml`). Roadmap 4.2. | default | partial | `tests/fuzz/ci_fuzz.sh` in the `verify` workflow |
 
 ## Verification and documentation
