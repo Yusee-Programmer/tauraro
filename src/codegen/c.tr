@@ -6361,6 +6361,10 @@ pub class CGenerator:
         match callee.read():
             case HirExpr.EIdent(_lc_n, _, _):
                 if self.functions.contains(_lc_n): _callee_direct_fn = true
+                # A parameter / local holding a function value SHADOWS a top-level function of
+                # the same name (it is in this function's decl_vars; a call of the global
+                # function stays a direct call).
+                if _callee_direct_fn and self.decl_vars.contains(_lc_n) and (callee_ty_n == "lambda" or callee_ty_n == "def" or callee_ty_n == "void*"): _callee_direct_fn = false
             case _: pass
         if (callee_ty_n == "lambda" or callee_ty_n == "void*" or callee_ty_n == "def") and not _callee_direct_fn:
             mut ret_cty = self.type_to_c(call_ty)

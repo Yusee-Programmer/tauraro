@@ -52,6 +52,7 @@ there is no deprecation period.
 
 ### Fixed
 
+- A function-typed parameter or local whose name matches a top-level function is called as the local value (it was called as the global function: a late `[C-1]`); `std.async.once.Once.call` no longer needs a reserved parameter name.
 - Rule T-1 is enforced: a float is never truncated to an int implicitly (`c: int = 2.5`, passing `2.5` to an `int` parameter, returning a float from `-> int`, assigning a float to an int variable are `[E-5]` with an `int(x)` fix hint); `1 if c else 2.5` is typed `float` (it truncated to `2`).
 - Definite initialisation through `match`: a variable assigned in the arms of a non-exhaustive `match` statement (e.g. an int match without `case _:`) is `[I-2]` when read afterwards (a class handle there stayed null); an exhaustive `match` on `Option`/`Result` whose arms all return satisfies `[F-3]`.
 - `d[key]` on a missing key panics with `KeyError: key "..." is not in the dict` (pointing to `get_or` / `in`) instead of returning a silent zero value.

@@ -47,11 +47,9 @@ extend Once:
 
     # Run the initialiser exactly once across all threads. Callers that lose the race block
     # until it has returned; after that, `call` is a single atomic load.
-    # (The parameter has a reserved-looking name: a function-typed parameter that shares
-    # its name with a top-level user function is currently called as that function.)
-    pub def call(self, _once_init_fn: def() -> void):
+    pub def call(self, f: def() -> void):
         if _tr_once_begin_h(self.handle):
-            _once_init_fn()
+            f()
             _tr_once_finish_h(self.handle)
 
     # Explicit form of `call`: returns true to exactly one thread, which must run the
