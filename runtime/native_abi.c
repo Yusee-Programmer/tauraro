@@ -1020,7 +1020,21 @@ void _tr_rt_obj_release(void* p) {
         fflush(stderr); abort(); }
 #endif
     if (--h->rc <= 0) {
-        if (h->drop) h->drop(p);   /* release owned fields; must NOT free the shell */
+        if (h->drop) {
+            /* The drop runs a user __del__ first: revive the object to rc 1 so a
+             * retain/release of `self` inside it is balanced and cannot re-enter. */
+            h->rc = 1;
+            h->drop(p);            /* release owned fields; must NOT free the shell */
+            if (h->rc != 1) {
+                /* __del__ stored `self` somewhere longer-lived ([D-2], resurrection): keep the
+                 * object alive forever rather than leave a dangling reference. */
+                static int warned = 0;
+                if (!warned) { warned = 1; fprintf(stderr, "warning: [D-2] __del__ resurrected an object; it is kept alive and never freed\n"); }
+                h->rc += 1LL << 60;
+                return;
+            }
+            h->rc = 0;
+        }
         _OMEM_DEC();
 #if defined(TR_OBJDBG)
         _odbg_del(h);

@@ -72,6 +72,28 @@ takes its own reference, so those forms are no longer leaked. Nested collections
 `Option`/`Result`/tuple/enum payloads and generic containers are still on the
 escape-analysis path (roadmap 1.2, in progress).
 
+> **Draft — target restatement of INV-2 (roadmap 1.6). Not yet in force.** It
+> becomes the normative INV-2 only once collections are refcounted with drop glue
+> (roadmap 1.2), drop elaboration with drop flags lands (1.3) and RC insertion is
+> precise (1.4); until then the weak INV-2 above is what holds.
+>
+> *INV-2′ (no leaks except reference cycles).* Every owned heap value is released
+> when its last owner goes away, on every control-flow path; the only values that
+> may outlive their last reachable owner are members of a cycle of strong
+> references (and deliberate process-lifetime allocations, as above). Under
+> `--strict` that last case is rejected by `[S-2]`, so the strict claim would read
+> "leak-free except for cycles, which `--strict` rejects via `[S-2]`".
+>
+> What already holds toward it (roadmap 1.5): a class `__del__` runs exactly when an
+> instance's count reaches zero, before its fields are released (in declaration
+> order); a `--debug` build reports, at exit, the instances kept alive only by
+> reference cycles (a trial deletion over the registered class instances; references
+> through collections or raw pointers count as outside references, so the report can
+> miss a cycle but never names a reachable object). Known gaps that block INV-2′
+> today, besides G-04 (G-07): `Shared[T].init(...)` locals, `Option[Class]` locals and
+> heap locals declared inside an `if`/`else` branch are not released in default mode, and the native/LLVM backends do not release
+> an object returned by a user function.
+
 ---
 
 ## 3. What `--strict` proves and elides

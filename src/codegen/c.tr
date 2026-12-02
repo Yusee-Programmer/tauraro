@@ -318,6 +318,8 @@ pub class CGenerator:
     pub eliding_get_retain: bool # set while generating a PROVEN collection-element borrow's RHS (`ref T = coll.get(k)`) — the str-valued get returns the unboxed alias WITHOUT retaining (zero-copy borrow); the SLet also skips the release
     pub cur_fn_is_lib: bool      # generating a std/core function body (no overflow trap there)
     pub overflow_trap: bool      # --debug / --strict: integer + - * overflow panics (default release semantics wrap)
+    pub debug_leaks: bool        # --debug: register heap class instances for the exit cycle report (_trmeta_T / _trtrace_T)
+    pub debug_meta: Map[str, bool]   # classes with a forward-declared _trmeta_T (alloc sites use _tr_obj_alloc_reg)
     pub no_elide: bool           # --no-elide: force pure ARC (drop ALL proven-borrow elision) — the differential-soundness oracle baseline
     pub tier_define: str         # --freestanding => "TAURARO_KERNEL" (no libc), --no-std => "TAURARO_NO_OS" (no OS); emitted as a #define before the runtime include so the tier build "just works" without a hand-passed -D
     pub bare_arch:   str         # bare-metal boot architecture for @entry glue + linker script: "cortex-m" (default) or "riscv" (selected by --target embedded-riscv*)
@@ -418,6 +420,8 @@ pub class CGenerator:
         g.eliding_get_retain = false
         g.no_elide = false
         g.overflow_trap = false
+        g.debug_leaks = false
+        g.debug_meta = Map[str, bool].init(16)
         g.cur_fn_is_lib = false
         g.tier_define = ""
         g.bare_arch   = "cortex-m"
@@ -2800,8 +2804,34 @@ pub class CGenerator:
             if not _is_invalid_ptr(c as usize):
                 if c.generics.len == 0 and not self.value_types.contains(c.name) and not self.has_method(c.name, "free"):
                     self.ws("static void " + self.obj_drop_fn(c.name) + "(void* vp);\n")
+                    if self.debug_leaks:
+                        self.debug_meta.insert(c.name, true)
+                        self.ws("static const _TrObjMeta _trmeta_" + c.name + ";\n")
             i = i + 1
         self.ws("\n")
+
+    # --debug cycle report: `_trtrace_T` visits every strong class reference an instance
+    # holds (class / Option[class] / Shared[class] fields), and `_trmeta_T` pairs it with
+    # the class name for the exit-time trial deletion in the runtime (_tr_cycle_report).
+    pub def gen_class_trace(self, c: HirClass):
+        self.ws("static void _trtrace_" + c.name + "(void* vp, _TrTraceVisit _v, void* _cx) {\n")
+        self.ws("    " + c.name + "* self = (" + c.name + "*)vp; (void)self; (void)_v; (void)_cx;\n")
+        mut i = 0
+        while i < c.fields.len:
+            mut f = c.fields.get(i)
+            mut fc = _c_field(f.name)
+            if f.ty.is_borrow and self._class_is_trusted(c.name):
+                i = i + 1
+                continue
+            if f.ty.name == "Shared":
+                self.ws("    _v(_cx, (void*)self->" + fc + ", 1);\n")
+            elif f.ty.name == "Option" and f.ty.args.len > 0 and self.is_heap_class_tn(self.resolve_generic_tyname(f.ty.args.get(0).read().name)):
+                self.ws("    if (self->" + fc + ".tag == Option_Some) _v(_cx, (void*)self->" + fc + ".data.Some.val, 0);\n")
+            elif self.is_heap_class_tn(f.ty.name):
+                self.ws("    _v(_cx, (void*)self->" + fc + ", 0);\n")
+            i = i + 1
+        self.ws("}\n")
+        self.ws("static const _TrObjMeta _trmeta_" + c.name + " = { \"" + c.name + "\", _trtrace_" + c.name + " };\n")
 
     pub def gen_class_struct(self, c: HirClass):
         self.ws("#ifndef " + c.name + "_STRUCT_DEFINED\n")
@@ -2852,6 +2882,15 @@ pub class CGenerator:
             if not _cs_has_free:
                 self.ws("static void " + self.obj_drop_fn(c.name) + "(void* vp) {\n")
                 self.ws("    " + c.name + "* self = (" + c.name + "*)vp; (void)self;\n")
+                # User destructor (roadmap 1.5): `def __del__(self)` runs first, with the
+                # object revived to rc 1 and an exception barrier up (_tr_del_enter); a
+                # resurrecting __del__ leaves it alive and the fields untouched.
+                mut _del_owner = self.del_owner(c.name)
+                if _del_owner != "":
+                    mut _del_fn = self.cls_method_c_call(_del_owner, "__del__", "", "")
+                    _del_fn = _del_fn.slice(0, _del_fn.len - 2)
+                    self.ws("    { void " + _del_fn + "(" + _del_owner + "*); _tr_del_enter(vp, \"" + c.name + "\"); " + _del_fn + "((" + _del_owner + "*)self); if (_tr_del_leave(vp, \"" + c.name + "\")) return; }\n")
+                # Then the fields, in declaration order (Rust's drop order).
                 mut _csf = 0
                 while _csf < c.fields.len:
                     mut _csfld = c.fields.get(_csf)
@@ -2899,6 +2938,7 @@ pub class CGenerator:
                     else:
                         _csf = _csf + 1
                 self.ws("}\n")
+                if self.debug_meta.contains(c.name): self.gen_class_trace(c)
         self.ws("#endif\n\n")
 
     pub def gen_enum_struct(self, e: HirEnum):
@@ -3647,6 +3687,23 @@ pub class CGenerator:
                     return AstType.init("void")
             ui2 = ui2 + 1
         return AstType.init("void")
+
+    # The class whose `__del__` runs when an instance of `cn` dies: `cn` itself, else the
+    # nearest base class that defines one (Python's lookup; it is called once, not chained).
+    # "" when there is none. Value types never have one ([D-1]).
+    pub def del_owner(self, cn: str) -> str:
+        if not self.classes.contains(cn): return ""
+        mut cls = self.classes.get(cn)
+        mut i = 0
+        while i < cls.methods.len:
+            if cls.methods.get(i).name == "__del__": return cn
+            i = i + 1
+        mut b = 0
+        while b < cls.base_classes.len:
+            mut r = self.del_owner(cls.base_classes.get(b))
+            if r != "": return r
+            b = b + 1
+        return ""
 
     pub def cls_method_c_call(self, cls_name: str, method: str, obj_s: str, extra_args: str) -> str:
         mut safe_m = method
@@ -6333,6 +6390,8 @@ pub class CGenerator:
                         if sfx2 != "":
                             mut mn2 = n + "_" + sfx2
                             return "((" + mn2 + "*)_tr_obj_alloc(sizeof(" + mn2 + ")))"
+                    if self.debug_leaks and self.debug_meta.contains(n):
+                        return "((" + n + "*)_tr_obj_alloc_reg(sizeof(" + n + "), &_trmeta_" + n + "))"
                     return "((" + n + "*)_tr_obj_alloc(sizeof(" + n + ")))"
                 if self.enums.contains(n):
                     return "(" + n + "){.tag=" + n + "_" + n + "}"

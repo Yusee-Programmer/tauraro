@@ -72,6 +72,11 @@ extend PipeEnd:
             trc_fd_close(self.fd)
             self.fd = -1
 
+    # RAII: an end still open when its last reference goes away is closed. The standard
+    # streams (fd 0-2) are never closed implicitly, so wrapping stdin/stdout is harmless.
+    pub def __del__(self):
+        if self.fd > 2: self.close()
+
 pub class Pipe:
     pub reader: PipeEnd
     pub writer: PipeEnd

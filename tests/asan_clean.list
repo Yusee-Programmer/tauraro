@@ -53,3 +53,5 @@ tests/regression/getenv_null_for_unset_var.tr
 tests/regression/coll_rc_fields.tr
 tests/regression/drop_elab_returns.tr
 tests/regression/nested_payload_boxes.tr
+tests/lang/158_destructors.tr
+tests/lang/159_raii_file.tr

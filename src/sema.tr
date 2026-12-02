@@ -198,6 +198,58 @@ def _stmt_mutates_self(s: Pointer[Stmt]) -> bool:
         case Stmt.SDefer(inner): return _stmt_mutates_self(inner)
         case _: return false
 
+# ---- __del__ resurrection helpers (roadmap 1.5, [D-2]) -------------------------------------
+# True if `e` evaluates to `self` itself, possibly wrapped in Some(...)/Shared(...)/a cast or
+# a list/tuple/set literal: storing such a value keeps the dying object reachable.
+def _dtor_self_value(e: Pointer[Expr]) -> bool:
+    if e as usize == 0 as usize: return false
+    match e.read():
+        case Expr.EIdent(n): return n == "self"
+        case Expr.ECast(x, _): return _dtor_self_value(x)
+        case Expr.ECall(c, args):
+            if c as usize == 0 as usize: return false
+            match c.read():
+                case Expr.EIdent(cn):
+                    if cn == "Some" or cn == "Ok" or cn == "Err" or cn == "Shared" or cn == "Box":
+                        mut i = 0
+                        while i < args.len:
+                            if _dtor_self_value(args.get(i)): return true
+                            i = i + 1
+                case _: pass
+            return false
+        case Expr.EList(items): return _dtor_any_self(items)
+        case Expr.ETuple(items): return _dtor_any_self(items)
+        case Expr.ESet(items): return _dtor_any_self(items)
+        case _: return false
+
+def _dtor_any_self(items: Vec[Pointer[Expr]]) -> bool:
+    mut i = 0
+    while i < items.len:
+        if _dtor_self_value(items.get(i)): return true
+        i = i + 1
+    return false
+
+# True if `e` mentions the bare name `self` anywhere a spawn would capture it.
+def _dtor_mentions_self(e: Pointer[Expr]) -> bool:
+    if e as usize == 0 as usize: return false
+    match e.read():
+        case Expr.EIdent(n): return n == "self"
+        case Expr.ECall(c, args): return _dtor_mentions_self(c) or _dtor_any_mention(args)
+        case Expr.EMethodCall(o, _, args): return _dtor_mentions_self(o) or _dtor_any_mention(args)
+        case Expr.EPropAccess(o, _): return false
+        case _: return _dtor_self_value(e)
+
+def _dtor_any_mention(items: Vec[Pointer[Expr]]) -> bool:
+    mut i = 0
+    while i < items.len:
+        if _dtor_mentions_self(items.get(i)): return true
+        i = i + 1
+    return false
+
+# Container/channel methods that keep their argument.
+def _dtor_storing_method(m: str) -> bool:
+    return m == "append" or m == "push" or m == "insert" or m == "add" or m == "set" or m == "put" or m == "send" or m == "try_send" or m == "push_back" or m == "push_front" or m == "appendleft" or m == "setdefault" or m == "extend"
+
 # ---- transitive mutation summaries (roadmap 2.4, --strict [B-2]/[B-3]) --------------------
 # The method calls a method body makes on `self`, as "m" for `self.m(..)` and "f.m" for
 # `self.f.m(..)`. Statement-level expression positions (expression statements, let /
@@ -8565,6 +8617,157 @@ extend Sema:
 
     # Lower a function; when an empty collection was read before anything typed it but a later
     # statement did type it, lower the function a second time with those types known up front.
+    # ---- user destructors (roadmap 1.5) ------------------------------------------------------
+    # `def __del__(self)` on a heap class runs when the last reference goes away, before the
+    # fields are released. It must take only `self`, return nothing, not raise out of its body
+    # ([D-3]) and not store `self` anywhere that outlives the object ([D-2], "resurrection").
+    pub def check_dtor(self, f: FunctionDef):
+        mut cn = self.current_class_name
+        mut sv_line = self.current_line
+        self.current_line = f.line
+        mut nparams = 0
+        mut has_self = false
+        mut pi = 0
+        while pi < f.params.len:
+            if f.params.get(pi).name == "self": has_self = true
+            else: nparams = nparams + 1
+            pi = pi + 1
+        if not has_self or nparams > 0:
+            self.dtor_error("[D-1] '__del__' of class '" + cn + "' must take exactly `self` and nothing else: the runtime calls it with no arguments when the last reference goes away.\n      FIX: write `def __del__(self):`.")
+        if f.ret_ty as usize != 0 as usize and f.ret_ty.read().name != "void" and f.ret_ty.read().name != "":
+            self.dtor_error("[D-1] '__del__' of class '" + cn + "' cannot return a value: nobody receives it.\n      FIX: drop the return type.")
+        if f.throws_ty as usize != 0 as usize and f.throws_ty.read().name != "":
+            self.dtor_error("[D-1] '__del__' of class '" + cn + "' cannot be `throws`: there is no caller to handle the error.\n      FIX: handle the failure inside `__del__` (try/except or a Result match).")
+        if f.is_async or f.generics.len > 0:
+            self.dtor_error("[D-1] '__del__' of class '" + cn + "' cannot be async or generic: it runs synchronously at the point the object dies.")
+        if self.classes.contains(cn):
+            if not self.classes.get(cn).is_class:
+                self.dtor_error("[D-1] value type '" + cn + "' cannot have a '__del__': a value type is copied, not reference-counted, so there is no single moment it dies.\n      FIX: make it a plain (heap) class, or give it an explicit close() method.")
+            elif self.class_has_free(cn):
+                self.dtor_error("[D-1] class '" + cn + "' has both '__del__' and a manual free()/dispose(): a class with free()/dispose() is managed by hand, so '__del__' would never run.\n      FIX: move the cleanup into '__del__' and remove free()/dispose(), or keep the manual method and drop '__del__'.")
+        mut locals = Vec[str].init(8)
+        self.dtor_scan_block(f.body, cn, 0, locals)
+        self.current_line = sv_line
+
+    pub def dtor_scan_pblock(self, pb: Pointer[Block], cn: str, in_try: int, locals: Vec[str]):
+        if pb as usize == 0 as usize: return
+        self.dtor_scan_block(pb.read(), cn, in_try, locals)
+
+    pub def dtor_scan_block(self, b: Block, cn: str, in_try: int, locals: Vec[str]):
+        mut i = 0
+        while i < b.stmts.len:
+            self.dtor_scan_stmt(b.stmts.get(i), cn, in_try, locals)
+            i = i + 1
+
+    pub def dtor_scan_stmt(self, sp: Pointer[Stmt], cn: str, in_try: int, locals: Vec[str]):
+        if sp as usize == 0 as usize: return
+        match sp.read():
+            case Stmt.SLine(n): self.current_line = n
+            case Stmt.SExpr(e): self.dtor_scan_expr(e, cn)
+            case Stmt.SLet(nm, _, _, _, _, _, v):
+                locals.push(nm)
+                self.dtor_scan_expr(v, cn)
+            case Stmt.SAssign(t, v):
+                self.dtor_scan_expr(v, cn)
+                if _dtor_self_value(v):
+                    mut to_local = false
+                    if t as usize != 0 as usize:
+                        match t.read():
+                            case Expr.EIdent(tn):
+                                # `me = self` declares a local (only a module-level global outlives).
+                                if not self.globals.contains(tn): to_local = true
+                                mut li = 0
+                                while li < locals.len:
+                                    if locals.get(li) == tn: to_local = true
+                                    li = li + 1
+                            case _: pass
+                    if not to_local:
+                        self.dtor_error("[D-2] '__del__' of class '" + cn + "' stores `self` somewhere that outlives the object (resurrection): the object is being destroyed, so that reference would dangle.\n      FIX: copy the data you need out of `self` instead of keeping `self` itself.")
+            case Stmt.SReturn(v): self.dtor_scan_expr(v, cn)
+            case Stmt.SRaise(_):
+                if in_try == 0:
+                    self.dtor_error("[D-3] 'raise' escapes '__del__' of class '" + cn + "': a destructor runs when the last reference is dropped, where nothing can catch the error, so an escaping exception aborts the program.\n      FIX: handle the failure inside '__del__' (wrap it in try/except, or log it).")
+            case Stmt.SSpawn(e):
+                if _dtor_mentions_self(e):
+                    self.dtor_error("[D-2] '__del__' of class '" + cn + "' hands `self` to a spawned task, which outlives the object being destroyed.\n      FIX: copy the data you need out of `self` first.")
+            case Stmt.SIf(c, tb, elifs, eb):
+                self.dtor_scan_expr(c, cn)
+                self.dtor_scan_block(tb, cn, in_try, locals)
+                mut ei = 0
+                while ei < elifs.len:
+                    self.dtor_scan_expr(elifs.get(ei).cond, cn)
+                    self.dtor_scan_pblock(elifs.get(ei).body, cn, in_try, locals)
+                    ei = ei + 1
+                self.dtor_scan_block(eb, cn, in_try, locals)
+            case Stmt.SWhile(c, body, _):
+                self.dtor_scan_expr(c, cn)
+                self.dtor_scan_block(body, cn, in_try, locals)
+            case Stmt.SFor(v, it, body, _, _):
+                locals.push(v)
+                self.dtor_scan_expr(it, cn)
+                self.dtor_scan_block(body, cn, in_try, locals)
+            case Stmt.SForUnpack(vs, it, body):
+                mut vi = 0
+                while vi < vs.len:
+                    locals.push(vs.get(vi))
+                    vi = vi + 1
+                self.dtor_scan_expr(it, cn)
+                self.dtor_scan_block(body, cn, in_try, locals)
+            case Stmt.SMatch(m, arms):
+                self.dtor_scan_expr(m, cn)
+                mut ai = 0
+                while ai < arms.len:
+                    self.dtor_scan_pblock(arms.get(ai).body, cn, in_try, locals)
+                    ai = ai + 1
+            case Stmt.STry(tb, catches, fb):
+                self.dtor_scan_block(tb, cn, in_try + 1, locals)
+                mut ci = 0
+                while ci < catches.len:
+                    self.dtor_scan_pblock(catches.get(ci).read().body, cn, in_try, locals)
+                    ci = ci + 1
+                self.dtor_scan_block(fb, cn, in_try, locals)
+            case Stmt.SUnsafe(body): self.dtor_scan_block(body, cn, in_try, locals)
+            case Stmt.SWith(_, _, body): self.dtor_scan_block(body, cn, in_try, locals)
+            case Stmt.SDefer(inner): self.dtor_scan_stmt(inner, cn, in_try, locals)
+            case _: pass
+
+    # Calls inside __del__ that hand `self` to a container (resurrection, [D-2]).
+    pub def dtor_scan_expr(self, e: Pointer[Expr], cn: str):
+        if e as usize == 0 as usize: return
+        match e.read():
+            case Expr.EMethodCall(o, m, args):
+                self.dtor_scan_expr(o, cn)
+                mut ai = 0
+                while ai < args.len:
+                    mut a = args.get(ai)
+                    self.dtor_scan_expr(a, cn)
+                    if _dtor_self_value(a) and _dtor_storing_method(m):
+                        self.dtor_error("[D-2] '__del__' of class '" + cn + "' stores `self` in a container with '." + m + "(...)' (resurrection): the object is being destroyed, so that reference would dangle.\n      FIX: copy the data you need out of `self` instead of keeping `self` itself.")
+                    ai = ai + 1
+            case Expr.ECall(c, args):
+                mut ai = 0
+                while ai < args.len:
+                    self.dtor_scan_expr(args.get(ai), cn)
+                    ai = ai + 1
+            case Expr.EBinOp(_, l, r):
+                self.dtor_scan_expr(l, cn)
+                self.dtor_scan_expr(r, cn)
+            case Expr.EUnaryOp(_, x): self.dtor_scan_expr(x, cn)
+            case _: pass
+
+    # A method in an `extend` block is lowered more than once; report each __del__ problem once.
+    pub def dtor_error(self, msg: str):
+        mut n0 = self.errors.len
+        self.error(msg)
+        if self.errors.len > n0:
+            mut last = self.errors.get(self.errors.len - 1)
+            mut i = 0
+            while i < n0:
+                if self.errors.get(i) == last:
+                    self.errors.pop()
+                    return
+                i = i + 1
+
     pub def lower_func(self, f: FunctionDef) -> HirFunction:
         mut e0 = self.errors.len
         mut w0 = self.warnings.len
@@ -8672,6 +8875,7 @@ extend Sema:
             mut _rtn = f.ret_ty.read().name
             if _rtn == "Result" or _rtn == "Option": self.fn_try_ok = true
         self.current_func_name = f.name
+        if f.name == "__del__" and self.current_class_name != "" and not f.is_extern: self.check_dtor(f)
         mut saved_func_generics = self.current_func_generics
         self.current_func_generics = f.generics
         mut saved_func_constraints = self.current_func_constraints
@@ -13094,6 +13298,8 @@ extend Sema:
                         case _: pass
                 return box_hirexpr(HirExpr.ECall(hcallee, hl, ret_ty))
             case Expr.EMethodCall(obj, method, args):
+                if method == "__del__":
+                    self.error("[D-1] '__del__' is called by the runtime when the last reference goes away; calling it by hand would run it twice.\n      FIX: put the cleanup in a method such as close() (make it safe to call twice) and call that from both your code and '__del__'.")
                 if (method == "map" or method == "filter") and args.len == 1 and obj as usize != 0 as usize:
                     mut _mf_simple = false
                     match obj.read():

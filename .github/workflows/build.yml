@@ -348,6 +348,13 @@ jobs:
         shell: bash
         run: LEAKS=1 JOBS=2 TAURAROC=./tauraroc bash scripts/asan_check.sh $(cat tests/asan_clean.list)
 
+      # --debug runtime checks for user destructors (__del__): the exit report of objects kept
+      # alive only by reference cycles, and the runtime [D-2]/exception-in-__del__ aborts.
+      - name: Destructor --debug runtime checks (Linux x64)
+        if: matrix.platform == 'linux-x64'
+        shell: bash
+        run: TAURAROC=./tauraroc bash scripts/debug_runtime_check.sh
+
       # -------------------------------------------------------
       # Concurrency corpus under sanitizers (Linux): each tests/concurrency/*.tr
       # runs under ThreadSanitizer (data races — a lost Mutex update, or a

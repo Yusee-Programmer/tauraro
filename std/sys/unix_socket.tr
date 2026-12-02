@@ -124,6 +124,10 @@ extend UnixStream:
             trc_sock_close(self.fd)
             self.fd = -1
 
+    # RAII: a stream still open when its last reference goes away is closed (fd 0-2 never).
+    pub def __del__(self):
+        if self.fd > 2: self.close()
+
 pub class UnixListener:
     pub fd: int
     pub path: str

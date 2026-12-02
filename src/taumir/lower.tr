@@ -737,7 +737,8 @@ def _register_classes(m: LModule, prog: HirProgram):
 # releases each owned field (recursing into object fields via their own header drop) but
 # does NOT free the shell — `_tr_rt_obj_release` frees the shell after the drop returns.
 # The ctor attaches it via `_tr_rt_obj_set_drop`. Scalar-only classes leave drop = 0.
-def _class_needs_drop(lay: ClassLayout) -> bool:
+def _class_needs_drop(m: LModule, lay: ClassLayout) -> bool:
+    if _class_del_fn(m, lay) != "": return true
     mut i = 0
     while i < lay.ftags.len:
         mut t = lay.ftags.get(i)
@@ -745,10 +746,20 @@ def _class_needs_drop(lay: ClassLayout) -> bool:
         i = i + 1
     return false
 
+# The user destructor (`def __del__(self)`, roadmap 1.5) an instance of `lay` runs when it
+# dies: its own, else the nearest base's (called once, Python-style). "" when none.
+def _class_del_fn(m: LModule, lay: ClassLayout) -> str:
+    mut dn = lay.name + "___del__"
+    if m.is_user_fn(dn): return dn
+    if lay.base == "": return ""
+    mut bi = m.class_index(lay.base)
+    if bi < 0: return ""
+    return _class_del_fn(m, m.classes.get(bi))
+
 def _class_needs_drop_by_name(m: LModule, cname: str) -> bool:
     mut ci = m.class_index(cname)
     if ci < 0: return false
-    return _class_needs_drop(m.classes.get(ci))
+    return _class_needs_drop(m, m.classes.get(ci))
 
 # Emit `_tr_rt_obj_set_drop(obj, &<Class>__drop)` right after allocating an instance of a
 # class that owns fields, so the object carries its field-releaser for when rc hits 0.
@@ -776,6 +787,15 @@ def _build_class_drop(m: LModule, lay: ClassLayout):
     lf.set_var_type("self", 10)
     lf.set_var_cls("self", _own(lay.name))
     lf.set_cur(lf.new_block())
+    # __del__ first (the runtime has revived the object to rc 1 around this call, so a
+    # retain/release of `self` inside it is balanced), then the fields in declaration order.
+    mut dfn = _class_del_fn(m, lay)
+    if dfn != "":
+        mut ds = lf.new_vreg()
+        lf.emit(LInst.ILoadVar(ds, "self"))
+        mut dargs = Vec[int].init(1)
+        dargs.push(ds)
+        lf.emit(LInst.ICall(-1, dfn, dargs))
     mut i = 0
     while i < lay.ftags.len:
         mut t = lay.ftags.get(i)
@@ -798,7 +818,7 @@ def _gen_class_drops(m: LModule):
     mut ci = 0
     while ci < m.classes.len:
         mut lay = m.classes.get(ci)
-        if _class_needs_drop(lay): _build_class_drop(m, lay)
+        if _class_needs_drop(m, lay): _build_class_drop(m, lay)
         ci = ci + 1
 
 # Extend-block methods live in prog.functions AND (merged by sema) in class.methods /

@@ -70,6 +70,9 @@ category, with its cause, a triggering example, and the fix.
 | [P-2] | Unsafe | `.read()`, `*p`, `p[i]` (deref/index) or `.offset()` / `p + n` (pointer arithmetic) on a raw `Pointer` outside `unsafe:` — **on by default**, no `--strict` needed |
 | [P-3] | Unsafe | Statically certain raw-pointer misuse: null dereference, constant offset/index outside an `alloc[T](n)` block, `dealloc` of a stack address or null, negative `alloc` count |
 | [P-5] | Unsafe | Calling an `extern` function that has a raw `Pointer` parameter outside `unsafe:` (`--strict` only) |
+| [D-1] | Destructor | A malformed or misused `__del__`: wrong signature (anything but `def __del__(self)`), on a `@value_type`, on a class that also has a manual `free()`/`dispose()`, or called by hand |
+| [D-2] | Destructor | `__del__` stores `self` somewhere that outlives the object (resurrection) |
+| [D-3] | Destructor | A `raise` escapes `__del__` |
 | [P-4] | Unsafe | (warning) an `alloc[]` block that is never `dealloc`'d / returned / stored on some path (leak) |
 | [U-1] | Unsafe | `alloc`/`dealloc`/`alloc_array` outside `unsafe:` (every build) |
 | [U-2] | Unsafe | (warning) a `# @trusted` pragma outside std/ and the compiler sources is ignored; name the module with `--allow-trusted=<module>` to honour it |
@@ -320,6 +323,51 @@ C text) is an error instead.
 **FIX:** move the statement into an `unsafe:` block (the audited escape hatch,
 where the developer takes responsibility), or build the module without `--strict`.
 Default mode is unaffected.
+
+---
+
+## Destructor Rules (D-series)
+
+A heap class may define `def __del__(self)`; it runs once, when the last reference
+goes away, before the fields are released. See
+[13 — Memory and Ownership § Destructors](13_memory_and_ownership.md#destructors-__del__).
+
+### [D-1] Malformed or Misused `__del__`
+
+```
+error: [D-1] '__del__' of class 'Res' must take exactly `self` and nothing else: the runtime calls it with no arguments when the last reference goes away.
+error: [D-1] value type 'P' cannot have a '__del__': a value type is copied, not reference-counted, so there is no single moment it dies.
+error: [D-1] class 'Res' has both '__del__' and a manual free()/dispose(): ...
+error: [D-1] '__del__' is called by the runtime when the last reference goes away; calling it by hand would run it twice.
+```
+
+**FIX:** write `def __del__(self):` with no return type; keep the cleanup in an
+idempotent `close()` that both your code and `__del__` call.
+
+### [D-2] `__del__` Resurrects the Object
+
+```python
+mut keep: List[Node] = []
+extend Node:
+    pub def __del__(self):
+        keep.append(self)      # WRONG: [D-2] -- the object is being destroyed
+```
+
+Storing `self` (or `Some(self)`, a list/tuple containing it, a spawned task that
+captures it) into a field, a global, or a container from `__del__` would leave a
+reference to freed memory. A case the compiler cannot see is caught at runtime:
+`--debug` aborts, a release build keeps the object alive (leaked, never freed).
+
+**FIX:** copy the data you need out of `self`, not `self` itself.
+
+### [D-3] `raise` Escapes `__del__`
+
+A destructor runs at the point where the last reference is released, where no
+caller can handle an error, so an escaping exception aborts the program (and an
+exception escaping through a call inside `__del__` aborts at runtime with
+`fatal: exception escaped __del__ of class C`).
+
+**FIX:** wrap the failing code in `try`/`except` inside `__del__`, or log and continue.
 
 ---
 

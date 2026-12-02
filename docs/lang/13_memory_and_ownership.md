@@ -638,6 +638,90 @@ shared s = Counter.init(0)
 
 ---
 
+## Destructors: `__del__`
+
+### When to Use
+
+Give a heap class a `def __del__(self)` when an instance owns something that is not
+memory (a file descriptor, a socket, a lock, a temporary file, an open transaction)
+and should give it back automatically when the last reference goes away. This is
+CPython's `__del__` and Swift's `deinit`, and with ARC it runs at a predictable point,
+so it is the basis for RAII-style guards.
+
+### How It Works
+
+```python
+class TempFile:
+    pub path: str
+    pub fd: int
+
+extend TempFile:
+    pub def close(self):              # idempotent: safe to call by hand and from __del__
+        if self.fd >= 0:
+            os_close(self.fd)
+            self.fd = -1
+
+    pub def __del__(self):
+        self.close()
+        remove_file(self.path)
+
+def work():
+    t = make_temp()
+    write_stuff(t)
+    # last reference dies here: __del__ runs, then t's fields are released
+```
+
+The rules:
+
+| | |
+|---|---|
+| **When** | The moment the reference count reaches zero: scope exit, reassignment, removal from a container, the container dying, the last `Shared[T]` handle dropping. On whichever thread drops the last reference (the atomic-refcount path when threads are running). |
+| **Order** | `__del__` runs first, with every field still intact. Then the fields are released in **declaration order** (Rust's drop order), so a field's own `__del__` runs after its owner's, and earlier fields before later ones. |
+| **Once** | Exactly once per object. Calling `obj.__del__()` by hand is `[D-1]`; put the work in an idempotent `close()` and call that instead. |
+| **Inheritance** | A class without its own `__del__` runs its nearest base class's. It is called once, not chained (as in Python). |
+| **Signature** | `def __del__(self)`: no other parameters, no return value, not `throws`, not `async`, not generic (`[D-1]`). |
+| **Exceptions** | A `raise` that escapes `__del__` is `[D-3]` when it is visible in the body. At runtime an exception that escapes `__del__` (from a call) aborts the program with `fatal: exception escaped __del__ of class C`, like a throwing C++ destructor. A `try`/`except` *inside* `__del__` works normally. |
+| **Resurrection** | `__del__` must not store `self` anywhere that outlives the object (`keep.append(self)`, `other.field = self`, `Some(self)` into a field, `spawn f(self)`): `[D-2]`. A case the compiler cannot see is caught at runtime: a `--debug` build aborts with `[D-2] ... resurrected the object`; a release build prints a one-time warning and keeps the object alive forever (never freed, its fields never released), trading a leak for what would otherwise be a dangling reference. Taking a local copy (`me = self`) is fine. |
+| **Value types** | A `@value_type` class cannot have `__del__` (`[D-1]`): it is copied, so there is no single moment it dies. |
+| **`free()` / `dispose()`** | A class with a manual `free()`/`dispose()` is managed by hand and is not released by ARC, so it cannot also have `__del__` (`[D-1]`). Prefer `__del__` plus an idempotent `close()`. |
+| **`Shared[T]` / `Weak[T]`** | `__del__` runs when the last strong `Shared[T]` handle drops. While it runs, `Weak[T].upgrade()` on the dying object already returns `None`. |
+| **Cycles** | An object kept alive by a strong reference cycle never reaches zero, so its `__del__` never runs. See below. |
+| **Backends** | C (default), LLVM and native all run `__del__` with the same order. The `--debug` cycle report and the runtime exception/resurrection checks are C-backend features. |
+
+Current limitations, all cases where the object is leaked rather than released, so its
+`__del__` does not run ([Known Soundness Gaps](advanced/10_known_soundness_gaps.md),
+G-07): a local declared inside an `if`/`elif`/`else` branch, a `Shared[T].init(...)`
+local (the `shared x = ...` form is fine), an `Option[Class]` local, and on the
+native/LLVM backends an object returned by a user function. Also, a raw `Pointer[T]`-aliased class (one whose instances the
+compiler sees passed around as raw pointers) is not reference-counted, so it never
+runs `__del__`, and a collection whose ownership the compiler cannot track is leaked
+rather than freed (see [Known Soundness Gaps](advanced/10_known_soundness_gaps.md),
+G-04), so objects inside it are not destroyed either. `with obj:` (`__enter__`/
+`__exit__`) remains the way to bound a resource to a block explicitly.
+
+### Cycles and the `--debug` leak report
+
+Reference counting cannot reclaim a strong cycle, and Tauraro has no tracing
+collector. Instead:
+
+- `--strict` rejects strong cycles at compile time (`[S-2]`).
+- A `--debug` build registers every class instance and, at exit, reports the
+  instances that are kept alive *only* by reference cycles (a trial deletion over the
+  survivors, in the style of [Lobster](https://aardappel.github.io/lobster/memory_management.html)):
+
+```
+tauraro --debug: 2 objects are kept alive only by reference cycles (never freed; __del__ never ran):
+    2 x Node
+  Reference counting cannot reclaim a strong cycle. Make the back-reference a Weak[T]
+  (or clear it before the last owner goes away); --strict rejects strong cycles at compile time [S-2].
+```
+
+The report is conservative: a reference from somewhere it does not trace (a
+collection, a raw pointer, a global) counts as a live outside reference, so it can
+miss a cycle that runs through a `List`, but it never reports a reachable object.
+
+---
+
 ## Unsafe Blocks and Ownership
 
 The ownership system tracks all variables in **safe code**. Variables declared as `Pointer[T]` inside `unsafe:` blocks are **not tracked** — you are responsible for their lifetime:

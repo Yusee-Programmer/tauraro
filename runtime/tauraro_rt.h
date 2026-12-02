@@ -751,9 +751,17 @@ _TR_XLINK void* _tr_c_calloc(size_t count, size_t size) {
     if (p) { _TR_MEMCOUNT_INC(); _tr_pt_add(p, count * size); }
     return p;
 }
+/* --debug: a class instance can also be freed here (a user free() that frees `self`), so
+ * it must leave the exit cycle-report registry too (see _tr_objreg_add below). */
+#if defined(TAURARO_DEBUG) && (defined(__GNUC__) || defined(__clang__)) && !defined(TAURARO_BARE) && !defined(TAURARO_KERNEL)
+void _tr_objreg_del(void* p);
+#  define _TR_OBJREG_FORGET(p) _tr_objreg_del(p)
+#else
+#  define _TR_OBJREG_FORGET(p) ((void)0)
+#endif
 _TR_XLINK void _tr_free(void* p) {
     _TR_HEAPCHK("free");
-    if (p) { _tr_pt_del(p); _TR_MEMCOUNT_DEC(); TAURARO_FREE(p); }
+    if (p) { _tr_pt_del(p); _TR_OBJREG_FORGET(p); _TR_MEMCOUNT_DEC(); TAURARO_FREE(p); }
 }
 /* Runtime memory helpers used by std/core (Vec/String) via `extern "C"` decls. `static
  * inline` for the C backend (#includes this header, inlines them); EXPORTED as real
@@ -808,10 +816,12 @@ extern int _tr_mt_active;
 #  define _TR_MT_ON() __atomic_store_n(&_tr_mt_active, 1, __ATOMIC_SEQ_CST)
 #  define _TR_RC_INC(p) do { if (__builtin_expect(__atomic_load_n(&_tr_mt_active, __ATOMIC_RELAXED), 0)) __atomic_add_fetch((p), 1, __ATOMIC_RELAXED); else (*(p))++; } while (0)
 #  define _TR_RC_DEC(p) (__builtin_expect(__atomic_load_n(&_tr_mt_active, __ATOMIC_RELAXED), 0) ? __atomic_sub_fetch((p), 1, __ATOMIC_ACQ_REL) : --(*(p)))
+#  define _TR_RC_LOAD(p) __atomic_load_n((p), __ATOMIC_RELAXED)
 #else
 #  define _TR_MT_ON() (_tr_mt_active = 1)
 #  define _TR_RC_INC(p) ((*(p))++)
 #  define _TR_RC_DEC(p) (--(*(p)))
+#  define _TR_RC_LOAD(p) (*(p))
 #endif
 /* Threads the runtime did not start (a C library's worker calling back into Tauraro, an embedder
  * calling `export def` functions from its own threads) need atomic refcounts too. Codegen calls
@@ -861,6 +871,85 @@ static inline int _tr_coll_shared(void* p) { return p && ((size_t*)p)[3] != 0; }
  * and container teardown, and freed when the count reaches zero — sound under
  * aliasing (no ownership proof needed). Retain/release are elided by codegen
  * wherever the borrow checker proves a value is only borrowed (zero-cost). */
+/* ── --debug cycle report (roadmap 1.5) ──────────────────────────────────────
+ * Reference counting never reclaims a strong cycle. A --debug build (TAURARO_DEBUG)
+ * registers every heap class instance with its class metadata (name + a trace fn that
+ * visits its class-typed fields) and, at exit, runs a CPython-style trial deletion over
+ * the survivors (_tr_cycle_report): subtract every reference that comes from another
+ * registered instance; whatever then has no outside reference and is not reachable from
+ * an instance that has one is held alive only by reference cycles, and is reported on
+ * stderr. Conservative: a reference from anything the trace does not see (a collection,
+ * a raw pointer, a global) counts as "outside", so it may under-report but never blames
+ * a live object. Release builds compile none of this. */
+typedef void (*_TrTraceVisit)(void* ctx, void* child, int kind);   /* kind 0 = object, 1 = Shared box */
+typedef struct _TrObjMeta { const char* name; void (*trace)(void* obj, _TrTraceVisit visit, void* ctx); } _TrObjMeta;
+#if defined(TAURARO_DEBUG) && (defined(__GNUC__) || defined(__clang__)) && !defined(TAURARO_BARE) && !defined(TAURARO_KERNEL)
+#  define _TR_OBJREG 1
+/* One registry per PROGRAM: every module's TU allocates and releases instances, so the
+ * table and its functions live only in the main TU (the others call them extern). */
+void _tr_objreg_add(void* p, const _TrObjMeta* m);
+void _tr_objreg_del(void* p);
+#ifdef _TR_MAIN
+typedef struct { void* p; const _TrObjMeta* m; } _TrObjRegEnt;
+static _TrObjRegEnt* _tr_objreg = 0;
+static size_t _tr_objreg_cap = 0, _tr_objreg_used = 0;
+static volatile int _tr_objreg_lock_v = 0;
+#define _TR_OR_TOMB ((void*)1)
+static inline void _tr_objreg_lock(void)   { while (__atomic_exchange_n(&_tr_objreg_lock_v, 1, __ATOMIC_ACQUIRE)) { } }
+static inline void _tr_objreg_unlock(void) { __atomic_store_n(&_tr_objreg_lock_v, 0, __ATOMIC_RELEASE); }
+static inline size_t _tr_objreg_hash(void* p) { uintptr_t b = (uintptr_t)p; b ^= b >> 17; b *= 0x9E3779B97F4A7C15ULL; return (size_t)(b >> 20); }
+static void _tr_objreg_grow(void) {                 /* caller holds the lock */
+    size_t ncap = _tr_objreg_cap ? _tr_objreg_cap * 2 : 1024, live = 0;
+    _TrObjRegEnt* nt = (_TrObjRegEnt*)calloc(ncap, sizeof(_TrObjRegEnt));
+    if (!nt) return;
+    for (size_t i = 0; i < _tr_objreg_cap; i++) {
+        void* q = _tr_objreg[i].p;
+        if (q && q != _TR_OR_TOMB) {
+            size_t h = _tr_objreg_hash(q) & (ncap - 1);
+            while (nt[h].p) h = (h + 1) & (ncap - 1);
+            nt[h] = _tr_objreg[i]; live++;
+        }
+    }
+    free(_tr_objreg); _tr_objreg = nt; _tr_objreg_cap = ncap; _tr_objreg_used = live;
+}
+/* Slot of p in the table, or (size_t)-1 (caller holds the lock). */
+static size_t _tr_objreg_find(void* p) {
+    if (!_tr_objreg_cap || !p || p == _TR_OR_TOMB) return (size_t)-1;
+    size_t h = _tr_objreg_hash(p) & (_tr_objreg_cap - 1);
+    while (_tr_objreg[h].p) {
+        if (_tr_objreg[h].p == p) return h;
+        h = (h + 1) & (_tr_objreg_cap - 1);
+    }
+    return (size_t)-1;
+}
+void _tr_objreg_del(void* p) {
+    if (!p || !_tr_objreg_cap) return;
+    _tr_objreg_lock();
+    size_t i = _tr_objreg_find(p);
+    if (i != (size_t)-1) { _tr_objreg[i].p = _TR_OR_TOMB; _tr_objreg[i].m = 0; }
+    _tr_objreg_unlock();
+}
+static void _tr_cycle_report(void);
+void _tr_objreg_add(void* p, const _TrObjMeta* m) {
+    static int hooked = 0;
+    if (!p) return;
+    _tr_objreg_lock();
+    if (!hooked) { hooked = 1; atexit(_tr_cycle_report); }
+    if ((_tr_objreg_used + 1) * 2 > _tr_objreg_cap) _tr_objreg_grow();
+    if (_tr_objreg_cap) {
+        size_t h = _tr_objreg_hash(p) & (_tr_objreg_cap - 1);
+        while (_tr_objreg[h].p && _tr_objreg[h].p != p) h = (h + 1) & (_tr_objreg_cap - 1);
+        if (!_tr_objreg[h].p) _tr_objreg_used++;
+        _tr_objreg[h].p = p; _tr_objreg[h].m = m;
+    }
+    _tr_objreg_unlock();
+}
+#endif /* _TR_MAIN */
+#else
+#  define _tr_objreg_add(p, m) ((void)0)
+#  define _tr_objreg_del(p)    ((void)0)
+#endif
+
 static inline void* _tr_obj_alloc(size_t sz) {
     _TR_HEAPCHK("obj_alloc");
     void* p = TAURARO_CALLOC(1, sz);
@@ -876,10 +965,24 @@ static inline void* _tr_obj_retain(void* p) {
  * class with no droppable fields — the struct is still freed. */
 static inline void _tr_obj_release(void* p, void (*drop)(void*)) {
     if (p && _TR_RC_DEC((size_t*)p) == 0) {
-        if (drop) drop(p);
+        if (drop) {
+            drop(p);
+            /* A class `__del__` that stored `self` somewhere longer-lived left the
+             * object alive (see _tr_del_leave): keep it, never free it. Every drop fn
+             * reaching here is a generated _trdrop_T, which never frees the shell. */
+            if (_TR_RC_LOAD((size_t*)p) != 0) return;
+        }
         _TR_MEMCOUNT_DEC();
+        _tr_objreg_del(p);
         TAURARO_FREE(p);
     }
+}
+/* --debug allocation of a heap class instance: also registers it for the exit cycle report. */
+static inline void* _tr_obj_alloc_reg(size_t sz, const _TrObjMeta* m) {
+    void* p = _tr_obj_alloc(sz);
+    _tr_objreg_add(p, m);
+    (void)m;
+    return p;
 }
 /* Heap-allocated empty C string. Used by char*-returning helpers that need
  * an "empty result" fallback - returning a static string literal (`""`)
@@ -1182,6 +1285,96 @@ static inline void _tr_shared_drop(_TrSharedBox* b) {
         _tr_shared_weak_release(b);
     }
 }
+#if defined(_TR_OBJREG) && defined(_TR_MAIN)
+/* Exit-time trial deletion over the registered instances (see the --debug cycle report
+ * note above _tr_obj_alloc). Runs once from atexit, after main's locals were released. */
+typedef struct { long long* gc; unsigned char* reach; size_t* stack; size_t sp; _TrSharedBox** boxes; long long* boxn; size_t nbox, boxcap; int phase; } _TrCycCtx;
+static void _tr_cyc_visit(void* vctx, void* child, int kind) {
+    _TrCycCtx* c = (_TrCycCtx*)vctx;
+    if (!child) return;
+    if (kind == 1) {
+        _TrSharedBox* bx = (_TrSharedBox*)child;
+        if (c->phase == 0) {
+            /* The payload's one count belongs to the box: it only loses its outside
+             * reference once EVERY strong handle on the box is held by an instance. */
+            size_t k;
+            for (k = 0; k < c->nbox; k++) if (c->boxes[k] == bx) break;
+            if (k == c->nbox) {
+                if (c->nbox == c->boxcap) {
+                    c->boxcap = c->boxcap ? c->boxcap * 2 : 64;
+                    c->boxes = (_TrSharedBox**)realloc(c->boxes, c->boxcap * sizeof(_TrSharedBox*));
+                    c->boxn = (long long*)realloc(c->boxn, c->boxcap * sizeof(long long));
+                }
+                c->boxes[k] = bx; c->boxn[k] = 0; c->nbox++;
+            }
+            c->boxn[k]++;
+            return;
+        }
+        child = bx->data;
+    }
+    size_t i = _tr_objreg_find(child);
+    if (i == (size_t)-1) return;
+    if (c->phase == 0) c->gc[i]--;
+    else if (!c->reach[i]) { c->reach[i] = 1; c->stack[c->sp++] = i; }
+}
+static void _tr_cycle_report(void) {
+    _tr_objreg_lock();
+    size_t n = _tr_objreg_cap, i, k;
+    if (!n) { _tr_objreg_unlock(); return; }
+    _TrCycCtx c; memset(&c, 0, sizeof c);
+    c.gc = (long long*)calloc(n, sizeof(long long));
+    c.reach = (unsigned char*)calloc(n, 1);
+    c.stack = (size_t*)calloc(n, sizeof(size_t));
+    if (!c.gc || !c.reach || !c.stack) { _tr_objreg_unlock(); return; }
+    for (i = 0; i < n; i++) {
+        void* p = _tr_objreg[i].p;
+        if (!p || p == _TR_OR_TOMB) continue;
+        size_t rc = *(size_t*)p;
+        c.gc[i] = rc > (((size_t)-1) >> 3) ? (1LL << 40) : (long long)rc;   /* immortal = outside-held */
+    }
+    c.phase = 0;
+    for (i = 0; i < n; i++) {
+        void* p = _tr_objreg[i].p;
+        if (p && p != _TR_OR_TOMB && _tr_objreg[i].m && _tr_objreg[i].m->trace) _tr_objreg[i].m->trace(p, _tr_cyc_visit, &c);
+    }
+    for (k = 0; k < c.nbox; k++) {
+        if (c.boxn[k] >= (long long)atomic_load(&c.boxes[k]->refcount)) {
+            size_t j = _tr_objreg_find(c.boxes[k]->data);
+            if (j != (size_t)-1) c.gc[j]--;
+        }
+    }
+    c.phase = 1;
+    for (i = 0; i < n; i++) {
+        void* p = _tr_objreg[i].p;
+        if (p && p != _TR_OR_TOMB && c.gc[i] > 0 && !c.reach[i]) { c.reach[i] = 1; c.stack[c.sp++] = i; }
+    }
+    while (c.sp > 0) {
+        size_t j = c.stack[--c.sp];
+        if (_tr_objreg[j].m && _tr_objreg[j].m->trace) _tr_objreg[j].m->trace(_tr_objreg[j].p, _tr_cyc_visit, &c);
+    }
+    /* Whatever is still unreached is held only by cycles: group by class. */
+    const char* names[64]; long long counts[64]; size_t nn = 0; long long total = 0;
+    for (i = 0; i < n; i++) {
+        void* p = _tr_objreg[i].p;
+        if (!p || p == _TR_OR_TOMB || c.reach[i]) continue;
+        const char* nm = _tr_objreg[i].m ? _tr_objreg[i].m->name : "?";
+        total++;
+        for (k = 0; k < nn; k++) if (strcmp(names[k], nm) == 0) break;
+        if (k == nn && nn < 64) { names[nn] = nm; counts[nn] = 0; nn++; }
+        if (k < nn) counts[k]++;
+    }
+    if (total > 0) {
+        fprintf(stderr, "tauraro --debug: %lld object%s kept alive only by reference cycles (never freed; __del__ never ran):\n", total, total == 1 ? " is" : "s are");
+        for (k = 0; k < nn; k++) fprintf(stderr, "    %lld x %s\n", counts[k], names[k]);
+        fprintf(stderr, "  Reference counting cannot reclaim a strong cycle. Make the back-reference a Weak[T]\n"
+                        "  (or clear it before the last owner goes away); --strict rejects strong cycles at compile time [S-2].\n");
+        fflush(stderr);
+    }
+    free(c.gc); free(c.reach); free(c.stack); free(c.boxes); free(c.boxn);
+    _tr_objreg_unlock();
+}
+#endif
+
 /* ── Weak[T] — non-owning reference to a Shared[T] box (does NOT keep it alive) ── */
 typedef struct _TrWeakBox {
     _TrSharedBox* box;
@@ -5896,6 +6089,13 @@ static void _tr_exc_pop(void) {
 }
 _TR_XLINK void _tr_exc_raise(char* msg) {
     _TrExcChain* ch = _tr_exc_chain_get();
+    if (ch->sp > 0 && !ch->bufs[ch->sp - 1]) {
+        /* A `__del__` barrier (_tr_del_enter): destructors must not raise. Unwinding out
+         * of one would skip the rest of the object's teardown and land in whatever `try`
+         * happened to surround the release, so it is fatal, like a throwing C++ destructor. */
+        _TR_DIAG("fatal: exception escaped __del__ of class %s: %s\n", (const char*)ch->msgs[ch->sp - 1], msg ? msg : "(null)");
+        _TR_TRAP();
+    }
     if (ch->sp > 0) {
 #ifdef _TR_HAS_CORO
         /* The top handler belongs to `ch->owner[ch->sp - 1]` (the
@@ -6010,6 +6210,45 @@ _TR_XLINK void _tr_exc_raise(char* msg) {
     }
     _TR_DIAG("Unhandled exception: %s\n", msg ? msg : "(null)");
     _TR_TRAP();
+}
+
+/* ── User destructors: `def __del__(self)` ───────────────────────────────
+ * A heap class that defines __del__ gets it called from its generated _trdrop_T the
+ * moment the last reference goes away, BEFORE its fields are released (they are then
+ * released in declaration order, as in Rust). While it runs:
+ *   - the object is revived to rc = 1, so a retain/release pair of `self` inside the
+ *     body is balanced and can never re-enter the drop;
+ *   - an exception barrier is on the chain: a raise that escapes __del__ is fatal
+ *     (a `try` inside __del__ still works normally).
+ * Afterwards the count must be back to exactly 1. Anything else means __del__ stored
+ * `self` somewhere that outlives it ("resurrection", [D-2]): a --debug build aborts;
+ * a release build keeps the object alive forever (immortal: fields never released,
+ * never freed), which leaks instead of leaving a dangling reference. */
+static inline void _tr_del_enter(void* p, const char* cls) {
+    *(size_t*)p = 1;
+    _tr_exc_push((jmp_buf*)0, (char**)(void*)cls);
+}
+static int _tr_del_leave(void* p, const char* cls) {
+    _tr_exc_pop();
+    if (_TR_RC_LOAD((size_t*)p) == 1) { *(size_t*)p = 0; return 0; }
+#ifdef TAURARO_DEBUG
+    _TR_DIAG("fatal: [D-2] __del__ of class %s resurrected the object (stored `self` somewhere that outlives it)\n", cls);
+    _TR_TRAP();
+#else
+    {
+        static int warned = 0;
+        if (!warned) {
+            warned = 1;
+            _TR_DIAG("warning: [D-2] __del__ of class %s resurrected the object; it is kept alive and never freed\n", cls);
+        }
+    }
+#endif
+#if defined(__GNUC__) || defined(__clang__)
+    __atomic_add_fetch((size_t*)p, ((size_t)-1) >> 2, __ATOMIC_RELAXED);   /* immortal */
+#else
+    *(size_t*)p += ((size_t)-1) >> 2;   /* immortal: no release can bring it back to 0 */
+#endif
+    return 1;
 }
 
 /* ── String helpers ─────────────────────────────────────────────────── */

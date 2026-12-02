@@ -92,10 +92,16 @@ extend File:
         _tr_c_fseek(self._fp, pos, 0)
         return sz
 
-    # Close the underlying file handle.
+    # Close the underlying file handle. Safe to call more than once.
     pub def close(self):
         if self._fp as int != 0:
             _tr_c_fclose(self._fp)
+            self._fp = 0 as Pointer[char]
+
+    # RAII: a File that is still open when its last reference goes away is closed
+    # (and its buffered writes flushed) automatically.
+    pub def __del__(self):
+        self.close()
 
     # True when self.path names a file that can be opened for reading.
     pub def exists(self) -> bool:

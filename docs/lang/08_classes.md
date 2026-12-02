@@ -582,6 +582,7 @@ def main():
 | `__iter__`, `__next__` | `for x in obj:` |
 | `__enter__`, `__exit__` | `with obj:` |
 | `__call__` | `obj(args...)` |
+| `__del__` | the last reference to `obj` goes away (destructor; see [13 — Memory and Ownership § Destructors](13_memory_and_ownership.md#destructors-__del__)) |
 
 See [21 — Operator Overloading](21_operator_overloading.md) for the complete reference.
 
