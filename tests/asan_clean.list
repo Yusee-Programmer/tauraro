@@ -47,3 +47,8 @@ tests/regression/method_chaining.tr
 tests/regression/option_result_ctor_infer.tr
 tests/regression/phase5_dict_value_retain.tr
 tests/regression/arc_borrowed_args.tr
+tests/lang/104_alias_assign_no_free.tr
+tests/lang/154_hardening.tr
+tests/regression/getenv_null_for_unset_var.tr
+tests/regression/coll_rc_fields.tr
+tests/regression/drop_elab_returns.tr

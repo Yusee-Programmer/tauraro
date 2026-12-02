@@ -1,5 +1,5 @@
 # Tests whose LEAKS=1 AddressSanitizer run (scripts/asan_check.sh) still reports leaks.
-# Classification of the 131 (2026-11, after the tuple-ownership work): the leaks are whole-program ARC
+# Classification (2026-11, after the tuple-ownership work; collection fields / alias locals are refcounted since 2026-12): the leaks are whole-program ARC
 # gaps in the std library code these programs exercise, not in the tests themselves -- List/Dict/Set
 # values that escape their local (collections are raw, non-refcounted pointers freed only when sema
 # proves a local never escapes), str/StringBuilder temporaries inside std parsers, class instances
@@ -14,7 +14,6 @@
 09_yaml
 100_user_free_release
 101_throws_fn_values
-104_alias_assign_no_free
 105_crypto_modern
 106_x509_tls
 107_http2
@@ -61,7 +60,6 @@
 151_compiler_fixes3
 152_eval_order
 153_eval_once
-154_hardening
 157_inference
 30_regex
 31_log
@@ -119,7 +117,6 @@ generic_autodrop_early_return
 generic_freefn_dual_mono_decl
 generic_heap_class_retain
 generic_param_cast_to_pointer
-getenv_null_for_unset_var
 mutex_inferred_str_payload
 phase4_escape_walkers
 runtime_mt_init_once
