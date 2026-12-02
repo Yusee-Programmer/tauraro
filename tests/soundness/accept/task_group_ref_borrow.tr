@@ -1,0 +1,14 @@
+# Roadmap 3.4: `task_group:` acts as std::thread::scope -- it joins before the block exits, so the
+# spawned threads may borrow `items` through a shared `ref` (a detached thread may not: [T-6]).
+def total(xs: ref List[int]) -> void:
+    mut s = 0
+    for x in xs:
+        s = s + x
+    print(s)
+async def main():
+    mut items: List[int] = [1, 2, 3]
+    mut r: ref List[int] = items
+    task_group:
+        spawn total(r)
+        spawn total(r)
+    print(len(items))

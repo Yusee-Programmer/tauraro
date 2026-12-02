@@ -14,7 +14,7 @@ from explain import explain_code, explain_all_codes
 from diag import c_red, c_yellow, c_green, c_cyan, c_dim, c_bold, spaces, repeat_char, first_quoted, col_of, loc_file, loc_line
 from sema import Sema
 from infer import infer_return_types
-from racecheck import check_data_races
+from racecheck import check_data_races, spawn_transfers, post_ctor_field_writes
 from ast import Decl
 from fmt import Formatter
 from doc import run_doc
@@ -2432,6 +2432,9 @@ pub def main(args: Vec[str]):
         if race_m.len() > 2 and race_m.slice(0, 2) == "W|": sema.warnings.push(race_m.slice(2, race_m.len()))
         else: sema.errors.push(race_m)
         race_mi = race_mi + 1
+    sema.transfers = spawn_transfers(prog, sema.decl_files, input_path, false)
+    sema.disc_transfers = spawn_transfers(prog, sema.decl_files, input_path, true)
+    sema.post_writes = post_ctor_field_writes(prog, sema.decl_files, input_path)
     mut hir = sema.analyze(prog)
     mut ng_i = 0
     while ng_i < sema.none_read_names.len:

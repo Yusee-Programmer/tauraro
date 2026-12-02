@@ -556,6 +556,14 @@ pub class Sema:
     pub gen_reqs:           Map[str, str]   # generic free fn -> ";"-joined "T|kind|name" uses of its type params (m method, o operator, f field)
     pub gen_insts:          Vec[str]        # "fn|T|concrete|file|line" call-site instantiations, checked against gen_reqs at the end
     pub sendable_tparams:   Vec[str]        # type parameters of the generic class whose Sendable fields are being checked (treated as Sendable)
+    pub lib_classes:        Map[str, bool]  # classes declared in std (no structural auto-Sendable: std states it explicitly)
+    pub auto_send_memo:     Map[str, int]   # structural Sendable of a user class: 1 = in progress, 2 = yes, 3 = no
+    pub send_memo:          Map[str, int]   # structural Send (transferable, collections allowed) of a user class: same encoding
+    pub transfers:          Map[str, bool]  # "file:line:name": a spawn argument that is the last use of a fresh local (racecheck.spawn_transfers)
+    pub disc_transfers:     Map[str, bool]  # ... that was also never aliased before the spawn (disconnected)
+    pub post_writes:        Map[str, bool]  # field names user code assigns after construction (racecheck.post_ctor_field_writes)
+    pub t3_done:            Map[str, bool]  # classes already given the --strict [T-3] check at a crossing
+    pub tg_depth:           int             # > 0 inside a `task_group:` (scoped threads, joined before the block exits)
     pub unset_fields:       Map[str, bool]  # "local.field" of a bare `C()` local whose collection field is still unset (null)
     pub esc_keep:           Vec[str]        # [L-6] pending "outer `ref` local = inner local" assignments: the outer ref local ...
     pub esc_src:            Vec[str]        # ... and the inner local it now borrows
@@ -813,6 +821,14 @@ extend Sema:
         s.esc_src = Vec[str].init(2)
         s.defer_names = Map[str, bool].init(4)
         s.sendable_tparams = Vec[str].init(0)
+        s.lib_classes = Map[str, bool].init(16)
+        s.auto_send_memo = Map[str, int].init(16)
+        s.send_memo = Map[str, int].init(16)
+        s.transfers = Map[str, bool].init(1)
+        s.disc_transfers = Map[str, bool].init(1)
+        s.tg_depth = 0
+        s.post_writes = Map[str, bool].init(1)
+        s.t3_done = Map[str, bool].init(4)
         s.capturing_moves   = false
         s.branch_moved_buf  = Vec[str].init(0)
         s.pf_fns            = Vec[HirFunction].init(0)
@@ -1177,6 +1193,15 @@ extend Sema:
 
     pub def build_privacy(self, prog: Program):
         if self.decl_files.len != prog.decls.len: return
+        mut lci = 0
+        while lci < prog.decls.len:
+            mut ldf = self.decl_files.get(lci)
+            if ldf.starts_with("std/") or ldf.starts_with("std\\") or ldf.contains("/std/") or ldf.contains("\\std\\"):
+                match prog.decls.get(lci).read():
+                    case Decl.DClass(lc): self.lib_classes.insert(lc.name, true)
+                    case Decl.DActor(lc2): self.lib_classes.insert(lc2.name, true)
+                    case _: pass
+            lci = lci + 1
         mut i = 0
         while i < prog.decls.len:
             mut df = self.decl_files.get(i)
@@ -1507,7 +1532,9 @@ extend Sema:
         if ty_name == "Shared" or ty_name == "Weak": return true   # ref-counted pointers are Sendable
         # Known non-thread-safe collections
         if ty_name == "List" or ty_name == "Vec" or ty_name == "Dict" or ty_name == "Map": return false
-        # User-defined class: allow if it implements Sendable
+        # User-defined class: Sendable if it says `implements Sendable` (checked by [T-2]), or
+        # STRUCTURALLY (roadmap 3.1, Rust's auto traits): a user class whose every field is
+        # itself Sendable is Sendable without the annotation.
         if self.classes.contains(ty_name):
             mut cls = self.classes.get(ty_name)
             if not _is_invalid_ptr(cls.iface_names as usize):
@@ -1515,8 +1542,7 @@ extend Sema:
                 while ii < cls.iface_names.len:
                     if cls.iface_names.get(ii) == "Sendable": return true
                     ii = ii + 1
-            # User class without Sendable - hard error (strict mode)
-            return false
+            return self._class_auto_sendable(ty_name)
         # Unknown type - conservative: assume not sendable
         return false
 
@@ -1532,7 +1558,81 @@ extend Sema:
             if ty.args.len > 0:
                 return self.is_sendable_ty(ty.args.get(0).read())
             return true
+        # `Mutex[T]`/`RwLock[T]` serialise access, but they hand the payload from thread to
+        # thread, so T must be transferable (Rust: `Mutex<T>: Send + Sync` needs `T: Send`).
+        # A collection payload is fine (the lock is its only door); a raw `Pointer`, a function
+        # value or a class holding one is not.
+        if (n == "Mutex" or n == "RwLock") and ty.args.len > 0:
+            return self.is_send_ty(ty.args.get(0).read())
+        if n == "Option" and ty.args.len > 0:
+            return self.is_sendable_ty(ty.args.get(0).read())
         return self.is_sendable_type(n)
+
+    # Structural Sendable for a user class (no `implements Sendable`): every field must be a
+    # Sendable type, no raw `Pointer` and no function value (it may capture thread-local state).
+    # Recursive classes are Sendable unless some field says otherwise (coinductive, like Rust's
+    # auto traits). std classes are never inferred: std states its thread-safety explicitly.
+    pub def _class_auto_sendable(self, n: str) -> bool:
+        if self.lib_classes.contains(n): return false
+        if not self.classes.contains(n): return false
+        if self.auto_send_memo.contains(n):
+            mut mv = self.auto_send_memo.get(n)
+            return mv != 3
+        mut cls = self.classes.get(n)
+        if not cls.is_class: return false
+        if cls.generics.len > 0: return false
+        if self._is_unsafe_sendable(n): return false
+        self.auto_send_memo.insert(n, 1)
+        mut ok = true
+        mut fi = 0
+        while fi < cls.fields.len and ok:
+            mut fd = cls.fields.get(fi)
+            if fd.ty as usize == 0 as usize: ok = false
+            else:
+                mut fty = fd.ty.read()
+                if fty.name == "Pointer" or fty.name == "def" or fty.name == "Fn" or fty.is_borrow: ok = false
+                elif not self.is_sendable_ty(fty): ok = false
+            fi = fi + 1
+        if ok: self.auto_send_memo.insert(n, 2)
+        else: self.auto_send_memo.insert(n, 3)
+        return ok
+
+    # Send: may this value be HANDED to another thread that then owns it alone (a `Mutex`/
+    # `RwLock` payload)? Everything Sendable is, and so is an unsynchronised collection of Send
+    # elements, or a user class whose fields are all Send. A raw `Pointer`, a function value and a
+    # borrow are not. Unknown / inferred types are given the benefit of the doubt.
+    pub def is_send_ty(self, ty: AstType) -> bool:
+        mut n = ty.name
+        if n == "Pointer" or n == "def" or n == "Fn" or ty.is_borrow: return false
+        if self.is_sendable_ty(ty): return true
+        if n == "List" or n == "Vec" or n == "Set" or n == "Option" or n == "Box":
+            if ty.args.len > 0: return self.is_send_ty(ty.args.get(0).read())
+            return true
+        if n == "Dict" or n == "Map":
+            if ty.args.len > 1: return self.is_send_ty(ty.args.get(0).read()) and self.is_send_ty(ty.args.get(1).read())
+            return true
+        if self.classes.contains(n):
+            if self.lib_classes.contains(n): return false
+            if self._is_unsafe_sendable(n): return true
+            if self.send_memo.contains(n): return self.send_memo.get(n) != 3
+            mut cls = self.classes.get(n)
+            if not cls.is_class or cls.generics.len > 0: return false
+            self.send_memo.insert(n, 1)
+            mut ok = true
+            mut fi = 0
+            while fi < cls.fields.len and ok:
+                mut fd = cls.fields.get(fi)
+                if fd.ty as usize == 0 as usize: ok = false
+                elif not self.is_send_ty(fd.ty.read()): ok = false
+                fi = fi + 1
+            if ok: self.send_memo.insert(n, 2)
+            else: self.send_memo.insert(n, 3)
+            return ok
+        # a name sema does not know (an inferred / generic type): not a crossing it can judge
+        return not self.is_known_nonsend_name(n)
+
+    pub def is_known_nonsend_name(self, n: str) -> bool:
+        return n == "Pointer"
 
     # ---- Type-family checks (E-4 arity, E-5 mismatch) -----------------------------------------
     # Deliberately conservative: a "family" is only reported when sema is CERTAIN of it (a literal, an
@@ -2839,6 +2939,8 @@ extend Sema:
         match obj.read():
             case Expr.EIdent(_ru_n):
                 if self.classes.contains(_ru_n) and self.resolve(_ru_n).kind != SymbolKind.SVariable: return   # Type.get(instance, ...)
+                # `s.clone()` / `.downgrade()` / `.drop()` / `.is_null()` on a `shared` local act on the Shared box
+                if self.resolve(_ru_n).is_shared and (method == "clone" or method == "downgrade" or method == "drop" or method == "is_null"): return
             case _: pass
         mut cd = self.classes.get(cls)
         mut named = 0
@@ -3017,40 +3119,77 @@ extend Sema:
             case HirExpr.ECall(_, cs_args, _):
                 mut csi = 0
                 while csi < cs_args.len:
-                    # [T-6] a borrow cannot cross a thread boundary (non-scoped spawn):
-                    # the borrowed value may be mutated/freed by another thread or
-                    # outlive its source. Rust's thread::spawn requires 'static for
-                    # the same reason. T-1 misses this (ref T erases to a Sendable T).
-                    if self.expr_is_borrow(cs_args.get(csi)):
-                        self.error("[T-6] a borrow (`ref`/`mut ref`) cannot cross a thread boundary: the borrowed value may be mutated or freed by another thread, or outlive its source.\n      FIX: pass an owned value, a `Shared[T]`, or a `Mutex[T]`/`Atomic[T]` handle instead of a borrow.")
-                    mut arg_ty = hir_expr_type(cs_args.get(csi))
-                    if (arg_ty.name == "Shared" or arg_ty.name == "Weak") and arg_ty.args.len > 0:
-                        mut inner_nm = arg_ty.args.get(0).read().name
-                        if not self.is_sendable_type(inner_nm):
-                            self.error("[T-1] 'Shared[" + inner_nm + "]' cannot safely cross thread boundaries because '" + inner_nm + "' is not Sendable.\n      FIX: Add 'implements Sendable' to '" + inner_nm + "' and ensure all mutable fields use Atomic[T] or Mutex[T].")
-                    elif self.strict_mode and self._is_rc_class(arg_ty.name) and not self._expr_is_shared(cs_args.get(csi)) and not self._is_unsafe_sendable(arg_ty.name):
-                        self.error("[T-7] '" + arg_ty.name + "' is a plain reference-counted class — its refcount is thread-local (non-atomic), so it is not 'Send' and cannot cross a thread boundary (this is exactly why Rust's 'Rc' is '!Send').\n      FIX: share it as 'Shared[" + arg_ty.name + "]' (atomic refcount, like Rust's 'Arc'), or 'Mutex[" + arg_ty.name + "]' for exclusive access.")
-                    elif not self.is_sendable_type(arg_ty.name):
-                        self.error("[T-1] Type '" + arg_ty.name + "' is not Sendable and cannot be safely shared across threads.\n      FIX: Wrap in Mutex[" + arg_ty.name + "] for exclusive access, or Atomic[T] for counters/flags.\n      Or add 'implements Sendable' to '" + arg_ty.name + "' to confirm it is thread-safe.")
-                    self._check_spawn_nested_rc(cs_args.get(csi))
+                    self._check_spawn_arg(cs_args.get(csi))
                     csi = csi + 1
             case HirExpr.EMethodCall(_, _, cs_margs, _):
                 mut csmi = 0
                 while csmi < cs_margs.len:
-                    if self.expr_is_borrow(cs_margs.get(csmi)):
-                        self.error("[T-6] a borrow (`ref`/`mut ref`) cannot cross a thread boundary: the borrowed value may be mutated or freed by another thread, or outlive its source.\n      FIX: pass an owned value, a `Shared[T]`, or a `Mutex[T]`/`Atomic[T]` handle instead of a borrow.")
-                    mut arg_ty2 = hir_expr_type(cs_margs.get(csmi))
-                    if (arg_ty2.name == "Shared" or arg_ty2.name == "Weak") and arg_ty2.args.len > 0:
-                        mut inner_nm2 = arg_ty2.args.get(0).read().name
-                        if not self.is_sendable_type(inner_nm2):
-                            self.error("[T-1] 'Shared[" + inner_nm2 + "]' cannot safely cross thread boundaries because '" + inner_nm2 + "' is not Sendable.\n      FIX: Add 'implements Sendable' to '" + inner_nm2 + "' and protect mutable fields with Atomic[T] or Mutex[T].")
-                    elif self.strict_mode and self._is_rc_class(arg_ty2.name) and not self._expr_is_shared(cs_margs.get(csmi)) and not self._is_unsafe_sendable(arg_ty2.name):
-                        self.error("[T-7] '" + arg_ty2.name + "' is a plain reference-counted class — its refcount is thread-local (non-atomic), so it is not 'Send' and cannot cross a thread boundary.\n      FIX: share it as 'Shared[" + arg_ty2.name + "]' (atomic refcount) or 'Mutex[" + arg_ty2.name + "]' for exclusive access.")
-                    elif not self.is_sendable_type(arg_ty2.name):
-                        self.error("[T-1] Type '" + arg_ty2.name + "' is not Sendable and cannot be safely shared across threads.\n      FIX: Wrap in Mutex[" + arg_ty2.name + "].")
-                    self._check_spawn_nested_rc(cs_margs.get(csmi))
+                    self._check_spawn_arg(cs_margs.get(csmi))
                     csmi = csmi + 1
             case _: pass
+
+    # One argument of a `spawn f(..)` / `await_all(..)` call.
+    pub def _check_spawn_arg(self, a: Pointer[HirExpr]):
+        # [T-6] a borrow cannot cross a DETACHED thread boundary: the borrowed value may be
+        # mutated/freed by another thread, or outlive its source (Rust's thread::spawn requires
+        # 'static). Inside `task_group:` the threads are SCOPED (std::thread::scope, roadmap 3.4):
+        # the group joins before the block exits, so a shared `ref` may be lent to them; a `mut ref`
+        # still may not (two threads, or the parent, could write through it at once).
+        if self.expr_is_borrow(a) and (self.tg_depth == 0 or self._expr_is_mut_borrow(a)):
+            if self.tg_depth > 0:
+                self.error("[T-6] a `mut ref` cannot be lent to a spawned thread, even inside `task_group:`: the thread and the code around it could both write through it at once.\n      FIX: lend a shared `ref`, or pass a `Mutex[T]`/`Atomic[T]` handle.")
+            else:
+                self.error("[T-6] a borrow (`ref`/`mut ref`) cannot cross a thread boundary: the borrowed value may be mutated or freed by another thread, or outlive its source.\n      FIX: pass an owned value, a `Shared[T]`, or a `Mutex[T]`/`Atomic[T]` handle instead of a borrow, or spawn inside `task_group:` (scoped threads may borrow).")
+        mut arg_ty = hir_expr_type(a)
+        if self._expr_is_shared(a): self._t3_strict_crossing(arg_ty.name)
+        if (arg_ty.name == "Shared" or arg_ty.name == "Weak") and arg_ty.args.len > 0:
+            mut inner_nm = arg_ty.args.get(0).read().name
+            if not self.is_sendable_type(inner_nm):
+                self.error("[T-1] 'Shared[" + inner_nm + "]' cannot safely cross thread boundaries because '" + inner_nm + "' is not Sendable.\n      FIX: make every field of '" + inner_nm + "' Sendable (Atomic[T]/Mutex[T] for shared mutable state), or hand the value to one thread instead of sharing it.")
+            else: self._t3_strict_crossing(inner_nm)
+        elif self._t7_scoped(arg_ty, a):
+            self.error("[T-7] '" + arg_ty.name + "' is a plain reference-counted class shared with another thread — it is not 'Send' under --strict (this is exactly why Rust's 'Rc' is '!Send').\n      FIX: share it as 'Shared[" + arg_ty.name + "]' (atomic refcount, like Rust's 'Arc'), 'Mutex[" + arg_ty.name + "]' for exclusive access, or make the spawn its last use (it then moves into the thread).")
+        elif not self.is_sendable_ty(arg_ty) and not (self.expr_is_borrow(a) and self.tg_depth > 0):
+            # A value no other code can reach (a fresh local whose last use this spawn is, never aliased)
+            # may be HANDED to a scoped thread even when it is unsynchronised (Send, not Sync): the thread
+            # is its only user until the group joins.
+            if not (self.tg_depth > 0 and self.is_send_ty(arg_ty) and self._is_transfer(a, true)):
+                self.error("[T-1] Type '" + arg_ty.name + "' is not Sendable and cannot be safely shared across threads.\n      FIX: Wrap in Mutex[" + arg_ty.name + "] for exclusive access, or Atomic[T] for counters/flags; or make the spawn the last use of a fresh value (it is then handed over, not shared).")
+        self._check_spawn_nested_rc(a)
+
+    pub def _t3_field(self, fty: AstType) -> bool:
+        mut n = fty.name
+        return n == "int" or n == "float" or n == "bool" or n == "str" or n == "char" or _is_int_type(n) or n == "f32" or n == "f64"
+
+    # --strict [T-3] for a class that crosses threads WITHOUT `implements Sendable` (structurally
+    # Sendable): the same unsynchronised-mutable-field rule its declaration would have been held to.
+    pub def _t3_strict_crossing(self, cn: str):
+        if not self.strict_mode or self.t3_done.contains(cn) or not self.classes.contains(cn): return
+        self.t3_done.insert(cn, true)
+        mut cls = self.classes.get(cn)
+        mut ii = 0
+        while ii < cls.iface_names.len:
+            if cls.iface_names.get(ii) == "Sendable" or cls.iface_names.get(ii) == "UnsafeSendable": return
+            ii = ii + 1
+        if self.lib_classes.contains(cn): return
+        mut fi = 0
+        while fi < cls.fields.len:
+            mut fd = cls.fields.get(fi)
+            if fd.ty as usize != 0 as usize and self._t3_field(fd.ty.read()) and (self.post_writes.contains(cn + "." + fd.name) or self.post_writes.contains("?." + fd.name)):
+                self.error("[T-3] '" + cn + "' crosses a thread boundary but has the unsynchronised mutable field '" + fd.name + ": " + fd.ty.read().name + "': it is written after construction, so two threads holding the object can race on it.\n      FIX: make it 'Atomic[" + fd.ty.read().name + "]' (or share the object as Mutex[" + cn + "]), or only set it while building the object, before it is shared.")
+                return
+            fi = fi + 1
+
+    pub def _expr_is_mut_borrow(self, e: Pointer[HirExpr]) -> bool:
+        if _is_invalid_ptr(e as usize): return false
+        if hir_expr_type(e).is_mut_borrow: return true
+        match e.read():
+            case HirExpr.EIdent(nm, _, _):
+                mut sym = self.resolve(nm)
+                if sym.name != "" and (sym.ty as usize) != 0 as usize:
+                    if sym.ty.read().is_mut_borrow: return true
+            case _: pass
+        return false
 
     pub def check_class_sendable_fields(self, c: ClassDef):
         # Does the class carry the explicit unsafe-thread-safety assertion?
@@ -3086,6 +3225,12 @@ extend Sema:
                     if (fty.name == "Shared" or fty.name == "Weak" or fty.name == "Chan" or fty.name == "Channel") and fty.args.len > 0:
                         _t2_inner = fty.name + "[" + fty.args.get(0).read().name + "]"
                     self.error("[T-2] Class '" + c.name + "' declares 'implements Sendable' but field '" + fd.name + ": " + _t2_inner + "' is not Sendable (non-thread-safe data is reachable across threads).\n      FIX: make the inner type Sendable, wrap it in Mutex[T]/RwLock[T] for guarded access or Atomic[T] for numerics, or drop 'implements Sendable'.")
+                elif self.strict_mode and self._t3_field(fty):
+                    # --strict (roadmap 3.1): a plain field that code writes after construction is
+                    # unsynchronised shared mutable state once the object crosses threads -> error.
+                    # A field only set while building the object is immutable once shared (Sync).
+                    if self.post_writes.contains(c.name + "." + fd.name) or self.post_writes.contains("?." + fd.name):
+                        self.error("[T-3] Sendable class '" + c.name + "' has the unsynchronised mutable field '" + fd.name + ": " + fty.name + "': it is written after construction, so two threads holding the object can race on it.\n      FIX: make it 'Atomic[" + fty.name + "]' (or guard the object with Mutex[" + c.name + "]), or only set it while building the object, before it is shared.")
                 elif fty.name == "int" or fty.name == "float" or fty.name == "bool":
                     self.warnings.push("[T-3] Sendable class '" + c.name + "' has primitive field '" + fd.name + ": " + fty.name + "' that may cause data races if mutated from multiple threads.\n      FIX: Use 'Atomic[" + fty.name + "]' for safe concurrent mutation, or ensure this field is written only before the object is shared across threads.")
             cfi = cfi + 1
@@ -3991,11 +4136,70 @@ extend Sema:
         if not self.is_sendable_ty(et):
             self.error("[T-1] Chan[" + et.name + "] carries a value of type '" + et.name + "' to another thread, but '" + et.name + "' is not Sendable (it has no internal synchronisation).\n      FIX: send an owned Sendable value (primitive, `Shared[T]`, a `Sendable` class), or wrap the data in `Mutex[" + et.name + "]`.")
             return
-        if self.strict_mode and not self._is_unsafe_sendable(et.name) and self._ty_reaches_plain_rc(et, 0):
+        if not self._is_unsafe_sendable(et.name) and self._ty_reaches_plain_rc(et, 0):
             self.error("[T-7] Chan[" + et.name + "] carries a plain reference-counted class to another thread: its refcount is thread-local (non-atomic), so the sender and receiver would race on it (exactly why Rust's 'Rc' is '!Send').\n      FIX: send a `Shared[" + et.name + "]` (atomic refcount, like Rust's 'Arc') or plain data.")
 
+    # [T-7] direct: a plain reference-counted class value handed to another thread while the spawning
+    # frame keeps (and later releases) its own reference. Exempt: a `shared` handle (atomic box), an
+    # audited `UnsafeSendable` class, and a TRANSFER (the spawn is the value's last use, roadmap 3.4).
+    # A scoped `spawn` inside `task_group:` is joined before the frame can release the value and
+    # retains/releases run atomically once threads exist, so in default mode it needs only a Sendable
+    # payload ([T-1]); `--strict` keeps Rust's rule (share through `Shared[T]`).
+    pub def _t7_direct(self, ty: AstType, e: Pointer[HirExpr]) -> bool:
+        if not self._is_rc_class(ty.name): return false
+        if self._expr_is_shared(e): return false
+        if self._is_unsafe_sendable(ty.name): return false
+        if self._is_transfer(e, false): return false
+        return true
+
+    pub def _t7_scoped(self, ty: AstType, e: Pointer[HirExpr]) -> bool:
+        if self.tg_depth > 0 and not self.strict_mode: return false
+        return self._t7_direct(ty, e)
+
+    # Is spawn argument `e` a transfer (see racecheck.spawn_transfers): a local of this function whose
+    # last use this spawn is? `disc` also requires it was never aliased before.
+    pub def _is_transfer(self, e: Pointer[HirExpr], disc: bool) -> bool:
+        if _is_invalid_ptr(e as usize): return false
+        match e.read():
+            case HirExpr.EIdent(nm, _, _):
+                mut sym = self.resolve(nm)
+                if sym.name == "" or sym.is_param or sym.kind != SymbolKind.SVariable: return false
+                if not self._is_local_name(nm): return false
+                mut key = self.current_file + ":" + self.current_line.to_str() + ":" + nm
+                if disc: return self.disc_transfers.contains(key)
+                return self.transfers.contains(key)
+            case _: pass
+        return false
+
+    pub def _is_local_name(self, nm: str) -> bool:
+        mut i = self.scopes.len - 1
+        while i >= 0:
+            if self.scopes.get(i).variables.contains(nm): return true
+            i = i - 1
+        return false
+
+    # [T-12] roadmap 3.4 ('static analogue): a DETACHED thread (`Thread.spawn`, `ThreadPool.spawn`,
+    # `AsyncPool.spawn`) may outlive the frame that spawned it, so a refcounted argument (`str`, a class)
+    # must be OWNED by the thread: moved into it (its last use here), a `Shared[T]` handle, or a literal.
+    # A moved argument is marked moved so the frame does not release it under the thread.
+    pub def _check_detached_arg(self, e: Pointer[HirExpr], api: str):
+        if _is_invalid_ptr(e as usize): return
+        mut ty = hir_expr_type(e)
+        if self._expr_is_shared(e): self._t3_strict_crossing(ty.name)
+        mut is_str = ty.name == "str"
+        if not is_str and not self._is_rc_class(ty.name): return
+        if self._expr_is_shared(e) or self._is_unsafe_sendable(ty.name): return
+        match e.read():
+            case HirExpr.ELitStr(_, _, _): return
+            case HirExpr.EIdent(nm, _, _):
+                if self._is_transfer(e, false):
+                    self.mark_moved(nm)
+                    return
+                if is_str:
+                    self.error("[T-12] '" + nm + "' is a `str` the spawning function still owns, but " + api + " starts a DETACHED thread that may outlive this frame: the frame releases '" + nm + "' when it returns, under the running thread (use-after-free).\n      FIX: make the spawn the last use of '" + nm + "' (it then moves into the thread), pass a copy made just for the thread, or use `task_group:`/`spawn` (scoped: joined before the frame exits).")
+            case _: pass
+
     pub def _check_spawn_nested_rc(self, arg_expr: Pointer[HirExpr]):
-        if not self.strict_mode: return
         if _is_invalid_ptr(arg_expr as usize): return
         mut at = hir_expr_type(arg_expr)
         mut n = at.name
@@ -10786,8 +10990,10 @@ extend Sema:
                 if not self.in_async_fn:
                     self.error("[C-6] 'taskgroup:' used outside an async function. FIX: Declare '" + self.current_func_name + "' as 'async def " + self.current_func_name + "(...)' to use taskgroup inside it.")
                 self.block_depth = self.block_depth + 1
+                self.tg_depth = self.tg_depth + 1
                 self.open_block()
                 mut h_tg_body = self.lower_block(body)
+                self.tg_depth = self.tg_depth - 1
                 self.block_depth = self.block_depth - 1
                 self.close_block()
                 return box_hirstmt(HirStmt.STaskGroup(h_tg_body))
@@ -13344,9 +13550,19 @@ extend Sema:
                                     case Expr.EIdent(_shn): _sh_base = _shn
                                     case _: pass
                                 mut _sh_tn = ""
+                                mut _sh_coll = ""
                                 match _shi.read():
                                     case Expr.EIdent(_shtn): _sh_tn = _shtn
+                                    case Expr.EIndex(_shcb, _):
+                                        match _shcb.read():
+                                            case Expr.EIdent(_shcn): _sh_coll = _shcn
+                                            case _: pass
                                     case _: pass
+                                if _sh_tn == "List" or _sh_tn == "Dict" or _sh_tn == "Set" or _sh_tn == "Vec" or _sh_tn == "Map": _sh_coll = _sh_tn
+                                if _sh_base == "Shared" and (_sh_coll == "List" or _sh_coll == "Dict" or _sh_coll == "Set" or _sh_coll == "Vec" or _sh_coll == "Map"):
+                                    # roadmap 3.1 / G-14: `Shared[T]` gives every holder unsynchronised MUTABLE access,
+                                    # so T must be Sync; an unsynchronised collection is not (two threads appending race).
+                                    self.error("[T-1] 'Shared[" + _sh_coll + "[...]]' would give several threads unsynchronised mutable access to one " + _sh_coll + ": `Shared[T]` makes only the reference count atomic, so concurrent `append`/`insert` race (a " + _sh_coll + " can be handed to one thread, but it is not safe to share).\n      FIX: use `Mutex[" + _sh_coll + "[...]]` (or `RwLock`) for shared mutation, a `Chan` to hand items to one owner, or give each thread its own " + _sh_coll + ".")
                                 if _sh_base == "Shared" and _sh_tn != "" and self.classes.contains(_sh_tn) and self.resolve("Shared").kind != SymbolKind.SVariable:
                                     mut _sh_x = self.lower_expr(args.get(0))
                                     mut _sh_xv = _sh_x
@@ -13928,9 +14144,10 @@ extend Sema:
                         mut _tsa_ty = hir_expr_type(hl.get(_tsi))
                         if not self.is_sendable_ty(_tsa_ty):
                             self.error("[T-1] Type '" + _tsa_ty.name + "' is not Sendable and cannot be passed to Thread.spawn.\n      FIX: Wrap in Mutex[" + _tsa_ty.name + "] for exclusive access, or add 'implements Sendable' to '" + _tsa_ty.name + "' to confirm it is thread-safe.")
-                        elif self.strict_mode and self._is_rc_class(_tsa_ty.name) and not self._expr_is_shared(hl.get(_tsi)) and not self._is_unsafe_sendable(_tsa_ty.name):
-                            self.error("[T-7] '" + _tsa_ty.name + "' is a plain reference-counted class — its refcount is thread-local (non-atomic), so it is not 'Send' and cannot be passed to Thread.spawn (exactly why Rust's 'Rc' is '!Send'): retaining/releasing it from another thread races the count.\n      FIX: share it as 'Shared[" + _tsa_ty.name + "]' (atomic refcount, like Rust's 'Arc'). A 'Sendable' class must itself hold only Sendable + atomically-shared state.")
+                        elif self._t7_direct(_tsa_ty, hl.get(_tsi)):
+                            self.error("[T-7] '" + _tsa_ty.name + "' is a plain reference-counted class that the spawning frame keeps (and releases) while the thread started by Thread.spawn may still use it: the thread can outlive the frame, and nothing serialises the two holders.\n      FIX: make the spawn the last use of the value (it then moves into the thread), or share it as 'Shared[" + _tsa_ty.name + "]' (atomic refcount, like Rust's 'Arc').")
                         self._check_spawn_nested_rc(hl.get(_tsi))
+                        self._check_detached_arg(hl.get(_tsi), "`Thread.spawn`")
                         _tsi = _tsi + 1
                 # ThreadPool.spawn arg Sendable check
                 elif method == "spawn" and hobj_ty.name == "ThreadPool":
@@ -13943,9 +14160,10 @@ extend Sema:
                         mut _psa_ty = hir_expr_type(hl.get(_psi))
                         if not self.is_sendable_ty(_psa_ty):
                             self.error("[T-1] Type '" + _psa_ty.name + "' is not Sendable and cannot be passed to ThreadPool.spawn.\n      FIX: Wrap in Mutex[" + _psa_ty.name + "] for exclusive access, or add 'implements Sendable' to '" + _psa_ty.name + "' to confirm it is thread-safe.")
-                        elif self.strict_mode and self._is_rc_class(_psa_ty.name) and not self._expr_is_shared(hl.get(_psi)) and not self._is_unsafe_sendable(_psa_ty.name):
-                            self.error("[T-7] '" + _psa_ty.name + "' is a plain reference-counted class — its refcount is thread-local (non-atomic), so it cannot be passed to ThreadPool.spawn (like Rust's 'Rc' being '!Send').\n      FIX: share it as 'Shared[" + _psa_ty.name + "]' (atomic refcount, like Rust's 'Arc').")
+                        elif self._t7_direct(_psa_ty, hl.get(_psi)):
+                            self.error("[T-7] '" + _psa_ty.name + "' is a plain reference-counted class that the spawning frame keeps (and releases) while the thread started by ThreadPool.spawn may still use it: the thread can outlive the frame, and nothing serialises the two holders.\n      FIX: make the spawn the last use of the value (it then moves into the thread), or share it as 'Shared[" + _psa_ty.name + "]' (atomic refcount, like Rust's 'Arc').")
                         self._check_spawn_nested_rc(hl.get(_psi))
+                        self._check_detached_arg(hl.get(_psi), "`ThreadPool.spawn`")
                         _psi = _psi + 1
                 # AsyncPool.spawn arg Sendable check - identical reasoning to
                 # ThreadPool.spawn: the submitted call may run on ANY pool
@@ -13964,9 +14182,10 @@ extend Sema:
                         mut _asa_ty = hir_expr_type(hl.get(_asi))
                         if not self.is_sendable_ty(_asa_ty):
                             self.error("[T-1] Type '" + _asa_ty.name + "' is not Sendable and cannot be passed to AsyncPool.spawn.\n      FIX: Wrap in Mutex[" + _asa_ty.name + "] for exclusive access, or add 'implements Sendable' to '" + _asa_ty.name + "' to confirm it is thread-safe.")
-                        elif self.strict_mode and self._is_rc_class(_asa_ty.name) and not self._expr_is_shared(hl.get(_asi)) and not self._is_unsafe_sendable(_asa_ty.name):
-                            self.error("[T-7] '" + _asa_ty.name + "' is a plain reference-counted class — its refcount is thread-local (non-atomic), so it cannot be passed to AsyncPool.spawn (like Rust's 'Rc' being '!Send'): the task may run on a different worker than the one that submitted it.\n      FIX: share it as 'Shared[" + _asa_ty.name + "]' (atomic refcount, like Rust's 'Arc').")
+                        elif self._t7_direct(_asa_ty, hl.get(_asi)):
+                            self.error("[T-7] '" + _asa_ty.name + "' is a plain reference-counted class that the spawning frame keeps (and releases) while the thread started by AsyncPool.spawn may still use it: the thread can outlive the frame, and nothing serialises the two holders.\n      FIX: make the spawn the last use of the value (it then moves into the thread), or share it as 'Shared[" + _asa_ty.name + "]' (atomic refcount, like Rust's 'Arc').")
                         self._check_spawn_nested_rc(hl.get(_asi))
+                        self._check_detached_arg(hl.get(_asi), "`AsyncPool.spawn`")
                         _asi = _asi + 1
                 # AsyncTask built-in method return types
                 elif hobj_ty.name == "AsyncTask":

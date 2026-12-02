@@ -188,6 +188,12 @@ the warning `[U-2]`.
 - Passing a value to another thread (`spawn`, `task_group`, `Thread.spawn`,
   `ThreadPool.spawn`) requires it to be `Sendable` ([06 — Sendable](06_sendable.md));
   the compiler rejects non-Sendable values crossing a thread boundary (`[T-1]`).
+  Sendable is **structural** for user classes (every field Sendable ⇒ Sendable,
+  like Rust's auto traits). The algebra distinguishes *Send* (may be handed to one
+  thread: also an unsynchronised collection of Send elements) from *shareable*
+  (Sync: no `List`/`Dict`/`Set` reachable without a lock). `Shared[T]` requires a
+  shareable `T` (`Shared[List[int]]` is `[T-1]`); `Mutex[T]`/`RwLock[T]` require a
+  Send `T` (a raw `Pointer` or function-value payload is `[T-1]`).
 - A `Sendable` class is *checked*, not trusted: every field must itself be
   Sendable (`[T-2]`), a raw `Pointer` field needs the explicit `UnsafeSendable`
   opt-in, and a mutable primitive field is warned as a race risk (`[T-3]`). The
@@ -196,43 +202,54 @@ the warning `[U-2]`.
   so non-thread-safe data cannot be reached on another thread *through* a handle.
   (`Mutex[T]`/`RwLock[T]`/`Atomic[T]` serialize access, so their inner type is
   protected.)
-- A **borrow** (`ref`/`mut ref`) may **not** cross a thread boundary (`[T-6]`):
-  `Thread.spawn` is not scoped, so a borrowed value could be mutated or freed by
-  another thread, or outlive its source — the same reason Rust's `thread::spawn`
-  requires `'static`. Pass an owned value, a `Shared[T]`, or a `Mutex[T]`/`Atomic[T]`.
-- A **plain reference-counted class may not cross a thread boundary** (`[T-7]`).
-  Every heap class is ARC-managed; a *plain* class uses a **non-atomic** refcount,
-  so it is `!Send` exactly like Rust's `Rc` — two threads retaining/releasing it
-  would race the count. This is checked **transitively**: a plain class reached
-  through a `Mutex`, `Vec`, `Dict`, or another class's field is rejected too. The
-  fix is `Shared[T]`, whose refcount **is** atomic (`_Atomic`) — the `Arc`
-  equivalent. A framework may opt an audited class out with `UnsafeSendable`.
+- A **borrow** (`ref`/`mut ref`) may **not** cross a detached thread boundary
+  (`[T-6]`): `Thread.spawn` is not scoped, so a borrowed value could be mutated or
+  freed by another thread, or outlive its source — the same reason Rust's
+  `thread::spawn` requires `'static`. `task_group:` is scoped (joined before the
+  block exits, like `std::thread::scope`), so its spawns may take a shared `ref`;
+  a `mut ref` is still `[T-6]`.
+- A **detached** thread must own its refcounted arguments (the `'static` analogue):
+  a class or `str` argument the spawning frame keeps using is `[T-7]`/`[T-12]`. An
+  argument whose last use is the spawn (a fresh local, not in a deeper loop) is a
+  *transfer*: it moves into the thread and the frame no longer releases it.
+- A **function value** handed to a thread must be thread-safe: a function-typed
+  parameter that a function spawns, calls on another thread, or passes on to such a
+  parameter is *thread-run*, and every caller must pass a function whose effect
+  touches no unsynchronised module-level `mut` (`[T-8]`). User-written spawn
+  wrappers inherit the rule, as Rust's `F: Send` bound does.
+- A **plain reference-counted class may not be shared with another thread**
+  (`[T-7]`, default mode since roadmap 3.5). Under `--strict` this holds for every
+  crossing (Rust's `Rc: !Send`); in default mode it holds for detached threads,
+  `Chan[T]` payloads, and **transitively** — a plain class reached through a
+  `Mutex`, `Vec`, `Dict`, or another class's field (still reachable outside the
+  lock) is rejected. A `task_group` spawn of a Sendable class is accepted in
+  default mode: the group joins before the frame releases it, and retains/releases
+  are atomic once a second thread exists (`_tr_mt_active`). A transfer (the
+  spawn is the value's last use) is accepted in both modes. The fix is `Shared[T]`
+  (atomic refcount, the `Arc` equivalent) or moving the value in. A framework may
+  opt an audited class out with `UnsafeSendable`.
 - The ARC floor keeps cross-thread *memory* safe (no UAF) for shared handles.
 
 **The design goal.** Together, `[T-1]`/`[T-2]` (only Sendable data crosses, checked
-transitively), `[T-6]` (no live borrow crosses), and `[T-7]` (no non-atomic refcount
-crosses, checked transitively) are designed so that under `--strict`, **a program
-that compiles shares no non-thread-safe state and no non-atomic refcount across
-threads** —
+transitively), `[T-6]` (no live borrow crosses a detached thread), and `[T-7]` (no
+plain class is shared across threads, checked transitively) are designed so that
+under `--strict`, **a program that compiles shares no non-thread-safe state and no
+plain (non-`Shared`) refcounted object across threads** —
 everything crossing a thread is an atomic `Shared[T]` or a synchronization primitive
 over Sendable data. This is the same safety *outcome* as Rust's `Send`/`Sync`,
 reached with **zero lifetime annotations**. Every escape is a labeled, greppable
 `UnsafeSendable` where a human took responsibility; code that compiles without one
 carries the full machine-checked guarantee — except for the open concurrency gaps
-(G-10..G-18 in [Known Soundness Gaps](10_known_soundness_gaps.md#concurrency)): the
-checks fire at named crossing points, so `Mutex[T]` over a non-Sendable `T` and
-`Shared[T]` over an unsynchronised collection can still race.
+listed in [Known Soundness Gaps](10_known_soundness_gaps.md#concurrency).
 
 **Not yet fully proven (the honest remainder):**
 
-1. **Detached-thread lifetimes for owned `str`/collection values.** Passing an
-   *owned* `str`/collection to a *detached* `Thread.spawn` whose argument's source
-   scope ends first can still dangle (`str`/collections are not classes, so `[T-7]`
-   does not cover them). The structured forms — `task_group`, `await`, and `join`
-   before scope exit — guarantee the caller outlives the thread; **prefer those**,
-   or wrap the value in `Shared[T]`. (`[T-6]` already proves the *borrow* case; a
-   `'static`-style bound on detached `Thread.spawn` for owned non-class values is
-   future work.)
+1. *(closed by roadmap 3.4)* Detached-thread lifetimes: a detached spawn now
+   requires owned arguments — a class or `str` the frame keeps using is `[T-7]`/
+   `[T-12]`, collections are not Send to a detached thread (`[T-1]`), and a moved
+   argument is no longer released by the frame. A moved value is owned by the
+   thread but not yet released when it finishes (a leak, not a dangle) until the
+   spawn wrappers gain drop glue.
 2. **Framework `UnsafeSendable` cores are trusted, not proven.** Like Rust's
    `unsafe impl Send/Sync`, an `UnsafeSendable` assertion is only as sound as its
    author's audit. The guarantee above is about code that compiles *without* it.
@@ -241,11 +258,11 @@ checks fire at named crossing points, so `Mutex[T]` over a non-Sendable `T` and
 > aliased plain refcounted value placed inside a `Mutex` (or `Vec`, or a field) and
 > sent to another thread is now **caught** by the transitive check.
 
-These remaining items are concurrency-model design decisions (scoped threads,
-atomic-string split, a Send/Sync algebra). Until they land, shared *mutable*
-state across threads must be guarded explicitly (`Mutex`/`RwLock`/`Atomic`) — which
-all the checks above steer you toward — and detached threads must not outlive
-their arguments' sources.
+Scoped threads (`task_group:`), the Send/shareable algebra, thread-safety effects
+on function values and the detached-spawn ownership rule are in place (roadmap
+3.1–3.4). What remains is listed in [Known Soundness Gaps](10_known_soundness_gaps.md#concurrency);
+shared *mutable* state across threads must still be guarded explicitly
+(`Mutex`/`RwLock`/`Atomic`) — which all the checks above steer you toward.
 
 ---
 

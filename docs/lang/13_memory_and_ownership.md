@@ -585,13 +585,13 @@ kind* of refcount:
 
 | | Refcount | Cross-thread |
 |---|---|---|
-| a **plain** class (`Own`) | non-atomic (fast) | **No** — `!Send`, rejected by `[T-7]` (like Rust's `Rc`) |
+| a **plain** class (`Own`) | plain increments in a single-threaded program; atomic once a second thread exists | **Handed over** (the spawn is its last use) or to a `task_group` spawn; *shared* with a detached thread it is `[T-7]` (and under `--strict` every crossing is, like Rust's `Rc`) |
 | `shared` / `Shared[T]` | atomic | **Yes** — the `Arc` equivalent |
 
 So `shared` is not "the way to refcount" — every class is refcounted. `shared` is
-specifically the **atomic** refcount you need to cross a thread boundary. This is
-why `[T-7]` tells you to switch a plain class to `Shared[T]` when it must be sent to
-another thread.
+specifically the shared-ownership handle for a value several threads hold at once,
+including threads that may outlive the code that created it. This is why `[T-7]`
+tells you to move a plain class into the thread or switch it to `Shared[T]`.
 
 ### `Weak[T]` and reference cycles — `[S-2]`
 
