@@ -11740,6 +11740,12 @@ extend Sema:
                     case Stmt.SExpr(de):
                         do_val = self.lower_expr(de)
                         do_ty = hir_expr_type(do_val)
+                        # The block is used as a VALUE: its last expression must produce one.
+                        if do_val as usize != 0 as usize and (do_ty.name == "void" or do_ty.name == ""):
+                            match do_val.read():
+                                case HirExpr.ECall(_, _, _): self.error("[E-5] Type mismatch: this block is used as a value, but its last line is a call that returns nothing.\n      FIX: end the block with the value it should produce; if this was meant to be an `if` statement, add the ':' and write it on its own line.")
+                                case HirExpr.EMethodCall(_, _, _, _): self.error("[E-5] Type mismatch: this block is used as a value, but its last line is a call that returns nothing.\n      FIX: end the block with the value it should produce; if this was meant to be an `if` statement, add the ':' and write it on its own line.")
+                                case _: pass
                     case _:
                         mut do_hs = self.lower_stmt(do_s)
                         if do_hs as usize != 0 as usize:
