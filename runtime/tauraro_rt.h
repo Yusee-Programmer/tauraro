@@ -10565,6 +10565,17 @@ static int64_t _tr_iset_is_subset(_TrISet* a, _TrISet* b) {
  * is enough to render "[1, 2, 3]" / "{'a': 1}" style output for any T. */
 typedef struct { void* data; size_t len; size_t capacity; size_t __rc; } _TrListHdr;
 
+/* A plain update/copy just copied every value pointer of `d`: give each copy its own reference
+ * (values that are collections). */
+static inline void _tr_dict_retain_vals(Dict* d) {
+    if (!d) return;
+    for (size_t i = 0; i < d->cap; i++) for (_DictNode* n = d->buckets[i]; n; n = n->next) _tr_coll_retain(n->value);
+}
+static inline void _tr_idict_retain_vals(TrIDict* d) {
+    if (!d) return;
+    for (size_t i = 0; i < d->cap; i++) for (_TrIDictNode* n = d->buckets[i]; n; n = n->next) _tr_coll_retain(n->value);
+}
+
 /* ── Deep collection release (drop glue for every collection type) ──────────
  * Codegen describes a collection type with a static descriptor tree and calls
  * _tr_drop_val(p, desc) to release ONE reference. When it was the last one, every

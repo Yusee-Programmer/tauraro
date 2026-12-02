@@ -300,6 +300,7 @@ pub class CGenerator:
     pub enum_local_names: Map[str, bool]  # enum-typed locals in the current function that OWN a fresh enum value (dropped at scope exit)
     pub class_local_names: Map[str, bool]  # heap-class-typed locals in current function that OWN a refcount (released at scope exit; reset in seed_params)
     pub class_local_mono: Map[str, str]    # heap-class local name -> its monomorphized C prefix (e.g. "Buffer_f64") so SAutoDrop's free()/drop call uses the mono name, not the bare generic ("Buffer")
+    pub coll_local_ty: Map[str, AstType]  # collection local -> its declared type (deep drop of nested collections at scope exit)
     pub coll_fresh_bound: Map[str, bool]  # collection local whose only binding so far is a fresh value (a scope-exit drop of it frees a unique header directly)
     pub coll_fresh: Map[str, bool]   # collection-ownership inference (sema HirFunction.returns_fresh_coll): fn key ("name" or "Class.method") -> every return yields a FRESH collection the caller owns
     pub tuple_fresh: Map[str, bool]  # tuple-ownership inference (sema HirFunction.returns_fresh_tuple): fn key ("name" or "Class.method") -> every return builds a FRESH tuple whose str/class slots the result owns
@@ -405,6 +406,7 @@ pub class CGenerator:
         g.fn_owned = Map[str, bool].init(64)
         g.coll_fresh = Map[str, bool].init(64)
         g.coll_fresh_bound = Map[str, bool].init(16)
+        g.coll_local_ty = Map[str, AstType].init(16)
         g.tuple_fresh = Map[str, bool].init(64)
         g.tup_ret_addr = 0 as usize
         g.raw_aliased = Map[str, bool].init(32)
@@ -4005,6 +4007,21 @@ pub class CGenerator:
     pub def _is_coll_type_name(self, n: str) -> bool:
         return n == "List" or n == "Vec" or n == "Dict" or n == "Map" or n == "Set"
 
+    # A store target that takes its own reference to a collection value: an element of a
+    # List/Dict (index assign retains), or a collection field of a class (not a trusted `ref` field).
+    pub def _coll_store_target_retains(self, t: Pointer[HirExpr]) -> bool:
+        if _is_invalid_ptr(t as usize): return false
+        match t.read():
+            case HirExpr.EIndex(io, _, _):
+                mut ion = hir_expr_type(io).name
+                return ion == "List" or ion == "Vec" or ion == "Dict" or ion == "Map"
+            case HirExpr.EMethodCall(mo, mm, _, _):
+                mut mon = hir_expr_type(mo).name
+                return mm == "get_index" and (mon == "Dict" or mon == "Map")
+            case HirExpr.EPropAccess(po, _, _):
+                return self.classes.contains(hir_expr_type(po).name) and not hir_expr_type(t).is_borrow and not self._store_target_is_borrow_field(t)
+            case _: return false
+
     # A builtin runtime collection (type_to_c maps it to a List_*/Dict/TrIDict/set header). A
     # user class named `Set` shadows the builtin (List/Vec/Dict/Map never do, see type_to_c).
     pub def _is_builtin_coll_tn(self, n: str) -> bool:
@@ -4512,12 +4529,11 @@ pub class CGenerator:
             return self._dd_mk("_TR_DK_OBJ", "0", self.obj_drop_fn(n), decls)
         return ""
 
-    # Descriptor of an ELEMENT / VALUE slot of a collection. Nested collections are not yet
-    # co-owned by their container (inserts and copies do not retain them), so they are not
-    # released through it ("0"): a nested collection still leaks instead of double-freeing.
+    # Descriptor of an ELEMENT / VALUE slot of a collection ("0" when nothing is owned). A nested
+    # collection is co-owned by its container (every insert / copy retains it), so it is released
+    # through the container's drop.
     pub def _dd_elem(self, ty: AstType, decls: Vec[str]) -> str:
         if ty as usize == 0 as usize: return "0"
-        if self._is_builtin_coll_tn(self.resolve_generic_tyname(ty.name)): return "0"
         mut d = self._dd_val(ty, decls)
         if d == "": return "0"
         return d
@@ -4574,12 +4590,24 @@ pub class CGenerator:
         if _is_invalid_ptr(e as usize): return false
         if self._is_fresh_coll_expr(e): return true
         match e.read():
+            case HirExpr.EIdent(on, _, _): return on.starts_with("_ordc")
             case HirExpr.EListComp(_, _, _): return true
+            case HirExpr.ETryExpr(te, _): return self._coll_expr_fresh(te)
+            case HirExpr.EDo(db, _):
+                if _is_invalid_ptr(db as usize) or db.stmts.len == 0: return false
+                match db.stmts.get(db.stmts.len - 1).read():
+                    case HirStmt.SExpr(dv):
+                        match dv.read():
+                            case HirExpr.EIdent(dn, _, _): return dn.starts_with("__lstc") or dn.starts_with("__srt")
+                            case _: return false
+                    case _: return false
+            case HirExpr.EBinOp(bop, bl, _, bty):
+                return bop == "+" and (bty.name == "List" or bty.name == "Vec") and (hir_expr_type(bl).name == "List" or hir_expr_type(bl).name == "Vec")
             case HirExpr.ECall(callee, _, _):
                 match callee.read():
                     case HirExpr.EIdent(cn, _, _):
                         if self.functions.contains(cn) or self.decl_vars.contains(cn): return self.coll_fresh.contains(cn) and self.coll_fresh.get(cn)
-                        return cn == "list" or cn == "sorted" or cn == "reversed"
+                        return false
                     case _: return false
             case HirExpr.EMethodCall(recv, m, _, _):
                 mut rt = hir_expr_type(recv).name
@@ -4594,6 +4622,23 @@ pub class CGenerator:
                 mut k = rt + "." + m
                 return self.coll_fresh.contains(k) and self.coll_fresh.get(k)
             case _: return false
+
+    # A collection value: a builtin List/Dict/Set expression, or (inside a monomorphised generic
+    # body) a type parameter bound to one.
+    pub def _c_ty_is_coll(self, c: str) -> bool:
+        return c.starts_with("List_") or c == "TrMap*" or c == "TrIDict*" or c == "_TrSet*" or c == "_TrISet*" or c == "_TrPtrSet*" or c.starts_with("Dict_") or c.starts_with("Set_")
+
+    pub def _expr_is_coll_val(self, e: Pointer[HirExpr]) -> bool:
+        if _is_invalid_ptr(e as usize): return false
+        mut n = hir_expr_type(e).name
+        if self._is_builtin_coll_tn(n): return true
+        if self.type_subst.contains(n): return self._c_ty_is_coll(self.type_subst.get(n))
+        return false
+
+    # `s` (the C for a collection `e` stored into a collection slot) as a +1 reference.
+    pub def _coll_elem_val(self, e: Pointer[HirExpr], s: str) -> str:
+        if self._is_builtin_coll_tn(hir_expr_type(e).name) and self._coll_expr_fresh(e): return s
+        return "_tr_coll_retain((void*)(" + s + "))"
 
     # `s` (the C for collection expression `e`) as a +1 reference for an owning slot.
     pub def coll_store_val(self, e: Pointer[HirExpr], s: str) -> str:
@@ -5345,6 +5390,8 @@ pub class CGenerator:
     # Forget everything the per-name tables know about `n` (a fresh declaration starts clean).
     pub def clear_name(self, n: str):
         if self.coll_fresh_bound.contains(n): self.coll_fresh_bound.remove(n)
+        if self.coll_local_ty.contains(n): self.coll_local_ty.remove(n)
+        if self.coll_local_ty.contains("@opt:" + n): self.coll_local_ty.remove("@opt:" + n)
         if self.decl_vars.contains(n): self.decl_vars.remove(n)
         if self.str_local_names.contains(n): self.str_local_names.remove(n)
         if self.class_local_names.contains(n): self.class_local_names.remove(n)
@@ -5443,6 +5490,8 @@ pub class CGenerator:
             mut _ret = ""
             if _lsfx == "ptr" and _lt.args.len > 0 and self.is_heap_class_tn(self.resolve_generic_tyname(_lt.args.get(0).read().name)):
                 _ret = " for (size_t _pi = 0; _pi < _pr->len; _pi++) _tr_obj_retain(_pr->data[_pi]);"
+            elif _lsfx == "ptr" and _lt.args.len > 0 and self._is_builtin_coll_tn(_lt.args.get(0).read().name):
+                _ret = " for (size_t _pi = 0; _pi < _pr->len; _pi++) _tr_coll_retain(_pr->data[_pi]);"
             return "({ __auto_type _pr = _tr_list_clone_" + _lsfx + "(" + ls + "); List_" + _lsfx + "_extend(_pr, " + rs + ");" + _ret + " _pr; })"
         if op == "+" and (_is_str_type(lt_n) or _is_str_type(rt_n)):
             # `_tr_str_wrap(...)` always produces a freshly-owned, unique
@@ -6964,6 +7013,7 @@ pub class CGenerator:
             mut vt = self.resolve_generic_tyname(t.args.get(1).read().name)
             if _is_str_type(self.resolve_generic_prim(vt)): return "str"
             if self.is_heap_class_tn(vt) and not self.has_method(vt, "free"): return "obj"
+            if self._is_builtin_coll_tn(t.args.get(1).read().name): return "coll"
         return ""
 
     pub def _dict_val_drop(self, o: Pointer[HirExpr]) -> str:
@@ -6989,6 +7039,16 @@ pub class CGenerator:
             if en == "Shared": return "shared"
             if en == "Weak": return "weak"
         return ""
+
+    # A List whose elements are builtin collections (co-owned by the list).
+    pub def _list_elem_is_coll(self, o: Pointer[HirExpr]) -> bool:
+        mut t = hir_expr_type(o)
+        if (t.name == "List" or t.name == "Vec") and t.args.len > 0: return self._is_builtin_coll_tn(t.args.get(0).read().name)
+        return false
+
+    pub def _list_elem_coll_desc(self, o: Pointer[HirExpr]) -> str:
+        if not self._list_elem_is_coll(o): return ""
+        return self.coll_desc(hir_expr_type(o).args.get(0).read())
 
     pub def _list_elem_obj_drop(self, o: Pointer[HirExpr]) -> str:
         mut t = hir_expr_type(o)
@@ -7018,6 +7078,8 @@ pub class CGenerator:
             mut _dvr = self.obj_retain_wrap(e, e_s, false)
             if self._obj_store_needs_retain(e): _dvr = "_tr_obj_retain(" + _dvr + ")"
             return _dvr
+        # Collection value: the dict co-owns it (a fresh value moves in, a borrowed one is retained).
+        if self._expr_is_coll_val(e): return self._coll_elem_val(e, e_s)
         # Float value: reinterpret the f64 bits into the void* slot (#24 — passing a
         # raw double to a void* parameter stored garbage/truncated values).
         if _is_float_type(self.resolve_generic_prim(hir_expr_type(e).name)):
@@ -7347,6 +7409,8 @@ pub class CGenerator:
         # still transfers (rather than clones) the +1 handle (see _shared_needs_clone).
         if own_fresh and ty.name == "Shared" and not self._shared_needs_clone(a): t = "_ordf" + self.next_temp()
         if own_fresh and ty.name == "Weak" and self._is_downgrade_call(a): t = "_ordf" + self.next_temp()
+        # A fresh collection keeps the marker too, so an owning slot it is stored into takes its +1.
+        if own_fresh and self._is_builtin_coll_tn(ty.name) and self._coll_expr_fresh(a): t = "_ordc" + self.next_temp()
         if own_fresh and _is_str_type(self.resolve_generic_prim(ty.name)) and self._is_fresh_str_expr(a):
             self.wrap_temp_decls.push("TrStr " + t + " = (" + a_s + ")")
             self.wrap_temp_names.push(t)
@@ -8698,6 +8762,9 @@ pub class CGenerator:
                     if self._shared_needs_clone(args.get(0)):
                         return "List_" + lsfx + "_append(" + obj_s + ", _tr_shared_clone(" + self.gen_expr(args.get(0)) + "))"
                     return "List_" + lsfx + "_append(" + obj_s + ", " + self.gen_expr(args.get(0)) + ")"
+                # Collection element (List[List[T]], List[Dict[..]], ...): the list co-owns it.
+                if args.len > 0 and lsfx == "ptr" and self._expr_is_coll_val(args.get(0)):
+                    return "List_ptr_append(" + obj_s + ", " + self._coll_elem_val(args.get(0), self.gen_expr(args.get(0))) + ")"
                 # Call gen_args_strify ONLY when its result is actually used.
                 # gen_args_strify has a side effect for a str-typed arg: it
                 # runs the argument expression through strz(), which (for a
@@ -8733,6 +8800,15 @@ pub class CGenerator:
                     if _tr_strlen(call_ty.name) > 1:
                         return "((" + call_ty.name + "*)" + pop_r + ")"
                 return pop_r
+            if method == "set" and args.len > 1 and lsfx == "ptr" and self._expr_is_coll_val(args.get(1)):
+                # Collection element: store a +1 and park the displaced element until the frame exits.
+                mut _cse_d = ""
+                if self._is_builtin_coll_tn(hir_expr_type(args.get(1)).name): _cse_d = self.coll_desc(hir_expr_type(args.get(1)))
+                mut _cse_rel = ""
+                if _cse_d != "":
+                    self.fn_uses_ar = true
+                    _cse_rel = " if (_so) _tr_ar_coll(_so, " + _cse_d + ");"
+                return "({ List_ptr* _sl = " + obj_s + "; long long _si = (long long)(" + self.gen_expr(args.get(0)) + "); void* _sn = " + self._coll_elem_val(args.get(1), self.gen_expr(args.get(1))) + "; void* _so = (_sl && _si >= 0 && (size_t)_si < _sl->len) ? _sl->data[_si] : (void*)0; List_ptr_set(_sl, _si, _sn);" + _cse_rel + " })"
             if method == "set":
                 # Heap-class element: the list co-owns its elements (List_ptr_free_obj
                 # releases each one), so `set(i, v)` must (a) retain an ALIAS / move a
@@ -8811,6 +8887,9 @@ pub class CGenerator:
             if method == "swap":
                 return "List_" + lsfx + "_swap(" + obj_s + ", " + self.gen_args(args) + ")"
             if method == "clear":
+                if lsfx == "ptr" and self._list_elem_coll_desc(obj) != "":
+                    self.fn_uses_ar = true
+                    return "({ List_ptr* _cl = " + obj_s + "; if (_cl) { for (size_t _ci = 0; _ci < _cl->len; _ci++) _tr_ar_coll(_cl->data[_ci], " + self._list_elem_coll_desc(obj) + "); } List_ptr_clear(_cl); })"
                 if lsfx == "ptr" and self._list_elem_obj_drop(obj) != "":
                     return "({ List_ptr* _cl = " + obj_s + "; if (_cl) { for (size_t _ci = 0; _ci < _cl->len; _ci++) _tr_obj_release(_cl->data[_ci], " + self._list_elem_obj_drop(obj) + "); } List_ptr_clear(_cl); })"
                 return "List_" + lsfx + "_clear(" + obj_s + ")"
@@ -8821,6 +8900,8 @@ pub class CGenerator:
             if method == "is_empty":
                 return "List_" + lsfx + "_is_empty(" + obj_s + ")"
             if method == "extend":
+                if lsfx == "ptr" and self._list_elem_is_coll(obj):
+                    return "({ List_ptr* _xd = " + obj_s + "; size_t _xn = _xd ? _xd->len : 0; List_ptr_extend(_xd, " + self.gen_args(args) + "); if (_xd) for (size_t _xi = _xn; _xi < _xd->len; _xi++) _tr_coll_retain(_xd->data[_xi]); })"
                 if lsfx == "ptr" and self._list_elem_obj_drop(obj) != "":
                     return "({ List_ptr* _xd = " + obj_s + "; size_t _xn = _xd ? _xd->len : 0; List_ptr_extend(_xd, " + self.gen_args(args) + "); if (_xd) for (size_t _xi = _xn; _xi < _xd->len; _xi++) _tr_obj_retain(_xd->data[_xi]); })"
                 return "List_" + lsfx + "_extend(" + obj_s + ", " + self.gen_args(args) + ")"
@@ -8831,6 +8912,8 @@ pub class CGenerator:
                     mut _ins_e = self.obj_retain_wrap(args.get(1), self.gen_expr(args.get(1)), false)
                     if self._obj_store_needs_retain(args.get(1)): _ins_e = "_tr_obj_retain(" + _ins_e + ")"
                     return "List_" + lsfx + "_insert(" + obj_s + ", (long long)(" + _ins_i + "), " + _ins_e + ")"
+                if lsfx == "ptr" and self._expr_is_coll_val(args.get(1)):
+                    return "List_ptr_insert(" + obj_s + ", (long long)(" + _ins_i + "), " + self._coll_elem_val(args.get(1), self.gen_expr(args.get(1))) + ")"
                 mut _ins_v = ""
                 if lsfx == "TrStr":
                     _ins_v = self.gen_expr(args.get(1))
@@ -8845,6 +8928,8 @@ pub class CGenerator:
                 mut _sl_el = "_sl_src" + _sl + "->data[_sl_i" + _sl + "]"
                 if call_ty.args.len > 0 and self.is_heap_class_tn(self.resolve_generic_tyname(call_ty.args.get(0).read().name)):
                     _sl_el = "_tr_obj_retain((" + call_ty.args.get(0).read().name + "*)" + _sl_el + ")"
+                elif self._list_elem_is_coll(obj):
+                    _sl_el = "_tr_coll_retain(" + _sl_el + ")"
                 return "({ __auto_type _sl_src" + _sl + " = " + obj_s + "; long long _sl_a" + _sl + " = (long long)(" + self.gen_expr(args.get(0)) + "); long long _sl_b" + _sl + " = (long long)(" + self.gen_expr(args.get(1)) + "); if (_sl_a" + _sl + " < 0) _sl_a" + _sl + " = 0; if (_sl_b" + _sl + " > _sl_src" + _sl + "->len) _sl_b" + _sl + " = _sl_src" + _sl + "->len; __auto_type _sl_r" + _sl + " = List_" + lsfx + "_new(); for (long long _sl_i" + _sl + " = _sl_a" + _sl + "; _sl_i" + _sl + " < _sl_b" + _sl + "; _sl_i" + _sl + "++) List_" + lsfx + "_append(_sl_r" + _sl + ", " + _sl_el + "); _sl_r" + _sl + "; })"
             if method == "index_of":
                 # Same discarded-side-effect hazard as push/append above.
@@ -8893,6 +8978,8 @@ pub class CGenerator:
                 return "_tr_trstr_join((List_TrStr*)" + obj_s + ", " + self.strz(sep_s) + ")"
             # reversed_copy() - return a new reversed list
             if method == "reversed" or method == "reversed_copy":
+                if lsfx == "ptr" and self._list_elem_is_coll(obj):
+                    return "({ List_ptr* _rr = _tr_list_reversed_ptr(" + obj_s + "); if (_rr) for (size_t _ri2 = 0; _ri2 < _rr->len; _ri2++) _tr_coll_retain(_rr->data[_ri2]); _rr; })"
                 if lsfx == "ptr" and self._list_elem_obj_drop(obj) != "":
                     return "({ List_ptr* _rr = _tr_list_reversed_ptr(" + obj_s + "); if (_rr) for (size_t _ri2 = 0; _ri2 < _rr->len; _ri2++) _tr_obj_retain(_rr->data[_ri2]); _rr; })"
                 return "_tr_list_reversed_" + lsfx + "(" + obj_s + ")"
@@ -8901,6 +8988,8 @@ pub class CGenerator:
                 return "_tr_list_reverse_" + lsfx + "(" + obj_s + ")"
             # clone: shallow copy with a fresh backing buffer
             if method == "clone" or method == "copy":
+                if lsfx == "ptr" and self._list_elem_is_coll(obj):
+                    return "({ List_ptr* _cr = _tr_list_clone_ptr(" + obj_s + "); if (_cr) for (size_t _ci2 = 0; _ci2 < _cr->len; _ci2++) _tr_coll_retain(_cr->data[_ci2]); _cr; })"
                 if lsfx == "ptr" and self._list_elem_obj_drop(obj) != "":
                     return "({ List_ptr* _cr = _tr_list_clone_ptr(" + obj_s + "); if (_cr) for (size_t _ci2 = 0; _ci2 < _cr->len; _ci2++) _tr_obj_retain(_cr->data[_ci2]); _cr; })"
                 return "_tr_list_clone_" + lsfx + "(" + obj_s + ")"
@@ -9129,6 +9218,10 @@ pub class CGenerator:
             if method == "keys":
                 if is_idict: return "_tr_idict_keys(" + obj_s + ")"
                 return "_tr_dict_keys(" + obj_s + ")"
+            if method == "values" and self._dict_val_kind(obj) == "coll":
+                mut _vpc = "_tr_dict_values"
+                if is_idict: _vpc = "_tr_idict_values"
+                return "({ List_ptr* _vr = " + _vpc + "(" + obj_s + "); if (_vr) for (size_t _vi = 0; _vi < _vr->len; _vi++) _tr_coll_retain(_vr->data[_vi]); _vr; })"
             if method == "values" and self._dict_val_kind(obj) == "obj":
                 mut _vp0 = "_tr_dict_values"
                 if is_idict: _vp0 = "_tr_idict_values"
@@ -9157,6 +9250,9 @@ pub class CGenerator:
                 if is_idict: _up = "_tr_idict"
                 if _uk == "str": return _up + "_update_str(" + obj_s + ", " + self.gen_expr(args.get(0)) + ")"
                 if _uk == "obj": return _up + "_update_obj(" + obj_s + ", " + self.gen_expr(args.get(0)) + ", " + self._dict_val_drop(obj) + ")"
+                if _uk == "coll":
+                    if is_idict: return "({ TrIDict* _us = " + self.gen_expr(args.get(0)) + "; _tr_idict_update_plain(" + obj_s + ", _us); _tr_idict_retain_vals(_us); })"
+                    return "({ TrMap* _us = " + self.gen_expr(args.get(0)) + "; _tr_dict_update(" + obj_s + ", _us); _tr_dict_retain_vals(_us); })"
                 if is_idict: return "_tr_idict_update_plain(" + obj_s + ", " + self.gen_expr(args.get(0)) + ")"
                 return "_tr_dict_update(" + obj_s + ", " + self.gen_expr(args.get(0)) + ")"
             # copy()/clone(): a new dict that owns its OWN reference to every value
@@ -9173,6 +9269,7 @@ pub class CGenerator:
                 if not is_idict: _cupd = "_tr_dict_update(_cc, _cs)"
                 if _ck2 == "str": _cupd = _cp + "_update_str(_cc, _cs)"
                 if _ck2 == "obj": _cupd = _cp + "_update_obj(_cc, _cs, " + self._dict_val_drop(obj) + ")"
+                if _ck2 == "coll": _cupd = _cupd + "; " + _cp + "_retain_vals(_cs)"
                 return "({ " + _cty + "* _cs = " + obj_s + "; " + _cty + "* _cc = " + _cnew + "; " + _cupd + "; _cc; })"
             # values() of a Dict[K, HeapClass]: each element of the new list holds its own reference
             if method == "values" and self._dict_val_kind(obj) == "obj":
@@ -9837,6 +9934,8 @@ pub class CGenerator:
             if self.is_heap_class_tn(self.resolve_generic_tyname(hir_expr_type(items.get(i)).name)):
                 item_s = self.obj_retain_wrap(items.get(i), item_s, false)
                 if self._obj_store_needs_retain(items.get(i)): item_s = "_tr_obj_retain(" + item_s + ")"
+            elif lsfx == "ptr" and self._expr_is_coll_val(items.get(i)):
+                item_s = self._coll_elem_val(items.get(i), item_s)
             s = s + "List_" + lsfx + "_append(" + l + ", " + item_s + "); "
             i = i + 1
         return s + l + "; })"
@@ -9990,6 +10089,8 @@ pub class CGenerator:
         if sfx == "ptr" and self.is_heap_class_tn(self.resolve_generic_tyname(hir_expr_type(element).name)):
             _elem_s = self.obj_retain_wrap(element, _elem_s, false)
             if self._obj_store_needs_retain(element): _elem_s = "_tr_obj_retain(" + _elem_s + ")"
+        elif sfx == "ptr" and self._expr_is_coll_val(element):
+            _elem_s = self._coll_elem_val(element, _elem_s)
         mut _app_sfx = "_append"
         if sfx == "TrStr" and self._is_fresh_str_expr(element): _app_sfx = "_append_owned"
         s = s + "List_" + sfx + _app_sfx + "(" + tmp + ", " + _elem_s + "); "
@@ -11004,7 +11105,10 @@ pub class CGenerator:
                 # A (re)declaration starts with a clean slate in the per-name tables: stale entries of an
                 # earlier or enclosing variable with the same name must not describe THIS one.
                 self.clear_name(n)
-                if v as usize != 0 as usize and self._is_builtin_coll_tn(ty.name) and self._coll_expr_fresh(v): self.coll_fresh_bound.insert(n, true)
+                # Unique only when built right here (a literal / comprehension / constructor): a fresh
+                # call result may also be held by a field the callee stored it in (refcount 1).
+                if v as usize != 0 as usize and self._is_builtin_coll_tn(ty.name) and self._is_fresh_coll_expr(v): self.coll_fresh_bound.insert(n, true)
+                if self._is_builtin_coll_tn(ty.name): self.coll_local_ty.insert(n, ty)
                 # Record a generic-class local's mono C prefix up front (before any
                 # branch), so an SAutoDrop free/drop names the concrete instance. The
                 # helper self-guards (only records when it finds concrete class args).
@@ -11021,6 +11125,7 @@ pub class CGenerator:
                 if _ol_ty.name != "Option" and v as usize != 0 as usize: _ol_ty = hir_expr_type(v)
                 if _ol_ty.name == "Option" and _ol_ty.args.len >= 1:
                     self.coll_local_sfx.insert("@opt:" + n, self.resolve_generic_prim(_ol_ty.args.get(0).read().name))
+                    if self._is_builtin_coll_tn(_ol_ty.args.get(0).read().name): self.coll_local_ty.insert("@opt:" + n, _ol_ty.args.get(0).read())
                 # Tuple local bound to a FRESH tuple: it owns one reference per str / class slot, released at
                 # scope exit (sema only schedules the drop when the local never escapes or is reassigned).
                 if v as usize != 0 as usize and self._tuple_expr_fresh(v):
@@ -11418,6 +11523,9 @@ pub class CGenerator:
                         self.w(pad + "_tr_str_release(" + ao_tmp + ");\n")
                     elif self._is_fresh_obj_expr(v):
                         self.w(pad + "_tr_obj_release(" + ao_tmp + ", " + self.obj_drop_fn(ao_ty.name) + ");\n")
+                    elif self._is_builtin_coll_tn(ao_ty.name) and self._coll_expr_fresh(v) and self.coll_desc(ao_ty) != "" and self._coll_store_target_retains(t):
+                        # the store took its own reference: drop the fresh temporary's
+                        self.w(pad + self.coll_release_stmt(ao_tmp, ao_ty) + "\n")
                     return
                 # `obj.field = f()?` / `coll[i] = f()?`: the `?` was only propagated for a
                 # bare-identifier target (see the `x = f()?` case below); for a field /
@@ -11600,12 +11708,20 @@ pub class CGenerator:
                                 mut _hs_stmt = "{ List_ptr* _hl" + _hs_t + " = " + _hs_obj + "; long long _hi" + _hs_t + " = (long long)(" + _hs_key + "); " + _hs_ct + " _hn" + _hs_t + " = " + _hs_val + "; _tr_bounds_check(_hi" + _hs_t + ", _hl" + _hs_t + "->len); " + _hs_ct + " _ho" + _hs_t + " = (" + _hs_ct + ")_hl" + _hs_t + "->data[_hi" + _hs_t + "]; _hl" + _hs_t + "->data[_hi" + _hs_t + "] = (void*)_hn" + _hs_t + "; if (_ho" + _hs_t + ") " + _hs_drop + "(_ho" + _hs_t + "); }"
                                 self.w(pad + self.flush_wraps(_hs_stmt, true) + ";\n")
                                 return
-                            elif idx_full_ty.args.len > 0 and (idx_full_ty.args.get(0).read().name == "List" or idx_full_ty.args.get(0).read().name == "Vec"):
-                                # list[i] = inner_list: the read form is a cast (not an
-                                # lvalue), so store through the raw void* slot.
+                            elif idx_full_ty.args.len > 0 and (self._is_builtin_coll_tn(idx_full_ty.args.get(0).read().name) or (self.type_subst.contains(idx_full_ty.args.get(0).read().name) and self._c_ty_is_coll(self.type_subst.get(idx_full_ty.args.get(0).read().name)))):
+                                # list[i] = inner_collection: the read form is a cast (not an lvalue), so
+                                # store through the raw void* slot. The slot co-owns its element: store a
+                                # +1 and park the displaced element until the frame exits.
                                 mut _nl_obj = self.gen_expr(idx_obj)
                                 mut _nl_key = self.gen_expr(idx_key)
-                                mut _nl_stmt = _nl_obj + "->data[(_tr_bounds_check(" + _nl_key + ", " + _nl_obj + "->len), " + _nl_key + ")] = (void*)(" + self.gen_expr(v) + ")"
+                                mut _nl_t = self.next_temp()
+                                mut _nl_d = ""
+                                if self._is_builtin_coll_tn(idx_full_ty.args.get(0).read().name): _nl_d = self.coll_desc(idx_full_ty.args.get(0).read())
+                                mut _nl_park = ""
+                                if _nl_d != "":
+                                    self.fn_uses_ar = true
+                                    _nl_park = " if (_nlo" + _nl_t + ") _tr_ar_coll(_nlo" + _nl_t + ", " + _nl_d + ");"
+                                mut _nl_stmt = "{ List_ptr* _nll" + _nl_t + " = " + _nl_obj + "; long long _nli" + _nl_t + " = (long long)(" + _nl_key + "); void* _nln" + _nl_t + " = " + self._coll_elem_val(v, self.gen_expr(v)) + "; _tr_bounds_check(_nli" + _nl_t + ", _nll" + _nl_t + "->len); void* _nlo" + _nl_t + " = _nll" + _nl_t + "->data[_nli" + _nl_t + "]; _nll" + _nl_t + "->data[_nli" + _nl_t + "] = _nln" + _nl_t + ";" + _nl_park + " }"
                                 self.w(pad + self.flush_wraps(_nl_stmt, true) + ";\n")
                                 return
                     case HirExpr.EMethodCall(mc_obj, mc_meth, mc_args, _):
@@ -12339,6 +12455,15 @@ pub class CGenerator:
                     adc = adc.slice(0, adc.len() - 3)
                     _ad_rc = true
                 mut _ad_unique = not _ad_rc and self.coll_fresh_bound.contains(adn)
+                if (adc == "List" or adc == "Vec" or adc == "Dict" or adc == "Map") and self.coll_local_ty.contains(adn) and not self.class_local_mono.contains(adn):
+                    mut _ad_cty = self.coll_local_ty.get(adn)
+                    mut _ad_vi = 0
+                    if adc == "Dict" or adc == "Map": _ad_vi = 1
+                    if _ad_cty.args.len > _ad_vi and self._is_builtin_coll_tn(_ad_cty.args.get(_ad_vi).read().name):
+                        mut _ad_deep = self.coll_release_stmt(_safe_c_varname(adn), _ad_cty)
+                        if _ad_deep != "":
+                            self.w(pad + _ad_deep + "\n")
+                            return
                 if self.shared_vars.contains(adn):
                     # `shared` (Shared[T]/Rc) local: release its strong reference. The
                     # payload is reclaimed at strong==0 and the block survives any Weak.
@@ -12364,7 +12489,12 @@ pub class CGenerator:
                     # fresh heap closure env owned by this local (sema proved it never escapes)
                     self.w(pad + "free(" + _safe_c_varname(adn) + ".env);\n")
                 elif adc == "Option":
-                    if self.coll_local_sfx.contains("@opt:" + adn):
+                    if self.coll_local_ty.contains("@opt:" + adn) and self.coll_local_sfx.contains("@opt:" + adn):
+                        # Option.Some(<fresh collection>) (sema drops only that form): release the payload.
+                        mut _ovc = _safe_c_varname(adn)
+                        mut _ovd = self.coll_release_stmt(_ovc + ".data.Some.val", self.coll_local_ty.get("@opt:" + adn))
+                        if _ovd != "": self.w(pad + "if (" + _ovc + ".tag == Option_Some) { " + _ovd + " }\n")
+                    elif self.coll_local_sfx.contains("@opt:" + adn):
                         mut _ov = _safe_c_varname(adn)
                         mut _ofree = self.payload_free_stmt(_ov + ".data.Some.val", self.coll_local_sfx.get("@opt:" + adn))
                         if _ofree != "": self.w(pad + "if (" + _ov + ".tag == Option_Some) { " + _ofree + " }\n")

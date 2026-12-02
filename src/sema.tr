@@ -6569,13 +6569,13 @@ extend Sema:
 
     pub def _coll_fresh_fn_ok(self, f: HirFunction) -> bool:
         if not self._is_builtin_coll_ty(f.ret_ty) or f.generics.len > 0 or f.is_extern or f.is_async: return false
-        if f.throws_ty as usize != 0 as usize and f.throws_ty.name != "": return false
         return true
 
     pub def _coll_fresh_val(self, e: Pointer[HirExpr]) -> bool:
         if e as usize == 0 as usize: return false
         if self._pc_fresh_coll(e): return true
         match e.read():
+            case HirExpr.ETryExpr(te, _): return self._coll_fresh_val(te)
             case HirExpr.ECall(callee, _, _):
                 if callee as usize == 0 as usize: return false
                 match callee.read():
@@ -7085,7 +7085,7 @@ extend Sema:
                             if not self._pc_coll_consumed(nm, b):
                                 add_names.push(nm)
                                 add_cls.push(cn)
-                    elif cn == "Option" and _ty.args.len > 0 and self._opt_some_ctor(val) and self._opt_boxed_payload(_ty.args.get(0).read().name):
+                    elif cn == "Option" and _ty.args.len > 0 and self._opt_some_ctor(val) and (self._opt_boxed_payload(_ty.args.get(0).read().name) or (self._is_builtin_coll_ty(_ty.args.get(0).read()) and self._opt_some_fresh_arg(val))):
                         # Option holding a str it boxed itself: free the box (and release the str) when the
                         # local is provably only borrowed.
                         if not self._block_has_drop_or_reassign(b, nm):
@@ -7111,9 +7111,14 @@ extend Sema:
                         if _ca_drop:
                             add_names.push(nm)
                             add_cls.push(cn + "#rc")
-                    elif self._pc_is_coll_tn(cn) and self._pc_fresh_coll(val):
+                    elif self._pc_is_coll_tn(cn) and self._coll_fresh_val(val):
                         if not self._block_has_drop_or_reassign(b, nm) and not self._pc_name_captured(b, nm):
-                            if not self._pc_coll_consumed(nm, b):
+                            # `return nm` on some path hands the reference to the caller there (no drop is
+                            # inserted before a return that mentions nm); every other exit releases it.
+                            self.pc_ret_ok_name = nm
+                            mut _fc_consumed = self._pc_coll_consumed(nm, b)
+                            self.pc_ret_ok_name = ""
+                            if not _fc_consumed:
                                 add_names.push(nm)
                                 add_cls.push(cn + "#rc")   # may be co-owned (a field store retains): refcounted release
                     elif self._is_owned_droppable_class(cn) and self._is_fresh_owned_producer(val, cn):
@@ -7174,6 +7179,14 @@ extend Sema:
     pub def _opt_boxed_payload(self, pn: str) -> bool:
         if pn == "str" or pn == "Option" or pn == "Result": return true
         return self.enums.contains(pn) and not self.classes.contains(pn)
+
+    # `Option.Some(<fresh collection>)`: the Option holds the only reference to its payload.
+    pub def _opt_some_fresh_arg(self, v: Pointer[HirExpr]) -> bool:
+        if v as usize == 0 as usize: return false
+        match v.read():
+            case HirExpr.EMethodCall(_, _, sargs, _):
+                return sargs.len == 1 and self._coll_fresh_val(sargs.get(0))
+            case _: return false
 
     pub def _opt_some_ctor(self, v: Pointer[HirExpr]) -> bool:
         if v as usize == 0 as usize: return false
@@ -7567,11 +7580,27 @@ extend Sema:
             case HirExpr.ESet(_, _): return true
             case HirExpr.EDict(_, _, _): return true
             case HirExpr.EListComp(_, _, _): return true
+            case HirExpr.EDo(db, _):
+                # `list(x)` / `sorted(x)` lower to a block yielding the list it just built.
+                if db as usize == 0 as usize or db.stmts.len == 0: return false
+                match db.stmts.get(db.stmts.len - 1).read():
+                    case HirStmt.SExpr(dv):
+                        match dv.read():
+                            case HirExpr.EIdent(dn, _, _): return dn.starts_with("__lstc") or dn.starts_with("__srt")
+                            case _: return false
+                    case _: return false
+            case HirExpr.EBinOp(bop, bl, _, bty):
+                # `a + b` on lists builds a new list (codegen retains the elements it copies).
+                return bop == "+" and (bty.name == "List" or bty.name == "Vec") and (hir_expr_type(bl).name == "List" or hir_expr_type(bl).name == "Vec")
             case HirExpr.ECall(callee, _, _):
                 match callee.read():
                     case HirExpr.EIdent(cn, _, _): return self._pc_is_coll_tn(cn) and not self.fn_defs.contains(cn)
                     case _: return false
             case HirExpr.EMethodCall(recv, m, _, _):
+                # A builtin that builds a NEW collection (mirrors codegen _coll_expr_fresh).
+                mut frt = hir_expr_type(recv)
+                if self._is_builtin_coll_ty(frt) and (m == "copy" or m == "clone" or m == "keys" or m == "values" or m == "reversed" or m == "reversed_copy" or m == "slice" or m == "to_list"): return true
+                if frt.name == "str" and (m == "split" or m == "splitlines" or m == "lines" or m == "split_whitespace"): return true
                 if m != "init" and m != "new": return false
                 match recv.read():
                     case HirExpr.EIdent(rn, _, _): return self._pc_is_coll_tn(rn)
@@ -7999,8 +8028,17 @@ extend Sema:
                 # owned value to a function whose body frees it is not ALSO auto-dropped
                 # (would double-free). Any other method leaves the receiver borrowed.
                 if method == "free" and self._pc_is_ident(obj, pname): return true
+                # A builtin collection insert (push/append/insert/set/add, dict set) takes its own
+                # reference to the stored value (codegen retains str / class / collection values), so
+                # in collection mode the caller keeps its reference.
+                mut _ins_ok = false
+                if self.pc_coll_mode and self._is_builtin_coll_ty(hir_expr_type(obj)):
+                    _ins_ok = method == "push" or method == "append" or method == "insert" or method == "set" or method == "add" or method == "extend" or method == "update"
                 mut j2 = 0
                 while j2 < args.len:
+                    if _ins_ok and self._pc_is_ident(args.get(j2), pname) and self._is_builtin_coll_ty(hir_expr_type(args.get(j2))):
+                        j2 = j2 + 1
+                        continue
                     if self._pc_is_ident(args.get(j2), pname): return true            # receiver-type deferred -> conservative
                     if self._param_consumed_in_expr(pname, args.get(j2)): return true
                     j2 = j2 + 1
