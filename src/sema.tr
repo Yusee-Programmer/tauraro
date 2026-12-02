@@ -499,6 +499,10 @@ def _ast_place_root(e: Pointer[Expr]) -> str:
     return ""
 
 pub class Sema:
+    pub pn_ctr:             int             # fresh-name counter for desugared nested patterns (`_tr_pn<n>`)
+    pub pn_lits:            Vec[str]        # str-literal table of the [E-1] pattern-matrix check
+    pub gen_reqs:           Map[str, str]   # generic free fn -> ";"-joined "T|kind|name" uses of its type params (m method, o operator, f field)
+    pub gen_insts:          Vec[str]        # "fn|T|concrete|file|line" call-site instantiations, checked against gen_reqs at the end
     pub sendable_tparams:   Vec[str]        # type parameters of the generic class whose Sendable fields are being checked (treated as Sendable)
     pub unset_fields:       Map[str, bool]  # "local.field" of a bare `C()` local whose collection field is still unset (null)
     pub esc_keep:           Vec[str]        # [L-6] pending "outer `ref` local = inner local" assignments: the outer ref local ...
@@ -682,6 +686,10 @@ extend Sema:
 
     pub def init() -> Sema:
         mut s = Sema()
+        s.pn_ctr             = 0
+        s.pn_lits            = Vec[str].init(4)
+        s.gen_reqs           = Map[str, str].init(16)
+        s.gen_insts          = Vec[str].init(8)
         s.globals            = Map[str, Symbol].init(1024)
         s.scopes             = Vec[Scope].init(16)
         s.errors             = Vec[str].init(16)
@@ -1195,15 +1203,44 @@ extend Sema:
             fi = fi + 1
         return out
 
-    pub def priv_use_field(self, cn: str, prop: str):
+    # The class that declares member `m` ("m:" method or "F:" field key prefix) as seen from `cn`:
+    # `cn` itself when it declares it, else the nearest base class that does ("" when none).
+    pub def priv_member_owner(self, kind: str, cn: str, m: str, depth: int) -> str:
+        if depth > 40: return ""
+        if self.priv_owner.contains(kind + cn + "." + m): return cn
+        if not self.classes.contains(cn): return ""
+        mut c = self.classes.get(cn)
+        mut bi = 0
+        while bi < c.base_classes.len:
+            mut o = self.priv_member_owner(kind, c.base_classes.get(bi), m, depth + 1)
+            if o != "": return o
+            bi = bi + 1
+        return ""
+
+    pub def priv_use_field(self, cn0: str, prop: str):
+        if not self.priv_on or self.infer_mode: return
+        mut cn = self.priv_member_owner("F:", cn0, prop, 0)
+        if cn == "": return
         mut ow = self.priv_violation("F:" + cn + "." + prop)
         if ow != "":
             self.error("[V-2] field '" + prop + "' of class '" + cn + "' is private to " + ow + ": it is declared without `pub`, so code in other modules cannot read or write it.\n      FIX: use a public method of '" + cn + "', or declare the field `pub " + prop + ": ...` if it is part of the class's API.")
 
-    pub def priv_use_method(self, cn: str, m: str):
+    pub def priv_use_method(self, cn0: str, m: str):
         if not self.priv_on or self.infer_mode: return
-        if not self.priv_owner.contains("m:" + cn + "." + m): return
-        # a method that implements an interface method is part of that interface's (public) contract
+        # an inherited method is checked against the base class that declares it
+        mut cn = self.priv_member_owner("m:", cn0, m, 0)
+        if cn == "": return
+        if cn != cn0 and self.priv_iface_method(cn0, m): return
+        if self.priv_iface_method(cn, m): return
+        mut ow = self.priv_violation("m:" + cn + "." + m)
+        if ow != "":
+            mut shown = cn + "." + m
+            if cn != cn0: shown = shown + "' (inherited by '" + cn0 + "')"
+            else: shown = shown + "'"
+            self.error("[V-1] method '" + shown + " is private to " + ow + ": it is declared without `pub`, so other modules cannot call it.\n      FIX: declare it `pub def " + m + "(...)` if it is part of the class's API, or call a public method instead.")
+
+    # A method that implements an interface method is part of that interface's (public) contract.
+    pub def priv_iface_method(self, cn: str, m: str) -> bool:
         if self.classes.contains(cn):
             mut c = self.classes.get(cn)
             mut ii = 0
@@ -1212,12 +1249,10 @@ extend Sema:
                     mut idef = self.interfaces.get(c.iface_names.get(ii))
                     mut imi = 0
                     while imi < idef.methods.len:
-                        if idef.methods.get(imi).name == m: return
+                        if idef.methods.get(imi).name == m: return true
                         imi = imi + 1
                 ii = ii + 1
-        mut ow = self.priv_violation("m:" + cn + "." + m)
-        if ow != "":
-            self.error("[V-1] method '" + cn + "." + m + "' is private to " + ow + ": it is declared without `pub`, so other modules cannot call it.\n      FIX: declare it `pub def " + m + "(...)` if it is part of the class's API, or call a public method instead.")
+        return false
 
     # ---- `with m.lock() as g:` lexical guard --------------------------------------
     # Lowered as `if true: (mut g = m.get(); body; m.unlock())`. The guard may not outlive the block:
@@ -1791,6 +1826,22 @@ extend Sema:
                     mut mmd = self.find_unique_method(mrc, mm)
                     if mmd.name != "" and mmd.ret_ty as usize != 0 as usize and not (mmd.throws_ty as usize != 0 as usize and mmd.throws_ty.read().name != ""):
                         return self.decl_family(mmd.ret_ty.read())
+                # `tup.get(i)` on a tuple whose elements' types are known: element i for a constant
+                # index, else the common element type when every element has the same family.
+                if mm == "get" and margs.len == 1 and self.firm_family(mo) == "Tuple":
+                    mut _tg_t = self.firm_type(mo)
+                    if _tg_t.args.len == 0: _tg_t = hir_expr_type(mo)
+                    if _tg_t.args.len > 0:
+                        match margs.get(0).read():
+                            case HirExpr.ELitInt(_tg_k, _):
+                                if _tg_k >= 0 and _tg_k < _tg_t.args.len: return self.decl_family(_tg_t.args.get(_tg_k).read())
+                            case _: pass
+                        mut _tg_f = self.decl_family(_tg_t.args.get(0).read())
+                        mut _tg_i = 1
+                        while _tg_i < _tg_t.args.len:
+                            if self.decl_family(_tg_t.args.get(_tg_i).read()) != _tg_f: _tg_f = ""
+                            _tg_i = _tg_i + 1
+                        if _tg_f != "": return _tg_f
                 if mm == "unwrap" and margs.len == 0:
                     mut _uw_t = self.firm_type(mo)
                     if (_uw_t.name == "Option" or _uw_t.name == "Result") and _uw_t.args.len > 0:
@@ -4694,6 +4745,43 @@ extend Sema:
                                     case Expr.EIdent(cb_src): return cb_src
                                     case _: pass
                     case _: pass
+            case Expr.EMethodCall(_, _, _): return self._method_borrow_source(val)
+            case _: pass
+        return ""
+
+    # Roadmap 2.1 for METHOD calls: `r = obj.m(.., x, ..)` where `m` returns `ref T from p` (or a
+    # borrow-holding `T from p`) borrows x (p = x's parameter), and `-> ref T from self` borrows
+    # obj itself. The receiver must be a local / parameter of a known class; "" otherwise.
+    pub def _method_borrow_source(self, val: Pointer[Expr]) -> str:
+        if val as usize == 0 as usize: return ""
+        match val.read():
+            case Expr.EMethodCall(mb_obj, mb_m, mb_args):
+                if mb_obj as usize == 0 as usize: return ""
+                mut mb_on = ""
+                match mb_obj.read():
+                    case Expr.EIdent(on): mb_on = on
+                    case _: return ""
+                mut mb_sym = self.resolve(mb_on)
+                if mb_sym.name == "" or mb_sym.ty as usize == 0 as usize: return ""
+                mut mb_cn = mb_sym.ty.read().name
+                mut mb_f = self.find_unique_method(mb_cn, mb_m)
+                if mb_f.name == "" or mb_f.ret_ty as usize == 0 as usize: return ""
+                mut mb_ret = mb_f.ret_ty.read()
+                if not (mb_ret.is_borrow or mb_ret.from_regions.len > 0) or mb_ret.from_regions.len != 1: return ""
+                mut mb_reg = mb_ret.from_regions.get(0)
+                if mb_reg == "self": return mb_on
+                mut mb_off = 0
+                if mb_f.params.len > 0 and mb_f.params.get(0).name == "self": mb_off = 1
+                mut mb_pi = mb_off
+                while mb_pi < mb_f.params.len:
+                    if mb_f.params.get(mb_pi).name == mb_reg:
+                        mut mb_ai = mb_pi - mb_off
+                        if mb_ai < mb_args.len:
+                            match mb_args.get(mb_ai).read():
+                                case Expr.EIdent(mb_src): return mb_src
+                                case _: return ""
+                        return ""
+                    mb_pi = mb_pi + 1
             case _: pass
         return ""
 
@@ -5708,6 +5796,7 @@ extend Sema:
         # suppressed for locals that are only BORROWED (never consumed) by their callees.
         self.apply_borrow_drops(hp)
         self.check_free_fn_method_c_name_collisions(hp)
+        self.check_generic_insts()
         self.run_ptrflow(hp)
         if self.strict_mode: self.run_movecheck(hp)
         return hp
@@ -8109,6 +8198,10 @@ extend Sema:
                         pb_sym.firm = self.decl_family(p_ty)
                         if pb_sym.firm != "": pb_sym.firm_ty = p_ty
                         if pb_sym.firm == "class" and self.classes.contains(p_ty.name): pb_sym.firm_cls = p_ty.name
+                    elif p.ty as usize != 0 as usize and not p.is_variadic and (p_ty.name == "List" or p_ty.name == "Dict") and not self.classes.contains(p_ty.name):
+                        # `d: Dict[str, T]` is certainly a Dict whatever T is: its method names are checked
+                        # (the element type stays open, so no firm_ty)
+                        pb_sym.firm = self.decl_family(p_ty)
                     pb_scope.variables.insert(p.name, pb_sym)
 
             mut hp = HirParam()
@@ -8787,6 +8880,22 @@ extend Sema:
                             self.error("[E-5] Type mismatch: " + _rf_who + " is declared to return an int but this returns a float; a float is never truncated to an int implicitly.\n      FIX: return int(x) (truncates toward zero) or round(x), or declare the return type 'float'.")
                             return box_hirstmt(HirStmt.SReturn(_ret_h))
                         self.error("[E-5] Type mismatch: " + _rf_who + " is declared to return " + self.family_word(self.current_func_ret_family) + " but this returns " + self.family_word(_rf) + ".\n      FIX: return a value of the declared type, or change the function's return type.")
+                # A tuple literal returned into a declared tuple type: each slot's kind must match
+                # (a str element in an int slot used to compile and yield the pointer as a number).
+                if e as usize != 0 as usize and self.cur_fn_ret as usize != 0 as usize and self.closure_depth == 0:
+                    mut _rt_t = self.cur_fn_ret.read()
+                    if (_rt_t.name == "Tuple" or _rt_t.name == "tuple") and _rt_t.args.len > 0:
+                        match _ret_h.read():
+                            case HirExpr.ETuple(_rt_es, _):
+                                if _rt_es.len == _rt_t.args.len:
+                                    mut _rt_i = 0
+                                    while _rt_i < _rt_es.len:
+                                        mut _rt_want = self.decl_family(_rt_t.args.get(_rt_i).read())
+                                        mut _rt_got = self.firm_family(_rt_es.get(_rt_i))
+                                        if _rt_want != "" and _rt_got != "" and self.family_mismatch(_rt_want, _rt_got):
+                                            self.error("[E-5] Type mismatch: element " + (_rt_i + 1).to_str() + " of the tuple returned by '" + self.current_func_name + "' is " + self.family_word(_rt_got) + " but the declared return type has " + self.family_word(_rt_want) + " there.\n      FIX: return a value of the declared type in that slot (convert it, e.g. int(s) / str(n)), or change the return type.")
+                                        _rt_i = _rt_i + 1
+                            case _: pass
                 return box_hirstmt(HirStmt.SReturn(_ret_h))
             case Stmt.SLet(name, ownership, is_mut, is_const, is_shared, ty_ptr, val_ptr):
                 self.check_not_type_value(val_ptr)
@@ -8933,6 +9042,12 @@ extend Sema:
                                                     case _: pass
                                     case _: pass
                         case _: pass
+                    # Roadmap 2.1 (--strict, check-only): the same for `mut r = obj.m(xs)`.
+                    if self.strict_mode:
+                        mut ml_src = self._method_borrow_source(val_ptr)
+                        if ml_src != "":
+                            self.cur_func_chk_borrowers.push(name)
+                            self.cur_func_chk_sources.push(ml_src)
                 # Gap 1: infer ptr_region for Pointer-typed variables.
                 # Conservative rule: any call-expression RHS is assumed HEAP (functions may alloc).
                 # Only a variable without initializer OR initialized with Pointer[T](0) is LOCAL.
@@ -9646,7 +9761,11 @@ extend Sema:
                 self.finalize_scope_drops(hblk_fu)
                 self.exit_scope()
                 return box_hirstmt(HirStmt.SForUnpack(vars, h_iter_fu, hblk_fu))
-            case Stmt.SMatch(subj, arms):
+            case Stmt.SMatch(subj, arms0):
+                mut pn_synth = self.pn_is_synth_subject(subj)
+                mut pn_nested = self.pn_arms_nested(arms0)
+                mut arms = arms0
+                if pn_nested: arms = self.pn_desugar_arms(arms0, false)
                 mut hsubj = self.lower_expr(subj)
                 mut ex_ty_name = hir_expr_type(hsubj).name
                 mut h_arms = Vec[HirMatchArm].init(4)
@@ -9738,7 +9857,9 @@ extend Sema:
                     k = k + 1
                 self.capturing_inits = sm_outer_cap_i
                 self.branch_init_buf = sm_outer_buf_i
-                mut sm_exh = ex_has_wild or (sm_bool_t and sm_bool_f)
+                mut pn_exh = false
+                if pn_nested and not pn_synth: pn_exh = self.pn_check_exhaustive(ex_ty_name, arms0, false)
+                mut sm_exh = ex_has_wild or (sm_bool_t and sm_bool_f) or pn_synth or pn_exh
                 if not sm_exh:
                     mut sm_vs = self.match_variants_of(ex_ty_name)
                     if sm_vs.len > 0:
@@ -9756,7 +9877,7 @@ extend Sema:
                     sm_ui = sm_ui + 1
                 # [E-1] Exhaustiveness check - user enums and the built-in Option / Result
                 mut ex_all = self.match_variants_of(ex_ty_name)
-                if not ex_has_wild and ex_all.len > 0:
+                if not ex_has_wild and ex_all.len > 0 and not pn_synth and not pn_nested:
                     mut ex_missing = Vec[str].init(4)
                     mut ex_vi = 0
                     while ex_vi < ex_all.len:
@@ -10170,6 +10291,520 @@ extend Sema:
         if covered.contains(vn): return true
         if vn == "None" and covered.contains("none"): return true
         if vn == "Some" and covered.contains("some"): return true
+        return false
+
+    # ---- Unbounded generic bodies (roadmap 4.1, [G-1]) ------------------------------------------
+    # A free generic function's body is checked once with its type parameters opaque, so a use
+    # that the concrete type cannot support used to surface only in the generated C ([C-1]/[ICE]).
+    # The body's uses of each type parameter (methods called, operators applied, fields read) are
+    # recorded here; every call site records the concrete type it binds; check_generic_insts then
+    # reports a mismatch as a Tauraro diagnostic at the call. A method that NO type in the program
+    # could provide is rejected at the definition itself.
+    pub def gen_req_add(self, ty_n: str, kind: str, name: str):
+        if self.current_class_name != "" or self.current_func_name == "" or ty_n == "": return
+        if not self.current_func_generics.contains(ty_n): return
+        if self.infer_mode: return
+        mut key = self.current_func_name
+        mut ent = ty_n + "|" + kind + "|" + name
+        mut cur = ""
+        if self.gen_reqs.contains(key): cur = self.gen_reqs.get(key)
+        if (";" + cur + ";").find(";" + ent + ";") >= 0: return
+        if cur == "": cur = ent
+        else: cur = cur + ";" + ent
+        self.gen_reqs.insert(key, cur)
+        if kind == "m" and self._is_declared_type_param(ty_n) and not self._tp_has_bound(ty_n) and not self.any_type_has_method(name):
+            self.error("[G-1] '" + name + "()' is called on a value of type parameter '" + ty_n + "', but no type in the program has a method '" + name + "', so no call of '" + self.current_func_name + "' could compile.\n      FIX: check the spelling, or bound the parameter with an interface that declares it (`" + ty_n + ": HasMethod`).")
+
+    pub def _tp_has_bound(self, t: str) -> bool:
+        mut i = 0
+        while i < self.current_func_constraints.len:
+            if self.current_func_constraints.get(i).target == t: return true
+            i = i + 1
+        return false
+
+    # Some type (a user class / enum / extend, str, a number or a collection) offers method `m`.
+    pub def any_type_has_method(self, m: str) -> bool:
+        if self.is_universal_method(m) or _str_method_known(m) or self.known_number_method(m): return true
+        if self.known_collection_method("List", m) or self.known_collection_method("Dict", m): return true
+        mut keys = self.classes.keys()
+        mut ci = 0
+        while ci < keys.len:
+            if self.class_method_exists(keys.get(ci), m): return true
+            ci = ci + 1
+        mut ekeys = self.enums.keys()
+        mut ei = 0
+        while ei < ekeys.len:
+            if self.enum_has_method(self.enums.get(ekeys.get(ei)), m): return true
+            ei = ei + 1
+        return false
+
+    pub def gen_inst_add(self, fname: str, hargs: Vec[Pointer[HirExpr]]):
+        if self.infer_mode or not self.fn_defs.contains(fname): return
+        mut fd = self.fn_defs.get(fname)
+        if fd.generics.len == 0: return
+        mut sk = 0
+        if fd.params.len > 0 and fd.params.get(0).name == "self": sk = 1
+        mut pi = sk
+        while pi < fd.params.len:
+            mut pty = fd.params.get(pi).ty
+            if pty as usize != 0 as usize and fd.generics.contains(pty.read().name) and pty.read().args.len == 0:
+                mut ai = pi - sk
+                if ai >= 0 and ai < hargs.len:
+                    mut cn = hir_expr_type(hargs.get(ai)).name
+                    if cn != "" and cn != "void" and not self.current_func_generics.contains(cn) and _tr_strlen(cn) > 0:
+                        self.gen_insts.push(fname + "|" + pty.read().name + "|" + cn + "|" + self.current_file + "|" + self.current_line.to_str())
+            pi = pi + 1
+
+    pub def _gen_split(self, s: str, sep: str) -> Vec[str]:
+        mut out = Vec[str].init(4)
+        mut start = 0
+        mut i = 0
+        while i < s.len():
+            if s.slice(i, i + 1) == sep:
+                out.push(s.slice(start, i))
+                start = i + 1
+            i = i + 1
+        out.push(s.slice(start, s.len()))
+        return out
+
+    # "" when concrete type `cn` supports the use, else a description of what it lacks.
+    pub def gen_use_missing(self, cn: str, kind: str, name: str) -> str:
+        mut is_cls = self.classes.contains(cn) and not self.ambiguous_classes.contains(cn) and not self.is_builtin_dispatch_class(cn) and not self.is_rt_builtin_class(cn) and cn != "Option" and cn != "Result" and self.classes.get(cn).generics.len == 0
+        mut is_num = self.is_num_prim(cn)
+        if kind == "m":
+            if self.is_universal_method(name) or self.class_method_exists(cn, name): return ""
+            if is_cls: return "has no method '" + name + "()'"
+            if is_num and not self.known_number_method(name): return "is a number, which has no method '" + name + "()'"
+            if cn == "bool": return "is a bool, which has no method '" + name + "()'"
+            if cn == "str" and not _str_method_known(name): return "has no method '" + name + "()'"
+            return ""
+        if kind == "o":
+            mut d = ""
+            if name == "+": d = "__add__"
+            elif name == "-": d = "__sub__"
+            elif name == "*": d = "__mul__"
+            elif name == "/": d = "__truediv__"
+            elif name == "%": d = "__mod__"
+            elif name == "**": d = "__pow__"
+            elif name == "//": d = "__floordiv__"
+            elif name == "<": d = "__lt__"
+            elif name == "<=": d = "__le__"
+            elif name == ">": d = "__gt__"
+            elif name == ">=": d = "__ge__"
+            if is_cls:
+                if self.class_method_exists(cn, d): return ""
+                if name == "/" and self.class_method_exists(cn, "__div__"): return ""
+                return "does not support '" + name + "' (it defines no '" + d + "' method)"
+            if cn == "str" and (name == "-" or name == "/" or name == "%" or name == "**" or name == "//"): return "is a str, which does not support '" + name + "'"
+            return ""
+        if kind == "f":
+            if is_cls:
+                if self.class_has_field(cn, name) or self.class_method_exists(cn, name): return ""
+                return "has no field '" + name + "'"
+            if is_num or cn == "bool": return "is " + self.family_word(cn) + ", which has no field '" + name + "'"
+            return ""
+        return ""
+
+    pub def check_generic_insts(self):
+        mut saved_f = self.current_file
+        mut saved_l = self.current_line
+        mut seen = Map[str, bool].init(8)
+        mut i = 0
+        while i < self.gen_insts.len:
+            mut parts = self._gen_split(self.gen_insts.get(i), "|")
+            i = i + 1
+            if parts.len < 5: continue
+            mut fname = parts.get(0)
+            if not self.gen_reqs.contains(fname): continue
+            mut reqs = self._gen_split(self.gen_reqs.get(fname), ";")
+            mut ri = 0
+            while ri < reqs.len:
+                mut rq = self._gen_split(reqs.get(ri), "|")
+                ri = ri + 1
+                if rq.len < 3 or rq.get(0) != parts.get(1): continue
+                mut miss = self.gen_use_missing(parts.get(2), rq.get(1), rq.get(2))
+                if miss == "": continue
+                mut sk = parts.get(3) + ":" + parts.get(4) + ":" + fname + ":" + reqs.get(ri - 1)
+                if seen.contains(sk): continue
+                seen.insert(sk, true)
+                self.current_file = parts.get(3)
+                self.current_line = parts.get(4).to_int()
+                mut use_s = "calls '." + rq.get(2) + "()' on"
+                if rq.get(1) == "o": use_s = "applies '" + rq.get(2) + "' to"
+                elif rq.get(1) == "f": use_s = "reads the field '." + rq.get(2) + "' of"
+                self.error("[G-1] '" + parts.get(2) + "' cannot be used as type parameter '" + rq.get(0) + "' of '" + fname + "': its body " + use_s + " a '" + rq.get(0) + "' value, but '" + parts.get(2) + "' " + miss + ".\n      FIX: pass a type that provides it, add it to '" + parts.get(2) + "' (a method / operator dunder / field), or bound '" + rq.get(0) + "' with an interface so the requirement is checked where it is declared.")
+        self.current_file = saved_f
+        self.current_line = saved_l
+
+    # ---- Nested payload patterns -------------------------------------------------------------
+    # `case Option.Some(Option.Some(v)) if g: body` is rewritten into the flat forms the later
+    # stages know:  `case Option.Some(_tr_pn1) if (match _tr_pn1: case Option.Some(v) if g: true
+    # case _: false): match _tr_pn1: case Option.Some(v): body`. The inner matches on a `_tr_pn`
+    # subject always succeed (the guard proved it), so they are exempt from [E-1]; the real
+    # exhaustiveness check runs on the ORIGINAL arms with the pattern-matrix algorithm below.
+    pub def pn_arms_nested(self, arms: Vec[MatchArm]) -> bool:
+        mut i = 0
+        while i < arms.len:
+            match arms.get(i).pat:
+                case Pattern.PVariantNested(_, _, _): return true
+                case _: pass
+            i = i + 1
+        return false
+
+    pub def pn_is_synth_subject(self, e: Pointer[Expr]) -> bool:
+        if e as usize == 0 as usize: return false
+        match e.read():
+            case Expr.EIdent(n): return n.len() > 6 and n.slice(0, 6) == "_tr_pn"
+            case _: return false
+
+    pub def pn_block1(self, st: Pointer[Stmt]) -> Pointer[Block]:
+        mut b = Block.init()
+        b.push(st)
+        unsafe:
+            mut bp = alloc[Block](1)
+            bp.write(b)
+            return bp
+
+    # `match nm: case sub if g: true / case _: false`
+    pub def pn_test(self, nm: str, sub: Pattern, g: Pointer[Expr]) -> Pointer[Expr]:
+        mut arms = Vec[MatchArm].init(2)
+        mut a1 = MatchArm.init(sub, self.pn_block1(box_stmt(Stmt.SExpr(box_expr(Expr.ELitBool(true))))))
+        a1.guard = g
+        arms.push(a1)
+        arms.push(MatchArm.init(Pattern.PWild, self.pn_block1(box_stmt(Stmt.SExpr(box_expr(Expr.ELitBool(false)))))))
+        return box_expr(Expr.EMatch(box_expr(Expr.EIdent(nm)), arms))
+
+    pub def pn_desugar_arms(self, arms: Vec[MatchArm], is_expr: bool) -> Vec[MatchArm]:
+        mut out = Vec[MatchArm].init(arms.len)
+        mut i = 0
+        while i < arms.len:
+            mut arm = arms.get(i)
+            match arm.pat:
+                case Pattern.PVariantNested(tn, vn, subs):
+                    mut names = Vec[str].init(subs.len)
+                    mut cnames = Vec[str].init(2)
+                    mut cpats = Vec[Pattern].init(2)
+                    mut si = 0
+                    while si < subs.len:
+                        match subs.get(si):
+                            case Pattern.PBind(bn): names.push(bn)
+                            case Pattern.PWild: names.push("_")
+                            case _:
+                                self.pn_ctr = self.pn_ctr + 1
+                                mut fresh = "_tr_pn" + self.pn_ctr.to_str()
+                                names.push(fresh)
+                                cnames.push(fresh)
+                                cpats.push(subs.get(si))
+                        si = si + 1
+                    mut g = arm.guard
+                    mut body = arm.body
+                    mut ci = cnames.len - 1
+                    while ci >= 0:
+                        g = self.pn_test(cnames.get(ci), cpats.get(ci), g)
+                        mut inner = Vec[MatchArm].init(1)
+                        inner.push(MatchArm.init(cpats.get(ci), body))
+                        mut isubj = box_expr(Expr.EIdent(cnames.get(ci)))
+                        if is_expr:
+                            body = self.pn_block1(box_stmt(Stmt.SExpr(box_expr(Expr.EMatch(isubj, inner)))))
+                        else:
+                            body = self.pn_block1(box_stmt(Stmt.SMatch(isubj, inner)))
+                        ci = ci - 1
+                    mut npat = Pattern.PVariantBindMany(tn, vn, names)
+                    if names.len == 1: npat = Pattern.PVariantBind(tn, vn, names.get(0))
+                    mut narm = MatchArm.init(npat, body)
+                    narm.guard = g
+                    out.push(narm)
+                case Pattern.POr(ors):
+                    mut oi = 0
+                    while oi < ors.len:
+                        match ors.get(oi):
+                            case Pattern.PVariantNested(otn, ovn, _):
+                                self.error("[E-3] Nested pattern '" + otn + "." + ovn + "(..)' is not allowed inside an or-pattern ('|').\n      FIX: Split the alternatives into separate 'case' arms.")
+                            case _: pass
+                        oi = oi + 1
+                    out.push(arm)
+                case _: out.push(arm)
+            i = i + 1
+        return out
+
+    # [E-1] pattern-matrix exhaustiveness (Maranget's usefulness check). Patterns are
+    # serialised: `_` (wildcard / binder), `T.V` or `T.V(p,..)` (a variant), `bool.true`,
+    # `#i<n>` / `#s<k>` (int / str literals: constructors of an infinite type). A row is its
+    # cells joined with ';'.
+    pub def pn_norm_variant(self, tn: str, vn: str) -> str:
+        if tn == "Option":
+            if vn == "some": return "Some"
+            if vn == "none": return "None"
+        if tn == "Result":
+            if vn == "ok": return "Ok"
+            if vn == "err": return "Err"
+        return vn
+
+    pub def pn_ser(self, p: Pattern) -> str:
+        match p:
+            case Pattern.PLitInt(v): return "#i" + v.to_str()
+            case Pattern.PLitStr(v, _):
+                mut li = 0
+                while li < self.pn_lits.len:
+                    if self.pn_lits.get(li) == v: return "#s" + li.to_str()
+                    li = li + 1
+                self.pn_lits.push(v)
+                return "#s" + (self.pn_lits.len - 1).to_str()
+            case Pattern.PLitBool(b):
+                if b: return "bool.true"
+                return "bool.false"
+            case Pattern.PVariant(tn, vn): return tn + "." + self.pn_norm_variant(tn, vn)
+            case Pattern.PVariantBind(tn, vn, _): return tn + "." + self.pn_norm_variant(tn, vn) + "(_)"
+            case Pattern.PVariantBindMany(tn, vn, fs):
+                mut s = tn + "." + self.pn_norm_variant(tn, vn) + "("
+                mut i = 0
+                while i < fs.len:
+                    if i > 0: s = s + ","
+                    s = s + "_"
+                    i = i + 1
+                return s + ")"
+            case Pattern.PVariantNested(tn, vn, subs):
+                mut s = tn + "." + self.pn_norm_variant(tn, vn) + "("
+                mut i = 0
+                while i < subs.len:
+                    if i > 0: s = s + ","
+                    s = s + self.pn_ser(subs.get(i))
+                    i = i + 1
+                return s + ")"
+            case _: return "_"
+
+    pub def pn_head(self, c: str) -> str:
+        if c == "_": return ""
+        mut k = c.find("(")
+        if k < 0: return c
+        return c.slice(0, k)
+
+    # The sub-patterns of a serialised variant cell (empty when it has no parentheses).
+    pub def pn_args(self, c: str) -> Vec[str]:
+        mut out = Vec[str].init(2)
+        mut k = c.find("(")
+        if k < 0: return out
+        mut depth = 0
+        mut start = k + 1
+        mut i = k + 1
+        mut n = c.len() - 1
+        while i < n:
+            mut ch = c.slice(i, i + 1)
+            if ch == "(": depth = depth + 1
+            elif ch == ")": depth = depth - 1
+            elif ch == "," and depth == 0:
+                out.push(c.slice(start, i))
+                start = i + 1
+            i = i + 1
+        if n > start: out.push(c.slice(start, n))
+        return out
+
+    pub def pn_split(self, row: str, n: int) -> Vec[str]:
+        mut out = Vec[str].init(n + 1)
+        if n == 0: return out
+        mut start = 0
+        mut i = 0
+        while i < row.len():
+            if row.slice(i, i + 1) == ";":
+                out.push(row.slice(start, i))
+                start = i + 1
+            i = i + 1
+        out.push(row.slice(start, row.len()))
+        return out
+
+    pub def pn_join(self, cells: Vec[str], from_i: int) -> str:
+        mut s = ""
+        mut i = from_i
+        while i < cells.len:
+            if i > from_i: s = s + ";"
+            s = s + cells.get(i)
+            i = i + 1
+        return s
+
+    pub def pn_head_type(self, h: str) -> str:
+        if h.len() >= 2 and h.slice(0, 2) == "#i": return "#int"
+        if h.len() >= 2 and h.slice(0, 2) == "#s": return "#str"
+        mut i = h.len() - 1
+        while i > 0:
+            if h.slice(i, i + 1) == ".": return h.slice(0, i)
+            i = i - 1
+        return h
+
+    # Every constructor of a finite type (`T.V` heads); empty for an infinite or unknown type.
+    pub def pn_ctors_of(self, ty: str) -> Vec[str]:
+        mut out = Vec[str].init(4)
+        if ty == "bool":
+            out.push("bool.true")
+            out.push("bool.false")
+            return out
+        if ty == "" or ty.slice(0, 1) == "#": return out
+        mut vs = self.match_variants_of(ty)
+        mut i = 0
+        while i < vs.len:
+            out.push(ty + "." + vs.get(i))
+            i = i + 1
+        return out
+
+    pub def pn_decl_arity(self, head: str) -> int:
+        mut ty = self.pn_head_type(head)
+        mut vn = head.slice(ty.len() + 1, head.len())
+        if ty == "Option":
+            if vn == "Some": return 1
+            return 0
+        if ty == "Result": return 1
+        if self.enums.contains(ty):
+            mut ed = self.enums.get(ty)
+            mut vi = 0
+            while vi < ed.variants.len:
+                if ed.variants.get(vi).name == vn: return ed.variants.get(vi).fields.len
+                vi = vi + 1
+        return 0
+
+    pub def pn_ctor_cell(self, head: str, args: Vec[str], a: int) -> str:
+        if a == 0: return head
+        mut s = head + "("
+        mut i = 0
+        while i < a:
+            if i > 0: s = s + ","
+            if i < args.len: s = s + args.get(i)
+            else: s = s + "_"
+            i = i + 1
+        return s + ")"
+
+    # A witness row (cells joined by ';') of values that no row of `rows` matches, or "!".
+    pub def pn_useful(self, rows: Vec[str], n: int, fuel: Vec[int]) -> str:
+        if n == 0:
+            if rows.len == 0: return ""
+            return "!"
+        if fuel.get(0) <= 0: return "!"
+        fuel.set(0, fuel.get(0) - 1)
+        mut heads = Vec[str].init(4)
+        mut arity = Vec[int].init(4)
+        mut ri = 0
+        while ri < rows.len:
+            mut cells = self.pn_split(rows.get(ri), n)
+            mut h = self.pn_head(cells.get(0))
+            if h != "":
+                mut na = self.pn_args(cells.get(0)).len
+                mut hi = 0
+                mut found = false
+                while hi < heads.len:
+                    if heads.get(hi) == h:
+                        found = true
+                        if na > arity.get(hi): arity.set(hi, na)
+                    hi = hi + 1
+                if not found:
+                    heads.push(h)
+                    arity.push(na)
+            ri = ri + 1
+        mut all = Vec[str].init(4)
+        if heads.len > 0: all = self.pn_ctors_of(self.pn_head_type(heads.get(0)))
+        mut complete = all.len > 0
+        mut ai = 0
+        while ai < all.len:
+            if not heads.contains(all.get(ai)): complete = false
+            ai = ai + 1
+        if complete:
+            mut ci = 0
+            while ci < all.len:
+                mut c = all.get(ci)
+                mut a = 0
+                mut hj = 0
+                while hj < heads.len:
+                    if heads.get(hj) == c: a = arity.get(hj)
+                    hj = hj + 1
+                mut spec = Vec[str].init(rows.len)
+                mut rj = 0
+                while rj < rows.len:
+                    mut cl = self.pn_split(rows.get(rj), n)
+                    mut h0 = self.pn_head(cl.get(0))
+                    if h0 == "" or h0 == c:
+                        mut parts = Vec[str].init(a + n)
+                        mut args = self.pn_args(cl.get(0))
+                        mut k = 0
+                        while k < a:
+                            if h0 != "" and k < args.len: parts.push(args.get(k))
+                            else: parts.push("_")
+                            k = k + 1
+                        mut k2 = 1
+                        while k2 < cl.len:
+                            parts.push(cl.get(k2))
+                            k2 = k2 + 1
+                        spec.push(self.pn_join(parts, 0))
+                    rj = rj + 1
+                mut w = self.pn_useful(spec, a + n - 1, fuel)
+                if w != "!":
+                    mut wc = self.pn_split(w, a + n - 1)
+                    mut first = self.pn_ctor_cell(c, wc, a)
+                    if n - 1 == 0: return first
+                    mut rest = Vec[str].init(n)
+                    mut k3 = a
+                    while k3 < wc.len:
+                        rest.push(wc.get(k3))
+                        k3 = k3 + 1
+                    return first + ";" + self.pn_join(rest, 0)
+                ci = ci + 1
+            return "!"
+        mut dflt = Vec[str].init(rows.len)
+        mut rk = 0
+        while rk < rows.len:
+            mut cl2 = self.pn_split(rows.get(rk), n)
+            if cl2.get(0) == "_": dflt.push(self.pn_join(cl2, 1))
+            rk = rk + 1
+        mut w2 = self.pn_useful(dflt, n - 1, fuel)
+        if w2 == "!": return "!"
+        mut first2 = "_"
+        if heads.len > 0:
+            mut mi = 0
+            while mi < all.len:
+                if not heads.contains(all.get(mi)):
+                    mut ma = self.pn_decl_arity(all.get(mi))
+                    first2 = self.pn_ctor_cell(all.get(mi), Vec[str].init(0), ma)
+                    mi = all.len
+                mi = mi + 1
+        if n - 1 == 0: return first2
+        return first2 + ";" + w2
+
+    # Render a serialised witness pattern as Tauraro source.
+    pub def pn_show(self, c: str) -> str:
+        if c == "bool.true": return "true"
+        if c == "bool.false": return "false"
+        mut h = self.pn_head(c)
+        if h == "": return "_"
+        mut args = self.pn_args(c)
+        if args.len == 0: return h
+        mut s = h + "("
+        mut i = 0
+        while i < args.len:
+            if i > 0: s = s + ", "
+            s = s + self.pn_show(args.get(i))
+            i = i + 1
+        return s + ")"
+
+    # [E-1] for a match whose arms use nested payload patterns: the first uncovered value.
+    pub def pn_check_exhaustive(self, ty_name: str, arms: Vec[MatchArm], is_expr: bool) -> bool:
+        mut rows = Vec[str].init(arms.len)
+        mut i = 0
+        while i < arms.len:
+            mut arm = arms.get(i)
+            if arm.guard as usize == 0 as usize:
+                match arm.pat:
+                    case Pattern.POr(ors):
+                        mut oi = 0
+                        while oi < ors.len:
+                            rows.push(self.pn_ser(ors.get(oi)))
+                            oi = oi + 1
+                    case _: rows.push(self.pn_ser(arm.pat))
+            i = i + 1
+        mut fuel = Vec[int].init(1)
+        fuel.push(20000)
+        mut w = self.pn_useful(rows, 1, fuel)
+        if w == "!": return true
+        mut tw = ty_name
+        if tw == "": tw = "value"
+        mut what = "match"
+        if is_expr: what = "match expression"
+        self.error("[E-1] Non-exhaustive " + what + " on '" + tw + "': the value '" + self.pn_show(w) + "' is not matched by any arm.\n      FIX: Add a 'case " + self.pn_show(w) + ":' arm (sub-patterns may be '_'), or add 'case _:' to handle all remaining cases.")
         return false
 
     pub def check_match_expr_exhaustive(self, ty_name: str, arms: Vec[MatchArm]):
@@ -11048,6 +11683,8 @@ extend Sema:
             case Expr.EBinOp(op, left, right):
                 mut hleft = self.lower_expr(left)
                 mut hright = self.lower_expr(right)
+                if op == "+" or op == "-" or op == "*" or op == "/" or op == "//" or op == "%" or op == "**" or op == "<" or op == "<=" or op == ">" or op == ">=":
+                    self.gen_req_add(hir_expr_type(hleft).name, "o", op)
                 if op == "+" or op == "-" or op == "*" or op == "/" or op == "//" or op == "%" or op == "**":
                     self.check_not_type_value(left)
                     self.check_not_type_value(right)
@@ -11448,6 +12085,7 @@ extend Sema:
                     case Expr.EIdent(n):
                         # [G-1] generic bounds: verify the inferred type args satisfy them.
                         self.check_call_bounds(n, hl)
+                        self.gen_inst_add(n, hl)
                         self.check_call_fn_args(n, hl)
                         if self.is_local_var(n) and not self.fn_defs.contains(n) and not self.classes.contains(n) and not self.fn_sigs.contains(n) and not self.extern_names.contains(n) and not self.extern_defs.contains(n) and self._is_plain_local_callee(n):
                             mut _nc_f = self.firm_family(hcallee)
@@ -12110,6 +12748,7 @@ extend Sema:
                 # the call's return type via the bound interface before anything else below,
                 # since `C` itself is neither a registered interface nor class name.
                 mut _gpb_ret = 0 as Pointer[AstType]
+                self.gen_req_add(hobj_ty.name, "m", method)
                 if self.current_func_constraints.len > 0 and self._is_type_param_in_scope(hobj_ty.name):
                     _gpb_ret = self._resolve_generic_bound_method_ret(hobj_ty.name, method)
                     # [G-1] definition-site check: a bounded type parameter offers only the
@@ -12524,10 +13163,19 @@ extend Sema:
                         # Atomic[bool]: loads / swaps read back a bool (codegen normalises to 0/1)
                         if hobj_ty.args.len > 0 and hobj_ty.args.get(0).read().name == "bool" and (method == "load" or method == "get" or method == "swap" or method == "exchange" or method == "load_relaxed" or method == "load_acquire" or method == "load_seqcst"):
                             ret_ty = AstType.init("bool")
+                        # Atomic[Pointer[T]]: loads / swaps read back the pointer; there is no
+                        # pointer arithmetic on the atomic (Rust's AtomicPtr has none either).
+                        if hobj_ty.args.len > 0 and hobj_ty.args.get(0).read().name == "Pointer":
+                            if method == "load" or method == "get" or method == "swap" or method == "exchange" or method == "load_relaxed" or method == "load_acquire" or method == "load_seqcst":
+                                ret_ty = hobj_ty.args.get(0).read()
+                            else:
+                                self.error("[E-6] an Atomic[Pointer] has no method '" + method + "()': pointer arithmetic is not atomic.\n      FIX: load the pointer, compute the new address with .offset(n) inside unsafe:, then store it with cas(expected, new) in a loop.")
                     elif method == "cas" or method == "compare_exchange" or method == "cas_weak" or method == "cas_acqrel":
                         ret_ty = AstType.init("bool")
                     elif method == "store" or method == "set" or method == "store_relaxed" or method == "store_release" or method == "store_seqcst":
                         ret_ty = AstType.init("void")
+                    elif (method == "increment" or method == "inc" or method == "decrement" or method == "dec") and hobj_ty.args.len > 0 and hobj_ty.args.get(0).read().name == "Pointer":
+                        self.error("[E-6] an Atomic[Pointer] has no method '" + method + "()': pointer arithmetic is not atomic.\n      FIX: load the pointer, compute the new address with .offset(n) inside unsafe:, then store it with cas(expected, new) in a loop.")
                 # Chan[T] method return types
                 elif hobj_ty.name == "Chan":
                     if (method == "send" or method == "try_send" or method == "send_timeout") and hobj_ty.args.len > 0 and not self.cur_fn_is_lib:
@@ -12814,6 +13462,7 @@ extend Sema:
                                         _pmv_fnty.args.push(_pmv_m.ret_ty)
                                 else:
                                     _pmv_fnty.args.push(box_asttype(AstType.init("void")))
+                                if self.priv_on: self.priv_use_method(_pmv_cn, prop)
                                 return box_hirexpr(HirExpr.EIdent(_pmv_cn + "_" + prop, _pmv_fnty, false))
                     case _: pass
                 mut _saved_recv_pa = self.in_recv_pos
@@ -12827,10 +13476,19 @@ extend Sema:
                     mut _pa_ff = self.firm_family(hobj)
                     if _pa_ff == "int" or _pa_ff == "float" or _pa_ff == "bool":
                         self.error("[E-6] Cannot read '." + prop + "' of " + self.family_word(_pa_ff) + ": a " + _pa_ff + " has no fields.\n      FIX: check that the receiver is the object you meant; numbers and booleans only have methods such as abs() or to_str().")
+                    mut _pa_sx = false
+                    match hobj.read():
+                        case HirExpr.EIndex(_pa_ib, _, _): _pa_sx = _pa_ff == "" and self.firm_family(_pa_ib) == "str"
+                        case _: pass
+                    if _pa_sx: _pa_ff = "str"
+                    if (_pa_ff == "int" or _pa_ff == "float" or _pa_ff == "bool"): pass
+                    elif _pa_ff == "str" and prop != "len" and prop != "length" and prop != "data" and prop != "rc" and not self.class_method_exists("str", prop):
+                        self.error("[E-6] Cannot read '." + prop + "' of a str: a str has no field '" + prop + "' (only '.len').\n      FIX: check that the receiver is the object you meant - indexing a str (`s[i]`) gives a one-character str, not an element of a collection.")
                 mut _pa_cn = hobj_ty_n
                 # a shared handle forwards field reads to the class it wraps (`flags: Shared[Flags]` -> `flags.port`)
                 if (_pa_cn == "Shared" or _pa_cn == "Arc" or _pa_cn == "Rc") and hobj_ty_full.args.len == 1: _pa_cn = hobj_ty_full.args.get(0).read().name
                 if self.priv_on: self.priv_use_field(_pa_cn, prop)
+                self.gen_req_add(hobj_ty_n, "f", prop)
                 if self.classes.contains(_pa_cn) and not self.ambiguous_classes.contains(_pa_cn) and _pa_cn != "Result" and _pa_cn != "Option" and not self.is_builtin_dispatch_class(_pa_cn):
                     if not self.class_has_field(_pa_cn, prop) and not self.class_method_exists(_pa_cn, prop) and not self.is_universal_method(prop):
                         self.error("[E-7] Type '" + _pa_cn + "' has no field '" + prop + "'.\n      FIX: check the spelling, or declare 'pub " + prop + ": <type>' in the class.")
@@ -13295,7 +13953,11 @@ extend Sema:
                 # result. Codegen wraps the whole thing in a statement-expression
                 # `({ … _dores; })` whose trailing temp is the block's value.
                 return self.lower_do_value(do_body)
-            case Expr.EMatch(m_subj, m_arms):
+            case Expr.EMatch(m_subj, m_arms0):
+                mut em_synth = self.pn_is_synth_subject(m_subj)
+                mut em_nested = self.pn_arms_nested(m_arms0)
+                mut m_arms = m_arms0
+                if em_nested: m_arms = self.pn_desugar_arms(m_arms0, true)
                 # match-EXPRESSION: lower the subject, then lower EACH arm body as
                 # a `do:` value (its last bare expression is the arm's result).
                 # Pattern bindings are declared in the arm's scope (visible to the
@@ -13320,7 +13982,9 @@ extend Sema:
                     hm_arms.push(h_marm)
                     self.exit_scope()
                     hm_k = hm_k + 1
-                self.check_match_expr_exhaustive(hm_subj_ty.name, m_arms)
+                if em_nested and not em_synth:
+                    mut em_exh = self.pn_check_exhaustive(hm_subj_ty.name, m_arms0, true)
+                elif not em_synth: self.check_match_expr_exhaustive(hm_subj_ty.name, m_arms)
                 return box_hirexpr(HirExpr.EMatchExpr(hm_subj, hm_arms, hm_ty))
             case Expr.ELoop(loop_body):
                 # `loop:` expression — infinite loop; value comes from `break v`.

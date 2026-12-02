@@ -121,6 +121,12 @@ from std.async.thread import Atomic
 `Atomic[bool]` holds a flag: `Atomic.new(false)`, `f.store(true)`, and
 `f.load()` / `f.swap(v)` return `bool`.
 
+`Atomic[Pointer[T]]` holds a raw address (Rust's `AtomicPtr`): `Atomic.new(p)`, `a.store(p)`,
+`a.cas(expected, new)`, and `a.load()` / `a.swap(p)` return `Pointer[T]`. All of them take the
+same optional ordering argument. There is no atomic pointer arithmetic (`add`/`sub`/`increment`
+are `[E-6]`): load, compute the new address with `.offset(n)` inside `unsafe:`, and `cas` it in.
+Reading through the loaded pointer still needs `unsafe:`.
+
 ### Memory ordering
 
 Every operation is sequentially consistent unless you pass an ordering as a

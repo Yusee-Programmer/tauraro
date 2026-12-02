@@ -637,6 +637,14 @@ extend Formatter:
                     s = s + fs.get(i)
                     i = i + 1
                 return s + ")"
+            case Pattern.PVariantNested(tn, vn, subs):
+                mut s = tn + "." + vn + "("
+                mut i = 0
+                while i < subs.len:
+                    if i > 0: s = s + ", "
+                    s = s + self.pattern_str(subs.get(i))
+                    i = i + 1
+                return s + ")"
             case Pattern.PTuple(a, b): return "(" + a + ", " + b + ")"
             case Pattern.POr(pats):
                 mut s = ""

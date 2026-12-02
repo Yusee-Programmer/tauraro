@@ -13,6 +13,11 @@ there is no deprecation period.
 
 ### Added
 
+- Nested payload patterns: `case Option.Some(Option.Some(v)):`, `case Result.Ok(Option.None):`, `case Shape.Rect(1, h):` (variants, binders, `_` and literals at any depth, with guards), in `match` statements and expressions; such matches are checked for exhaustiveness with a pattern-matrix usefulness analysis (`[E-1]` names the first unmatched value, e.g. `Option.Some(Option.None)`).
+- `Atomic[Pointer[T]]` (std.async.thread): `new` / `load` / `store` / `swap` / `cas` with the optional memory-ordering argument; `load`/`swap` return `Pointer[T]`; atomic pointer arithmetic is `[E-6]`. C, native and LLVM backends.
+- Unbounded generic bodies: what a body does with a type parameter (methods, operators, fields) is checked against each call's concrete type, so a mismatch is `[G-1]` at the call instead of a late `[C-1]`/`[ICE]`; a method no type in the program provides is `[G-1]` at the definition.
+- `--strict`: `r = obj.m(xs)` / `mut r = obj.m(xs)` borrows `xs` when `m` returns `ref T from xs` (or the receiver for `from self`), like direct calls (roadmap 2.1); borrow-vs-borrow overlap is checked across basic blocks with CFG liveness (roadmap 2.3).
+
 - Null safety ([M-7]): `None` can no longer reach a class, interface or enum handle by any route: `return None` from `-> A` (used to segfault), an argument, a field store or a reassignment, including a variable that only ever holds `None`. Only `Option[T]` holds `None`.
 - [I-2] field initialisation: a bare `C()` leaves collection fields **and class / interface-typed fields** null; reading one before it is set is rejected (also for an immutable `b = C()`), and so is a call to a method or function that certainly reads it first (per-callee summary over the straight-line body, following `self.m()` / `g(x)` calls), e.g. `b.add2(7)` reaching `self.items.append` on a fresh `Bag()`.
 - [E-1] exhaustiveness for the built-in `Option` (`Some`/`None`) and `Result` (`Ok`/`Err`), in `match` statements and expressions; a `match` expression over an `int`/`str`/`bool` value needs `case _:` (or both `true` and `false`).
@@ -51,6 +56,10 @@ there is no deprecation period.
 - `scripts/asan_check.sh` builds through `tauraroc --debug` (so std C shims link), reports leaks as `LEAK` with `LEAKS=1`, and honours `tests/asan_leak_allow.list`.
 
 ### Fixed
+
+- `Result.Ok(v)` / `Result.Err(e)` written with the type name (as a call argument or an initialiser) generated C that did not compile; they now build the same value as bare `Ok(v)` / `Err(e)`.
+- Nightly-fuzz-found diagnostics (were late `[C-1]`/`[ICE]` or silent): a stray character between a field name and its type (`[LEX-2]`, any unknown character now is), a stray token in an `extern` block that dropped the return type (`[LEX-3]`), a field read on a `str` (`[E-6]`), an unknown method on a `Dict[str, T]` / `List[T]` parameter of a generic function (`[E-6]`), `tup.get(i)` typed by the tuple's elements (`[E-5]` when passed where another kind is expected), and a tuple literal returned into a declared tuple type with a wrong-kind slot (`[E-5]`; a `str` in an `int` slot used to print the pointer).
+- Privacy (`[V-1]`/`[V-2]`): a private method or field inherited from a base class declared in another module, and a private static method taken as a value (`mk = Fac.make`), are now rejected like direct uses.
 
 - Fuzz-found: `alloc[T](n)` with a non-int count (`alloc[int]("str")`) is `[E-5]` (was a late `[C-1]`).
 - A function-typed parameter or local whose name matches a top-level function is called as the local value (it was called as the global function: a late `[C-1]`); `std.async.once.Once.call` no longer needs a reserved parameter name.

@@ -65,7 +65,7 @@ echo "== REJECT corpus (must fail under --strict with the expected code) =="
 for src in tests/soundness/reject/*.tr; do
     [ -f "$src" ] || continue
     name="$(basename "$src" .tr)"
-    want="$(grep -oE '\[[A-Z]-[0-9]+\]' "$src" | head -1)"
+    want="$(grep -oE '\[[A-Z]+-[0-9]+\]' "$src" | head -1)"
     if [ -z "$want" ]; then echo "FAIL  $name (missing '# EXPECT: [CODE]' header)"; rej_fail=$((rej_fail+1)); continue; fi
     out="$("$TAURAROC" "$src" --strict --check 2>&1)"; rc=$?
     if [ "$rc" -eq 0 ]; then echo "FAIL  $name (compiled clean; expected $want)"; rej_fail=$((rej_fail+1)); continue; fi

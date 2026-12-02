@@ -96,6 +96,8 @@ category, with its cause, a triggering example, and the fix.
 | [TIER-1] | Tier | `--freestanding` without all four allocator hooks |
 | [TIER-2] | Tier | An allocator hook with the wrong signature |
 | [LEX-1] | Lexer | A source file contains a NUL byte |
+| [LEX-2] | Lexer | A character that cannot start any token |
+| [LEX-3] | Syntax | A stray token in an `extern` block |
 | [LNK-1] | Link | Undefined symbol at link time |
 | [LNK-2] | Link | Symbol defined more than once |
 | [LNK-3] | Link | Library not found |
@@ -795,6 +797,23 @@ The built-in `Option` and `Result` are checked the same way: `match o:` with onl
 no arm matches, so it needs a final `case _:` (a `bool` match may instead cover both `true` and
 `false`). A `match` *statement* over such values may still fall through, as in Python.
 
+Payload patterns may nest: `case Option.Some(Option.Some(v)):`, `case Result.Ok(Option.None):`,
+`case Shape.Rect(1, h):` (a literal or `_` in a payload position works too). A match whose arms
+nest is checked with a pattern-matrix (usefulness) analysis over the whole pattern, and the
+error names the first value no arm matches:
+
+```python
+def h(o: Option[Option[int]]) -> int:
+    match o:
+        case Option.Some(Option.Some(v)): return v
+        case Option.None: return 0
+    # E-1: the value 'Option.Some(Option.None)' is not matched by any arm
+    return -1
+```
+
+**FIX:** add an arm for the reported value (sub-patterns may be `_`), or a `case _:` arm.
+A nested pattern cannot appear inside an or-pattern (`|`); that is `[E-3]`.
+
 ---
 
 ### [E-1] (2): Explicit Call to `main()`
@@ -938,7 +957,8 @@ expression is not known for certain, so it never rejects a valid program.
 
 **Cause:** A method name that the receiver's type does not provide. Covered for
 `str`, `List`, `Dict`, `bool`, tuples, user classes and the `Chan` / `Mutex` /
-`RwLock` / `Atomic` / `ThreadLocal` / `Weak` built-ins.
+`RwLock` / `Atomic` / `ThreadLocal` / `Weak` built-ins. An `Atomic[Pointer[T]]` has no
+`add` / `sub` / `increment` / `decrement`: pointer arithmetic is not atomic.
 
 **FIX:** Check the spelling and that the variable holds the object you meant.
 
@@ -983,7 +1003,7 @@ that the type does not declare.
 
 **Message:** `function 'secret' is private to geometry.tr: it is declared without `pub`, so other modules cannot use it.` (also for types, module-level variables, methods, and `from m import name`)
 
-**Cause:** Everything is private to its source file unless declared `pub` (see [15 — Modules](15_modules.md#visibility-pub)). The unity build merges all modules into one namespace, so the compiler records each private name's owner file and rejects every use from another file. Methods that implement an interface method, and dunder hooks (`__str__`, ...), count as public.
+**Cause:** Everything is private to its source file unless declared `pub` (see [15 — Modules](15_modules.md#visibility-pub)). The unity build merges all modules into one namespace, so the compiler records each private name's owner file and rejects every use from another file. Methods that implement an interface method, and dunder hooks (`__str__`, ...), count as public. A method inherited from a base class is checked against the class that declares it (`d.secret()` on a `Derived(Base)` is rejected when `Base.secret` is private to another file), and so is a static method taken as a value without calling it (`mk = Fac.make`). Inherited fields follow the same rule as `[V-2]`.
 
 **FIX:** Add `pub` to the declaration if it is part of the module's API (`pub def`, `pub class`, `pub mut x = ...`), or go through one of the module's public functions.
 
@@ -1080,8 +1100,22 @@ describe(Point.init(1, 2))     # G-1: Point has no show()
 ```
 
 **FIX:** implement the interface's methods on the type, or add `implements Show`.
-(Bounds are checked at call sites; generic bodies are not yet checked against their
-bounds — see [Known Soundness Gaps](advanced/10_known_soundness_gaps.md), G-40.)
+
+A bounded body may only call methods its bounds declare (definition-site check). An
+**unbounded** type parameter keeps template behaviour, but the compiler records what the body
+does with it (methods called, operators applied, fields read) and checks each call's concrete
+type against that list, so a mismatch is a Tauraro diagnostic at the call instead of a late
+`[C-1]`:
+
+```python
+def add[T](a: T, b: T) -> T:
+    return a + b
+add(p, q)     # G-1: 'P' cannot be used as type parameter 'T' of 'add': its body applies '+'
+              # to a 'T' value, but 'P' does not support '+' (it defines no '__add__' method)
+```
+
+A method that no type in the program provides (`v.frob()` with no `frob` anywhere) is rejected
+at the definition itself, since no call could ever compile.
 
 ### [G-2] Cannot Infer Type Parameter
 
@@ -1314,6 +1348,12 @@ print(len(r))
 
 **FIX:** end the borrow's last use before the conflicting access begins (move the
 `print(len(r))` above the `append`), or copy the value.
+
+Two borrows conflict wherever they are created: a `mut ref` borrow created inside an `if`
+while a shared borrow made before the `if` is still used after it is rejected, using the same
+CFG liveness as the place check. A binding of a method call whose signature returns a borrow
+(`r = p.first(xs)` with `def first(self, xs: ref List[str]) -> ref str from xs`, or `-> ref T
+from self`) borrows that argument (or the receiver) exactly like a direct call does.
 
 ### [B-3] Mutation Through a Shared `ref` Parameter
 
@@ -1643,6 +1683,26 @@ These are reported by the driver around the C compile and link steps.
 
 **FIX:** source files must be text; remove the NUL byte (often a file saved as
 UTF-16, or a binary file passed by mistake).
+
+### [LEX-2] Unexpected Character
+
+**Message:** `[LEX-2] unexpected character in the source`
+
+**Cause:** a byte that is not part of any token (a stray non-ASCII byte outside a string or
+comment, `$`, a backtick). It is an error wherever it appears; some positions (between a
+field name and its type) used to skip it silently.
+
+**FIX:** remove it, or fix the file's encoding.
+
+### [LEX-3] Stray Token in an `extern` Block
+
+**Message:** `[LEX-3] unexpected token in an `extern` block`
+
+**Cause:** something other than a `def name(params) -> Type` line inside `extern "C":`, typically
+an extra `)` (`def getpid()) -> int`). The rest of the line used to be dropped, so the function
+silently returned `void`.
+
+**FIX:** write each C function as one `def` signature.
 
 ### [LNK-1] Undefined Symbol
 

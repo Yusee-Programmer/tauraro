@@ -3482,6 +3482,9 @@ pub class CGenerator:
             # method access on it compiles (a bare `__auto_type` over the void* slot is `void*`).
             if self.is_heap_class_tn(self.resolve_generic_tyname(pay_n)):
                 return self.resolve_generic_tyname(pay_n) + "* " + bind_c + " = (" + self.resolve_generic_tyname(pay_n) + "*)(" + slot + ");\n"
+            # a boxed value-struct payload (nested Option / Result / user enum, see wrap_voidp_arg)
+            if pay_n == "Option" or pay_n == "Result" or (self.enums.contains(pay_n) and not self.classes.contains(pay_n)):
+                return pay_n + " " + bind_c + " = *(" + pay_n + "*)(" + slot + ");\n"
         return "__auto_type " + bind_c + " = " + slot + ";\n"
 
     pub def gen_match_expr(self, subj: Pointer[HirExpr], arms: Vec[HirMatchArm], ty: AstType) -> str:
@@ -6253,12 +6256,12 @@ pub class CGenerator:
                         return "_tr_tls_new(" + tl2_v + ")"
                 mut oi_type_n = hir_expr_type(obj_inner).name
                 if oi_type_n == "Result":
-                    if variant == "ok":
+                    if variant == "ok" or variant == "Ok":
                         mut ok_val = "NULL"
                         if args.len > 0:
                             ok_val = self.wrap_voidp_arg(args.get(0))
                         return "((Result){.tag=Result_Ok, .data.Ok.val=" + ok_val + "})"
-                    elif variant == "err":
+                    elif variant == "err" or variant == "Err":
                         mut err_val = "NULL"
                         if args.len > 0:
                             err_val = self.wrap_voidp_arg(args.get(0))
@@ -6632,6 +6635,12 @@ pub class CGenerator:
             if self._is_fresh_str_expr(arg): return "_tr_str_box(" + s + ")"
             return "_tr_str_box(_tr_str_retain(" + s + "))"
         if self.value_types.contains(a_ty_n): return self.box_value(s, a_ty_n)
+        # A nested Option / Result / user-enum payload is a value struct: box a heap copy
+        # (a `(void*)` cast of a struct is not C). Read back by opt_payload_binding.
+        if a_ty_n == "Option" or a_ty_n == "Result" or (self.enums.contains(a_ty_n) and not self.classes.contains(a_ty_n)):
+            return self.box_value(s, a_ty_n)
+        if s.starts_with("((Option){"): return self.box_value(s, "Option")
+        if s.starts_with("((Result){"): return self.box_value(s, "Result")
         return "(void*)(" + s + ")"
 
     # Heap copy of a @value_type struct, for a void* Result/Option payload.
@@ -7284,12 +7293,12 @@ pub class CGenerator:
         if t_n == "Result":
             if obj_s == "Result":
                 # Static constructor: Result[T,E].ok(val) or Result[T,E].err(val)
-                if method == "ok":
+                if method == "ok" or method == "Ok":
                     mut ok_cv = "NULL"
                     if args.len > 0:
                         ok_cv = self.wrap_voidp_arg(args.get(0))
                     return "((Result){.tag=Result_Ok, .data.Ok.val=" + ok_cv + "})"
-                elif method == "err":
+                elif method == "err" or method == "Err":
                     mut err_cv = "NULL"
                     if args.len > 0:
                         err_cv = self.wrap_voidp_arg(args.get(0))
@@ -7706,6 +7715,21 @@ pub class CGenerator:
             elif method == "store" or method == "set" or method == "add" or method == "fetch_add" or method == "sub" or method == "fetch_sub" or method == "swap" or method == "exchange": _ord_n = 1
             elif method == "cas" or method == "compare_exchange": _ord_n = 2
             mut _at_bool = call_ty.name == "bool" and (method == "load" or method == "get" or method == "swap" or method == "exchange")
+            # Atomic[Pointer[T]]: the address lives in the 64-bit atomic slot; loads / swaps cast
+            # it back to the pointer type (stores and cas pass it through `(long long)(intptr_t)`).
+            if call_ty.name == "Pointer" and (method == "load" or method == "get" or method == "swap" or method == "exchange" or method == "load_relaxed" or method == "load_acquire" or method == "load_seqcst"):
+                mut _ap_call = ""
+                if method == "load" or method == "get":
+                    if args.len == 1: _ap_call = "_tr_atomic_load_ord(" + obj_s + ", (long long)(" + self.gen_expr(args.get(0)) + "))"
+                    else: _ap_call = "_tr_atomic_load(" + obj_s + ")"
+                elif method == "swap" or method == "exchange":
+                    mut _ap_v = "0LL"
+                    if args.len > 0: _ap_v = "(long long)(intptr_t)(" + self.gen_expr(args.get(0)) + ")"
+                    if args.len == 2: _ap_call = "_tr_atomic_swap_ord(" + obj_s + ", " + _ap_v + ", (long long)(" + self.gen_expr(args.get(1)) + "))"
+                    else: _ap_call = "_tr_atomic_swap(" + obj_s + ", " + _ap_v + ")"
+                else:
+                    _ap_call = "_tr_atomic_" + method + "(" + obj_s + ")"
+                return "((" + self.type_to_c(call_ty) + ")(intptr_t)(" + _ap_call + "))"
             if _ord_n >= 0 and args.len == _ord_n + 1:
                 mut _ord_fn = "_tr_atomic_load_ord"
                 if method == "store" or method == "set": _ord_fn = "_tr_atomic_store_ord"

@@ -92,6 +92,10 @@ pub enum Pattern:
     PVariantBindMany(type_name: str, variant: str, fields: Vec[str])
     PTuple(first: str, second: str)
     POr(patterns: Vec[Pattern])
+    # A variant pattern with at least one NESTED sub-pattern (`Option.Some(Option.Some(v))`,
+    # `Result.Ok(0)`). Each sub is PBind (a binder; `_` is PBind("_")), a variant or a literal.
+    # Sema rewrites it into the flat forms above plus a guard, so later stages never see it.
+    PVariantNested(type_name: str, variant: str, subs: Vec[Pattern])
 
 pub enum Ownership:
     Own

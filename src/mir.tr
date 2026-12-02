@@ -1491,6 +1491,18 @@ def borrower_live_after(blk: MirBlock, after_idx: int, name: str, lo: LiveSet) -
     if set_contains(tu, name): return true
     return lo.has(name)
 
+# Is borrower `a` live at the point where borrow `c` is created (its declaring statement
+# included)? Only when c's block is reachable from a's creation.
+def _borrow_live_at_creation(mf: MirFunction, live: Vec[LiveSet], a: BorrowEdge, c: BorrowEdge) -> bool:
+    if a.decl_block < 0 or a.decl_block >= mf.blocks.len or c.decl_block < 0 or c.decl_block >= mf.blocks.len: return false
+    mut reach = _reach_from(mf, a.decl_block)
+    if not reach.get(c.decl_block): return false
+    mut cblk = mf.blocks.get(c.decl_block)
+    mut cidx = c.decl_idx
+    if cidx < 0: cidx = _decl_index(cblk, c.borrower)
+    if cidx < 0: return false
+    return borrower_live_after(cblk, cidx - 1, a.borrower, live.get(c.decl_block))
+
 # Aliasing-XOR-mutability (item 1, --strict): borrow-vs-borrow overlap [B-1] (within-block,
 # NLL interval) + the "place" half [B-2]: an invalidation (reassign / move / mutating method
 # call) of a borrowed source, or ANY use of an exclusively-borrowed source, while the borrower
@@ -1600,6 +1612,15 @@ pub def mir_borrow_conflicts(hf: HirFunction, mutating_methods: Map[str, bool]) 
                         mut kind = "a mutable borrow"
                         if not (bi.is_exclusive and bj.is_exclusive): kind = "a mutable and a shared borrow"
                         out.push("'" + bi.borrower + "' and '" + bj.borrower + "' are " + kind + " of '" + bi.source + "' that are live at the same time")
+                elif bj.decl_block >= 0 and bj.decl_block < mf.blocks.len and bi.source == bj.source and (bi.is_exclusive or bj.is_exclusive):
+                    # Roadmap 2.3: the two borrows are created in DIFFERENT basic blocks. They
+                    # overlap when one is created (on a path reachable from the other's
+                    # creation) while the other borrower is still live (NLL liveness follows
+                    # the CFG, so a borrow that is dead on that path does not count).
+                    if _borrow_live_at_creation(mf, live, bi, bj) or _borrow_live_at_creation(mf, live, bj, bi):
+                        mut kind2 = "a mutable borrow"
+                        if not (bi.is_exclusive and bj.is_exclusive): kind2 = "a mutable and a shared borrow"
+                        out.push("'" + bi.borrower + "' and '" + bj.borrower + "' are " + kind2 + " of '" + bi.source + "' that are live at the same time")
                 j = j + 1
         i = i + 1
     return out

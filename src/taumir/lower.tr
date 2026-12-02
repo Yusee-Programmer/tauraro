@@ -1736,6 +1736,15 @@ def _box_call(m: LModule, lf: LFunc, selfv: int, rtfn: str, margs: Vec[Pointer[H
         return selfv
     mut d = lf.new_vreg()
     lf.emit(LInst.ICall(d, rtfn, a))
+    if rtag == 4:
+        # A C `bool` result is only defined in the low byte of the return register (a cmpxchg
+        # leaves the old value in the rest of rax), so mask it to 0/1 before using it as an i64.
+        mut bm = lf.new_vreg()
+        lf.emit(LInst.IConst(bm, 255))
+        mut bd = lf.new_vreg()
+        lf.emit(LInst.IBinOp(bd, "&", d, bm))
+        lf.set_vreg_type(bd, rtag)
+        return bd
     lf.set_vreg_type(d, rtag)
     return d
 

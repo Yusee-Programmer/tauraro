@@ -573,7 +573,8 @@ typedef enum {
     Pattern_PVariantBind,
     Pattern_PVariantBindMany,
     Pattern_PTuple,
-    Pattern_POr
+    Pattern_POr,
+    Pattern_PVariantNested
 } Pattern_tag;
 
 typedef struct Pattern {
@@ -613,6 +614,11 @@ typedef struct Pattern {
         struct {
             List_Pattern* patterns;
         } POr;
+        struct {
+            TrStr type_name;
+            TrStr variant;
+            List_Pattern* subs;
+        } PVariantNested;
     } data;
 } Pattern;
 
@@ -626,8 +632,9 @@ static inline __attribute__((always_inline)) Pattern Pattern_ctor_PVariantBind(T
 static inline __attribute__((always_inline)) Pattern Pattern_ctor_PVariantBindMany(TrStr type_name, TrStr variant, List_TrStr* fields) { Pattern _r = {.tag=Pattern_PVariantBindMany}; _r.data.PVariantBindMany.type_name = _tr_str_retain(type_name); _r.data.PVariantBindMany.variant = _tr_str_retain(variant); _r.data.PVariantBindMany.fields = fields; return _r; }
 static inline __attribute__((always_inline)) Pattern Pattern_ctor_PTuple(TrStr first, TrStr second) { Pattern _r = {.tag=Pattern_PTuple}; _r.data.PTuple.first = _tr_str_retain(first); _r.data.PTuple.second = _tr_str_retain(second); return _r; }
 static inline __attribute__((always_inline)) Pattern Pattern_ctor_POr(List_Pattern* patterns) { Pattern _r = {.tag=Pattern_POr}; _r.data.POr.patterns = patterns; return _r; }
+static inline __attribute__((always_inline)) Pattern Pattern_ctor_PVariantNested(TrStr type_name, TrStr variant, List_Pattern* subs) { Pattern _r = {.tag=Pattern_PVariantNested}; _r.data.PVariantNested.type_name = _tr_str_retain(type_name); _r.data.PVariantNested.variant = _tr_str_retain(variant); _r.data.PVariantNested.subs = subs; return _r; }
 
-static inline void Pattern_drop(Pattern* _e) { switch (_e->tag) { case Pattern_PBind: _tr_str_release(_e->data.PBind.name); break; case Pattern_PLitStr: _tr_str_release(_e->data.PLitStr.val); break; case Pattern_PVariant: _tr_str_release(_e->data.PVariant.type_name); _tr_str_release(_e->data.PVariant.variant); break; case Pattern_PVariantBind: _tr_str_release(_e->data.PVariantBind.type_name); _tr_str_release(_e->data.PVariantBind.variant); _tr_str_release(_e->data.PVariantBind.field); break; case Pattern_PVariantBindMany: _tr_str_release(_e->data.PVariantBindMany.type_name); _tr_str_release(_e->data.PVariantBindMany.variant); break; case Pattern_PTuple: _tr_str_release(_e->data.PTuple.first); _tr_str_release(_e->data.PTuple.second); break; default: break; } }
+static inline void Pattern_drop(Pattern* _e) { switch (_e->tag) { case Pattern_PBind: _tr_str_release(_e->data.PBind.name); break; case Pattern_PLitStr: _tr_str_release(_e->data.PLitStr.val); break; case Pattern_PVariant: _tr_str_release(_e->data.PVariant.type_name); _tr_str_release(_e->data.PVariant.variant); break; case Pattern_PVariantBind: _tr_str_release(_e->data.PVariantBind.type_name); _tr_str_release(_e->data.PVariantBind.variant); _tr_str_release(_e->data.PVariantBind.field); break; case Pattern_PVariantBindMany: _tr_str_release(_e->data.PVariantBindMany.type_name); _tr_str_release(_e->data.PVariantBindMany.variant); break; case Pattern_PTuple: _tr_str_release(_e->data.PTuple.first); _tr_str_release(_e->data.PTuple.second); break; case Pattern_PVariantNested: _tr_str_release(_e->data.PVariantNested.type_name); _tr_str_release(_e->data.PVariantNested.variant); break; default: break; } }
 
 typedef enum {
     Ownership_Own,
@@ -2993,6 +3000,10 @@ static void _trdrop_Scope(void* vp) {
 #define Sema_STRUCT_DEFINED
 typedef struct Sema {
     size_t __rc;
+    long long pn_ctr;
+    List_TrStr* pn_lits;
+    TrMap* gen_reqs;
+    List_TrStr* gen_insts;
     List_TrStr* sendable_tparams;
     TrMap* unset_fields;
     List_TrStr* esc_keep;
@@ -3133,6 +3144,9 @@ typedef struct Sema {
 } Sema;
 static void _trdrop_Sema(void* vp) {
     Sema* self = (Sema*)vp; (void)self;
+    List_TrStr_free(self->pn_lits);
+    Dict_free_strval(self->gen_reqs);
+    List_TrStr_free(self->gen_insts);
     List_TrStr_free(self->esc_keep);
     List_TrStr_free(self->esc_src);
     _tr_str_release(self->unset_skip);
@@ -4327,6 +4341,7 @@ __attribute__((hot)) Stmt* Parser_parse_for_stmt(Parser* self);
 __attribute__((hot)) Stmt* Parser_parse_match_stmt(Parser* self);
 __attribute__((hot)) List_ptr* Parser_parse_match_arms(Parser* self);
 __attribute__((hot)) Pattern Parser_parse_pattern(Parser* self);
+__attribute__((hot)) Pattern Parser_parse_sub_pattern(Parser* self);
 __attribute__((hot)) bool Parser__ast_simple(Parser* self, Expr* e);
 __attribute__((hot)) Stmt* Parser_mk_aug(Parser* self, Expr* lhs, TrStr op, Expr* rhs);
 __attribute__((hot)) List_ptr* Parser_parse_comp_generators(Parser* self);
@@ -4472,6 +4487,7 @@ __attribute__((hot)) bool _pwrite_hits(List_ptr* pws, long long blk, long long i
 __attribute__((hot)) List_bool* _reach_from(MirFunction* mf, long long start);
 __attribute__((hot)) long long _decl_index(MirBlock* blk, TrStr name);
 __attribute__((hot)) bool borrower_live_after(MirBlock* blk, long long after_idx, TrStr name, LiveSet* lo);
+__attribute__((hot)) bool _borrow_live_at_creation(MirFunction* mf, List_ptr* live, BorrowEdge* a, BorrowEdge* c);
 __attribute__((hot)) TrStr mir_unchecked_kind(HirFunction* hf);
 __attribute__((hot)) List_TrStr* mir_borrow_conflicts(HirFunction* hf, TrMap* mutating_methods);
 __attribute__((hot)) List_TrStr* mir_shared_ref_param_violations(HirFunction* hf, TrMap* mutating_methods);
@@ -4639,8 +4655,10 @@ __attribute__((hot)) void Sema_build_privacy(Sema* self, Program* prog);
 __attribute__((hot)) TrStr Sema_priv_violation(Sema* self, TrStr key);
 __attribute__((hot)) void Sema_priv_use_name(Sema* self, TrStr n, bool is_call);
 __attribute__((hot)) TrStr Sema_priv_field_list(Sema* self, TrStr cn);
-__attribute__((hot)) void Sema_priv_use_field(Sema* self, TrStr cn, TrStr prop);
-__attribute__((hot)) void Sema_priv_use_method(Sema* self, TrStr cn, TrStr m);
+__attribute__((hot)) TrStr Sema_priv_member_owner(Sema* self, TrStr kind, TrStr cn, TrStr m, long long depth);
+__attribute__((hot)) void Sema_priv_use_field(Sema* self, TrStr cn0, TrStr prop);
+__attribute__((hot)) void Sema_priv_use_method(Sema* self, TrStr cn0, TrStr m);
+__attribute__((hot)) bool Sema_priv_iface_method(Sema* self, TrStr cn, TrStr m);
 __attribute__((hot)) bool Sema__wl_is_path(Sema* self, Expr* e);
 __attribute__((hot)) TrStr Sema__wl_root(Sema* self, Expr* e);
 __attribute__((hot)) TrStr Sema__wl_path_ty(Sema* self, Expr* e, List_TrStr* guards, List_TrStr* gtys);
@@ -4788,6 +4806,7 @@ __attribute__((hot)) void Sema_set_borrows_region(Sema* self, TrStr name, TrStr 
 __attribute__((hot)) TrStr Sema_compute_region(Sema* self, Expr* e);
 __attribute__((hot)) bool Sema_region_outlives(Sema* self, TrStr longer, TrStr shorter);
 __attribute__((hot)) TrStr Sema__call_borrow_source(Sema* self, Expr* val);
+__attribute__((hot)) TrStr Sema__method_borrow_source(Sema* self, Expr* val);
 __attribute__((hot)) bool Sema_field_is_borrow(Sema* self, Expr* obj, TrStr field);
 __attribute__((hot)) void Sema_mark_str_arg(Sema* self, HirExpr* e);
 __attribute__((hot)) void Sema_mark_escaped_str_args(Sema* self, HirExpr* e);
@@ -4913,6 +4932,31 @@ __attribute__((hot)) void Sema_declare_pattern_binds_typed(Sema* self, Pattern p
 __attribute__((hot)) void Sema_check_pattern_subject(Sema* self, Pattern pat, HirExpr* hsubj);
 __attribute__((hot)) List_TrStr* Sema_match_variants_of(Sema* self, TrStr ty_name);
 __attribute__((hot)) bool Sema__variant_covered(Sema* self, List_TrStr* covered, TrStr vn);
+__attribute__((hot)) void Sema_gen_req_add(Sema* self, TrStr ty_n, TrStr kind, TrStr name);
+__attribute__((hot)) bool Sema__tp_has_bound(Sema* self, TrStr t);
+__attribute__((hot)) bool Sema_any_type_has_method(Sema* self, TrStr m);
+__attribute__((hot)) void Sema_gen_inst_add(Sema* self, TrStr fname, List_ptr* hargs);
+__attribute__((hot)) List_TrStr* Sema__gen_split(Sema* self, TrStr s, TrStr sep);
+__attribute__((hot)) TrStr Sema_gen_use_missing(Sema* self, TrStr cn, TrStr kind, TrStr name);
+__attribute__((hot)) void Sema_check_generic_insts(Sema* self);
+__attribute__((hot)) bool Sema_pn_arms_nested(Sema* self, List_ptr* arms);
+__attribute__((hot)) bool Sema_pn_is_synth_subject(Sema* self, Expr* e);
+__attribute__((hot)) Block** Sema_pn_block1(Sema* self, Stmt* st);
+__attribute__((hot)) Expr* Sema_pn_test(Sema* self, TrStr nm, Pattern sub, Expr* g);
+__attribute__((hot)) List_ptr* Sema_pn_desugar_arms(Sema* self, List_ptr* arms, bool is_expr);
+__attribute__((hot)) TrStr Sema_pn_norm_variant(Sema* self, TrStr tn, TrStr vn);
+__attribute__((hot)) TrStr Sema_pn_ser(Sema* self, Pattern p);
+__attribute__((hot)) TrStr Sema_pn_head(Sema* self, TrStr c);
+__attribute__((hot)) List_TrStr* Sema_pn_args(Sema* self, TrStr c);
+__attribute__((hot)) List_TrStr* Sema_pn_split(Sema* self, TrStr row, long long n);
+__attribute__((hot)) TrStr Sema_pn_join(Sema* self, List_TrStr* cells, long long from_i);
+__attribute__((hot)) TrStr Sema_pn_head_type(Sema* self, TrStr h);
+__attribute__((hot)) List_TrStr* Sema_pn_ctors_of(Sema* self, TrStr ty);
+__attribute__((hot)) long long Sema_pn_decl_arity(Sema* self, TrStr head);
+__attribute__((hot)) TrStr Sema_pn_ctor_cell(Sema* self, TrStr head, List_TrStr* args, long long a);
+__attribute__((hot)) TrStr Sema_pn_useful(Sema* self, List_TrStr* rows, long long n, List_i64* fuel);
+__attribute__((hot)) TrStr Sema_pn_show(Sema* self, TrStr c);
+__attribute__((hot)) bool Sema_pn_check_exhaustive(Sema* self, TrStr ty_name, List_ptr* arms, bool is_expr);
 __attribute__((hot)) void Sema_check_match_expr_exhaustive(Sema* self, TrStr ty_name, List_ptr* arms);
 __attribute__((hot)) void Sema_check_match_expr_literal_cover(Sema* self, TrStr ty_name, List_ptr* arms);
 __attribute__((hot)) HirExpr* Sema_retype_none(Sema* self, HirExpr* e, AstType* expected);

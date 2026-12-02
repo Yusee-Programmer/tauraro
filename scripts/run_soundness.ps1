@@ -33,7 +33,7 @@ $rejPass = 0; $rejFail = 0; $accPass = 0; $accFail = 0
 Write-Host "== REJECT corpus (must fail under --strict with the expected code) =="
 foreach ($src in (Get-ChildItem -Path tests/soundness/reject -Filter *.tr -ErrorAction SilentlyContinue | Sort-Object Name)) {
     $name = $src.BaseName
-    $m = [regex]::Match((Get-Content $src.FullName -Raw), '\[[A-Z]-[0-9]+\]')
+    $m = [regex]::Match((Get-Content $src.FullName -Raw), '\[[A-Z]+-[0-9]+\]')
     if (-not $m.Success) { Write-Host "FAIL  $name (missing '# EXPECT: [CODE]' header)"; $rejFail++; continue }
     $want = $m.Value
     $out = & $TAURAROC $src.FullName --strict --check 2>&1 | Out-String

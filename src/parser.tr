@@ -1528,16 +1528,26 @@ extend Parser:
                             case Token.LParen:
                                 self.pos = self.pos + 1
                                 mut fields = Vec[str].init(4)
+                                mut subs = Vec[Pattern].init(4)
+                                mut nested = false
                                 while self.peek() != Token.RParen and self.peek() != Token.Eof:
-                                    mut fname = self.consume_ident()
-                                    if fname == "":
+                                    mut sp_start = self.pos
+                                    mut sp = self.parse_sub_pattern()
+                                    if self.pos == sp_start:
                                         self.pos = self.pos + 1
                                     else:
-                                        fields.push(fname)
+                                        match sp:
+                                            case Pattern.PBind(fname): fields.push(fname)
+                                            case _:
+                                                nested = true
+                                                fields.push("_")
+                                        subs.push(sp)
                                     if self.peek() == Token.Comma:
                                         self.pos = self.pos + 1
                                 if self.peek() == Token.RParen:
                                     self.pos = self.pos + 1
+                                if nested:
+                                    return Pattern.PVariantNested(type_name, variant, subs)
                                 if fields.len == 1:
                                     return Pattern.PVariantBind(type_name, variant, fields.get(0))
                                 return Pattern.PVariantBindMany(type_name, variant, fields)
@@ -1561,6 +1571,33 @@ extend Parser:
                 return Pattern.PLitStr(s, blen)
             case _:
                 pass
+        return Pattern.PWild
+
+    # One payload position of a variant pattern: a binder (`v`, `_`), a nested variant pattern
+    # (`Option.Some(v)`, `Color.Red`) or a literal (`0`, `-1`, `"x"`, `true`). Consumes nothing
+    # when the token cannot start a pattern (the caller then skips it).
+    pub def parse_sub_pattern(self) -> Pattern:
+        match self.peek():
+            case Token.Ident(_):
+                if self.pos + 1 < self.tokens.len and self.tokens.get(self.pos + 1) == Token.Dot:
+                    return self.parse_pattern()
+                mut nm = self.consume_ident()
+                return Pattern.PBind(nm)
+            case Token.Minus:
+                if self.pos + 1 < self.tokens.len:
+                    match self.tokens.get(self.pos + 1):
+                        case Token.IntLit(nv):
+                            self.pos = self.pos + 2
+                            return Pattern.PLitInt(0 - nv)
+                        case _: pass
+                return Pattern.PWild
+            case Token.IntLit(_): return self.parse_pattern()
+            case Token.StrLit(_, _): return self.parse_pattern()
+            case Token.KwTrue: return self.parse_pattern()
+            case Token.KwFalse: return self.parse_pattern()
+            case _: pass
+        mut nm2 = self.consume_ident()
+        if nm2 != "": return Pattern.PBind(nm2)
         return Pattern.PWild
 
     # An expression whose evaluation runs no code and has no side effects.
@@ -2586,7 +2623,8 @@ extend Parser:
                 case Token.Error(em):
                     # A lexer-level error (unknown char, inconsistent indentation):
                     # report its own message verbatim rather than "unexpected token".
-                    self.emit_diag(em, "")
+                    # (an unknown character was already reported by parse_program)
+                    if em != "?": self.emit_diag(em, "")
                     self.pos = self.pos + 1
                     return box_expr(Expr.ELitNone)
                 case _: pass
@@ -2802,6 +2840,19 @@ extend Parser:
             self.emit_diag("this construct is nested too deeply", "the compiler supports at most 120 nested brackets, 100 nested blocks or 120 chained prefix operators - split the expression or move the inner part into a helper function.")
             self.pos = self.tokens.len
             return prog
+        # A character the lexer does not know (a stray non-ASCII byte outside a string, `$`, ...)
+        # is an error wherever it appears: some positions (a field's `:`) used to skip it silently.
+        mut ue_saved = self.pos
+        mut ue = 0
+        while ue < self.tokens.len:
+            match self.tokens.get(ue):
+                case Token.Error(uem):
+                    if uem == "?":
+                        self.pos = ue
+                        self.emit_diag("[LEX-2] unexpected character in the source", "remove it, or check the encoding (a stray byte from a bad copy/paste is the usual cause); only identifiers, operators and punctuation may appear outside strings and comments.")
+                case _: pass
+            ue = ue + 1
+        self.pos = ue_saved
         self.skip_newlines_and_indent()
         while not self.at_end():
             # Skip blank lines and block-closing dedents between top-level items.
@@ -3758,8 +3809,16 @@ extend Parser:
                             m.params.pop()
                             m.is_variadic = true
                     fl.push(m)
-                case _:
+                case Token.StrLit(_, _):
                     self.pos = self.pos + 1
+                case Token.KwPass | Token.Newline | Token.Indent:
+                    self.pos = self.pos + 1
+                case _:
+                    # A stray token after a declaration (`def getpid()) -> int`) used to be skipped,
+                    # silently dropping the rest of the signature (the return type became void).
+                    self.emit_diag("[LEX-3] unexpected token in an `extern` block", "each line declares one C function: `def name(param: Type, ...) -> Type` - check for an extra ')' or a missing ':'.")
+                    while self.peek() != Token.Newline and self.peek() != Token.Dedent and self.peek() != Token.Eof:
+                        self.pos = self.pos + 1
         if self.peek() == Token.Dedent:
             self.pos = self.pos + 1
         return box_decl(Decl.DExtern(abi, fl))

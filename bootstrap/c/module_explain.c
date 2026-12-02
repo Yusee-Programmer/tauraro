@@ -160,7 +160,7 @@ __attribute__((hot)) TrStr explain_code(TrStr code) {
 #line 37 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("E-1", 3LL)))) {
 #line 37 "src/explain.tr"
-        return _tr_str_lit_len("[E-1] Existence: (1) Non-exhaustive `match`; (2) explicit `main()` call; (3) no such method on type\n\n[E-1] (1): Non-Exhaustive `match`\n\nMessage: `Non-exhaustive match on 'Color': missing variant 'Blue'`\n\nCause: A `match` on an `enum` value does not cover every variant and has\nno wildcard (`_`) arm.\n\n    enum Color:\n        Red\n        Green\n        Blue\n    \n    def name(c: Color) -> str:\n        match c:\n            Color.Red:   return \"red\"\n            Color.Green: return \"green\"\n        # E-1: missing variant 'Blue'\n\nFIX: Add a `Color.Blue` arm, or a wildcard `_:` arm.\n\nThe built-in `Option` and `Result` are checked the same way: `match o:` with only a\n`case Option.Some(v):` arm is `[E-1] ... missing variant: None` (and a `Result` match needs\n`Err`). A `match` expression over an `int`, `str`, `float` or `bool` value has no value when\nno arm matches, so it needs a final `case _:` (a `bool` match may instead cover both `true` and\n`false`). A `match` *statement* over such values may still fall through, as in Python.\n\n[E-1] (2): Explicit Call to `main()`\n\nMessage: `Explicit call to 'main()' is forbidden. The compiler automatically invokes main() as the program entry point.`\n\n    def main():\n        print(\"hi\")\n        main()    # E-1: explicit call to main() is forbidden\n\nFIX: Remove the `main()` call — the compiler invokes it automatically.\n\n[E-1] (3): No Method Found on Type\n\nMessage: `No method 'foo' found on type 'Bar'.`\n\nCause: A method call `obj.foo(...)` was made on a value whose class `Bar`\n(nor any base class) declares a method `foo`, and `foo` is not a universal\ndunder/built-in (`init`, `to_str`, `__eq__`, ...) or a compiler-dispatched\nmethod on a built-in type (`Thread`, `Mutex`, `File`, `OS`, ...).\n\n    pub class Foo:\n        pub x: int\n    \n    def main():\n        mut f = Foo()\n        f.nonexistent_method()   # E-1: no method 'nonexistent_method' found on type 'Foo'\n\nFIX: Define `pub def nonexistent_method(self, ...)` in `Foo`, or add it via\n`extend Foo:` on `Foo` or a base class.\n\nReference: docs/lang/19_compiler_errors.md", 2074LL);
+        return _tr_str_lit_len("[E-1] Existence: (1) Non-exhaustive `match`; (2) explicit `main()` call; (3) no such method on type\n\n[E-1] (1): Non-Exhaustive `match`\n\nMessage: `Non-exhaustive match on 'Color': missing variant 'Blue'`\n\nCause: A `match` on an `enum` value does not cover every variant and has\nno wildcard (`_`) arm.\n\n    enum Color:\n        Red\n        Green\n        Blue\n    \n    def name(c: Color) -> str:\n        match c:\n            Color.Red:   return \"red\"\n            Color.Green: return \"green\"\n        # E-1: missing variant 'Blue'\n\nFIX: Add a `Color.Blue` arm, or a wildcard `_:` arm.\n\nThe built-in `Option` and `Result` are checked the same way: `match o:` with only a\n`case Option.Some(v):` arm is `[E-1] ... missing variant: None` (and a `Result` match needs\n`Err`). A `match` expression over an `int`, `str`, `float` or `bool` value has no value when\nno arm matches, so it needs a final `case _:` (a `bool` match may instead cover both `true` and\n`false`). A `match` *statement* over such values may still fall through, as in Python.\n\nPayload patterns may nest: `case Option.Some(Option.Some(v)):`, `case Result.Ok(Option.None):`,\n`case Shape.Rect(1, h):` (a literal or `_` in a payload position works too). A match whose arms\nnest is checked with a pattern-matrix (usefulness) analysis over the whole pattern, and the\nerror names the first value no arm matches:\n\n    def h(o: Option[Option[int]]) -> int:\n        match o:\n            case Option.Some(Option.Some(v)): return v\n            case Option.None: return 0\n        # E-1: the value 'Option.Some(Option.None)' is not matched by any arm\n        return -1\n\nFIX: add an arm for the reported value (sub-patterns may be `_`), or a `case _:` arm.\nA nested pattern cannot appear inside an or-pattern (`|`); that is `[E-3]`.\n\n[E-1] (2): Explicit Call to `main()`\n\nMessage: `Explicit call to 'main()' is forbidden. The compiler automatically invokes main() as the program entry point.`\n\n    def main():\n        print(\"hi\")\n        main()    # E-1: explicit call to main() is forbidden\n\nFIX: Remove the `main()` call — the compiler invokes it automatically.\n\n[E-1] (3): No Method Found on Type\n\nMessage: `No method 'foo' found on type 'Bar'.`\n\nCause: A method call `obj.foo(...)` was made on a value whose class `Bar`\n(nor any base class) declares a method `foo`, and `foo` is not a universal\ndunder/built-in (`init`, `to_str`, `__eq__`, ...) or a compiler-dispatched\nmethod on a built-in type (`Thread`, `Mutex`, `File`, `OS`, ...).\n\n    pub class Foo:\n        pub x: int\n    \n    def main():\n        mut f = Foo()\n        f.nonexistent_method()   # E-1: no method 'nonexistent_method' found on type 'Foo'\n\nFIX: Define `pub def nonexistent_method(self, ...)` in `Foo`, or add it via\n`extend Foo:` on `Foo` or a base class.\n\nReference: docs/lang/19_compiler_errors.md", 2816LL);
     }
 #line 38 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("E-2", 3LL)))) {
@@ -185,7 +185,7 @@ __attribute__((hot)) TrStr explain_code(TrStr code) {
 #line 42 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("E-6", 3LL)))) {
 #line 42 "src/explain.tr"
-        return _tr_str_lit_len("[E-6] Existence: A method that the receiver type does not have\n\n[E-6] No Such Method\n\nMessage: `a List has no method 'push_back()'.` / `[E-1] No method 'x' found on type 'T'.`\n\nCause: A method name that the receiver's type does not provide. Covered for\n`str`, `List`, `Dict`, `bool`, tuples, user classes and the `Chan` / `Mutex` /\n`RwLock` / `Atomic` / `ThreadLocal` / `Weak` built-ins.\n\nFIX: Check the spelling and that the variable holds the object you meant.\n\nReference: docs/lang/19_compiler_errors.md", 506LL);
+        return _tr_str_lit_len("[E-6] Existence: A method that the receiver type does not have\n\n[E-6] No Such Method\n\nMessage: `a List has no method 'push_back()'.` / `[E-1] No method 'x' found on type 'T'.`\n\nCause: A method name that the receiver's type does not provide. Covered for\n`str`, `List`, `Dict`, `bool`, tuples, user classes and the `Chan` / `Mutex` /\n`RwLock` / `Atomic` / `ThreadLocal` / `Weak` built-ins. An `Atomic[Pointer[T]]` has no\n`add` / `sub` / `increment` / `decrement`: pointer arithmetic is not atomic.\n\nFIX: Check the spelling and that the variable holds the object you meant.\n\nReference: docs/lang/19_compiler_errors.md", 614LL);
     }
 #line 43 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("E-7", 3LL)))) {
@@ -210,7 +210,7 @@ __attribute__((hot)) TrStr explain_code(TrStr code) {
 #line 47 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("V-1", 3LL)))) {
 #line 47 "src/explain.tr"
-        return _tr_str_lit_len("[V-1] Visibility: A non-`pub` function, class/enum/interface, module-level variable or method used (or imported) from another module\n\n[V-1] Private Item Used From Another Module\n\nMessage: `function 'secret' is private to geometry.tr: it is declared without `pub`, so other modules cannot use it.` (also for types, module-level variables, methods, and `from m import name`)\n\nCause: Everything is private to its source file unless declared `pub` (see 15 — Modules). The unity build merges all modules into one namespace, so the compiler records each private name's owner file and rejects every use from another file. Methods that implement an interface method, and dunder hooks (`__str__`, ...), count as public.\n\nFIX: Add `pub` to the declaration if it is part of the module's API (`pub def`, `pub class`, `pub mut x = ...`), or go through one of the module's public functions.\n\nReference: docs/lang/19_compiler_errors.md", 922LL);
+        return _tr_str_lit_len("[V-1] Visibility: A non-`pub` function, class/enum/interface, module-level variable or method used (or imported) from another module\n\n[V-1] Private Item Used From Another Module\n\nMessage: `function 'secret' is private to geometry.tr: it is declared without `pub`, so other modules cannot use it.` (also for types, module-level variables, methods, and `from m import name`)\n\nCause: Everything is private to its source file unless declared `pub` (see 15 — Modules). The unity build merges all modules into one namespace, so the compiler records each private name's owner file and rejects every use from another file. Methods that implement an interface method, and dunder hooks (`__str__`, ...), count as public. A method inherited from a base class is checked against the class that declares it (`d.secret()` on a `Derived(Base)` is rejected when `Base.secret` is private to another file), and so is a static method taken as a value without calling it (`mk = Fac.make`). Inherited fields follow the same rule as `[V-2]`.\n\nFIX: Add `pub` to the declaration if it is part of the module's API (`pub def`, `pub class`, `pub mut x = ...`), or go through one of the module's public functions.\n\nReference: docs/lang/19_compiler_errors.md", 1231LL);
     }
 #line 48 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("V-2", 3LL)))) {
@@ -260,7 +260,7 @@ __attribute__((hot)) TrStr explain_code(TrStr code) {
 #line 57 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("G-1", 3LL)))) {
 #line 57 "src/explain.tr"
-        return _tr_str_lit_len("[G-1] Generics: A type argument does not satisfy its bound (`T: Iface`)\n\n[G-1] Type Does Not Satisfy a Generic Bound\n\nMessage: `Type 'Point' does not satisfy the bound 'Show' required by type parameter 'T' of 'describe'.`\n\nCause: a generic function or class declares `T: Iface`, and a call or\ninstantiation supplies a type that does not provide the interface's methods.\n\n    interface Show:\n        def show(self) -> str\n    def describe[T: Show](v: T) -> str:\n        return v.show()\n    describe(Point.init(1, 2))     # G-1: Point has no show()\n\nFIX: implement the interface's methods on the type, or add `implements Show`.\n(Bounds are checked at call sites; generic bodies are not yet checked against their\nbounds — see Known Soundness Gaps, G-40.)\n\nReference: docs/lang/19_compiler_errors.md", 797LL);
+        return _tr_str_lit_len("[G-1] Generics: A type argument does not satisfy its bound (`T: Iface`)\n\n[G-1] Type Does Not Satisfy a Generic Bound\n\nMessage: `Type 'Point' does not satisfy the bound 'Show' required by type parameter 'T' of 'describe'.`\n\nCause: a generic function or class declares `T: Iface`, and a call or\ninstantiation supplies a type that does not provide the interface's methods.\n\n    interface Show:\n        def show(self) -> str\n    def describe[T: Show](v: T) -> str:\n        return v.show()\n    describe(Point.init(1, 2))     # G-1: Point has no show()\n\nFIX: implement the interface's methods on the type, or add `implements Show`.\n\nA bounded body may only call methods its bounds declare (definition-site check). An\nunbounded type parameter keeps template behaviour, but the compiler records what the body\ndoes with it (methods called, operators applied, fields read) and checks each call's concrete\ntype against that list, so a mismatch is a Tauraro diagnostic at the call instead of a late\n`[C-1]`:\n\n    def add[T](a: T, b: T) -> T:\n        return a + b\n    add(p, q)     # G-1: 'P' cannot be used as type parameter 'T' of 'add': its body applies '+'\n                  # to a 'T' value, but 'P' does not support '+' (it defines no '__add__' method)\n\nA method that no type in the program provides (`v.frob()` with no `frob` anywhere) is rejected\nat the definition itself, since no call could ever compile.\n\nReference: docs/lang/19_compiler_errors.md", 1445LL);
     }
 #line 58 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("G-2", 3LL)))) {
@@ -295,7 +295,7 @@ __attribute__((hot)) TrStr explain_code(TrStr code) {
 #line 64 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("B-1", 3LL)))) {
 #line 64 "src/explain.tr"
-        return _tr_str_lit_len("[B-1] Borrow: Aliasing-XOR-mutability: overlapping borrows of one place where one is `mut` (`--strict`)\n\n[B-1] Aliasing XOR Mutability\n\nMessage: `... A place may have MANY shared ref borrows, OR exactly ONE exclusive mut borrow — never both.`\n\nCause: a place (variable, field or element) is borrowed `mut` while another\nborrow of it is still live (used later), or is mutated/invalidated (reassigned,\nmoved, a mutating method called) while a borrow of it is live.\n\n    mut xs: List[int] = [1, 2, 3]\n    r: ref List[int] = xs\n    xs.append(4)          # B-1: xs mutated while r is live\n    print(len(r))\n\nFIX: end the borrow's last use before the conflicting access begins (move the\n`print(len(r))` above the `append`), or copy the value.\n\nReference: docs/lang/19_compiler_errors.md", 782LL);
+        return _tr_str_lit_len("[B-1] Borrow: Aliasing-XOR-mutability: overlapping borrows of one place where one is `mut` (`--strict`)\n\n[B-1] Aliasing XOR Mutability\n\nMessage: `... A place may have MANY shared ref borrows, OR exactly ONE exclusive mut borrow — never both.`\n\nCause: a place (variable, field or element) is borrowed `mut` while another\nborrow of it is still live (used later), or is mutated/invalidated (reassigned,\nmoved, a mutating method called) while a borrow of it is live.\n\n    mut xs: List[int] = [1, 2, 3]\n    r: ref List[int] = xs\n    xs.append(4)          # B-1: xs mutated while r is live\n    print(len(r))\n\nFIX: end the borrow's last use before the conflicting access begins (move the\n`print(len(r))` above the `append`), or copy the value.\n\nTwo borrows conflict wherever they are created: a `mut ref` borrow created inside an `if`\nwhile a shared borrow made before the `if` is still used after it is rejected, using the same\nCFG liveness as the place check. A binding of a method call whose signature returns a borrow\n(`r = p.first(xs)` with `def first(self, xs: ref List[str]) -> ref str from xs`, or `-> ref T\nfrom self`) borrows that argument (or the receiver) exactly like a direct call does.\n\nReference: docs/lang/19_compiler_errors.md", 1239LL);
     }
 #line 65 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("B-3", 3LL)))) {
@@ -408,51 +408,61 @@ __attribute__((hot)) TrStr explain_code(TrStr code) {
         return _tr_str_lit_len("[LEX-1] Lexer: A source file contains a NUL byte\n\n[LEX-1] NUL Byte in a Source File\n\nFIX: source files must be text; remove the NUL byte (often a file saved as\nUTF-16, or a binary file passed by mistake).\n\nReference: docs/lang/19_compiler_errors.md", 248LL);
     }
 #line 87 "src/explain.tr"
-    if (_tr_str_eqv((code), (_tr_str_lit_len("LNK-1", 5LL)))) {
+    if (_tr_str_eqv((code), (_tr_str_lit_len("LEX-2", 5LL)))) {
 #line 87 "src/explain.tr"
+        return _tr_str_lit_len("[LEX-2] Lexer: A character that cannot start any token\n\n[LEX-2] Unexpected Character\n\nMessage: `[LEX-2] unexpected character in the source`\n\nCause: a byte that is not part of any token (a stray non-ASCII byte outside a string or\ncomment, `$`, a backtick). It is an error wherever it appears; some positions (between a\nfield name and its type) used to skip it silently.\n\nFIX: remove it, or fix the file's encoding.\n\nReference: docs/lang/19_compiler_errors.md", 457LL);
+    }
+#line 88 "src/explain.tr"
+    if (_tr_str_eqv((code), (_tr_str_lit_len("LEX-3", 5LL)))) {
+#line 88 "src/explain.tr"
+        return _tr_str_lit_len("[LEX-3] Syntax: A stray token in an `extern` block\n\n[LEX-3] Stray Token in an `extern` Block\n\nMessage: `[LEX-3] unexpected token in an `extern` block`\n\nCause: something other than a `def name(params) -> Type` line inside `extern \"C\":`, typically\nan extra `)` (`def getpid()) -> int`). The rest of the line used to be dropped, so the function\nsilently returned `void`.\n\nFIX: write each C function as one `def` signature.\n\nReference: docs/lang/19_compiler_errors.md", 463LL);
+    }
+#line 89 "src/explain.tr"
+    if (_tr_str_eqv((code), (_tr_str_lit_len("LNK-1", 5LL)))) {
+#line 89 "src/explain.tr"
         return _tr_str_lit_len("[LNK-1] Link: Undefined symbol at link time\n\n[LNK-1] Undefined Symbol\n\nMessage: `link failed: undefined symbol 'foo'.`\n\nCause: an `extern \"C\"` function (or a `--link`ed object's dependency) is not\ndefined in anything that was linked.\n\nFIX: link the library that defines it (`-l<name>` or `--link <file>`), or check\nthe spelling of the extern declaration.\n\nReference: docs/lang/19_compiler_errors.md", 398LL);
     }
-#line 88 "src/explain.tr"
+#line 90 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("LNK-2", 5LL)))) {
-#line 88 "src/explain.tr"
+#line 90 "src/explain.tr"
         return _tr_str_lit_len("[LNK-2] Link: Symbol defined more than once\n\n[LNK-2] Duplicate Symbol\n\nMessage: `link failed: symbol 'foo' is defined more than once.`\n\nFIX: remove one definition, or make one of them `static` in the C file you link.\n\nReference: docs/lang/19_compiler_errors.md", 260LL);
     }
-#line 89 "src/explain.tr"
+#line 91 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("LNK-3", 5LL)))) {
-#line 89 "src/explain.tr"
+#line 91 "src/explain.tr"
         return _tr_str_lit_len("[LNK-3] Link: Library not found\n\n[LNK-3] Library Not Found\n\nMessage: `link failed: library 'foo' was not found.`\n\nFIX: install the library's development package, or pass its directory / file\nwith `--link`.\n\nReference: docs/lang/19_compiler_errors.md", 249LL);
     }
-#line 90 "src/explain.tr"
+#line 92 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("LNK-4", 5LL)))) {
-#line 90 "src/explain.tr"
+#line 92 "src/explain.tr"
         return _tr_str_lit_len("[LNK-4] Link: Other linker failure\n\n[LNK-4] Other Linker Failure\n\nFIX: rerun with `TAURARO_SHOW_C_ERRORS=1` to see the full linker output.\n\nReference: docs/lang/19_compiler_errors.md", 182LL);
     }
-#line 91 "src/explain.tr"
+#line 93 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("LNK-5", 5LL)))) {
-#line 91 "src/explain.tr"
+#line 93 "src/explain.tr"
         return _tr_str_lit_len("[LNK-5] Link: A `--link` file does not exist\n\n[LNK-5] `--link` File Does Not Exist\n\nFIX: check the path given to `--link`.\n\nReference: docs/lang/19_compiler_errors.md", 166LL);
     }
-#line 92 "src/explain.tr"
+#line 94 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("TC-1", 4LL)))) {
-#line 92 "src/explain.tr"
+#line 94 "src/explain.tr"
         return _tr_str_lit_len("[TC-1] Toolchain: No working C compiler found\n\n[TC-1] No Working C Compiler\n\nMessage: `no working C compiler was found (tried gcc, clang, cc and zig cc).`\n\nFIX: install gcc or clang, or use the release SDK, which bundles `zig` beside\nthe binary.\n\nReference: docs/lang/19_compiler_errors.md", 289LL);
     }
-#line 93 "src/explain.tr"
+#line 95 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("TC-2", 4LL)))) {
-#line 93 "src/explain.tr"
+#line 95 "src/explain.tr"
         return _tr_str_lit_len("[TC-2] Toolchain: The C toolchain cannot build for the requested target\n\n[TC-2] Toolchain Cannot Build for This Target\n\nMessage: `the C toolchain cannot build for this target: ...` / `... needs zig, which was not found.`\n\nFIX: cross-compilation uses `zig cc`; use the release SDK (bundled `zig/`), put\n`zig` on `PATH`, or pass `--sysroot` for a system cross toolchain.\n\nReference: docs/lang/19_compiler_errors.md", 412LL);
     }
-#line 94 "src/explain.tr"
+#line 96 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("U-2", 3LL)))) {
-#line 94 "src/explain.tr"
+#line 96 "src/explain.tr"
         return _tr_str_lit_len("[U-2] Unsafe: (warning) a `# @trusted` pragma outside std/ and the compiler sources is ignored; name the module with `--allow-trusted=<module>` to honour it\n\nReference: docs/lang/19_compiler_errors.md", 200LL);
     }
-#line 95 "src/explain.tr"
+#line 97 "src/explain.tr"
     return _tr_str_lit_len("", 0LL);
 }
 
 __attribute__((hot)) TrStr explain_all_codes() {
-#line 98 "src/explain.tr"
-    return _tr_str_lit_len("M-1 M-2 M-3 M-4 M-5 M-6 M-7 M-8 B-4 T-1 T-2 T-3 T-6 T-7 T-8 T-9 T-10 T-11 T-4 T-5 R-1 R-2 R-3 R-4 R-5 R-6 N-1 N-2 F-3 F-4 F-5 E-1 E-2 E-3 E-4 E-5 E-6 E-7 N-5 N-6 N-7 V-1 V-2 N-8 N-9 N-10 N-11 N-12 E-9 N-3 N-4 G-1 G-2 S-1 S-2 I-1 I-2 I-3 B-1 B-3 L-1 L-2 L-3 L-4 L-5 L-6 P-1 P-2 P-3 P-4 P-5 U-1 C-4 C-5 C-6 C-1 ICE H-1 TIER-1 TIER-2 LEX-1 LNK-1 LNK-2 LNK-3 LNK-4 LNK-5 TC-1 TC-2 U-2", 380LL);
+#line 100 "src/explain.tr"
+    return _tr_str_lit_len("M-1 M-2 M-3 M-4 M-5 M-6 M-7 M-8 B-4 T-1 T-2 T-3 T-6 T-7 T-8 T-9 T-10 T-11 T-4 T-5 R-1 R-2 R-3 R-4 R-5 R-6 N-1 N-2 F-3 F-4 F-5 E-1 E-2 E-3 E-4 E-5 E-6 E-7 N-5 N-6 N-7 V-1 V-2 N-8 N-9 N-10 N-11 N-12 E-9 N-3 N-4 G-1 G-2 S-1 S-2 I-1 I-2 I-3 B-1 B-3 L-1 L-2 L-3 L-4 L-5 L-6 P-1 P-2 P-3 P-4 P-5 U-1 C-4 C-5 C-6 C-1 ICE H-1 TIER-1 TIER-2 LEX-1 LEX-2 LEX-3 LNK-1 LNK-2 LNK-3 LNK-4 LNK-5 TC-1 TC-2 U-2", 392LL);
 }
 
