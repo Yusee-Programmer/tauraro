@@ -65,6 +65,12 @@ that skips its retain (G-01), or a `-> Class` function returning `None` (G-02) â
 are listed in [Known Soundness Gaps](10_known_soundness_gaps.md#memory-safety-the-arc-floor).
 INV-2 is deliberately weak: collections whose ownership escapes the analysis, and
 strong reference cycles, are leaked rather than risk a use-after-free (G-04).
+Collections now carry a reference count (`List`/`Dict`/`Set` headers end in a
+`size_t __rc`): a collection stored in a class field is co-owned by the field and
+released by the owner's drop glue, and a local bound to an alias of a collection
+takes its own reference, so those forms are no longer leaked. Nested collections,
+`Option`/`Result`/tuple/enum payloads and generic containers are still on the
+escape-analysis path (roadmap 1.2, in progress).
 
 ---
 
@@ -96,9 +102,11 @@ Under `--strict`, the compiler enforces:
   leak (its refcounts never reach zero); `--strict` rejects it (break it with a
   `Weak[T]`/`Pointer[T]` non-owning edge). With `[U-1]` this removes the cycle and
   manual-allocation leak sources. It does **not** yet make a `--strict` program
-  leak-free: collections are not refcounted, so a collection whose ownership the
-  analysis cannot track is still leaked (G-04). Total leak-freedom under `--strict`
-  is the target once collections are refcounted.
+  leak-free: a collection whose ownership the analysis cannot track (nested in
+  another collection, in an `Option`/`Result`/tuple/enum payload, in a generic
+  container) is still leaked (G-04). Collections are refcounted and collection
+  fields own their value, so total leak-freedom under `--strict` is reached as the
+  remaining payload kinds move onto the refcount (roadmap 1.2).
 
 These checks are complete only where the analysis runs: the open `--strict`
 completeness gaps (G-20..G-24 â€” e.g. functions the MIR cannot lower yet, borrows

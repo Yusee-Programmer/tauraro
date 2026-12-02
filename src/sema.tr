@@ -5799,6 +5799,7 @@ extend Sema:
         self.compute_param_ownership(hp)
         # F-2: apply it — add the auto-drops the conservative class-arg escape wrongly
         # suppressed for locals that are only BORROWED (never consumed) by their callees.
+        self.apply_coll_park(hp)
         self.apply_borrow_drops(hp)
         self.check_free_fn_method_c_name_collisions(hp)
         self.check_generic_insts()
@@ -6760,6 +6761,208 @@ extend Sema:
                 return c5
             case _: return 0
 
+    # ---- Reassigned collection locals (roadmap 1.2/1.3) ----
+    # A List/Dict/Set local that is rebound (`v = h.items`, `v = []`) is never dropped by the
+    # scope-exit analysis (its value changes along the way), so every value it held leaked.
+    # Instead each value it is bound to is parked on the frame's autorelease stack (a fresh value
+    # moves in, a borrowed one is retained first) and released when the function returns; a
+    # `return v` hands the caller its own reference. Skipped when the local is handed to
+    # anything that could outlive the frame (a store the refcount does not cover, a capture).
+    pub def apply_coll_park(self, hp: HirProgram):
+        mut fi = 0
+        while fi < hp.functions.len:
+            self._coll_park_fn(hp.functions.get(fi))
+            fi = fi + 1
+        mut ci = 0
+        while ci < hp.classes.len:
+            mut c = hp.classes.get(ci)
+            if c.generics.len == 0:
+                mut mi = 0
+                while mi < c.methods.len:
+                    self._coll_park_fn(c.methods.get(mi))
+                    mi = mi + 1
+            ci = ci + 1
+
+    pub def _coll_park_fn(self, f: HirFunction):
+        if f.body as usize == 0 as usize or f.generics.len > 0 or f.is_async: return
+        mut names = Vec[str].init(4)
+        mut tys = Vec[AstType].init(4)
+        self._coll_park_collect(f.body, names, tys)
+        mut i = 0
+        while i < names.len:
+            mut nm = names.get(i)
+            mut pi = 0
+            mut is_param = false
+            while pi < f.params.len:
+                if f.params.get(pi).name == nm: is_param = true
+                pi = pi + 1
+            mut ok = not is_param and self._coll_count_binds(f.body, nm) > 1 and self._coll_count_lets(f.body, nm) == 1
+            if ok and self._coll_name_dropped_deep(f.body, nm): ok = false
+            if ok and self._coll_bound_by_pattern(f.body, nm): ok = false
+            if ok:
+                self.pc_ret_ok_name = nm
+                if self._pc_coll_consumed(nm, f.body): ok = false
+                self.pc_ret_ok_name = ""
+            if ok: self._coll_park_rewrite(f.body, nm, tys.get(i))
+            i = i + 1
+
+    # Every `mut nm: List|Dict|Set[...] = ...` SLet in the body (any depth).
+    pub def _coll_park_collect(self, b: HirBlock, names: Vec[str], tys: Vec[AstType]):
+        if b as usize == 0 as usize: return
+        mut i = 0
+        while i < b.stmts.len:
+            mut sp = b.stmts.get(i)
+            match sp.read():
+                case HirStmt.SLet(ln, _, _, _, _, lty, lv):
+                    if lty as usize != 0 as usize and lty.args.len > 0 and self._is_builtin_coll_ty(lty) and lv as usize != 0 as usize:
+                        mut seen = false
+                        mut k = 0
+                        while k < names.len:
+                            if names.get(k) == ln: seen = true
+                            k = k + 1
+                        if not seen:
+                            names.push(ln)
+                            tys.push(lty)
+                case _: pass
+            self._coll_park_visit_blocks(sp, names, tys)
+            i = i + 1
+
+    pub def _coll_park_visit_blocks(self, sp: Pointer[HirStmt], names: Vec[str], tys: Vec[AstType]):
+        match sp.read():
+            case HirStmt.SIf(_, tb, eb):
+                self._coll_park_collect(tb, names, tys)
+                self._coll_park_collect(eb, names, tys)
+            case HirStmt.SWhile(_, wb): self._coll_park_collect(wb, names, tys)
+            case HirStmt.SFor(_, _, fb): self._coll_park_collect(fb, names, tys)
+            case HirStmt.SForUnpack(_, _, fub): self._coll_park_collect(fub, names, tys)
+            case HirStmt.SMatch(_, arms):
+                mut ai = 0
+                while ai < arms.len:
+                    self._coll_park_collect(arms.get(ai).body, names, tys)
+                    ai = ai + 1
+            case HirStmt.SUnsafe(ub): self._coll_park_collect(ub, names, tys)
+            case _: pass
+
+    pub def _coll_count_lets(self, b: HirBlock, nm: str) -> int:
+        mut ns = Vec[str].init(4)
+        mut ts = Vec[AstType].init(4)
+        return self._coll_count_lets_b(b, nm)
+
+    pub def _coll_count_lets_b(self, b: HirBlock, nm: str) -> int:
+        if b as usize == 0 as usize: return 0
+        mut n = 0
+        mut i = 0
+        while i < b.stmts.len:
+            mut sp = b.stmts.get(i)
+            match sp.read():
+                case HirStmt.SLet(ln, _, _, _, _, _, _):
+                    if ln == nm: n = n + 1
+                case HirStmt.SIf(_, tb, eb): n = n + self._coll_count_lets_b(tb, nm) + self._coll_count_lets_b(eb, nm)
+                case HirStmt.SWhile(_, wb): n = n + self._coll_count_lets_b(wb, nm)
+                case HirStmt.SFor(_, _, fb): n = n + self._coll_count_lets_b(fb, nm)
+                case HirStmt.SForUnpack(_, _, fub): n = n + self._coll_count_lets_b(fub, nm)
+                case HirStmt.SMatch(_, arms):
+                    mut ai = 0
+                    while ai < arms.len:
+                        n = n + self._coll_count_lets_b(arms.get(ai).body, nm)
+                        ai = ai + 1
+                case HirStmt.SUnsafe(ub): n = n + self._coll_count_lets_b(ub, nm)
+                case HirStmt.SWith(_, _, wb2): n = n + 100
+                case HirStmt.STry(_, _, _): n = n + 100
+                case HirStmt.STaskGroup(_): n = n + 100
+                case HirStmt.SDefer(_): n = n + 100
+                case _: pass
+            i = i + 1
+        return n
+
+    # Bound by a for / unpack / multi-let / pattern / with (the park rewrite covers SLet / SAssign only).
+    pub def _coll_bound_by_pattern(self, b: HirBlock, nm: str) -> bool:
+        mut fresh = Map[str, bool].init(4)
+        mut other = Map[str, bool].init(4)
+        self._coll_bind_scan(b, fresh, other)
+        # _coll_bind_scan puts plain alias SLets/SAssigns into `other` too: recount precisely
+        mut n_plain = self._coll_count_plain(b, nm)
+        return self._coll_count_binds(b, nm) != n_plain
+
+    pub def _coll_count_plain(self, b: HirBlock, nm: str) -> int:
+        if b as usize == 0 as usize: return 0
+        mut n = 0
+        mut i = 0
+        while i < b.stmts.len:
+            mut sp = b.stmts.get(i)
+            match sp.read():
+                case HirStmt.SLet(ln, _, _, _, _, _, _):
+                    if ln == nm: n = n + 1
+                case HirStmt.SAssign(t, _):
+                    match t.read():
+                        case HirExpr.EIdent(an, _, _):
+                            if an == nm: n = n + 1
+                        case _: pass
+                case HirStmt.SIf(_, tb, eb): n = n + self._coll_count_plain(tb, nm) + self._coll_count_plain(eb, nm)
+                case HirStmt.SWhile(_, wb): n = n + self._coll_count_plain(wb, nm)
+                case HirStmt.SFor(_, _, fb): n = n + self._coll_count_plain(fb, nm)
+                case HirStmt.SForUnpack(_, _, fub): n = n + self._coll_count_plain(fub, nm)
+                case HirStmt.SMatch(_, arms):
+                    mut ai = 0
+                    while ai < arms.len:
+                        n = n + self._coll_count_plain(arms.get(ai).body, nm)
+                        ai = ai + 1
+                case HirStmt.SUnsafe(ub): n = n + self._coll_count_plain(ub, nm)
+                case _: pass
+            i = i + 1
+        return n
+
+    pub def _coll_park_wrap(self, val: Pointer[HirExpr], ty: AstType):
+        if val as usize == 0 as usize: return
+        mut fn_n = "_tr_coll_park_retain"
+        if self._coll_fresh_val(val): fn_n = "_tr_coll_park"
+        mut inner = box_hirexpr(val.read())
+        mut args = Vec[Pointer[HirExpr]].init(1)
+        args.push(inner)
+        unsafe:
+            val.write(HirExpr.ECall(box_hirexpr(HirExpr.EIdent(fn_n, ty, false)), args, ty))
+
+    pub def _coll_park_rewrite(self, b: HirBlock, nm: str, ty: AstType):
+        if b as usize == 0 as usize: return
+        mut i = 0
+        while i < b.stmts.len:
+            mut sp = b.stmts.get(i)
+            match sp.read():
+                case HirStmt.SLet(ln, _, _, _, _, _, lv):
+                    if ln == nm: self._coll_park_wrap(lv, ty)
+                case HirStmt.SAssign(t, av):
+                    match t.read():
+                        case HirExpr.EIdent(an, _, _):
+                            if an == nm: self._coll_park_wrap(av, ty)
+                        case _: pass
+                case HirStmt.SReturn(rv):
+                    if self._pc_is_ident(rv, nm):
+                        # the caller gets a reference of its own (the parked one is released here)
+                        mut rargs = Vec[Pointer[HirExpr]].init(1)
+                        rargs.push(box_hirexpr(rv.read()))
+                        unsafe:
+                            rv.write(HirExpr.ECall(box_hirexpr(HirExpr.EIdent("_tr_coll_retain", ty, false)), rargs, ty))
+                case HirStmt.SIf(_, tb, eb):
+                    self._coll_park_rewrite(tb, nm, ty)
+                    self._coll_park_rewrite(eb, nm, ty)
+                case HirStmt.SWhile(_, wb): self._coll_park_rewrite(wb, nm, ty)
+                case HirStmt.SFor(_, _, fb): self._coll_park_rewrite(fb, nm, ty)
+                case HirStmt.SForUnpack(_, _, fub): self._coll_park_rewrite(fub, nm, ty)
+                case HirStmt.SMatch(_, arms):
+                    mut ai = 0
+                    while ai < arms.len:
+                        self._coll_park_rewrite(arms.get(ai).body, nm, ty)
+                        ai = ai + 1
+                case HirStmt.SUnsafe(ub): self._coll_park_rewrite(ub, nm, ty)
+                case _: pass
+            i = i + 1
+
+    pub def _pc_is_any_ident(self, e: Pointer[HirExpr]) -> bool:
+        if e as usize == 0 as usize: return false
+        match e.read():
+            case HirExpr.EIdent(_, _, _): return true
+            case _: return false
+
     pub def _pc_is_coll_tn(self, tn: str) -> bool:
         return tn == "List" or tn == "Vec" or tn == "Dict" or tn == "Map" or tn == "Set"
 
@@ -7185,7 +7388,7 @@ extend Sema:
         match ep.read():
             case HirExpr.ECall(callee, args, _):
                 mut gname = self._pc_callee_name(callee)
-                if gname == "_tr_coll_retain": return false
+                if gname == "_tr_coll_retain" or gname == "_tr_coll_park" or gname == "_tr_coll_park_retain": return false
                 mut j = 0
                 while j < args.len:
                     if self._pc_is_ident(args.get(j), pname):
@@ -9097,7 +9300,13 @@ extend Sema:
                                 case HirStmt.SReturn(prim_ret):
                                     if prim_ret as usize != 0 as usize:
                                         mut prim_ty = hir_expr_type(prim_ret)
-                                        if self.is_primitive_name(prim_ty.name) and prim_ty.name != "void" and prim_ty.name != "None" and prim_ty.name != "lambda":
+                                        # A `str` result evaluated into a temporary is an OWNED reference
+                                        # (every str local binding is +1: fresh values move in, aliases are
+                                        # retained), so the locals the expression read can be released before
+                                        # returning it, exactly like a primitive result (roadmap 1.3). A bare
+                                        # `return s` keeps the transfer path below.
+                                        mut ret_is_str_val = prim_ty.name == "str" and not self._pc_is_any_ident(prim_ret)
+                                        if (ret_is_str_val or self.is_primitive_name(prim_ty.name)) and prim_ty.name != "void" and prim_ty.name != "None" and prim_ty.name != "lambda":
                                             mut all_drops = HirBlock.init()
                                             self.append_drops_from_excl_multi(all_drops, ret_from, Vec[str].init(1))
                                             # Drops that were NOT excluded before behave exactly as they

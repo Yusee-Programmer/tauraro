@@ -3849,6 +3849,9 @@ pub class CGenerator:
         while i < self.wrap_obj_names.len:
             if self.wrap_obj_drops.get(i) == "@envfree":
                 out = out + "free(" + self.wrap_obj_names.get(i) + "); "
+            elif self.wrap_obj_drops.get(i).starts_with("@coll"):
+                mut _wd = self.wrap_obj_drops.get(i)
+                out = out + "_tr_drop_val((void*)" + self.wrap_obj_names.get(i) + ", " + _wd.slice(5, _wd.len()) + "); "
             else:
                 out = out + "_tr_obj_release(" + self.wrap_obj_names.get(i) + ", " + self.wrap_obj_drops.get(i) + "); "
             i = i + 1
@@ -5833,6 +5836,15 @@ pub class CGenerator:
                 # takes its own reference.
                 if _kl_n == "_tr_coll_retain" and args.len == 1:
                     return "((" + self.type_to_c(call_ty) + ")_tr_coll_retain(" + self.gen_expr(args.get(0)) + "))"
+                # A rebound collection local: its value is parked on the frame's autorelease stack.
+                if (_kl_n == "_tr_coll_park" or _kl_n == "_tr_coll_park_retain") and args.len == 1:
+                    mut _pk_d = self.coll_desc(call_ty)
+                    mut _pk_v = self.gen_expr(args.get(0))
+                    if _pk_d == "": return _pk_v
+                    self.fn_uses_ar = true
+                    mut _pk_fn = "_tr_ar_coll"
+                    if _kl_n == "_tr_coll_park_retain": _pk_fn = "_tr_ar_coll_retain"
+                    return "((" + self.type_to_c(call_ty) + ")" + _pk_fn + "((void*)(" + _pk_v + "), " + _pk_d + "))"
             case _: pass
 
         mut callee_s = self.gen_expr(callee)
@@ -7139,6 +7151,15 @@ pub class CGenerator:
                 self.wrap_obj_drops.push("@envfree")
                 a_s = ctmp
                 did_hoist = true
+            elif my_fn != "" and self.borrow_param.contains(my_fn + "#" + i.to_str()) and self._is_builtin_coll_tn(hir_expr_type(a).name) and self._coll_expr_fresh(a) and self.coll_desc(hir_expr_type(a)) != "":
+                # A fresh collection handed to a parameter the callee only borrows (a store into
+                # a field takes its own reference): release it after the statement.
+                mut cotmp = "_act" + self.next_temp()
+                self.wrap_temp_decls.push(self.type_to_c(hir_expr_type(a)) + " " + cotmp + " = (" + a_s + ")")
+                self.wrap_obj_names.push(cotmp)
+                self.wrap_obj_drops.push("@coll" + self.coll_desc(hir_expr_type(a)))
+                a_s = cotmp
+                did_hoist = true
             elif self._is_fresh_obj_expr(a):
                 mut otmp = "_aot" + self.next_temp()
                 self.wrap_temp_decls.push(self.type_to_c(hir_expr_type(a)) + " " + otmp + " = (" + a_s + ")")
@@ -7275,6 +7296,19 @@ pub class CGenerator:
 
     pub def gen_method_call(self, obj_in: Pointer[HirExpr], method: str, args: Vec[Pointer[HirExpr]], call_ty: AstType) -> str:
         mut obj = obj_in
+        # `obj.items.free()` on a collection FIELD releases the field's reference and clears the
+        # field, so the owner's drop (or the next store, which releases the displaced value) does
+        # not release it a second time.
+        if method == "free" and args.len == 0 and self._is_builtin_coll_tn(hir_expr_type(obj).name):
+            match obj.read():
+                case HirExpr.EPropAccess(_fo_o, _, _):
+                    if self.classes.contains(hir_expr_type(_fo_o).name):
+                        mut _fo_l = self.gen_expr(obj)
+                        mut _fo_t = "_fo" + self.next_temp()
+                        mut _fo_ty = hir_expr_type(obj)
+                        mut _fo_inner = self.gen_method_call_impl(box_hirexpr(HirExpr.EIdent(_fo_t, _fo_ty, false)), method, args, call_ty)
+                        return "({ " + self.type_to_c(_fo_ty) + " " + _fo_t + " = " + _fo_l + "; " + _fo_l + " = NULL; " + _fo_inner + "; })"
+                case _: pass
         # A fresh owned class instance used as a bare receiver (`Calc.init().add(1).add(2)`) is bound to a
         # temporary released after the statement: a method that returns `self` retains it, so the
         # intermediate +1 of every link of the chain would otherwise leak.
@@ -10730,7 +10764,10 @@ pub class CGenerator:
                         elif self.value_types.contains(ret_ty_n):
                             self.w(pad + "return ((Result){.tag=Result_Ok, .data.Ok.val=" + self.box_value(ret_s, ret_ty_n) + "});\n")
                         else:
-                            self.w(pad + "return ((Result){.tag=Result_Ok, .data.Ok.val=(void*)(" + ret_s + ")});\n")
+                            # A heap-class payload follows the plain `-> T` return rule: a borrowed
+                            # alias (a field, a collection element bound to a local) is retained, a
+                            # tracked owned local transfers.
+                            self.w(pad + "return ((Result){.tag=Result_Ok, .data.Ok.val=(void*)(" + self.obj_retain_wrap(e, ret_s, true) + ")});\n")
                     else:
                         # `return p.downgrade()` of a `shared` local: sema keeps `p` out of this exit's
                         # drops (the return expression reads it), which leaked the strong ref. Build the
