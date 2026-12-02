@@ -300,6 +300,7 @@ pub class CGenerator:
     pub enum_local_names: Map[str, bool]  # enum-typed locals in the current function that OWN a fresh enum value (dropped at scope exit)
     pub class_local_names: Map[str, bool]  # heap-class-typed locals in current function that OWN a refcount (released at scope exit; reset in seed_params)
     pub class_local_mono: Map[str, str]    # heap-class local name -> its monomorphized C prefix (e.g. "Buffer_f64") so SAutoDrop's free()/drop call uses the mono name, not the bare generic ("Buffer")
+    pub coll_fresh_bound: Map[str, bool]  # collection local whose only binding so far is a fresh value (a scope-exit drop of it frees a unique header directly)
     pub coll_fresh: Map[str, bool]   # collection-ownership inference (sema HirFunction.returns_fresh_coll): fn key ("name" or "Class.method") -> every return yields a FRESH collection the caller owns
     pub tuple_fresh: Map[str, bool]  # tuple-ownership inference (sema HirFunction.returns_fresh_tuple): fn key ("name" or "Class.method") -> every return builds a FRESH tuple whose str/class slots the result owns
     pub tup_ret_addr: usize          # address of the tuple literal that is the direct operand of the `return` being generated (class locals move into it instead of being retained)
@@ -401,6 +402,7 @@ pub class CGenerator:
         g.class_local_mono = Map[str, str].init(16)
         g.fn_owned = Map[str, bool].init(64)
         g.coll_fresh = Map[str, bool].init(64)
+        g.coll_fresh_bound = Map[str, bool].init(16)
         g.tuple_fresh = Map[str, bool].init(64)
         g.tup_ret_addr = 0 as usize
         g.raw_aliased = Map[str, bool].init(32)
@@ -5285,6 +5287,7 @@ pub class CGenerator:
 
     # Forget everything the per-name tables know about `n` (a fresh declaration starts clean).
     pub def clear_name(self, n: str):
+        if self.coll_fresh_bound.contains(n): self.coll_fresh_bound.remove(n)
         if self.decl_vars.contains(n): self.decl_vars.remove(n)
         if self.str_local_names.contains(n): self.str_local_names.remove(n)
         if self.class_local_names.contains(n): self.class_local_names.remove(n)
@@ -10820,6 +10823,7 @@ pub class CGenerator:
                 # A (re)declaration starts with a clean slate in the per-name tables: stale entries of an
                 # earlier or enclosing variable with the same name must not describe THIS one.
                 self.clear_name(n)
+                if v as usize != 0 as usize and self._is_builtin_coll_tn(ty.name) and self._coll_expr_fresh(v): self.coll_fresh_bound.insert(n, true)
                 # Record a generic-class local's mono C prefix up front (before any
                 # branch), so an SAutoDrop free/drop names the concrete instance. The
                 # helper self-guards (only records when it finds concrete class args).
@@ -11206,6 +11210,10 @@ pub class CGenerator:
                         self.w(" = 0;\n")
                 self.decl_vars.insert(n, true)
             case HirStmt.SAssign(t, v):
+                match t.read():
+                    case HirExpr.EIdent(_sa_n, _, _):
+                        if self.coll_fresh_bound.contains(_sa_n): self.coll_fresh_bound.remove(_sa_n)
+                    case _: pass
                 # `d[key()] = value()` / `xs[i()] = v()` / `make().f = v()`: Python evaluates the
                 # right-hand side FIRST, then the target's subscript / receiver. C leaves the order
                 # of `lhs = rhs` unspecified, so when the target runs code and the value is
@@ -12116,7 +12124,18 @@ pub class CGenerator:
                 self.gen_multi_let(names, is_mut, val, indent)
             case HirStmt.SChanSelect(cs_arms):
                 self.gen_chan_select(cs_arms, indent)
-            case HirStmt.SAutoDrop(adn, adc):
+            case HirStmt.SAutoDrop(adn, adc_in):
+                # "#rc": a collection drop the borrow-drop pass added (the value may be co-owned, so
+                # it goes through the refcounted release). Any other drop of a local bound to a
+                # fresh collection is of a UNIQUE header (nothing retained it), freed directly: an
+                # inlined refcount RMW on a header makes GCC treat it as escaping and give up
+                # vectorising loops over its buffer.
+                mut adc = adc_in
+                mut _ad_rc = false
+                if adc.ends_with("#rc"):
+                    adc = adc.slice(0, adc.len() - 3)
+                    _ad_rc = true
+                mut _ad_unique = not _ad_rc and self.coll_fresh_bound.contains(adn)
                 if self.shared_vars.contains(adn):
                     # `shared` (Shared[T]/Rc) local: release its strong reference. The
                     # payload is reclaimed at strong==0 and the block survives any Weak.
@@ -12174,6 +12193,8 @@ pub class CGenerator:
                         elif _ad_sfx.len() > 4 and _ad_sfx.slice(0, 4) == "ptr@":
                             # Heap-class-element list: release each owned element.
                             self.w(pad + "List_ptr_free_obj(" + _safe_c_varname(adn) + ", " + self.obj_drop_fn(_ad_sfx.slice(4, _ad_sfx.len())) + ");\n")
+                        elif _ad_unique and (_ad_sfx == "i64" or _ad_sfx == "f64" or _ad_sfx == "bool" or _ad_sfx == "i8" or _ad_sfx == "i16" or _ad_sfx == "i32" or _ad_sfx == "u8" or _ad_sfx == "u16" or _ad_sfx == "u32" or _ad_sfx == "u64" or _ad_sfx == "f32" or _ad_sfx == "char"):
+                            self.w(pad + "if (" + _safe_c_varname(adn) + ") { _tr_free(" + _safe_c_varname(adn) + "->data); _tr_free(" + _safe_c_varname(adn) + "); }\n")
                         else:
                             self.w(pad + "List_" + _ad_sfx + "_free(" + _safe_c_varname(adn) + ");\n")
                 # `not self.class_local_mono.contains(adn)`: a local recorded here is a REAL

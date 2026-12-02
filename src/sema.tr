@@ -6524,12 +6524,12 @@ extend Sema:
                             val.write(HirExpr.ECall(box_hirexpr(HirExpr.EIdent("_tr_coll_retain", _ty, false)), _ca_args, _ty))
                         if _ca_drop:
                             add_names.push(nm)
-                            add_cls.push(cn)
+                            add_cls.push(cn + "#rc")
                     elif self._pc_is_coll_tn(cn) and self._pc_fresh_coll(val):
                         if not self._block_has_drop_or_reassign(b, nm) and not self._pc_name_captured(b, nm):
                             if not self._pc_coll_consumed(nm, b):
                                 add_names.push(nm)
-                                add_cls.push(cn)
+                                add_cls.push(cn + "#rc")   # may be co-owned (a field store retains): refcounted release
                     elif self._is_owned_droppable_class(cn) and self._is_fresh_owned_producer(val, cn):
                         if not self._block_has_drop_or_reassign(b, nm):
                             # A user-`free()` class has exactly ONE owner: handing the local to

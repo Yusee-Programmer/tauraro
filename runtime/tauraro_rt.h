@@ -839,7 +839,15 @@ static inline void _tr_init_unlock(void) { atomic_store_explicit(&_tr_init_lock_
  * owners: 0 = uniquely owned (a fresh or zero-initialised header is valid as-is). A store
  * that makes a second owner retains; every *_free is a release that tears the collection
  * down only when the last owner lets go. */
-static inline int _tr_coll_last_ref(size_t* rc) { return _TR_RC_DEC(rc) == (size_t)-1; }
+/* Release one reference: true when it was the last. The unique, single-threaded case is a
+ * plain load; the shared / multi-threaded case is out of line so the atomic RMW never sits in
+ * the caller (an inlined atomic on the header made GCC give up optimising whole loops that
+ * merely ran before the free -- the matmul kernel ran ~1.7x slower). */
+__attribute__((noinline)) static int _tr_coll_last_ref_slow(size_t* rc) { return _TR_RC_DEC(rc) == (size_t)-1; }
+static inline int _tr_coll_last_ref(size_t* rc) {
+    if (__builtin_expect(*rc == 0 && !_tr_mt_active, 1)) return 1;
+    return _tr_coll_last_ref_slow(rc);
+}
 static inline void* _tr_coll_retain(void* p) {
     if (p) _TR_RC_INC(&((size_t*)p)[3]);
     return p;
@@ -5655,12 +5663,17 @@ static inline long long _tr_file_size(const char* path)                  { (void
 
 /* _tr_c_memset defined above */
 
+/* The failure path is out of line and never returns, so a hot loop's bounds checks do not
+ * look like calls that may modify the collection headers it reads (a header whose refcount is
+ * touched elsewhere in the function would otherwise be reloaded on every iteration). */
+__attribute__((noinline, cold, noreturn)) static void _tr_bounds_fail(long long i, size_t len) {
+    _tr_ice_report("an index was out of range");
+    _TR_DIAG("Index %lld out of bounds (length %zu)\n", i, len);
+    _TR_TRAP();
+    for (;;) {}
+}
 static inline void _tr_bounds_check(long long i, size_t len) {
-    if (__builtin_expect(i < 0 || (size_t)i >= len, 0)) {
-        _tr_ice_report("an index was out of range");
-        _TR_DIAG("Index %lld out of bounds (length %zu)\n", i, len);
-        _TR_TRAP();
-    }
+    if (__builtin_expect(i < 0 || (size_t)i >= len, 0)) _tr_bounds_fail(i, len);
 }
 
 /* Bounds-checked byte index of a str: `s[i]` traps (same message as List) instead of reading
