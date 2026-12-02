@@ -55,7 +55,7 @@ def _lz4_push_len(out: CBuf, rem: int):
 # One sequence: `lit_len` literals from s[anchor..], then (unless `offset` is
 # 0, meaning "last sequence: literals only") a match of `ml` bytes (>= 4) at
 # distance `offset`.
-def _lz4_emit(out: CBuf, s: Pointer[char], anchor: int, lit_len: int, offset: int, ml: int):
+def _lz4_emit(out: mut ref CBuf, s: Pointer[char], anchor: int, lit_len: int, offset: int, ml: int):
     mut tl = lit_len
     if tl > 15: tl = 15
     mut tm = 0
@@ -73,7 +73,7 @@ def _lz4_emit(out: CBuf, s: Pointer[char], anchor: int, lit_len: int, offset: in
 
 # Compress n bytes at `s` as ONE raw LZ4 block appended to `out`.
 # `table` is a caller-provided scratch List[int] of 16384 entries (reset here).
-def _lz4_compress_into(out: CBuf, s: Pointer[char], n: int, table: List[int]):
+def _lz4_compress_into(out: CBuf, s: Pointer[char], n: int, table: mut ref List[int]):
     mut anchor = 0
     if n >= 13:
         mut hi = 0

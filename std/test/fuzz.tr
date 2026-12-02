@@ -147,7 +147,7 @@ extend StrFuzzer:
 
     # One random "interesting" character: letters, digits, whitespace, and
     # ASCII punctuation/symbols -- but never NUL (see module header).
-    pub def _rand_char(self, rng: Random) -> str:
+    pub def _rand_char(self, rng: mut ref Random) -> str:
         mut class_ = rng.randint(0, 3)
         mut code = 65
         if class_ == 0:

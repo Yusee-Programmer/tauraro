@@ -57,7 +57,7 @@ def _noop_payload(p: str) -> bool:
 # ---------------------------------------------------------------- envelopes
 
 # Build the OTLP/JSON export request for one batch of "<scope>\n<item>" items.
-pub def build_payload(signal: int, resource_json: str, items: Vec[str]) -> str:
+pub def build_payload(signal: int, resource_json: str, items: ref Vec[str]) -> str:
     mut outer = "resourceSpans"
     mut mid = "scopeSpans"
     mut inner = "spans"

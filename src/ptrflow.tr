@@ -993,6 +993,7 @@ def pf_run_fn(hf: HirFunction, summaries: Map[str, Vec[int]], externs: Map[str, 
     cx.fn_name = hf.name
     cx.is_main = hf.name == "main" and hf.class_name == ""
     cx.ret_from = hf.ret_ty.from_param != ""
+    if hf.is_unsafe: cx.unsafe_depth = 1   # `unsafe def`: the body is an `unsafe:` context
     mut pi = 0
     while pi < hf.params.len:
         cx.params.push(hf.params.get(pi).name)

@@ -238,7 +238,7 @@ def _ec_curve_oid(kind: int) -> str:
     return OID_P256
 
 extend KeyPair:
-    def _fill_ec(k: KeyPair):
+    def _fill_ec(k: mut ref KeyPair):
         mut pt = k.pkey.public_bytes()
         mut cl = (pt.len() - 1) / 2
         k.ec_x = pt.slice(1, 1 + cl)
@@ -579,7 +579,7 @@ extend CertBuilder:
     pub def add_extension(self, oid: str, critical: bool, value_der: str):
         self.extensions.append(extension_der(oid, critical, value_der))
 
-    def _tbs(self, spki: str, issuer_key: KeyPair) -> str:
+    def _tbs(self, spki: str, issuer_key: ref KeyPair) -> str:
         mut iss = self.issuer
         if iss.len() == 0: iss = self.subject
         mut exts = StringBuilder.init(256)

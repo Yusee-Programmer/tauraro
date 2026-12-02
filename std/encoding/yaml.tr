@@ -208,7 +208,9 @@ extend YamlParser:
 
     def _srcat(self, i: int) -> int:
         if i < 0 or i >= self.len: return 0
-        return (self.src as Pointer[char]).offset(i).read() as int
+        unsafe:
+            # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+            return (self.src as Pointer[char]).offset(i).read() as int
 
     def _scan_lines(self):
         mut i = 0
@@ -300,12 +302,18 @@ extend YamlParser:
         mut n = _tr_strlen(w)
         if n == 0: return false
         mut i = 0
-        mut c0 = (w as Pointer[char]).offset(0).read() as int
+        mut c0: int = 0
+        unsafe:
+            # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+            c0 = (w as Pointer[char]).offset(0).read() as int
         if c0 == 43 or c0 == 45: i = 1
         if i >= n: return false
         mut saw_digit = false
         while i < n:
-            mut c = (w as Pointer[char]).offset(i).read() as int
+            mut c: int = 0
+            unsafe:
+                # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+                c = (w as Pointer[char]).offset(i).read() as int
             if c >= 48 and c <= 57: saw_digit = true
             elif c == 46 or c == 101 or c == 69 or c == 43 or c == 45: pass
             else: return false
@@ -323,7 +331,10 @@ extend YamlParser:
             mut n = _tr_strlen(w)
             mut i = 0
             while i < n:
-                mut c = (w as Pointer[char]).offset(i).read() as int
+                mut c: int = 0
+                unsafe:
+                    # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+                    c = (w as Pointer[char]).offset(i).read() as int
                 if c == 46 or c == 101 or c == 69: is_float = true
                 i = i + 1
             if is_float:
@@ -756,7 +767,10 @@ def _yaml_lower(s: str) -> str:
     mut sb = StringBuilder.init(n + 1)
     mut i = 0
     while i < n:
-        mut c = (s as Pointer[char]).offset(i).read() as int
+        mut c: int = 0
+        unsafe:
+            # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+            c = (s as Pointer[char]).offset(i).read() as int
         if c >= 65 and c <= 90: c = c + 32
         sb.append_char(c)
         i = i + 1
@@ -787,12 +801,18 @@ pub def _yaml_scalar_needs_quotes(s: str) -> bool:
     mut n = _tr_strlen(s)
     if n == 0: return true
     mut p = s as Pointer[char]
-    mut c0 = p.offset(0).read() as int
+    mut c0: int = 0
+    unsafe:
+        # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+        c0 = p.offset(0).read() as int
     if c0 == 33 or c0 == 38 or c0 == 42 or c0 == 35 or c0 == 124 or c0 == 62 or c0 == 39 or c0 == 34 or c0 == 37 or c0 == 64 or c0 == 96 or c0 == 45 or c0 == 63 or c0 == 58 or c0 == 91 or c0 == 93 or c0 == 123 or c0 == 125 or c0 == 44 or c0 == 32:
         return true
     mut i = 0
     while i < n:
-        mut c = p.offset(i).read() as int
+        mut c: int = 0
+        unsafe:
+            # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+            c = p.offset(i).read() as int
         if c == 58 or c == 35 or c == 10 or c == 13 or c == 39 or c == 34:
             return true
         i = i + 1
@@ -809,7 +829,10 @@ pub def _yaml_escape_dquote(s: str, sb: StringBuilder):
     mut i = 0
     mut n = _tr_strlen(s)
     while i < n:
-        mut c = p.offset(i).read() as int
+        mut c: int = 0
+        unsafe:
+            # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+            c = p.offset(i).read() as int
         if c == 92: sb.append("\\\\")
         elif c == 34: sb.append("\\\"")
         elif c == 10: sb.append("\\n")

@@ -661,6 +661,7 @@ extend Formatter:
         mut s = ""
         if f.is_public: s = "pub "
         if f.is_async: s = s + "async "
+        if f.is_unsafe: s = s + "unsafe "
         s = s + "def " + f.name
         if f.generics.len > 0:
             s = s + "["

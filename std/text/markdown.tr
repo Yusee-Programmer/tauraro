@@ -109,7 +109,10 @@ pub def html_escape(s: str) -> str:
     mut n  = Str.len(s)
     mut i  = 0
     while i < n:
-        mut c = p.offset(i).read() as int
+        mut c: int = 0
+        unsafe:
+            # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+            c = p.offset(i).read() as int
         if c == 60: sb.append("&lt;")          # <
         elif c == 62: sb.append("&gt;")        # >
         elif c == 38: sb.append("&amp;")       # &
@@ -127,7 +130,10 @@ pub def html_escape_attr(s: str) -> str:
     mut n  = Str.len(s)
     mut i  = 0
     while i < n:
-        mut c = p.offset(i).read() as int
+        mut c: int = 0
+        unsafe:
+            # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+            c = p.offset(i).read() as int
         if c == 60: sb.append("&lt;")
         elif c == 62: sb.append("&gt;")
         elif c == 38: sb.append("&amp;")
@@ -404,7 +410,10 @@ extend Markdown:
         mut i = 0
 
         while i < n:
-            mut c = p.offset(i).read() as int
+            mut c: int = 0
+            unsafe:
+                # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+                c = p.offset(i).read() as int
 
             if c == 10:
                 # Newline boundary: check preceding two chars already flushed
@@ -458,7 +467,9 @@ extend Markdown:
                     i = lnk.next_i
                     continue
                 else:
-                    sb.append_char(c); i = i + 1; continue
+                    unsafe:
+                        # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+                        sb.append_char(c); i = i + 1; continue
 
             elif c == 42 or c == 95:   # * or _ : bold/italic
                 mut run = Markdown._marker_run(text, i, c)

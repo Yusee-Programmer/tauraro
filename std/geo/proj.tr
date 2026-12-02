@@ -259,7 +259,7 @@ extend Enu:
         mut up = cp * cl * dx + cp * sl * dy + sp * dz
         return Vec3.init(east, north, up)
 
-    pub def to_ecef(e: Ellipsoid, lat0: float, lon0: float, h0: float, east: float, north: float, up: float) -> Vec3:
+    pub def to_ecef(e: ref Ellipsoid, lat0: float, lon0: float, h0: float, east: float, north: float, up: float) -> Vec3:
         mut o = Ecef.from_geodetic(e, lat0, lon0, h0)
         mut sp = sin(lat0 * GEO_DEG)
         mut cp = cos(lat0 * GEO_DEG)

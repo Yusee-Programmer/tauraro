@@ -209,7 +209,7 @@ extend Instrument:
             self.stores.push(_new_store(now_unix_nano()))
         return self.stores.get(r)
 
-    def _point(self, pstore: PointStore, attrs: Attributes, now: int) -> DataPoint:
+    def _point(self, pstore: PointStore, attrs: ref Attributes, now: int) -> DataPoint:
         mut key = attrs.canonical()
         if pstore.index.contains(key):
             return pstore.points.get(pstore.index.get(key))

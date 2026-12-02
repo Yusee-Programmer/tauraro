@@ -147,6 +147,47 @@ and `sub(lo, hi)` are checked against `n` in every build and abort with a clear 
 
 ---
 
+## `unsafe def`: Functions With Unchecked Preconditions
+
+A safe method that wraps an `unsafe:` block promises that *no* argument can make it misbehave.
+When a function instead relies on its caller (an index already checked, a pointer known to be
+live), declare it `unsafe def`. Two rules follow, both on in every build:
+
+- The body of an `unsafe def` is an `unsafe:` context: raw pointer operations need no inner block.
+- Every call of an `unsafe def` — and every use of it as a function value — must be inside
+  `unsafe:` or inside another `unsafe def`. Otherwise the compiler reports `[U-3]`.
+
+```python
+class Buf:
+    pub ptr: Pointer[int]
+    pub n: int
+
+extend Buf:
+    # SAFETY contract: 0 <= i < self.n.
+    pub unsafe def get_unchecked(self, i: int) -> int:
+        return self.ptr.offset(i).read()
+
+    pub def get(self, i: int) -> int:
+        if i < 0 or i >= self.n:
+            return -1
+        unsafe:
+            # SAFETY: i was checked against n above.
+            return self.get_unchecked(i)
+
+def main():
+    ...
+    b.get_unchecked(2)          # [U-3]: the caller must vouch for the index
+    unsafe:
+        b.get_unchecked(2)      # OK: the unsafe: block is the caller's promise
+```
+
+Write the precondition as a `# SAFETY contract:` comment above the `unsafe def`, and a `# SAFETY:`
+comment at each call explaining why it holds. `unsafe def` is Rust's `unsafe fn`: the keyword moves
+the proof obligation from the function to its callers, and `unsafe:` stays the single place where
+such obligations are discharged.
+
+---
+
 ## Raw Pointer Type: `Pointer[T]`
 
 ### When to use
@@ -645,6 +686,50 @@ unsafe:
 ---
 
 Next: [Modules →](15_modules.md)
+
+---
+
+## Undefined Behaviour and the `@trusted` Contract
+
+Safe Tauraro code (outside `unsafe:`, `unsafe def` and trusted modules) cannot cause undefined
+behaviour, except through the open entries of
+[Known Soundness Gaps](advanced/10_known_soundness_gaps.md). Code that can reach the operations
+below must make sure they never happen. **Undefined behaviour** is:
+
+1. Reading or writing through a `Pointer[T]` that is null, dangling (its `alloc` block was
+   `dealloc`'d, or it points at a local whose function returned), or outside the block it points into.
+2. `dealloc` of a pointer that did not come from `alloc`, or of the same block twice.
+3. Reading memory as a type it does not hold (`as` casts between unrelated pointer types,
+   uninitialised memory read as a class reference, `str` or collection).
+4. Breaking the ARC invariants: storing a class, `str` or collection reference into raw memory
+   without a retain, releasing one the code does not own, or freeing a value that is still referenced.
+5. A data race: two threads touching the same raw memory or plain (non-atomic, unlocked) object
+   field at the same time, at least one of them writing.
+6. Calling a C function in a way its contract forbids (wrong argument types, a callback that outlives
+   its environment, a buffer shorter than the length passed), or unwinding a panic through C frames.
+7. Calling an `unsafe def` when its documented precondition does not hold.
+8. Inline `asm` that breaks the calling convention, clobbers registers it does not declare, or
+   violates any of the rules above.
+
+**What trusted code must uphold.** The standard library and the compiler's own modules are
+*trusted*: their functions are exempt from `[P-2]`/`[P-5]` and from the `--strict` checks (a
+`# @trusted` pragma elsewhere is honoured only with `--allow-trusted=<module>`). Being trusted is a
+promise, not a licence. Every public function of a trusted module must:
+
+- never cause any of the undefined behaviour above, **for every argument a safe caller can
+  pass** — including empty collections, out-of-range indices, negative counts, aliased arguments
+  (`f(xs, xs)`) and values shared with other threads through `Shared`/`Mutex`;
+- check every precondition it does not state in its signature, and panic (or return an error)
+  instead of relying on the caller; a precondition the caller must uphold makes it an `unsafe def`;
+- leave every value it returns or stores fully initialised and correctly refcounted, so the ARC
+  floor holds for the caller;
+- keep a `Sendable`/`UnsafeSendable` claim true: a type it marks as safe to share is actually
+  synchronised;
+- keep its raw-pointer code small and local, ideally in `unsafe def` cores whose preconditions
+  are written down, wrapped by safe functions that check them.
+
+The std strict-clean metric (`scripts/std_strict_metric.sh`) checks each std module as user code
+under `--strict`; the modules that pass no longer rely on trust at all.
 
 ---
 

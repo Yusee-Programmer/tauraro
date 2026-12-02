@@ -299,7 +299,7 @@ def _split_lines(s: str) -> List[str]:
 # Break UTF-8 text into lines no wider than `width` points (WinAnsi-encoded
 # lines are returned). Explicit newlines start new lines; a word wider than
 # the box is broken between characters.
-def _wrap_encoded(font: int, size: float, text: str, width: float, para_end: List[int]) -> List[str]:
+def _wrap_encoded(font: int, size: float, text: str, width: float, para_end: mut ref List[int]) -> List[str]:
     mut out: List[str] = []
     mut limit = (width * 1000.0 / size) as int
     mut paras = _split_lines(pdf_winansi(text))
@@ -915,7 +915,7 @@ extend PdfDocument:
         self._bm_page.append(page_index)
         self._bm_y.append(y)
 
-    def _stream(self, out: StringBuilder, dict_extra: str, data: str, may_compress: bool):
+    def _stream(self, out: mut ref StringBuilder, dict_extra: str, data: str, may_compress: bool):
         mut body = data
         mut filt = ""
         if may_compress and self.compress and data.len() > 0:
@@ -929,7 +929,7 @@ extend PdfDocument:
         out.append("\nendstream")
 
     # The five objects of embedded font `i`, numbered from `first`.
-    def _write_ttf(self, out: StringBuilder, offsets: List[int], i: int, first: int):
+    def _write_ttf(self, out: StringBuilder, offsets: mut ref List[int], i: int, first: int):
         mut tf = self._fs.fonts[i]
         mut f = tf.font
         mut upem = f.units_per_em as float

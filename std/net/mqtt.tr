@@ -899,13 +899,18 @@ extend _MqConn:
         mut expected = ws_accept_value(key)
         mut req = "GET " + path + " HTTP/1.1\r\nHost: " + host + f":{port}" + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: mqtt\r\n\r\n"
         mut rp = req as Pointer[char]
-        if trc_net_send(s.fd, rp, req.len()) < 0:
-            s.close()
-            raise("MQTT: WebSocket handshake send failed")
+        unsafe:
+            # SAFETY: FFI call; every Pointer argument is a live buffer / str of at least the length passed with it.
+            if trc_net_send(s.fd, rp, req.len()) < 0:
+                s.close()
+                raise("MQTT: WebSocket handshake send failed")
         mut resp = ""
         while resp.find("\r\n\r\n") < 0:
             mut buf = _cn_alloc(4096)
-            mut n = trc_net_recv(s.fd, buf, 4096, 10000)
+            mut n: int = 0
+            unsafe:
+                # SAFETY: FFI call; every Pointer argument is a live buffer / str of at least the length passed with it.
+                n = trc_net_recv(s.fd, buf, 4096, 10000)
             if n <= 0:
                 _cn_free(buf)
                 s.close()
@@ -963,9 +968,11 @@ extend _MqConn:
                 raise("MQTT: WebSocket write failed")
             return
         mut p = data as Pointer[char]
-        if trc_net_send(self.tcp.fd, p, data.len()) < 0:
-            self.open = false
-            raise("MQTT: connection write failed")
+        unsafe:
+            # SAFETY: FFI call; every Pointer argument is a live buffer / str of at least the length passed with it.
+            if trc_net_send(self.tcp.fd, p, data.len()) < 0:
+                self.open = false
+                raise("MQTT: connection write failed")
 
     # Read more bytes into .buf, waiting up to timeout_ms (-1 = forever).
     # Returns false on timeout; raises when the connection is closed or fails.
@@ -1006,7 +1013,10 @@ extend _MqConn:
             m.free()
             return true
         mut buf = _cn_alloc(16384)
-        mut n = trc_net_recv(self.tcp.fd, buf, 16384, timeout_ms)
+        mut n: int = 0
+        unsafe:
+            # SAFETY: FFI call; every Pointer argument is a live buffer / str of at least the length passed with it.
+            n = trc_net_recv(self.tcp.fd, buf, 16384, timeout_ms)
         if n == -2:
             _cn_free(buf)
             return false
@@ -2055,7 +2065,10 @@ extend MqttBroker:
             i = i + 1
         mut fp = fds as Pointer[int]
         mut rp = ready as Pointer[int]
-        mut got = trc_mqtt_poll(fp, n + 1, timeout_ms, rp)
+        mut got: int = 0
+        unsafe:
+            # SAFETY: FFI call; every Pointer argument is a live buffer / str of at least the length passed with it.
+            got = trc_mqtt_poll(fp, n + 1, timeout_ms, rp)
         if got > 0:
             if ready[0] != 0: self._accept()
             i = 0
@@ -2404,7 +2417,7 @@ extend MqttBroker:
         if c.next_pid > 65535: c.next_pid = 1
         return pid
 
-    def _route(self, src: _MqPeer, p: MqttPacket):
+    def _route(self, src: ref _MqPeer, p: MqttPacket):
         if p.retain:
             mut idx = self._ret_topics.index_of(p.topic)
             if p.payload.len() == 0:

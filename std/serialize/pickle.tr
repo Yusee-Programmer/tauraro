@@ -269,7 +269,9 @@ extend _PBuf:
     def _ensure(self, extra: int):
         if self.len + extra <= self.cap: return
         mut nc = self.cap * 2 + extra
-        self.data = _tr_c_realloc(self.data, nc)
+        unsafe:
+            # SAFETY: FFI call; every Pointer argument is a live buffer / str of at least the length passed with it.
+            self.data = _tr_c_realloc(self.data, nc)
         self.cap  = nc
 
     pub def push_u8(self, v: int):
@@ -307,10 +309,14 @@ extend _PBuf:
         if self.len > 0:
             unsafe: _tr_c_memcpy(out, self.data, self.len)
         unsafe: out.offset(self.len).write('\0')
-        return _tr_str_wrap_len(out, self.len)
+        unsafe:
+            # SAFETY: FFI call; every Pointer argument is a live buffer / str of at least the length passed with it.
+            return _tr_str_wrap_len(out, self.len)
 
     pub def free(self):
-        _tr_c_free(self.data)
+        unsafe:
+            # SAFETY: FFI call; every Pointer argument is a live buffer / str of at least the length passed with it.
+            _tr_c_free(self.data)
         self.data = 0 as Pointer[char]
         self.len  = 0
         self.cap  = 0
@@ -371,11 +377,13 @@ def _pk_rd_slice(data: str, off: int, n: int) -> str:
         unsafe:
             _tr_c_memcpy(out, (data as Pointer[char]).offset(off), n)
     unsafe: out.offset(n).write('\0')
-    return _tr_str_wrap_len(out, n)
+    unsafe:
+        # SAFETY: FFI call; every Pointer argument is a live buffer / str of at least the length passed with it.
+        return _tr_str_wrap_len(out, n)
 
 # ─── Encoder ────────────────────────────────────────────────────────────────
 
-def _pk_encode_into(v: PVal, buf: _PBuf):
+def _pk_encode_into(v: PVal, buf: mut ref _PBuf):
     if v.tag == 0:
         buf.push_u8(0x00)
     elif v.tag == 1:
@@ -479,7 +487,7 @@ extend Pickle:
     # callers must use that length (never `len()`/strlen) when storing or
     # passing on the result. See `dumps_len` below for a version that
     # returns the length directly instead.
-    pub def dumps(v: PVal, out_len: List[int]) -> str:
+    pub def dumps(v: PVal, out_len: mut ref List[int]) -> str:
         mut buf = _PBuf.init(64)
         _pk_encode_into(v, buf)
         out_len[0] = buf.len

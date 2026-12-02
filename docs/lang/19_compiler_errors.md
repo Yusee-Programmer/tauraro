@@ -76,6 +76,7 @@ category, with its cause, a triggering example, and the fix.
 | [P-4] | Unsafe | (warning) an `alloc[]` block that is never `dealloc`'d / returned / stored on some path (leak) |
 | [U-1] | Unsafe | `alloc`/`dealloc`/`alloc_array` outside `unsafe:` (every build) |
 | [U-2] | Unsafe | (warning) a `# @trusted` pragma outside std/ and the compiler sources is ignored; name the module with `--allow-trusted=<module>` to honour it |
+| [U-3] | Unsafe | An `unsafe def` called (or taken as a value) outside `unsafe:` and outside another `unsafe def` (every build) |
 | [T-8] | Concurrency | Data race on plain shared state: a spawned function touches a module-level `mut`, or several threads write a plain field of one shared object |
 | [T-9] | Concurrency | Lock misuse: re-locking a held `Mutex`, write-locking while holding the read lock, double `join`, a guard used after `unlock()`; (warnings) un-joined thread, lock-order inversion |
 | [T-10] | Concurrency | A `shared` handle passed to a worker whose parameter is the bare class |
@@ -87,8 +88,8 @@ category, with its cause, a triggering example, and the fix.
 | [B-1] | Borrow | Aliasing-XOR-mutability: overlapping borrows of one place where one is `mut` (`--strict`) |
 | [B-3] | Borrow | Mutation through a shared `ref` parameter (`--strict`) |
 | [L-2] | Lifetime | A region named in `from` / `where … outlives …` is not a parameter |
-| [L-3] | Lifetime | A borrow-returning function returns an owned (fresh or local) value |
-| [L-4] | Lifetime | A borrow-returning function returns a borrow of the wrong region |
+| [L-3] | Lifetime | A borrow-returning function returns an owned (fresh or local) value, or a function returns a value that borrows one of its own locals (`--strict`) |
+| [L-4] | Lifetime | A function returns a borrow (of any type), or an object holding one in a `ref` field, from a region its signature does not declare (`--strict`) |
 | [L-5] | Lifetime | A fresh owned string stored in a `ref` field; an escaping closure captures a reassigned local |
 | [L-6] | Lifetime | Use of a borrow whose source has gone out of scope |
 | [P-5] | Unsafe | Calling an `extern` with a raw `Pointer` parameter outside `unsafe:` (`--strict`) |
@@ -1528,15 +1529,37 @@ def first_word(s: ref str) -> ref str from s:
 **FIX:** return a slice/view of the region source, or return an owned value (drop
 `ref` from the return type).
 
+Under `--strict` the same code covers a value that *borrows* a local of the function:
+`return mk(t)` where `mk` is declared `-> Holder from s` and `t` is an owned local,
+or returning an object whose `ref` field was set from such a value.
+
 ### [L-4] Returning a Borrow of the Wrong Region
 
-**Message:** `borrow-returning function returns a borrow of region 'b', but its return is declared 'from a'.`
+**Message:** `borrow-returning function returns a borrow of region 'b', but its return is declared 'from a'.` /
+`'mk' returns 'h', which holds a borrow of parameter 's' in a `ref` field, but its return type does not declare 'from s'.`
 
 **Cause:** the returned borrow comes from a different parameter (or a global) than
-the one named in `from`.
+the one named in `from`. Under `--strict` this holds for a borrow of any type
+(`ref List[int]`, `ref Node`, a field or element of a parameter), and for an object
+that holds a parameter's borrow in one of its `ref` fields:
 
-**FIX:** add the region to the `from` list, declare `where b outlives a`, or return a
-borrow of the named parameter.
+```python
+class Holder:
+    pub r: ref str
+
+def mk(s: ref str) -> Holder:      # L-4: the result holds a borrow of s
+    mut h = Holder()
+    h.r = s
+    return h
+```
+
+A function that returns a region-parameterised class (`class Parser from src:`) binds the
+instance's region to the arguments it stores, so it needs no `from`; its callers'
+results borrow those arguments.
+
+**FIX:** add the region to the `from` list (`-> Holder from s`), declare `where b outlives a`,
+or return a borrow of the named parameter. Callers then see the borrow: with
+`where b outlives a`, the result of `pick(xs, ys)` borrows both `xs` and `ys`.
 
 ### [L-5] Owned Value in a Borrow Slot / Escaping Closure Over a Reassigned Local
 
@@ -1684,6 +1707,30 @@ management.
 
 **Best Practice:** Always compile with `--strict` for production code — the
 `unsafe:` annotation documents that the block has been manually reviewed.
+
+### [U-3] Calling an `unsafe def` Outside `unsafe:`
+
+**Message:** `'peek' is an `unsafe def`: its caller must uphold the preconditions it documents, so the call must be inside an 'unsafe:' block (or another `unsafe def`).`
+
+**Cause:** a function or method declared `unsafe def` has preconditions the compiler
+cannot check (an index in range, a live pointer). Calling it, or taking it as a function
+value, from safe code would let those preconditions go unchecked. This check is on in
+every build; it only affects code that declares `unsafe def`.
+
+```python
+unsafe def peek(p: Pointer[int], i: int) -> int:   # SAFETY: 0 <= i < block size
+    return p.offset(i).read()
+
+def main():
+    ...
+    print(peek(p, 0))          # U-3
+    unsafe:
+        # SAFETY: p holds 2 ints
+        print(peek(p, 0))      # OK
+```
+
+**FIX:** wrap the call in `unsafe:` with a `# SAFETY:` comment saying why the
+preconditions hold, or call a safe wrapper that checks them first.
 
 ---
 

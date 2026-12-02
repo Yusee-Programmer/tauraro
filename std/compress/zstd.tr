@@ -739,7 +739,7 @@ extend ZDec:
             self.have_ml = true
 
     # Decode one Compressed_Block's content p[0..n), appending to `out`.
-    def compressed_block(self, p: Pointer[char], n: int, out: CBuf, fstart: int, bmax: int, limit: int) -> bool:
+    def compressed_block(self, p: Pointer[char], n: int, out: mut ref CBuf, fstart: int, bmax: int, limit: int) -> bool:
         mut bstart = out.len
         mut used = self.read_literals(p, n, bmax)
         if used < 0: return false
@@ -907,13 +907,13 @@ def _enc_init(e: ZEnc, sym: int) -> int:
     mut value = (nbo << 16) - dn
     return e.tab[(value >> nbo) + e.dfs[sym]]
 
-def _enc_sym(w: ZBW, e: ZEnc, state: int, sym: int) -> int:
+def _enc_sym(w: mut ref ZBW, e: ZEnc, state: int, sym: int) -> int:
     mut nbo = (state + e.dnb[sym]) >> 16
     w.add(state, nbo)
     return e.tab[(state >> nbo) + e.dfs[sym]]
 
 # Code index for a literal-length (is_ll) or match-length value.
-def _len_code(t: ZTab, is_ll: bool, v: int) -> int:
+def _len_code(t: ref ZTab, is_ll: bool, v: int) -> int:
     if is_ll:
         if v < 16: return v
         mut c = 35
@@ -962,7 +962,7 @@ def _encode_sequences(lls: List[int], mls: List[int], offs: List[int]) -> CBuf:
     w.close()
     return w.buf
 
-def _push_block_header(out: CBuf, last: int, btype: int, size: int):
+def _push_block_header(out: mut ref CBuf, last: int, btype: int, size: int):
     mut h = last | (btype << 1) | (size << 3)
     out.push_u8(h & 255)
     out.push_u8((h >> 8) & 255)
@@ -970,7 +970,7 @@ def _push_block_header(out: CBuf, last: int, btype: int, size: int):
 
 # Encode input bytes s[bs..be) as one block appended to `out`.
 # `table` is the cross-block match table (global positions + 1).
-def _encode_block(out: CBuf, s: Pointer[char], bs: int, be: int, last: int, table: List[int], tmp: CBuf):
+def _encode_block(out: CBuf, s: Pointer[char], bs: int, be: int, last: int, table: mut ref List[int], tmp: mut ref CBuf):
     mut size = be - bs
     # RLE block?
     mut b0 = rd8(s, bs)

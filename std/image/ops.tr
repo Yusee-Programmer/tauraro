@@ -23,7 +23,7 @@ pub const FILTER_BILINEAR = 2
 pub const FILTER_BICUBIC = 3
 pub const FILTER_LANCZOS = 4
 
-def _same(img: Image) -> Image: return _im_alloc(img.width, img.height)
+def _same(img: ref Image) -> Image: return _im_alloc(img.width, img.height)
 
 pub def copy_image(img: Image) -> Image:
     mut out = _same(img)
@@ -138,7 +138,7 @@ pub def emboss(img: Image) -> Image:
     return r.ok
 
 # ── geometry ────────────────────────────────────────────────────────────────
-def _geom(img: Image, op: int, w: int, h: int) -> Image:
+def _geom(img: ref Image, op: int, w: int, h: int) -> Image:
     mut out = _im_alloc(w, h)
     trc_img_geom(op, img.pixels.data, img.width, img.height, out.pixels.data, 0, 0, 0, 0)
     return out

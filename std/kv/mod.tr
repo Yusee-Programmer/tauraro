@@ -149,13 +149,13 @@ extend KvBatch:
 
 # ─── little-endian helpers ───────────────────────────────────────────────────
 
-def _w32(sb: StringBuilder, v: int):
+def _w32(sb: ref StringBuilder, v: int):
     sb.append_char(v & 255)
     sb.append_char((v >> 8) & 255)
     sb.append_char((v >> 16) & 255)
     sb.append_char((v >> 24) & 255)
 
-def _w64(sb: StringBuilder, v: int):
+def _w64(sb: ref StringBuilder, v: int):
     _w32(sb, v & 4294967295)
     _w32(sb, (v >> 32) & 4294967295)
 

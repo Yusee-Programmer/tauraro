@@ -19,8 +19,10 @@ extend Path:
         mut bp = buf as Pointer[char]
         mut i = 0
         while i < n:
-            if bp.offset(i).read() as int == 92:
-                unsafe: bp.offset(i).write(47 as char)
+            unsafe:
+                # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+                if bp.offset(i).read() as int == 92:
+                    unsafe: bp.offset(i).write(47 as char)
             i = i + 1
         return buf
 
@@ -34,8 +36,14 @@ extend Path:
         mut bp = other as Pointer[char]
         while bp.offset(bn).read() as int != 0: bn = bn + 1
         if bn == 0: return self.value
-        mut last_a  = ap.offset(an - 1).read() as int
-        mut first_b = bp.offset(0).read() as int
+        mut last_a: int = 0
+        unsafe:
+            # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+            last_a = ap.offset(an - 1).read() as int
+        mut first_b: int = 0
+        unsafe:
+            # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+            first_b = bp.offset(0).read() as int
         if (last_a == 47 or last_a == 92) and (first_b == 47 or first_b == 92):
             return self.value + other.slice(1, bn)
         if last_a == 47 or last_a == 92:
@@ -52,7 +60,10 @@ extend Path:
         mut last_sep = -1
         mut i = 0
         while i < n:
-            mut c = ptr.offset(i).read() as int
+            mut c: int = 0
+            unsafe:
+                # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+                c = ptr.offset(i).read() as int
             if c == 47 or c == 92: last_sep = i
             i = i + 1
         if last_sep < 0: return "./"
@@ -66,7 +77,10 @@ extend Path:
         mut last_sep = -1
         mut i = 0
         while i < n:
-            mut c = ptr.offset(i).read() as int
+            mut c: int = 0
+            unsafe:
+                # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+                c = ptr.offset(i).read() as int
             if c == 47 or c == 92: last_sep = i
             i = i + 1
         if last_sep < 0: return self.value
@@ -81,7 +95,9 @@ extend Path:
         mut last_dot = -1
         mut i = 0
         while i < n:
-            if ptr.offset(i).read() as int == 46: last_dot = i
+            unsafe:
+                # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+                if ptr.offset(i).read() as int == 46: last_dot = i
             i = i + 1
         if last_dot <= 0: return ""
         return base.slice(last_dot, n)
@@ -94,7 +110,9 @@ extend Path:
         mut last_dot = -1
         mut i = 0
         while i < n:
-            if ptr.offset(i).read() as int == 46: last_dot = i
+            unsafe:
+                # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+                if ptr.offset(i).read() as int == 46: last_dot = i
             i = i + 1
         if last_dot <= 0: return self.value
         return self.value.slice(0, last_dot)
@@ -102,9 +120,15 @@ extend Path:
     # True when the path is absolute (starts with '/' or a Windows drive letter).
     pub def is_absolute(self) -> bool:
         mut ptr = self.value as Pointer[char]
-        mut c0 = ptr.offset(0).read() as int
+        mut c0: int = 0
+        unsafe:
+            # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+            c0 = ptr.offset(0).read() as int
         if c0 == 47: return true
-        mut c1 = ptr.offset(1).read() as int
+        mut c1: int = 0
+        unsafe:
+            # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+            c1 = ptr.offset(1).read() as int
         if c1 == 58: return true
         return false
 

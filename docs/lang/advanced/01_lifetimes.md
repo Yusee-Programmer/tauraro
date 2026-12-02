@@ -155,9 +155,13 @@ def f(a: ref str, b: ref str, c: ref str) -> ref str from c
 Each region in a bound must be a parameter, else **`[L-2]`**. A satisfied bound
 relaxes the return-region check (**`[L-4]`**).
 
-> Note: the bound is *trusted* inside the function (consistent with the ARC
-> floor — ARC keeps every real borrow safe regardless). Full call-site
-> verification of the bound is a future addition.
+Under `--strict` the bound is also checked at every call site: because the body may
+return `a`'s data where `b`'s region is declared, the result of `pick_first(x, y)`
+borrows **both** `x` and `y`, so mutating or dropping either while the result is live
+is a borrow error (`[B-1]`/`[L-6]`). The same holds for a multi-region `from a, b`
+return. A function returning a region-parameterised class (`class Parser from src`)
+binds the instance's region to the arguments it is built from: `p = Parser.init(doc)`
+borrows `doc`.
 
 ---
 

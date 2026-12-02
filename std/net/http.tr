@@ -125,7 +125,7 @@ extend HttpClient:
     # server ends the body by closing the socket. One recv() only returns what has
     # arrived so far (bug log #12: large responses were truncated at 64 KiB / the
     # first TCP segment burst), so keep receiving until EOF.
-    def _read_all(self, stream: TcpStream) -> str:
+    def _read_all(self, stream: mut ref TcpStream) -> str:
         mut sb = StringBuilder.init(65536)
         while true:
             mut chunk = stream.recv(65536)

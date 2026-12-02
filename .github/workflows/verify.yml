@@ -6,6 +6,7 @@ name: Verify (fixpoint, fuzz, docs)
 #                      and bootstrap/c is the C the current compiler emits
 #   fuzz-and-fmt       formatter gate (scripts/fmt_check.sh), then the invalid-program + token + differential fuzzers, fixed seed budget:
 #                      fails on any [C-1] / [ICE] / raw C error / compiler crash
+#   std-strict         std strict-clean % (scripts/std_strict_metric.sh); fails if a listed module regresses
 #   fuzz-nightly       the same fuzzers with a much larger, date-seeded budget
 
 on:
@@ -73,6 +74,26 @@ jobs:
           name: fuzz-failures
           path: ${{ runner.temp }}/fuzz_out
           if-no-files-found: ignore
+
+  std-strict:
+    # Roadmap 2.7: check every std module as user code under --strict and publish the
+    # strict-clean share; a module listed in tests/std_strict_clean.list that stops passing
+    # fails the job (the metric only moves up).
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build tauraroc (stage0 from bootstrap/c, then stage1)
+        run: |
+          set -e
+          CC=gcc bash scripts/stage0.sh ./stage0
+          ./stage0 src/main.tr -o tauraroc --link runtime/tauraro_llvm.c
+          rm -rf build stage0
+      - name: std strict-clean metric (monotonic)
+        run: |
+          bash scripts/std_strict_metric.sh --errors | tee std_strict.txt
+          echo "### $(head -1 std_strict.txt)" >> "$GITHUB_STEP_SUMMARY"
 
   fuzz-nightly:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

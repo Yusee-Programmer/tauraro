@@ -151,7 +151,7 @@ extend HttpsClient:
         if rr.is_err: return HttpClientResponse.init(0, rr.err)
         return HttpsClient._parse_response(rr.ok)
 
-    def _send(conn: TlsStream, data: str) throws str -> bool:
+    def _send(conn: ref TlsStream, data: str) throws str -> bool:
         conn.write(data)?
         return true
 

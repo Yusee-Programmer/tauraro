@@ -875,7 +875,7 @@ extend ArgParser:
 
     # Positionals, environment, defaults and cross-argument checks. When a
     # subcommand was chosen, this level's required positionals are not enforced.
-    def _finish(self, ns: Namespace, positionals: List[str], cmd_chosen: bool) throws str:
+    def _finish(self, ns: mut ref Namespace, positionals: List[str], cmd_chosen: bool) throws str:
         mut pos: List[Arg] = []
         mut i = 0
         while i < len(self.args):

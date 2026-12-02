@@ -89,7 +89,10 @@ extend BigInt:
 
         mut start = 0
         mut sign  = 1
-        mut c0 = p.offset(0).read() as int
+        mut c0: int = 0
+        unsafe:
+            # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+            c0 = p.offset(0).read() as int
         if c0 == 45:            # '-'
             sign  = -1
             start = 1
@@ -102,7 +105,10 @@ extend BigInt:
         # non-digit, bail out to zero rather than parse garbage silently.
         mut i = start
         while i < n:
-            mut c = p.offset(i).read() as int
+            mut c: int = 0
+            unsafe:
+                # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+                c = p.offset(i).read() as int
             if c < 48 or c > 57: return BigInt.zero()
             i = i + 1
 
@@ -111,8 +117,10 @@ extend BigInt:
         mut ds = start
         while ds < n - 1 and (p.offset(ds).read() as int) == 48:
             ds = ds + 1
-        if ds == n - 1 and (p.offset(ds).read() as int) == 48:
-            return BigInt.zero()    # all zeros, e.g. "000" or "-0"
+        unsafe:
+            # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+            if ds == n - 1 and (p.offset(ds).read() as int) == 48:
+                return BigInt.zero()    # all zeros, e.g. "000" or "-0"
 
         mut digit_count = n - ds
         mut limb_count  = (digit_count + 8) / 9    # ceil(digit_count / 9)
@@ -129,7 +137,9 @@ extend BigInt:
             mut val = 0
             mut k = wstart
             while k < end:
-                val = val * 10 + ((p.offset(k).read() as int) - 48)
+                unsafe:
+                    # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+                    val = val * 10 + ((p.offset(k).read() as int) - 48)
                 k = k + 1
             l.set(limb_idx, val)
             limb_idx = limb_idx + 1

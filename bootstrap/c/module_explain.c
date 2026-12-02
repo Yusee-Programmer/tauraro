@@ -335,12 +335,12 @@ __attribute__((hot)) TrStr explain_code(TrStr code) {
 #line 72 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("L-3", 3LL)))) {
 #line 72 "src/explain.tr"
-        return _tr_str_lit_len("[L-3] Lifetime: A borrow-returning function returns an owned (fresh or local) value\n\n[L-3] Returning an Owned Value as a Borrow\n\nMessage: `borrow-returning function returns 's', a local it owns, as a borrow ...`\n\nCause: a function declared `-> ref T from a` returns a local it owns or a freshly\nbuilt value; the value is freed on return, so the borrow would dangle.\n\n    def first_word(s: ref str) -> ref str from s:\n        return s.upper()          # L-3: fresh string, not a view of s\n\nFIX: return a slice/view of the region source, or return an owned value (drop\n`ref` from the return type).\n\nReference: docs/lang/19_compiler_errors.md", 639LL);
+        return _tr_str_lit_len("[L-3] Lifetime: A borrow-returning function returns an owned (fresh or local) value, or a function returns a value that borrows one of its own locals (`--strict`)\n\n[L-3] Returning an Owned Value as a Borrow\n\nMessage: `borrow-returning function returns 's', a local it owns, as a borrow ...`\n\nCause: a function declared `-> ref T from a` returns a local it owns or a freshly\nbuilt value; the value is freed on return, so the borrow would dangle.\n\n    def first_word(s: ref str) -> ref str from s:\n        return s.upper()          # L-3: fresh string, not a view of s\n\nFIX: return a slice/view of the region source, or return an owned value (drop\n`ref` from the return type).\n\nUnder `--strict` the same code covers a value that *borrows* a local of the function:\n`return mk(t)` where `mk` is declared `-> Holder from s` and `t` is an owned local,\nor returning an object whose `ref` field was set from such a value.\n\nReference: docs/lang/19_compiler_errors.md", 957LL);
     }
 #line 73 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("L-4", 3LL)))) {
 #line 73 "src/explain.tr"
-        return _tr_str_lit_len("[L-4] Lifetime: A borrow-returning function returns a borrow of the wrong region\n\n[L-4] Returning a Borrow of the Wrong Region\n\nMessage: `borrow-returning function returns a borrow of region 'b', but its return is declared 'from a'.`\n\nCause: the returned borrow comes from a different parameter (or a global) than\nthe one named in `from`.\n\nFIX: add the region to the `from` list, declare `where b outlives a`, or return a\nborrow of the named parameter.\n\nReference: docs/lang/19_compiler_errors.md", 496LL);
+        return _tr_str_lit_len("[L-4] Lifetime: A function returns a borrow (of any type), or an object holding one in a `ref` field, from a region its signature does not declare (`--strict`)\n\n[L-4] Returning a Borrow of the Wrong Region\n\nMessage: `borrow-returning function returns a borrow of region 'b', but its return is declared 'from a'.` /\n`'mk' returns 'h', which holds a borrow of parameter 's' in a `ref` field, but its return type does not declare 'from s'.`\n\nCause: the returned borrow comes from a different parameter (or a global) than\nthe one named in `from`. Under `--strict` this holds for a borrow of any type\n(`ref List[int]`, `ref Node`, a field or element of a parameter), and for an object\nthat holds a parameter's borrow in one of its `ref` fields:\n\n    class Holder:\n        pub r: ref str\n    \n    def mk(s: ref str) -> Holder:      # L-4: the result holds a borrow of s\n        mut h = Holder()\n        h.r = s\n        return h\n\nA function that returns a region-parameterised class (`class Parser from src:`) binds the\ninstance's region to the arguments it stores, so it needs no `from`; its callers'\nresults borrow those arguments.\n\nFIX: add the region to the `from` list (`-> Holder from s`), declare `where b outlives a`,\nor return a borrow of the named parameter. Callers then see the borrow: with\n`where b outlives a`, the result of `pick(xs, ys)` borrows both `xs` and `ys`.\n\nReference: docs/lang/19_compiler_errors.md", 1418LL);
     }
 #line 74 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("L-5", 3LL)))) {
@@ -383,106 +383,111 @@ __attribute__((hot)) TrStr explain_code(TrStr code) {
         return _tr_str_lit_len("[U-1] Unsafe: `alloc`/`dealloc`/`alloc_array` outside `unsafe:` (every build)\n\n[U-1] Manual Memory Outside `unsafe:` Block\n\nMessage: `'alloc' used outside an 'unsafe:' block.` / `'alloc'/'dealloc' used outside an 'unsafe:' block.`\n\nCause: `alloc`/`dealloc`/`alloc_array` (and similar raw-memory builtins)\nwere called outside an `unsafe:` block. This check is on in every build.\n\n    # WRONG:\n    mut buf: Pointer[char] = alloc[char](256)    # U-1\n    \n    # RIGHT:\n    unsafe:\n        mut buf: Pointer[char] = alloc[char](256)\n        # ... use buf ...\n        dealloc(buf)\n\nFIX: Wrap raw memory operations in `unsafe:` to signal manual memory\nmanagement.\n\nBest Practice: Always compile with `--strict` for production code — the\n`unsafe:` annotation documents that the block has been manually reviewed.\n\nReference: docs/lang/19_compiler_errors.md", 848LL);
     }
 #line 82 "src/explain.tr"
-    if (_tr_str_eqv((code), (_tr_str_lit_len("C-4", 3LL)))) {
+    if (_tr_str_eqv((code), (_tr_str_lit_len("U-3", 3LL)))) {
 #line 82 "src/explain.tr"
+        return _tr_str_lit_len("[U-3] Unsafe: An `unsafe def` called (or taken as a value) outside `unsafe:` and outside another `unsafe def` (every build)\n\n[U-3] Calling an `unsafe def` Outside `unsafe:`\n\nMessage: `'peek' is an `unsafe def`: its caller must uphold the preconditions it documents, so the call must be inside an 'unsafe:' block (or another `unsafe def`).`\n\nCause: a function or method declared `unsafe def` has preconditions the compiler\ncannot check (an index in range, a live pointer). Calling it, or taking it as a function\nvalue, from safe code would let those preconditions go unchecked. This check is on in\nevery build; it only affects code that declares `unsafe def`.\n\n    unsafe def peek(p: Pointer[int], i: int) -> int:   # SAFETY: 0 <= i < block size\n        return p.offset(i).read()\n    \n    def main():\n        ...\n        print(peek(p, 0))          # U-3\n        unsafe:\n            # SAFETY: p holds 2 ints\n            print(peek(p, 0))      # OK\n\nFIX: wrap the call in `unsafe:` with a `# SAFETY:` comment saying why the\npreconditions hold, or call a safe wrapper that checks them first.\n\nReference: docs/lang/19_compiler_errors.md", 1131LL);
+    }
+#line 83 "src/explain.tr"
+    if (_tr_str_eqv((code), (_tr_str_lit_len("C-4", 3LL)))) {
+#line 83 "src/explain.tr"
         return _tr_str_lit_len("[C-4] Async: `await` / `await_timeout` outside an `async def`\n\n[C-4] `await` Outside an `async def`\n\nMessage: `'await' used outside an async function.`\n\nFIX: declare the enclosing function `async def`. (A non-async `def` may call an\n`async def` without `await`; that is a normal call.)\n\nReference: docs/lang/19_compiler_errors.md", 329LL);
     }
-#line 83 "src/explain.tr"
+#line 84 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("C-5", 3LL)))) {
-#line 83 "src/explain.tr"
+#line 84 "src/explain.tr"
         return _tr_str_lit_len("[C-5] Async: `spawn` outside an `async def`\n\n[C-5] `spawn` Outside an `async def`\n\nMessage: `'spawn:' used outside an async function.`\n\nFIX: declare the enclosing function `async def` (for example `async def main():`).\n\nReference: docs/lang/19_compiler_errors.md", 262LL);
     }
-#line 84 "src/explain.tr"
+#line 85 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("C-6", 3LL)))) {
-#line 84 "src/explain.tr"
+#line 85 "src/explain.tr"
         return _tr_str_lit_len("[C-6] Async: `task_group:` outside an `async def`\n\n[C-6] `task_group:` Outside an `async def`\n\nMessage: `'taskgroup:' used outside an async function.`\n\nFIX: declare the enclosing function `async def`.\n\nReference: docs/lang/19_compiler_errors.md", 244LL);
     }
-#line 85 "src/explain.tr"
+#line 86 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("C-1", 3LL)))) {
-#line 85 "src/explain.tr"
+#line 86 "src/explain.tr"
         return _tr_str_lit_len("[C-1] Codegen: The C compiler rejected generated C (mapped to a `.tr` line); also two definitions that would collide as one C symbol\n\n[C-1] C Compiler Rejected Generated C\n\nMessage: `error: [C-1] <translated C message>` followed by the Tauraro source line.\n\nCause: sema accepted the program but the C compiler rejected the generated C,\nand the error maps back (through `#line`) to a line of your program. This is\na missing compiler check — the program should have got a normal diagnostic — so\nplease report it with the program. The same code is used for two definitions that\nwould produce the same C symbol (a free function and a `Class.method` that mangle\nalike), which would otherwise fail at link time.\n\nFIX: usually the line shown has a type error the compiler did not catch; fix it\nthere. Set `TAURARO_SHOW_C_ERRORS=1` to see the raw C output. For a symbol\ncollision, rename one of the two definitions.\n\nWhen the C error cannot be mapped to a `.tr` line, the compiler prints `[ICE]`\ninstead (see \"Internal compiler errors\" above).\n\nReference: docs/lang/19_compiler_errors.md", 1083LL);
     }
-#line 86 "src/explain.tr"
+#line 87 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("ICE", 3LL)))) {
-#line 86 "src/explain.tr"
+#line 87 "src/explain.tr"
         return _tr_str_lit_len("[ICE] Internal: Internal compiler error — always a compiler bug\n\n[ICE] Internal Compiler Error\n\nCause: the compiler crashed, or the C compiler rejected generated C at a place\nthat maps to no line of your program. Always a compiler bug.\n\nFIX: report it with the program. `TAURARO_SHOW_C_ERRORS=1` shows the raw C\ncompiler output.\n\nReference: docs/lang/19_compiler_errors.md", 374LL);
     }
-#line 87 "src/explain.tr"
+#line 88 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("H-1", 3LL)))) {
-#line 87 "src/explain.tr"
+#line 88 "src/explain.tr"
         return _tr_str_lit_len("[H-1] Tier: A heap-allocating construct under `--no-heap`\n\n[H-1] Heap Allocation Under `--no-heap`\n\nMessage: `<construct> allocates on the heap, which --no-heap forbids (bare-metal zero-heap build).`\n\nCause: with `--no-heap`, a `List`/`Dict`/`Set`, a heap class instance, or a\nstring operation that builds a new string.\n\nFIX: use value types (`@value_type`), fixed arrays `[T; N]`, `Pointer[T]` into a\nstatic buffer, `StrView` or string literals.\n\nReference: docs/lang/19_compiler_errors.md", 490LL);
     }
-#line 88 "src/explain.tr"
+#line 89 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("TIER-1", 6LL)))) {
-#line 88 "src/explain.tr"
+#line 89 "src/explain.tr"
         return _tr_str_lit_len("[TIER-1] Tier: `--freestanding` without all four allocator hooks\n\n[TIER-1] `--freestanding` Without an Allocator\n\nMessage: `--freestanding needs an allocator: the program defines 2 of the 4 allocator hooks.`\n\nFIX: mark one function each with `@allocator`, `@free`, `@realloc` and `@calloc`\n(see `examples/freestanding/mps2_pure.tr`), or pass the `TAURARO_ALLOC`/`FREE`/\n`REALLOC`/`CALLOC` macros with `-D`/`-include`.\n\nReference: docs/lang/19_compiler_errors.md", 461LL);
     }
-#line 89 "src/explain.tr"
+#line 90 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("TIER-2", 6LL)))) {
-#line 89 "src/explain.tr"
+#line 90 "src/explain.tr"
         return _tr_str_lit_len("[TIER-2] Tier: An allocator hook with the wrong signature\n\n[TIER-2] Allocator Hook With the Wrong Signature\n\nMessage: `the @allocator hook 'my_alloc' has the wrong signature (needs 1 parameter(s) and a pointer return type).`\n\nFIX: declare the hook with the signature shown in the message.\n\nReference: docs/lang/19_compiler_errors.md", 332LL);
     }
-#line 90 "src/explain.tr"
+#line 91 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("LEX-1", 5LL)))) {
-#line 90 "src/explain.tr"
+#line 91 "src/explain.tr"
         return _tr_str_lit_len("[LEX-1] Lexer: A source file contains a NUL byte\n\n[LEX-1] NUL Byte in a Source File\n\nFIX: source files must be text; remove the NUL byte (often a file saved as\nUTF-16, or a binary file passed by mistake).\n\nReference: docs/lang/19_compiler_errors.md", 248LL);
     }
-#line 91 "src/explain.tr"
+#line 92 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("LEX-2", 5LL)))) {
-#line 91 "src/explain.tr"
+#line 92 "src/explain.tr"
         return _tr_str_lit_len("[LEX-2] Lexer: A character that cannot start any token\n\n[LEX-2] Unexpected Character\n\nMessage: `[LEX-2] unexpected character in the source`\n\nCause: a byte that is not part of any token (a stray non-ASCII byte outside a string or\ncomment, `$`, a backtick). It is an error wherever it appears; some positions (between a\nfield name and its type) used to skip it silently.\n\nFIX: remove it, or fix the file's encoding.\n\nReference: docs/lang/19_compiler_errors.md", 457LL);
     }
-#line 92 "src/explain.tr"
+#line 93 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("LEX-3", 5LL)))) {
-#line 92 "src/explain.tr"
+#line 93 "src/explain.tr"
         return _tr_str_lit_len("[LEX-3] Syntax: A stray token in an `extern` block\n\n[LEX-3] Stray Token in an `extern` Block\n\nMessage: `[LEX-3] unexpected token in an `extern` block`\n\nCause: something other than a `def name(params) -> Type` line inside `extern \"C\":`, typically\nan extra `)` (`def getpid()) -> int`). The rest of the line used to be dropped, so the function\nsilently returned `void`.\n\nFIX: write each C function as one `def` signature.\n\nReference: docs/lang/19_compiler_errors.md", 463LL);
     }
-#line 93 "src/explain.tr"
+#line 94 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("LNK-1", 5LL)))) {
-#line 93 "src/explain.tr"
+#line 94 "src/explain.tr"
         return _tr_str_lit_len("[LNK-1] Link: Undefined symbol at link time\n\n[LNK-1] Undefined Symbol\n\nMessage: `link failed: undefined symbol 'foo'.`\n\nCause: an `extern \"C\"` function (or a `--link`ed object's dependency) is not\ndefined in anything that was linked.\n\nFIX: link the library that defines it (`-l<name>` or `--link <file>`), or check\nthe spelling of the extern declaration.\n\nReference: docs/lang/19_compiler_errors.md", 398LL);
     }
-#line 94 "src/explain.tr"
+#line 95 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("LNK-2", 5LL)))) {
-#line 94 "src/explain.tr"
+#line 95 "src/explain.tr"
         return _tr_str_lit_len("[LNK-2] Link: Symbol defined more than once\n\n[LNK-2] Duplicate Symbol\n\nMessage: `link failed: symbol 'foo' is defined more than once.`\n\nFIX: remove one definition, or make one of them `static` in the C file you link.\n\nReference: docs/lang/19_compiler_errors.md", 260LL);
     }
-#line 95 "src/explain.tr"
+#line 96 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("LNK-3", 5LL)))) {
-#line 95 "src/explain.tr"
+#line 96 "src/explain.tr"
         return _tr_str_lit_len("[LNK-3] Link: Library not found\n\n[LNK-3] Library Not Found\n\nMessage: `link failed: library 'foo' was not found.`\n\nFIX: install the library's development package, or pass its directory / file\nwith `--link`.\n\nReference: docs/lang/19_compiler_errors.md", 249LL);
     }
-#line 96 "src/explain.tr"
+#line 97 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("LNK-4", 5LL)))) {
-#line 96 "src/explain.tr"
+#line 97 "src/explain.tr"
         return _tr_str_lit_len("[LNK-4] Link: Other linker failure\n\n[LNK-4] Other Linker Failure\n\nFIX: rerun with `TAURARO_SHOW_C_ERRORS=1` to see the full linker output.\n\nReference: docs/lang/19_compiler_errors.md", 182LL);
     }
-#line 97 "src/explain.tr"
+#line 98 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("LNK-5", 5LL)))) {
-#line 97 "src/explain.tr"
+#line 98 "src/explain.tr"
         return _tr_str_lit_len("[LNK-5] Link: A `--link` file does not exist\n\n[LNK-5] `--link` File Does Not Exist\n\nFIX: check the path given to `--link`.\n\nReference: docs/lang/19_compiler_errors.md", 166LL);
     }
-#line 98 "src/explain.tr"
+#line 99 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("TC-1", 4LL)))) {
-#line 98 "src/explain.tr"
+#line 99 "src/explain.tr"
         return _tr_str_lit_len("[TC-1] Toolchain: No working C compiler found\n\n[TC-1] No Working C Compiler\n\nMessage: `no working C compiler was found (tried gcc, clang, cc and zig cc).`\n\nFIX: install gcc or clang, or use the release SDK, which bundles `zig` beside\nthe binary.\n\nReference: docs/lang/19_compiler_errors.md", 289LL);
     }
-#line 99 "src/explain.tr"
+#line 100 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("TC-2", 4LL)))) {
-#line 99 "src/explain.tr"
+#line 100 "src/explain.tr"
         return _tr_str_lit_len("[TC-2] Toolchain: The C toolchain cannot build for the requested target\n\n[TC-2] Toolchain Cannot Build for This Target\n\nMessage: `the C toolchain cannot build for this target: ...` / `... needs zig, which was not found.`\n\nFIX: cross-compilation uses `zig cc`; use the release SDK (bundled `zig/`), put\n`zig` on `PATH`, or pass `--sysroot` for a system cross toolchain.\n\nReference: docs/lang/19_compiler_errors.md", 412LL);
     }
-#line 100 "src/explain.tr"
+#line 101 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("U-2", 3LL)))) {
-#line 100 "src/explain.tr"
+#line 101 "src/explain.tr"
         return _tr_str_lit_len("[U-2] Unsafe: (warning) a `# @trusted` pragma outside std/ and the compiler sources is ignored; name the module with `--allow-trusted=<module>` to honour it\n\nReference: docs/lang/19_compiler_errors.md", 200LL);
     }
-#line 101 "src/explain.tr"
+#line 102 "src/explain.tr"
     return _tr_str_lit_len("", 0LL);
 }
 
 __attribute__((hot)) TrStr explain_all_codes() {
-#line 104 "src/explain.tr"
-    return _tr_str_lit_len("M-1 M-2 M-3 M-4 M-5 M-6 M-7 M-8 B-4 D-1 D-2 D-3 T-1 T-2 T-3 T-6 T-7 T-12 T-8 T-9 T-10 T-11 T-4 T-5 R-1 R-2 R-3 R-4 R-5 R-6 N-1 N-2 F-3 F-4 F-5 E-1 E-2 E-3 E-4 E-5 E-6 E-7 N-5 N-6 N-7 V-1 V-2 N-8 N-9 N-10 N-11 N-12 E-9 N-3 N-4 G-1 G-2 S-1 S-2 I-1 I-2 I-3 B-1 B-3 L-1 L-2 L-3 L-4 L-5 L-6 P-1 P-2 P-3 P-4 P-5 U-1 C-4 C-5 C-6 C-1 ICE H-1 TIER-1 TIER-2 LEX-1 LEX-2 LEX-3 LNK-1 LNK-2 LNK-3 LNK-4 LNK-5 TC-1 TC-2 U-2", 409LL);
+#line 105 "src/explain.tr"
+    return _tr_str_lit_len("M-1 M-2 M-3 M-4 M-5 M-6 M-7 M-8 B-4 D-1 D-2 D-3 T-1 T-2 T-3 T-6 T-7 T-12 T-8 T-9 T-10 T-11 T-4 T-5 R-1 R-2 R-3 R-4 R-5 R-6 N-1 N-2 F-3 F-4 F-5 E-1 E-2 E-3 E-4 E-5 E-6 E-7 N-5 N-6 N-7 V-1 V-2 N-8 N-9 N-10 N-11 N-12 E-9 N-3 N-4 G-1 G-2 S-1 S-2 I-1 I-2 I-3 B-1 B-3 L-1 L-2 L-3 L-4 L-5 L-6 P-1 P-2 P-3 P-4 P-5 U-1 U-3 C-4 C-5 C-6 C-1 ICE H-1 TIER-1 TIER-2 LEX-1 LEX-2 LEX-3 LNK-1 LNK-2 LNK-3 LNK-4 LNK-5 TC-1 TC-2 U-2", 413LL);
 }
 

@@ -123,7 +123,9 @@ extend TestRunner:
             mut j = 0
             mut ok = true
             while j < subl and ok:
-                if sp.offset(i + j).read() as int != subp.offset(j).read() as int: ok = false
+                unsafe:
+                    # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+                    if sp.offset(i + j).read() as int != subp.offset(j).read() as int: ok = false
                 j = j + 1
             if ok: found = true
             i = i + 1
@@ -135,11 +137,17 @@ extend TestRunner:
         mut pp = prefix as Pointer[char]
         mut i  = 0
         while True:
-            mut pc = pp.offset(i).read() as int
+            mut pc: int = 0
+            unsafe:
+                # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+                pc = pp.offset(i).read() as int
             if pc == 0:
                 self._pass()
                 return
-            mut sc = sp.offset(i).read() as int
+            mut sc: int = 0
+            unsafe:
+                # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+                sc = sp.offset(i).read() as int
             if sc == 0 or sc != pc:
                 self._fail(f'{msg} — "{s}" does not start with "{prefix}"')
                 return
@@ -158,9 +166,11 @@ extend TestRunner:
         mut off = sl - el
         mut i   = 0
         while i < el:
-            if sp.offset(off + i).read() as int != ep.offset(i).read() as int:
-                self._fail(f'{msg} — "{s}" does not end with "{suffix}"')
-                return
+            unsafe:
+                # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
+                if sp.offset(off + i).read() as int != ep.offset(i).read() as int:
+                    self._fail(f'{msg} — "{s}" does not end with "{suffix}"')
+                    return
             i = i + 1
         self._pass()
 

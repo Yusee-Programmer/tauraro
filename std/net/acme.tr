@@ -165,7 +165,7 @@ extend AcmeJws:
     pub def unb64url(s: str) throws str -> str: return _cn_unb64(1, s)?
 
     # "ES256", "ES384" or "RS256".
-    pub def alg(key: KeyPair) -> str:
+    pub def alg(key: ref KeyPair) -> str:
         if key.kind == KEY_RSA: return "RS256"
         if key.kind == KEY_EC_P384: return "ES384"
         return "ES256"
@@ -565,7 +565,7 @@ def _tls_responder_main(st: Shared[_Responder]):
     if r.is_err and st.state.load() == 0: st.state.store(-1)
     st.state.store(2)
 
-def _tls_responder_run(st: Shared[_Responder]) throws str -> bool:
+def _tls_responder_run(st: ref Shared[_Responder]) throws str -> bool:
     mut entries = st.table.split_exact("\x02")
     mut cfgs: List[TlsServerConfig] = []
     mut i = 0
@@ -751,7 +751,7 @@ extend AcmeClient:
         self.dir_loaded = true
         return d
 
-    def _keep_nonce(self, r: HttpReply):
+    def _keep_nonce(self, r: ref HttpReply):
         mut n = r.header("Replay-Nonce")
         if n.len() > 0: self.nonce = n
 
@@ -1020,7 +1020,7 @@ extend AcmeClient:
         return out
 
     # obtain() with your own certificate key.
-    pub def obtain_with_key(self, names: List[str], challenge_type: str, cert_key: KeyPair) throws str -> AcmeCertificate:
+    pub def obtain_with_key(self, names: List[str], challenge_type: str, cert_key: ref KeyPair) throws str -> AcmeCertificate:
         if challenge_type != CHALLENGE_HTTP01 and challenge_type != CHALLENGE_DNS01 and challenge_type != CHALLENGE_TLS_ALPN01:
             raise("acme: unknown challenge type " + challenge_type)
         if challenge_type == CHALLENGE_DNS01 and not self._has_dns_hook: raise("acme: dns-01 needs set_dns01_hook")
@@ -1060,7 +1060,7 @@ extend AcmeClient:
         return res
 
     # Solve every pending authorization of `order`.
-    def _authorize(self, order: AcmeOrder, challenge_type: str) throws str:
+    def _authorize(self, order: ref AcmeOrder, challenge_type: str) throws str:
         mut auths: List[AcmeAuthorization] = []
         mut chals: List[AcmeChallenge] = []
         mut kas: List[str] = []
@@ -1095,7 +1095,7 @@ extend AcmeClient:
         self._present(auths, chals, kas, challenge_type, false, rs)
         if r2.is_err: raise(r2.err)
 
-    def _validate(self, auths: List[AcmeAuthorization], chals: List[AcmeChallenge]) throws str -> bool:
+    def _validate(self, auths: ref List[AcmeAuthorization], chals: ref List[AcmeChallenge]) throws str -> bool:
         mut i = 0
         while i < len(chals):
             if chals[i].status == "pending": self.respond(chals[i])?
@@ -1107,7 +1107,7 @@ extend AcmeClient:
         return true
 
     # Start (present) or stop the challenge responses.
-    def _present(self, auths: List[AcmeAuthorization], chals: List[AcmeChallenge], kas: List[str], kind: str, present: bool, rs: Shared[_Responder]) throws str -> bool:
+    def _present(self, auths: ref List[AcmeAuthorization], chals: ref List[AcmeChallenge], kas: ref List[str], kind: str, present: bool, rs: Shared[_Responder]) throws str -> bool:
         if kind == CHALLENGE_DNS01:
             mut i = 0
             while i < len(auths):

@@ -101,11 +101,11 @@ pub class DnsMessage:
     pub authority:   List[DnsRecord]
     pub additional:  List[DnsRecord]
 
-def _put16(sb: StringBuilder, v: int):
+def _put16(sb: ref StringBuilder, v: int):
     sb.append_char((v >> 8) & 255)
     sb.append_char(v & 255)
 
-def _put_name(sb: StringBuilder, name: str) throws str:
+def _put_name(sb: mut ref StringBuilder, name: str) throws str:
     mut n = name
     if n.ends_with("."): n = n.slice(0, n.len() - 1)
     if n.starts_with(".") or n.find("..") >= 0: raise(f"DNS: empty label in '{name}'")
@@ -200,7 +200,7 @@ def _ip6(s: str, off: int) -> str:
     sb.free()
     return out
 
-def _read_record(msg: str, off: int, next: List[int]) throws str -> DnsRecord:
+def _read_record(msg: str, off: int, next: mut ref List[int]) throws str -> DnsRecord:
     mut r = DnsRecord()
     mut nx = [0]
     r.name = _read_name(msg, off, nx)?
@@ -368,7 +368,7 @@ extend Dns:
         u.close()
         raise(f"DNS: no answer from {server}")
 
-def _dns_send(u: UdpEndpoint, q: str, server: str, port: int) throws str -> bool:
+def _dns_send(u: ref UdpEndpoint, q: str, server: str, port: int) throws str -> bool:
     u.send_to(q, server, port)?
     return true
 

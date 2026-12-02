@@ -179,12 +179,14 @@ def _px_left(deadline: int) -> int:
     if left < 1: left = 1
     return left
 
-def _px_send(s: TcpStream, data: str) throws str:
+def _px_send(s: ref TcpStream, data: str) throws str:
     mut dp = data as Pointer[char]
-    if trc_px_send(s.fd, dp, data.len()) != 0: raise("proxy: send failed")
+    unsafe:
+        # SAFETY: FFI call; every Pointer argument is a live buffer / str of at least the length passed with it.
+        if trc_px_send(s.fd, dp, data.len()) != 0: raise("proxy: send failed")
 
 # Exactly n bytes (raises on EOF / timeout).
-def _px_read_exact(s: TcpStream, n: int, deadline: int, what: str) throws str -> str:
+def _px_read_exact(s: ref TcpStream, n: int, deadline: int, what: str) throws str -> str:
     mut buf = _cn_alloc(n)
     mut got = 0
     while got < n:
@@ -226,7 +228,10 @@ def _px_read_head(s: TcpStream, deadline: int) throws str -> str:
 
 def _px_tcp(host: str, port: int, timeout_ms: int) throws str -> TcpStream:
     mut hp = host as Pointer[char]
-    mut fd = trc_px_connect(hp, host.len(), port, timeout_ms)
+    mut fd: int = 0
+    unsafe:
+        # SAFETY: FFI call; every Pointer argument is a live buffer / str of at least the length passed with it.
+        fd = trc_px_connect(hp, host.len(), port, timeout_ms)
     if fd == -1: raise(f"proxy: cannot resolve {host}")
     if fd == -3: raise(f"proxy: timed out connecting to {host}:{port}")
     if fd < 0: raise(f"proxy: cannot connect to {host}:{port}")
@@ -379,7 +384,7 @@ extend Socks5:
             raise(r.err)
         return s
 
-    def _handshake(s: TcpStream, addr: str, atyp: int, port: int, user: str, password: str, deadline: int) throws str -> bool:
+    def _handshake(s: ref TcpStream, addr: str, atyp: int, port: int, user: str, password: str, deadline: int) throws str -> bool:
         mut want_auth = user.len() > 0 or password.len() > 0
         mut greet: List[int] = [5, 1, 0]
         if want_auth: greet = [5, 2, 0, 2]

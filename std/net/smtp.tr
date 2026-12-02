@@ -390,7 +390,7 @@ extend SmtpClient:
     # send_message with an explicit envelope (e.g. VERP or a forwarding hop).
     # MAIL FROM gets SMTPUTF8 when an envelope address is not ASCII and
     # BODY=8BITMIME when the data has 8-bit bytes (if the server offers them).
-    pub def send_message_to(self, msg: EmailMessage, envelope_from: str, rcpts: List[str]) -> SmtpResponse:
+    pub def send_message_to(self, msg: mut ref EmailMessage, envelope_from: str, rcpts: List[str]) -> SmtpResponse:
         if len(rcpts) == 0: return SmtpResponse.init(0, "send_message: no recipients")
         mut wire = msg.to_string()
         mut cmd = "MAIL FROM:<" + envelope_from + ">"

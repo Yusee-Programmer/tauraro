@@ -127,6 +127,7 @@ pub def print_usage():
     print("  --strict          Opt-in proofs: borrows [B-*], regions [L-*], moves [M-*], no strong cycles [S-2];")
     print("                    implies --checked-pointers ([U-1]/[P-1]/[P-2] are on in every build)")
     print("  --allow-trusted=<module>  Honour that module's `# @trusted` pragma (std/ and compiler modules only by default) [U-2]")
+    print("  --audit-std               Check the root file as user code even when it is a std module (std strict-clean metric)")
     print("  --checked-pointers  Range-check raw Pointer[T] offset/index against the alloc block in release builds (implied by --strict)")
     print("  --no-heap         Reject heap types (List/Dict/Set/heap class/dynamic str) [H-1] — structurally")
     print("                    zero-heap for bare metal; value-types/fixed-arrays/pointers/StrView only")
@@ -2177,6 +2178,7 @@ pub def main(args: Vec[str]):
     mut cov_mode    = false              # --coverage / `tauraroc cov`: gcov instrumentation with #line mapping to .tr
     mut cov_lcov    = ""                 # --lcov <file>: also write an LCOV tracefile (cov)
     mut cov_std     = false              # --include-std: report std/ modules too (cov)
+    mut audit_std = false                 # --audit-std: check the root file as user code even if it is a std module (scripts/std_strict_metric.sh)
     mut allow_trusted = Vec[str].init(0)  # --allow-trusted=<module>: honour that module's `# @trusted` pragma (printed in the build summary)
 
     # `tauraroc lint <file>` runs resolution + semantic analysis and reports
@@ -2273,6 +2275,8 @@ pub def main(args: Vec[str]):
         elif arg == "--allow-trusted" and i + 1 < args.len:
             i = i + 1
             allow_trusted.push(args.get(i))
+        elif arg == "--audit-std":
+            audit_std = true
         elif arg == "--no-auto-cpp":
             no_auto_cpp = true
         elif arg == "--export-cpp":
@@ -2350,6 +2354,7 @@ pub def main(args: Vec[str]):
         resolver.allow_trusted.push(allow_trusted.get(at_k))
         resolver.allow_used.push(false)
         at_k = at_k + 1
+    resolver.audit_root = audit_std
     mut prog = resolver.resolve_main(input_path)
     resolver.check_imported_symbols()
     # Build summary of the trust boundary: every module trusted on the command line is named, and an

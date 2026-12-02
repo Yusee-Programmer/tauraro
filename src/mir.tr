@@ -46,8 +46,8 @@ def _pl_path(e: Pointer[HirExpr]) -> str:
             case HirExpr.EPropAccess(o, prop, _):
                 segs.push(prop)
                 cur = o
-            case HirExpr.EIndex(o, _, _):
-                segs.push("[]")
+            case HirExpr.EIndex(o, ix, _):
+                segs.push(_pl_index_seg(ix))
                 cur = o
             case _: cur = 0 as Pointer[HirExpr]
         guard = guard + 1
@@ -59,14 +59,39 @@ def _pl_path(e: Pointer[HirExpr]) -> str:
         i = i - 1
     return out
 
-# Two places of the same root overlap iff one path is a prefix of the other (or either is the
-# whole object). Disjoint fields (`c.a` vs `c.b`) do not overlap.
+# An index step: a non-negative integer constant is its own segment "[k]" (roadmap 2.3: per-index
+# places), anything else is the wildcard "[]" (it may equal any index).
+def _pl_index_seg(ix: Pointer[HirExpr]) -> str:
+    if ix as usize == 0 as usize: return "[]"
+    match ix.read():
+        case HirExpr.ELitInt(v, _):
+            if v >= 0: return "[" + v.to_str() + "]"
+        case _: pass
+    return "[]"
+
+# Two path segments name possibly-the-same place: equal, or two index steps one of which is the
+# wildcard (distinct constants `[0]`/`[1]` are distinct elements).
+def _pl_seg_may_alias(a: str, b: str) -> bool:
+    if a == b: return true
+    if a.starts_with("[") and b.starts_with("["):
+        return a == "[]" or b == "[]"
+    return false
+
+# Two places of the same root overlap iff one path is a prefix of the other (segment-wise, with
+# index wildcards), or either is the whole object. Disjoint fields (`c.a` vs `c.b`) and distinct
+# constant indices (`xs[0]` vs `xs[1]`) do not overlap.
 def _pl_overlap(a: str, b: str) -> bool:
     if a == "" or b == "": return true
     if a == b: return true
-    if a.starts_with(b + "."): return true
-    if b.starts_with(a + "."): return true
-    return false
+    mut sa = a.split(".")
+    mut sb = b.split(".")
+    mut n = sa.len
+    if sb.len < n: n = sb.len
+    mut i = 0
+    while i < n:
+        if not _pl_seg_may_alias(sa.get(i), sb.get(i)): return false
+        i = i + 1
+    return true
 
 # True if `val` is directly a MUTATING method call on `source` — `source.m(...)` where
 # "Type.m" is in `mm` (a method that stores into self.<field>). Used by the borrow
@@ -149,6 +174,8 @@ pub class BorrowEdge:
     pub decl_idx: int      # index of the statement in decl_block that creates the borrow (-1 = unknown)
     pub path: str          # borrowed sub-place of `source` ("" = the whole object; "name" for `c.name`)
     pub check_only: bool   # recorded for the --strict borrow CHECK only, never used to elide
+    pub chk_path: str      # roadmap 2.3: the precise borrowed place for the CHECK when it is finer than
+                           # `path` (`ref T = xs[0]` -> "[0]"); "" = use `path`. Never used to elide.
     pub via_collection: bool # borrows a COLLECTION ELEMENT (`ref T = coll.get(k)` / `coll[i]`):
                              # eliding the retain is sound only if `source` is also never
                              # MUTATED while the borrower is live (a mutation can free the
@@ -239,6 +266,7 @@ extend MirBuilder:
         e.path = ""
         e.via_collection = false
         e.check_only = false
+        e.chk_path = ""
         self.borrows.push(e)
 
     # As record_borrow, but for a COLLECTION-ELEMENT borrow (`ref T = coll.get(k)`).
@@ -252,6 +280,7 @@ extend MirBuilder:
         e.path = ""
         e.via_collection = true
         e.check_only = false
+        e.chk_path = ""
         self.borrows.push(e)
 
     # Borrow of a sub-place (`ref T = c.name`): behaves like a collection-element borrow
@@ -267,6 +296,7 @@ extend MirBuilder:
         e.path = path
         e.via_collection = true
         e.check_only = false
+        e.chk_path = ""
         self.borrows.push(e)
 
     # Record a write through `root.path` performed by the statement just pushed.
@@ -373,14 +403,16 @@ def lower_stmts(b: MirBuilder, hb: HirBlock):
                         case HirExpr.EIndex(iobj, _, _):
                             # `ref T = coll[i]` borrows the indexed element.
                             match iobj.read():
-                                case HirExpr.EIdent(cnm2, _, _): b.record_coll_borrow(nm, cnm2, _slet_mut or slet_ty.is_mut_borrow)
+                                case HirExpr.EIdent(cnm2, _, _):
+                                    b.record_coll_borrow(nm, cnm2, _slet_mut or slet_ty.is_mut_borrow)
+                                    b.borrows.get(b.borrows.len - 1).chk_path = _pl_path(val)
                                 case HirExpr.EPropAccess(_, _, _):
                                     # `ref T = c.items[i]` borrows an element of the sub-place
                                     # `c.items` (roadmap 2.4: so `c.reset()` while it is live is
                                     # caught). Check-only: it never enables an elision.
                                     mut ib_root = _pl_root(iobj)
                                     if ib_root != "":
-                                        b.record_path_borrow(nm, ib_root, _pl_path(iobj), _slet_mut or slet_ty.is_mut_borrow)
+                                        b.record_path_borrow(nm, ib_root, _pl_path(val), _slet_mut or slet_ty.is_mut_borrow)
                                         b.borrows.get(b.borrows.len - 1).check_only = true
                                 case _: pass
                         case _: pass
@@ -707,6 +739,7 @@ pub def lower_function(hf: HirFunction) -> MirFunction:
         pi = pi + 1
     mut b  = MirBuilder.init()
     b.cur  = b.new_block()           # entry block bb0
+    if hf.is_unsafe: b.in_unsafe = 1 # `unsafe def`: the body is an `unsafe:` context
     lower_stmts(b, hf.body)
     if not b.terminated():
         lower_defers(b)
@@ -761,6 +794,7 @@ pub def lower_function(hf: HirFunction) -> MirFunction:
         he.path = ""
         he.decl_idx = -1
         he.check_only = false
+        he.chk_path = ""
         he.via_collection = false
         he.decl_block = -1   # sema doesn't know the MIR block → skip per-point, use
                              # only the (always-valid) cross-block liveness check
@@ -1491,6 +1525,27 @@ def borrower_live_after(blk: MirBlock, after_idx: int, name: str, lo: LiveSet) -
     if set_contains(tu, name): return true
     return lo.has(name)
 
+# As borrower_live_after, but a (re)definition of `name` before any use ends the old value's
+# life: `nd.k = 1; mut h = mk(nd)` does not make `h` live at the write. Used by the --strict
+# conflict checks only (elision keeps the conservative borrower_live_after).
+def borrower_live_after_k(blk: MirBlock, after_idx: int, name: str, lo: LiveSet) -> bool:
+    mut si = after_idx + 1
+    while si < blk.stmts.len:
+        mut uses = Vec[str].init(4)
+        mut defd = ""
+        match blk.stmts.get(si).read():
+            case MirStmt.MDeclare(dp, val):
+                collect_uses(val, uses)
+                defd = dp
+            case MirStmt.MAssign(ap, val):
+                collect_uses(val, uses)
+                defd = ap
+            case MirStmt.MEval(val): collect_uses(val, uses)
+        if set_contains(uses, name): return true
+        if defd == name: return false
+        si = si + 1
+    return borrower_live_after(blk, blk.stmts.len, name, lo)
+
 # Is borrower `a` live at the point where borrow `c` is created (its declaring statement
 # included)? Only when c's block is reachable from a's creation.
 def _borrow_live_at_creation(mf: MirFunction, live: Vec[LiveSet], a: BorrowEdge, c: BorrowEdge) -> bool:
@@ -1512,6 +1567,41 @@ def _borrow_live_at_creation(mf: MirFunction, live: Vec[LiveSet], a: BorrowEdge,
 pub def mir_unchecked_kind(hf: HirFunction) -> str:
     return lower_function(hf).unchecked
 
+# Roadmap 2.3 reborrows (check-only): `r2 = r` where r borrows `xs` makes r2 a borrow of xs
+# too (with r's place), so mutating xs while r2 is live is a conflict even after r's last use.
+# Followed transitively; the list is bounded so a cycle of aliases cannot loop.
+def _add_reborrow_edges(mf: MirFunction):
+    mut cap = mf.borrows.len * 4 + 8
+    mut i = 0
+    while i < mf.borrows.len and mf.borrows.len < cap:
+        mut outer = mf.borrows.get(i)
+        if outer.path == "" and not outer.via_collection:
+            mut n = mf.borrows.len
+            mut j = 0
+            while j < n:
+                mut inner = mf.borrows.get(j)
+                if inner.borrower == outer.source and inner.source != outer.borrower and inner.source != outer.source:
+                    mut dup = false
+                    mut d = 0
+                    while d < mf.borrows.len:
+                        mut ex = mf.borrows.get(d)
+                        if ex.borrower == outer.borrower and ex.source == inner.source and ex.path == inner.path and ex.chk_path == inner.chk_path: dup = true
+                        d = d + 1
+                    if not dup and mf.borrows.len < cap:
+                        mut re = BorrowEdge()
+                        re.borrower = outer.borrower
+                        re.source = inner.source
+                        re.decl_block = outer.decl_block
+                        re.decl_idx = outer.decl_idx
+                        re.is_exclusive = outer.is_exclusive
+                        re.path = inner.path
+                        re.chk_path = inner.chk_path
+                        re.check_only = true
+                        re.via_collection = inner.via_collection
+                        mf.borrows.push(re)
+                j = j + 1
+        i = i + 1
+
 pub def mir_borrow_conflicts(hf: HirFunction, mutating_methods: Map[str, bool]) -> Vec[str]:
     mut out = Vec[str].init(2)
     mut mf  = lower_function(hf)
@@ -1519,6 +1609,7 @@ pub def mir_borrow_conflicts(hf: HirFunction, mutating_methods: Map[str, bool]) 
     # an unchecked function is rejected by sema under --strict (mir_unchecked_kind).
     if mf.unchecked != "": return out
     if mf.borrows.len == 0: return out
+    _add_reborrow_edges(mf)
     mut live = compute_liveness(mf)
     # B-2 (dropck / aliasing-XOR-mutability "place" half) — CROSS-BLOCK, liveness-driven:
     # scan EVERY block for an invalidation of the borrowed source (reassign / move / mutating
@@ -1560,10 +1651,12 @@ pub def mir_borrow_conflicts(hf: HirFunction, mutating_methods: Map[str, bool]) 
                     case MirStmt.MEval(ev): sval = ev
                 if invalid_desc == "" and _is_mutating_call_on(sval, be.source, mutating_methods, be.path):
                     invalid_desc = "call a mutating method on"
-                if invalid_desc == "" and _pwrite_hits(mf.pwrites, bn, si, be.source, be.path):
+                mut be_cp = be.path
+                if be.chk_path != "": be_cp = be.chk_path
+                if invalid_desc == "" and _pwrite_hits(mf.pwrites, bn, si, be.source, be_cp):
                     invalid_desc = "assign to a part of"
                 if invalid_desc != "":
-                    if borrower_live_after(blk, si, be.borrower, lo):
+                    if borrower_live_after_k(blk, si, be.borrower, lo):
                         out.push("cannot " + invalid_desc + " '" + be.source + "' while it is borrowed by '" + be.borrower + "' — the borrow is still live")
                 elif be.is_exclusive:
                     # Exclusive borrow: ANY read of the source while the borrower is live is a
@@ -1579,7 +1672,7 @@ pub def mir_borrow_conflicts(hf: HirFunction, mutating_methods: Map[str, bool]) 
                             case MirStmt.MDeclare(_, val): collect_uses(val, uses)
                             case MirStmt.MAssign(_, val): collect_uses(val, uses)
                             case MirStmt.MEval(val): collect_uses(val, uses)
-                        if set_contains(uses, be.source) and borrower_live_after(blk, si, be.borrower, lo):
+                        if set_contains(uses, be.source) and borrower_live_after_k(blk, si, be.borrower, lo):
                             out.push("cannot use '" + be.source + "' while it is exclusively (mut) borrowed by '" + be.borrower + "'")
                 si = si + 1
             bn = bn + 1

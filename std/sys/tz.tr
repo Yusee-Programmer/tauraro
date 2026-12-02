@@ -663,10 +663,16 @@ extend Tz:
                 return Tz.load_file(v, Tz._name_from_path(v))?
             return Tz.load(v)?
         mut wbuf = _tr_c_malloc(1024)
-        mut wn = trc_tz_win_local(wbuf, 1000)
+        mut wn: int = 0
+        unsafe:
+            # SAFETY: FFI call; every Pointer argument is a live buffer / str of at least the length passed with it.
+            wn = trc_tz_win_local(wbuf, 1000)
         if wn >= 0:
             unsafe: wbuf.offset(wn).write('\0')
-            mut w = _tr_str_wrap_len(wbuf, wn)
+            mut w: str = ""
+            unsafe:
+                # SAFETY: FFI call; every Pointer argument is a live buffer / str of at least the length passed with it.
+                w = _tr_str_wrap_len(wbuf, wn)
             mut nl = w.index_of("\n")
             if nl > 0:
                 mut key = w.slice(0, nl)
@@ -675,10 +681,16 @@ extend Tz:
         if File.file_exists("/etc/localtime"):
             mut name = ""
             mut lbuf = _tr_c_malloc(4100)
-            mut ln = trc_tz_readlink("/etc/localtime" as Pointer[char], lbuf, 4096)
+            mut ln: int = 0
+            unsafe:
+                # SAFETY: FFI call; every Pointer argument is a live buffer / str of at least the length passed with it.
+                ln = trc_tz_readlink("/etc/localtime" as Pointer[char], lbuf, 4096)
             if ln < 0: ln = 0
             unsafe: lbuf.offset(ln).write('\0')
-            mut target = _tr_str_wrap_len(lbuf, ln)
+            mut target: str = ""
+            unsafe:
+                # SAFETY: FFI call; every Pointer argument is a live buffer / str of at least the length passed with it.
+                target = _tr_str_wrap_len(lbuf, ln)
             if target.len() > 0: name = Tz._name_from_path(target)
             if name.len() == 0 or name.starts_with("/"):
                 mut tzf = File.read_text("/etc/timezone").trim()

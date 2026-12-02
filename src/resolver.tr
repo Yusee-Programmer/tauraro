@@ -77,6 +77,7 @@ pub class ModuleResolver:
     # `# @trusted` is honoured only for std/ and the compiler's own sources, or for a module named by
     # `--allow-trusted=<module>` (reported in trust_notes); elsewhere it is ignored with a warning.
     pub allow_trusted:    Vec[str]
+    pub audit_root:       bool       # --audit-std: check the ROOT file as user code even when it is a std module (std strict-clean metric, roadmap 2.7)
     pub allow_used:       Vec[bool]
     pub trust_notes:      Vec[str]
     pub trust_warnings:   Vec[str]
@@ -99,6 +100,7 @@ extend ModuleResolver:
         r.pending_syms     = Vec[str].init(0)
         r.last_found       = true
         r.allow_trusted    = Vec[str].init(0)
+        r.audit_root       = false
         r.allow_used       = Vec[bool].init(0)
         r.trust_notes      = Vec[str].init(0)
         r.trust_warnings   = Vec[str].init(0)
@@ -413,6 +415,7 @@ extend ModuleResolver:
         # `unsafe` internals in std). User modules are NOT trusted → their raw pointer
         # derefs need `unsafe:`.
         mut file_trusted = self._path_is_lib(path) or self._trust_pragma_honoured(path, source)
+        if is_root and self.audit_root: file_trusted = false
 
         _tr_set_ice_ctx("parsing " + path)
         mut lexer   = Lexer.init(source)

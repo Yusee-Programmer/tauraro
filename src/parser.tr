@@ -121,6 +121,7 @@ pub class Parser:
     # every identifier reference) so a local variable/parameter that happens
     # to share a name with some OTHER file's alias is never rewritten.
     pub import_aliases: Map[str, str]
+    pub pending_unsafe: bool    # an `unsafe` modifier was consumed before the next `def` (see take_unsafe_def)
     pub pub_globals: Vec[str]   # module-level `pub mut x = ...` / `pub x = ...` names (visible to other modules)
 
 extend Parser:
@@ -136,8 +137,17 @@ extend Parser:
         p.current_file = ""
         p.import_aliases = Map[str, str].init(8)
         p.pub_globals = Vec[str].init(0)
+        p.pending_unsafe = false
         p.decl_lines = Vec[int].init(16)
         return p
+
+    # `unsafe def`: consume the `unsafe` modifier when a `def` follows; the next
+    # parse_function_def marks its function is_unsafe.
+    pub def take_unsafe_def(self):
+        if self.peek() == Token.KwUnsafe and self.pos + 1 < self.tokens.len:
+            if self.tokens.get(self.pos + 1) == Token.KwDef:
+                self.pos = self.pos + 1
+                self.pending_unsafe = true
 
     pub def peek(self) -> Token:
         if self.pos < self.tokens.len:
@@ -2908,6 +2918,7 @@ extend Parser:
                     _scan_mods = True
                 case _:
                     pass
+        self.take_unsafe_def()
         match self.peek():
             case Token.KwFrom:
                 return self.parse_from_import()
@@ -3163,6 +3174,8 @@ extend Parser:
                     self.emit_diag("expected a function name after 'def'", "write 'def name(params) -> Type:' - the name must be an identifier, not a keyword or symbol.")
         mut name = if is_method: self.consume_method_ident() else: self.consume_ident()
         mut f = FunctionDef.init(name)
+        f.is_unsafe = self.pending_unsafe
+        self.pending_unsafe = false
         if self.peek() == Token.LBracket:
             self.pos = self.pos + 1
             while self.peek() != Token.RBracket and self.peek() != Token.Eof and self.peek() != Token.Newline and self.peek() != Token.LParen:
@@ -3424,6 +3437,7 @@ extend Parser:
                     self.pos = self.pos + 1
                 case _:
                     pass
+            self.take_unsafe_def()
             match self.peek():
                 case Token.Dedent | Token.Eof:
                     going = False
@@ -3562,6 +3576,7 @@ extend Parser:
                     self.pos = self.pos + 1
                 case _:
                     pass
+            self.take_unsafe_def()
             match self.peek():
                 case Token.Dedent | Token.Eof:
                     going = False
@@ -3661,6 +3676,7 @@ extend Parser:
                     self.pos = self.pos + 1
                 case _:
                     pass
+            self.take_unsafe_def()
             match self.peek():
                 case Token.Dedent | Token.Eof:
                     going = False
@@ -3720,6 +3736,7 @@ extend Parser:
                     self.pos = self.pos + 1
                 case _:
                     pass
+            self.take_unsafe_def()
             match self.peek():
                 case Token.Dedent | Token.Eof:
                     going = False
@@ -3794,6 +3811,7 @@ extend Parser:
                     self.pos = self.pos + 1
                 case _:
                     pass
+            self.take_unsafe_def()
             match self.peek():
                 case Token.Dedent | Token.Eof:
                     going = False

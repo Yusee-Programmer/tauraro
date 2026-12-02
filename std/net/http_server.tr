@@ -672,7 +672,7 @@ extend HttpRouter:
 
     # Match req.method + req.path against registered routes.
     # On match: sets req.route_id and populates req.params.
-    pub def dispatch(self, req: HttpRequest) -> bool:
+    pub def dispatch(self, req: mut ref HttpRequest) -> bool:
         mut i = 0
         while i < self._routes.len:
             mut route = self._routes.get(i)
@@ -748,12 +748,12 @@ extend HttpParser:
     # Reset an EXISTING request and parse `raw` into it. Used by the keep-alive
     # serve loop to reuse one HttpRequest (and its headers/params map structs)
     # across every request on a connection instead of free+alloc per request.
-    pub def parse_into(req: HttpRequest, raw: str):
+    pub def parse_into(req: ref HttpRequest, raw: str):
         HttpRequest._reset_for_reuse(req)
         HttpParser._fill(req, raw)
 
     # Populate an already-init'd (or just-reset) `req` from a raw request string.
-    def _fill(req: HttpRequest, raw: str):
+    def _fill(req: mut ref HttpRequest, raw: str):
         if Str.len(raw) == 0: return
         mut header_end = Str.index_of(raw, "\r\n\r\n")
         mut body_start = 0
@@ -925,7 +925,10 @@ extend HttpServer:
     pub def accept_stream(self) -> TcpStream:
         mut stream = self._listener.accept()
         if self._tls and stream.fd >= 0:
-            mut plain = trc_tls_server_proxy(stream.fd, self._tls_cfg.handle(), self._tls_timeout)
+            mut plain: int = 0
+            unsafe:
+                # SAFETY: FFI call; every Pointer argument is a live buffer / str of at least the length passed with it.
+                plain = trc_tls_server_proxy(stream.fd, self._tls_cfg.handle(), self._tls_timeout)
             if plain < 0:
                 stream.close()
             stream.fd = plain

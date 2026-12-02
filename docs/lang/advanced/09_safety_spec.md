@@ -118,7 +118,12 @@ Under `--strict`, the compiler enforces:
   rejected; mutation requires `mut ref T`.
 - **Region validity `[L-1]`..`[L-5]`.** A returned borrow must outlive the call:
   its region must be a declared parameter/region (`from`), and a borrow-returning
-  function may not return freshly-owned data.
+  function may not return freshly-owned data. This holds for a borrow of any type,
+  and for an object that holds a parameter's borrow in a `ref` field. A
+  `where b outlives a` bound is checked at call sites: the result borrows the
+  arguments of every region it may come from. A function returning a
+  region-parameterised class (`class C from r`) binds the instance's region to the
+  arguments it is built from.
 - **No aliased mutable arguments `[M-x]`**, move-after-use, mutate-while-borrowed.
 - **No strong-ownership cycles `[S-2]`.** A cycle of owning class references would
   leak (its refcounts never reach zero); `--strict` rejects it (break it with a
@@ -132,7 +137,7 @@ Under `--strict`, the compiler enforces:
 
 These checks are complete only where the analysis runs: the open `--strict`
 completeness gaps (G-20..G-24 — e.g. functions the MIR cannot lower yet, borrows
-taken through un-annotated bindings, region checks beyond `ref str`, and std, which
+taken through un-annotated bindings, and std, which
 is trusted rather than checked) are in
 [Known Soundness Gaps](10_known_soundness_gaps.md#--strict-completeness). Each of
 them weakens only what `--strict` *proves*; the ARC floor still applies.
@@ -164,6 +169,8 @@ Safe code cannot reach these operations without the `unsafe:` keyword:
   **on by default**, no `--strict` needed.
 - `[P-1]` — raw pointer **write** (`.write()`) — on by default.
 - `[U-1]` — manual **allocation** (`alloc`/`dealloc`) — on by default.
+- `[U-3]` — a call of an **`unsafe def`** (a function whose preconditions its
+  callers must uphold; its body is an `unsafe:` context) — on by default.
 
 Creating a pointer (`&x`, `x as Pointer[T]`) is allowed anywhere, as in Rust; only
 dereferencing, writing or offsetting it needs `unsafe:`.
@@ -180,6 +187,15 @@ never needs it. The pragma is honoured only for those roots (std/, and the compi
 src/ and tools/ next to `runtime/`), or for a module explicitly named by
 `--allow-trusted=<module>`, which the build reports; elsewhere it is ignored with
 the warning `[U-2]`.
+
+**Undefined behaviour and the trusted contract.** The list of operations that are
+undefined behaviour, and the obligations of trusted (`@trusted`/std) code — every
+public function must be free of UB for every argument a safe caller can pass, must
+check its own preconditions or be an `unsafe def`, and must return correctly
+refcounted, initialised values — are normative and stated in
+[Unsafe and Pointers § Undefined Behaviour and the `@trusted` Contract](../14_unsafe_and_pointers.md#undefined-behaviour-and-the-trusted-contract).
+How much of std is checked rather than trusted is published by
+`scripts/std_strict_metric.sh` (the std strict-clean %).
 
 ---
 

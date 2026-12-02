@@ -645,6 +645,7 @@ pub class Sema:
     pub in_assign_target_plain: bool    # the assignment LHS being lowered IS a bare identifier (`x = ...`): a re-initialising write, so moved/freed state of x is not a use
     pub in_recv_pos: bool               # [N-3] lowering a method/prop/index receiver — skip undefined-name check (module receivers like `OS`/`math` resolve to no symbol)
     pub container_borrows: Map[str, str] # container_var -> borrowing_var
+    pub holds_regions: Map[str, str]     # roadmap 2.2 (--strict): local object -> the parameter region it holds a borrow of (stored into one of its `ref` fields), or "@local:<x>" for a borrow of the owned local x
     pub capturing_moves: bool           # Fix 1: branch snapshot - are we tracking move deltas?
     pub branch_moved_buf: Vec[str]      # Fix 1: names moved in current branch
     pub pf_fns: Vec[HirFunction]        # raw-pointer flow analysis ([M-6]/[L-1], ptrflow.tr): lowered non-trusted functions
@@ -813,6 +814,7 @@ extend Sema:
         s.in_assign_target_plain = false
         s.in_recv_pos       = false
         s.container_borrows = Map[str, str].init(16)
+        s.holds_regions = Map[str, str].init(4)
         s.alias_assigned = Map[str, bool].init(8)
         s.in_defer = false
         s.unset_fields = Map[str, bool].init(4)
@@ -3281,6 +3283,207 @@ extend Sema:
             if self.scopes.get(sl_i).variables.contains(name): return true
             sl_i = sl_i - 1
         return false
+
+    # Roadmap 2.2: the arguments (local / parameter names) a call `f(..)` borrows from beyond its
+    # single `from` index: every region of a multi-region `from a, b`, plus each parameter c with a
+    # `where c outlives r` bound on a returned region r (the body may return c's data, [L-4]).
+    pub def _extra_call_borrow_sources(self, val: Pointer[Expr]) -> Vec[str]:
+        mut out = Vec[str].init(0)
+        if val as usize == 0 as usize: return out
+        match val.read():
+            case Expr.ECall(xc_callee, xc_args):
+                if xc_callee as usize == 0 as usize: return out
+                mut xc_fn = ""
+                match xc_callee.read():
+                    case Expr.EIdent(xn): xc_fn = xn
+                    case _: return out
+                if not self.fn_defs.contains(xc_fn) or self.resolve(xc_fn).kind != SymbolKind.SFunction: return out
+                mut xf = self.fn_defs.get(xc_fn)
+                if xf.ret_ty as usize == 0 as usize: return out
+                mut regs = Vec[str].init(2)
+                mut ri = 0
+                while ri < xf.ret_ty.read().from_regions.len:
+                    regs.push(xf.ret_ty.read().from_regions.get(ri))
+                    ri = ri + 1
+                if regs.len == 0: return out
+                mut single = regs.len == 1
+                # close over `where c outlives r` (to a fixpoint; bounds lists are tiny)
+                mut grew = true
+                while grew:
+                    grew = false
+                    mut wi = 0
+                    while wi < xf.outlives_a.len:
+                        mut wa = xf.outlives_a.get(wi)
+                        mut wb = xf.outlives_b.get(wi)
+                        mut has_b = false
+                        mut has_a = false
+                        mut k = 0
+                        while k < regs.len:
+                            if regs.get(k) == wb: has_b = true
+                            if regs.get(k) == wa: has_a = true
+                            k = k + 1
+                        if has_b and not has_a:
+                            regs.push(wa)
+                            grew = true
+                        wi = wi + 1
+                mut start = 0
+                if single: start = 1   # regs[0] is the from_index argument, already recorded
+                mut rk = start
+                while rk < regs.len:
+                    mut pi = 0
+                    while pi < xf.params.len:
+                        if xf.params.get(pi).name == regs.get(rk) and pi < xc_args.len:
+                            match xc_args.get(pi).read():
+                                case Expr.EIdent(an): out.push(an)
+                                case _: pass
+                        pi = pi + 1
+                    rk = rk + 1
+            case _: pass
+        return out
+
+    # Roadmap 2.2 (--strict, check-only): record the extra borrow edges of `name = <call>`.
+    pub def _push_extra_chk_borrows(self, name: str, val: Pointer[Expr]):
+        mut xb_srcs = self._extra_call_borrow_sources(val)
+        mut xb_ctor = self._region_ctor_sources(val)
+        mut xc_i = 0
+        while xc_i < xb_ctor.len:
+            xb_srcs.push(xb_ctor.get(xc_i))
+            xc_i = xc_i + 1
+        mut xb_i = 0
+        while xb_i < xb_srcs.len:
+            self.cur_func_chk_borrowers.push(name)
+            self.cur_func_chk_sources.push(xb_srcs.get(xb_i))
+            xb_i = xb_i + 1
+
+    # Roadmap 2.2: `mut p = C.init(doc)` / `mut p = make_c(doc)` where C is declared `class C from r`
+    # and the callee names no explicit `from`: the instance's region is bound to its constructor
+    # arguments, so p borrows every non-scalar named argument (check-only edges, --strict).
+    pub def _region_ctor_sources(self, val: Pointer[Expr]) -> Vec[str]:
+        mut out = Vec[str].init(0)
+        if val as usize == 0 as usize: return out
+        match val.read():
+            case Expr.ECall(rc_callee, rc_a):
+                if rc_callee as usize == 0 as usize: return out
+                match rc_callee.read():
+                    case Expr.EIdent(rc_fn):
+                        if not self.fn_defs.contains(rc_fn) or self.resolve(rc_fn).kind != SymbolKind.SFunction: return out
+                        mut rc_f = self.fn_defs.get(rc_fn)
+                        if rc_f.ret_ty as usize == 0 as usize: return out
+                        self._ctor_arg_sources(rc_f.ret_ty.read(), rc_a, out)
+                    case _: pass
+            case Expr.EMethodCall(rc_obj, rc_m, rc_ma):
+                if rc_obj as usize == 0 as usize: return out
+                match rc_obj.read():
+                    case Expr.EIdent(rc_cn):
+                        if not self._is_region_class(rc_cn) or self.resolve(rc_cn).kind == SymbolKind.SVariable: return out
+                        mut rc_md = self.find_unique_method(rc_cn, rc_m)
+                        if rc_md.name == "" or rc_md.ret_ty as usize == 0 as usize: return out
+                        self._ctor_arg_sources(rc_md.ret_ty.read(), rc_ma, out)
+                    case _: pass
+            case _: pass
+        return out
+
+    # Helper of _region_ctor_sources: push the non-scalar named arguments when `ret` is a
+    # region-parameterised class without an explicit `from`. (Borrows `args`; never stores it.)
+    pub def _ctor_arg_sources(self, ret: AstType, args: Vec[Pointer[Expr]], out: Vec[str]):
+        if not self._is_region_class(ret.name) or ret.from_regions.len > 0: return
+        mut ai = 0
+        while ai < args.len:
+            match args.get(ai).read():
+                case Expr.EIdent(an):
+                    mut asym = self.resolve(an)
+                    if asym.name != "" and asym.kind == SymbolKind.SVariable and asym.ty as usize != 0 as usize:
+                        if not self.is_primitive(asym.ty.read()) or asym.ty.read().name == "str": out.push(an)
+                case _: pass
+            ai = ai + 1
+
+    # Roadmap 2.2: true for a class declared with region parameters (`class C from r:`).
+    pub def _is_region_class(self, n: str) -> bool:
+        if not self.classes.contains(n): return false
+        return self.classes.get(n).region_params.len > 0
+
+    # Roadmap 2.2: the PARAMETER region a value borrows from: a parameter itself, a local that
+    # derives from one, or a field / element of such a value (`b.items`, `b[0]`). "" when unknown
+    # or owned (never over-reports).
+    pub def _value_region(self, e: Pointer[Expr]) -> str:
+        if e as usize == 0 as usize: return ""
+        match e.read():
+            case Expr.EIdent(vr_n):
+                mut vr_sym = self.resolve(vr_n)
+                if vr_sym.name == "" or vr_sym.kind != SymbolKind.SVariable: return ""
+                if vr_sym.is_param: return vr_n
+                mut vr_reg = vr_sym.borrows_region
+                if vr_reg != "" and not vr_reg.starts_with("@"):
+                    mut vr_rs = self.resolve(vr_reg)
+                    if vr_rs.name != "" and vr_rs.is_param: return vr_reg
+                return ""
+            case Expr.EPropAccess(vr_o, _): return self._value_region(vr_o)
+            case Expr.EIndex(vr_o, _): return self._value_region(vr_o)
+            case _: return ""
+
+    # Roadmap 2.2: may a returned borrow of parameter region `reg` leave this function? Yes when
+    # the return type names it (`from reg`, incl. the inferred single-source `from`), or a
+    # `where reg outlives d` bound covers a declared region d.
+    pub def _region_declared(self, reg: str) -> bool:
+        if reg == self.current_func_ret_from: return true
+        # `class C from r`: a function returning a C binds the instance's region to the arguments
+        # it stores (constructor binding); call sites borrow those arguments (see _region_ctor_sources).
+        if self.cur_fn_ret as usize != 0 as usize and self._is_region_class(self.cur_fn_ret.read().name): return true
+        mut rd_i = 0
+        while rd_i < self.current_func_ret_regions.len:
+            mut rd = self.current_func_ret_regions.get(rd_i)
+            if rd == reg or self.region_outlives(reg, rd): return true
+            rd_i = rd_i + 1
+        return false
+
+    # Roadmap 2.2 (--strict): the type-generic half of [L-3]/[L-4].
+    pub def _check_ret_region_any(self, e: Pointer[Expr]):
+        mut rt = self.cur_fn_ret.read()
+        mut ret_is_borrow = (rt.is_borrow and rt.name != "str") or (rt.from_regions.len > 0 and not rt.is_borrow)
+        match e.read():
+            case Expr.EIdent(ra_n):
+                if self.holds_regions.contains(ra_n) and self.is_scoped_local(ra_n):
+                    mut ra_reg = self.holds_regions.get(ra_n)
+                    if ra_reg.starts_with("@local:"):
+                        mut ra_loc = ra_reg.slice(7, ra_reg.len())
+                        self.error("[L-3] '" + self.current_func_name + "' returns '" + ra_n + "', which holds a borrow of its own local '" + ra_loc + "': '" + ra_loc + "' is freed when the function returns, so the borrow would dangle.\n      FIX: return an owned value (make the borrowed data owned), or borrow from a parameter instead.")
+                    elif not self._region_declared(ra_reg):
+                        self.error("[L-4] '" + self.current_func_name + "' returns '" + ra_n + "', which holds a borrow of parameter '" + ra_reg + "' in a `ref` field, but its return type does not declare 'from " + ra_reg + "'.\n      FIX: declare the region on the return type (`-> " + rt.name + " from " + ra_reg + "`) so callers know the result borrows '" + ra_reg + "', or store an owned value in the field.")
+                    return
+                if ret_is_borrow:
+                    mut ra_r2 = self._value_region(e)
+                    if ra_r2 != "" and not self._region_declared(ra_r2):
+                        self.error("[L-4] borrow-returning function returns a borrow of region '" + ra_r2 + "', but its return is declared 'from " + self.current_func_ret_from + "'.\n      FIX: add '" + ra_r2 + "' to the 'from' list, declare 'where " + ra_r2 + " outlives " + self.current_func_ret_from + "', or return a borrow of a declared region.")
+            case Expr.EPropAccess(_, _):
+                if ret_is_borrow:
+                    mut ra_r3 = self._value_region(e)
+                    if ra_r3 != "" and not self._region_declared(ra_r3):
+                        self.error("[L-4] borrow-returning function returns a borrow of region '" + ra_r3 + "', but its return is declared 'from " + self.current_func_ret_from + "'.\n      FIX: add '" + ra_r3 + "' to the 'from' list, declare 'where " + ra_r3 + " outlives " + self.current_func_ret_from + "', or return a borrow of a declared region.")
+            case Expr.ECall(ra_cal, _):
+                # `return mk(t)` where mk's result borrows its argument t (`-> T from p`). A
+                # `ref` result returned by value is a copy, so only a borrow-HOLDING result
+                # (`-> Holder from p`) or a borrow-typed return of this function counts.
+                mut ra_holding = ret_is_borrow
+                if ra_cal as usize != 0 as usize:
+                    match ra_cal.read():
+                        case Expr.EIdent(ra_fn):
+                            mut ra_fs = self.resolve(ra_fn)
+                            if ra_fs.name != "" and ra_fs.kind == SymbolKind.SFunction and ra_fs.ty as usize != 0 as usize:
+                                if not ra_fs.ty.read().is_borrow and ra_fs.ty.read().from_regions.len > 0: ra_holding = true
+                        case _: pass
+                mut ra_src = ""
+                if ra_holding: ra_src = self._call_borrow_source(e)
+                if ra_src != "":
+                    mut ra_ss = self.resolve(ra_src)
+                    if ra_ss.name != "" and ra_ss.kind == SymbolKind.SVariable and not ra_ss.is_param and self.is_scoped_local(ra_src) and ra_ss.ty as usize != 0 as usize and not ra_ss.ty.read().is_borrow and (ra_ss.borrows_region == "" or ra_ss.borrows_region == "@owned"):
+                        self.error("[L-3] '" + self.current_func_name + "' returns a value that borrows its own local '" + ra_src + "' (the callee's return is declared 'from' that argument): '" + ra_src + "' is freed when the function returns, so the borrow would dangle.\n      FIX: return an owned value, or pass data the caller owns (a parameter) instead of a local.")
+                    elif ra_ss.name != "" and ra_ss.is_param and not self._region_declared(ra_src):
+                        self.error("[L-4] '" + self.current_func_name + "' returns a value that borrows parameter '" + ra_src + "', but its return type does not declare 'from " + ra_src + "'.\n      FIX: declare the region on the return type (`from " + ra_src + "`), or return an owned value.")
+            case _: pass
+
+    # [U-3] a call of an `unsafe def` outside `unsafe:` (and outside another unsafe def).
+    pub def _u3_unsafe_call(self, who: str):
+        self.error("[U-3] '" + who + "' is an `unsafe def`: its caller must uphold the preconditions it documents, so the call must be inside an 'unsafe:' block (or another `unsafe def`).\n      FIX: wrap the call in 'unsafe:' with a `# SAFETY:` comment saying why its preconditions hold, or call a safe wrapper that checks them.")
 
     # [L-3] helper: report returning an owned local of this function through a borrow-typed return.
     pub def _check_ret_local_borrow(self, e: Pointer[Expr]):
@@ -9058,6 +9261,11 @@ extend Sema:
                     self.error("[R-1] parameter '" + _np.name + "' of '" + f.name + "' needs a type.\n      FIX: write the type after the name, e.g. `" + _np.name + ": int`. (Only closures/lambdas infer their parameter types.)")
                 _npi = _npi + 1
         self.cur_fn_is_lib = f.is_lib
+        # `unsafe def`: the whole body is an `unsafe:` context (its callers carry the obligation, [U-3]).
+        mut _saved_fn_unsafe = self.in_unsafe
+        if f.is_unsafe:
+            self.in_unsafe = true
+            if not f.is_lib: self.pf_trigger = true
         # Rule N-1: Function name check
         # Top-level functions cannot shadow reserved built-ins.
         # Methods (current_class_name != "") are exempt - len/abs/etc. are valid method names.
@@ -9086,6 +9294,7 @@ extend Sema:
         self.current_func_constraints = f.constraints
         # clear container-borrow state - it must not leak between functions
         self.container_borrows = Map[str, str].init(16)
+        self.holds_regions = Map[str, str].init(4)
         # Gap 1: capture 'from' lifetime param for escape-analysis check in SReturn
         mut saved_ret_from = self.current_func_ret_from
         mut saved_ret_borrow_str = self.current_func_ret_borrow_str
@@ -9132,7 +9341,7 @@ extend Sema:
         if self.current_func_ret_from == "" and f.ret_ty as usize != 0 as usize:
             mut infer_ret_nm = f.ret_ty.read().name
             mut infer_is_borrow = f.ret_ty.read().is_borrow
-            if infer_ret_nm == "Pointer" or infer_ret_nm == "ref" or infer_ret_nm == "mut_ref" or infer_is_borrow:
+            if infer_ret_nm == "Pointer" or infer_ret_nm == "ref" or infer_ret_nm == "mut_ref" or infer_is_borrow or self._is_region_class(infer_ret_nm):
                 mut infer_from = ""
                 mut infer_count = 0
                 mut infer_i = 0
@@ -9294,6 +9503,7 @@ extend Sema:
         hf.is_variadic = f.is_variadic
         hf.is_decorator = false
         hf.is_lib = f.is_lib
+        hf.is_unsafe = f.is_unsafe
 
         # Rule F-3: Definite return check for non-void, non-extern functions.
         # Skip interface method signatures (empty body), constructors, and the
@@ -9353,6 +9563,7 @@ extend Sema:
         self.current_func_outlives_a = saved_outlives_a
         self.current_func_outlives_b = saved_outlives_b
         self.cur_fn_is_lib = _saved_fn_is_lib
+        self.in_unsafe = _saved_fn_unsafe
         self.infer_ret_all = _ir_all_saved
         self.infer_ret_clean = _ir_clean_saved
         self.self_rec_seen = _ir_rec_saved
@@ -9852,6 +10063,10 @@ extend Sema:
                 if self.strict_mode and e as usize != 0 as usize and self.closure_depth == 0 and self.cur_fn_ret as usize != 0 as usize and not self.current_func_ret_borrow_str:
                     if _ty_has_borrow(self.cur_fn_ret.read(), 0):
                         self._check_ret_local_borrow(e)
+                # Roadmap 2.2 (--strict): [L-3]/[L-4] for any T - a returned borrow (or an object
+                # holding one in a `ref` field) must come from a region the signature declares.
+                if self.strict_mode and e as usize != 0 as usize and self.closure_depth == 0 and self.cur_fn_ret as usize != 0 as usize and not self.cur_fn_is_lib:
+                    self._check_ret_region_any(e)
                 # Gap 1: [L-1] escape check - returning a LOCAL-region Pointer without 'from' annotation
                 if e as usize != 0 as usize and not self.in_unsafe and self.current_func_ret_from == "":
                     match e.read():
@@ -10061,6 +10276,10 @@ extend Sema:
                         if ml_src != "":
                             self.cur_func_chk_borrowers.push(name)
                             self.cur_func_chk_sources.push(ml_src)
+                        # Roadmap 2.2: a multi-region `from a, b` result borrows every named argument, and
+                        # a `where c outlives a` bound means the result may be c's data too - so the
+                        # call site checks the borrow against those arguments as well.
+                        self._push_extra_chk_borrows(name, val_ptr)
                 # Gap 1: infer ptr_region for Pointer-typed variables.
                 # Conservative rule: any call-expression RHS is assumed HEAP (functions may alloc).
                 # Only a variable without initializer OR initialized with Pointer[T](0) is LOCAL.
@@ -10348,6 +10567,16 @@ extend Sema:
                         case Expr.EPropAccess(l5_obj, l5_field):
                             if self.compute_region(val) == "@owned" and self.field_is_borrow(l5_obj, l5_field):
                                 self.error("[L-5] storing a freshly-built (owned) value into the borrow field '" + l5_field + "' (declared 'ref').\n      FIX: store a borrow of the field's region, or drop `ref` and make the field a plain owned field.")
+                            elif self.closure_depth == 0 and not self.cur_fn_is_lib and self.field_is_borrow(l5_obj, l5_field):
+                                # Roadmap 2.2: `h.f = s` with `f` a `ref` field: the local object h now
+                                # holds a borrow of s's region (checked when h is returned).
+                                match l5_obj.read():
+                                    case Expr.EIdent(l5_on):
+                                        mut l5_osym = self.resolve(l5_on)
+                                        if l5_osym.name != "" and not l5_osym.is_param and l5_on != "self" and self.is_scoped_local(l5_on):
+                                            mut l5_reg = self._value_region(val)
+                                            if l5_reg != "": self.holds_regions.insert(l5_on, l5_reg)
+                                    case _: pass
                         case _: pass
                 # First assignment to an undeclared name (bare `name = expr`, no
                 # `mut`): implicitly declare it with the inferred type so its
@@ -10377,6 +10606,7 @@ extend Sema:
                                     if _ib_src != "":
                                         self.cur_func_chk_borrowers.push(sa_decl_name)
                                         self.cur_func_chk_sources.push(_ib_src)
+                                    self._push_extra_chk_borrows(sa_decl_name, val)
                                 # Like `mut x = expr`: remember what the new binding is CERTAIN to hold.
                                 mut _ib_firm = self.firm_family(hv)
                                 mut _ib_ty = self.firm_type(hv)
@@ -12674,6 +12904,9 @@ extend Sema:
                 # First-class function reference: a top-level function used as a
                 # value carries its def(...)->R signature (not its return type).
                 if self.fn_sigs.contains(name) and sym.kind == SymbolKind.SFunction:
+                    # An `unsafe def` used as a value would let a safe caller invoke it later ([U-3]).
+                    if not self.in_unsafe and self.fn_defs.contains(name):
+                        if self.fn_defs.get(name).is_unsafe: self._u3_unsafe_call(name)
                     return box_hirexpr(HirExpr.EIdent(name, self.fn_sigs.get(name), false))
                 if sym.dangling_src != "" and not self.in_assign_target_plain:
                     self.error("[L-6] '" + name + "' borrows '" + sym.dangling_src + "', which has already gone out of scope (its block or loop iteration ended), so this use reads a dead value.\n      FIX: keep '" + sym.dangling_src + "' alive as long as '" + name + "' is used (declare it in the outer scope), or copy the value instead of borrowing it.")
@@ -14326,6 +14559,7 @@ extend Sema:
                     while _mi < _cls.methods.len:
                         mut _mdef = _cls.methods.get(_mi)
                         if _mdef.name == method:
+                            if _mdef.is_unsafe and not self.in_unsafe and _m_named == 0: self._u3_unsafe_call(hobj_ty.name + "." + method)
                             mut _m_cnt = 0
                             mut _m_ci = 0
                             while _m_ci < _mdef.params.len:
