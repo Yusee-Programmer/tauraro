@@ -60,6 +60,7 @@ there is no deprecation period.
 
 ### Fixed
 
+- The per-push CI fuzz budget fuzzes a pinned corpus (`tests/fuzz/ci_corpus.list`, `FUZZ_CORPUS`), so adding or removing tests elsewhere no longer changes which mutation a CI seed runs; the nightly run still fuzzes the whole tree.
 - `Result.Ok(v)` / `Result.Err(e)` written with the type name (as a call argument or an initialiser) generated C that did not compile; they now build the same value as bare `Ok(v)` / `Err(e)`.
 - Nightly-fuzz-found diagnostics (were late `[C-1]`/`[ICE]` or silent): a stray character between a field name and its type (`[LEX-2]`, any unknown character now is), a stray token in an `extern` block that dropped the return type (`[LEX-3]`), a field read on a `str` (`[E-6]`), an unknown method on a `Dict[str, T]` / `List[T]` parameter of a generic function (`[E-6]`), `tup.get(i)` typed by the tuple's elements (`[E-5]` when passed where another kind is expected), and a tuple literal returned into a declared tuple type with a wrong-kind slot (`[E-5]`; a `str` in an `int` slot used to print the pointer).
 - Privacy (`[V-1]`/`[V-2]`): a private method or field inherited from a base class declared in another module, and a private static method taken as a value (`mk = Fac.make`), are now rejected like direct uses.

@@ -25,6 +25,20 @@ KW = set("def class mut pub if elif else while for in return from import extend 
          "async await spawn defer unsafe throws raise lambda as try catch const use".split())
 
 
+def pinned_corpus():
+    """FUZZ_CORPUS=<list file>: fuzz exactly the programs named there (one path per line, relative to
+    the repo root; '#' comments). The CI budget uses tests/fuzz/ci_corpus.list so that adding or
+    removing tests elsewhere cannot change which mutation a seed produces. A listed file that no
+    longer exists keeps its slot (the seed is skipped), so the seed -> program mapping stays put."""
+    lst = os.environ.get("FUZZ_CORPUS", "")
+    if not lst: return None
+    out = []
+    for line in open(lst):
+        line = line.split("#", 1)[0].strip()
+        if line: out.append(os.path.join(ROOT, line))
+    return out
+
+
 def lines_of(src):
     return src.split("\n")
 
@@ -258,6 +272,7 @@ def classify(rc, text):
 def one(task):
     seed, src_path, tmp_root, idx = task
     r = random.Random(seed)
+    if not os.path.exists(src_path): return seed, "OK", "corpus file removed", src_path, None
     src = open(src_path, errors="replace").read()
     ls = lines_of(src)
     random.Random(seed ^ 0x5A5A).shuffle(MUTS_LOCAL := list(MUTS))
@@ -289,7 +304,7 @@ def one(task):
 def main():
     seed0, count = int(sys.argv[1]), int(sys.argv[2])
     jobs = int(sys.argv[3]) if len(sys.argv) > 3 else 3
-    files = sorted(os.path.join(ROOT, "tests", d, f) for d in ("regression", "lang") for f in os.listdir(os.path.join(ROOT, "tests", d)) if f.endswith(".tr") and not f.startswith("mut_") and os.path.getsize(os.path.join(ROOT, "tests", d, f)) < 6000)
+    files = pinned_corpus() or sorted(os.path.join(ROOT, "tests", d, f) for d in ("regression", "lang") for f in os.listdir(os.path.join(ROOT, "tests", d)) if f.endswith(".tr") and not f.startswith("mut_") and os.path.getsize(os.path.join(ROOT, "tests", d, f)) < 6000)
     tmp_root = tempfile.mkdtemp(prefix="badprog")
     tasks = [(seed0 + k, files[random.Random(seed0 + k).randrange(len(files))], tmp_root, k) for k in range(count)]
     counts = {}

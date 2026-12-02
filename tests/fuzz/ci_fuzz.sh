@@ -11,7 +11,8 @@
 # env: TAURAROC  absolute path to the compiler (runtime/ must be beside it; default ./tauraroc)
 #      FUZZ_JOBS parallel compiles (default: nproc)
 #      FUZZ_OUT  where failing cases are kept (default ./fuzz_ci_out)
-# Reproduce one failure: python3 tests/fuzz/badprog.py <seed> 1   (same for tokfuzz.py / run2.py)
+# Reproduce one failure: FUZZ_CORPUS=tests/fuzz/ci_corpus.list python3 tests/fuzz/badprog.py <seed> 1
+# (same for tokfuzz.py; run2.py generates its programs). The nightly budget fuzzes the whole tree.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -22,7 +23,9 @@ export TAURAROC
 
 budget="${1:-ci}"
 case "$budget" in
-    ci)      NB=160; NT=200; NR=16; BASE="${2:-910000}" ;;
+    ci)      NB=160; NT=200; NR=16; BASE="${2:-910000}"
+             # pinned corpus: adding tests elsewhere cannot change what a CI seed fuzzes
+             export FUZZ_CORPUS="${FUZZ_CORPUS:-$ROOT/tests/fuzz/ci_corpus.list}" ;;
     nightly) NB=1500; NT=2000; NR=150; BASE="${2:-$(( $(date +%s) / 86400 * 10000 ))}" ;;
     *,*,*)   IFS=, read -r NB NT NR <<< "$budget"; BASE="${2:-910000}" ;;
     *) echo "ci_fuzz: unknown budget '$budget'"; exit 2 ;;

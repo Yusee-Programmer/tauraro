@@ -117,9 +117,24 @@ def classify(rc, text):
     return "DIAG", ""
 
 
+
+def pinned_corpus():
+    """FUZZ_CORPUS=<list file>: fuzz exactly the programs named there (one path per line, relative to
+    the repo root; '#' comments). The CI budget uses tests/fuzz/ci_corpus.list so that adding or
+    removing tests elsewhere cannot change which mutation a seed produces. A listed file that no
+    longer exists keeps its slot (the seed is skipped), so the seed -> program mapping stays put."""
+    lst = os.environ.get("FUZZ_CORPUS", "")
+    if not lst: return None
+    out = []
+    for line in open(lst):
+        line = line.split("#", 1)[0].strip()
+        if line: out.append(os.path.join(ROOT, line))
+    return out
+
 def make(seed, files):
     r = random.Random(seed)
     path = files[r.randrange(len(files))]
+    if not os.path.exists(path): return path, None, "corpus file removed"
     src = open(path, "rb").read()
     k = r.random()
     if k < 0.03: return path, b"", "empty file"
@@ -137,6 +152,7 @@ def make(seed, files):
 def one(task):
     seed, files, tmp_root = task
     path, data, desc = make(seed, files)
+    if data is None: return seed, "OK", desc, path, None
     d = tempfile.mkdtemp(prefix="tf", dir=tmp_root)
     name = "tok_%d.tr" % seed
     target = os.path.join(d, name)
@@ -159,7 +175,9 @@ def one(task):
 def main():
     seed0, count = int(sys.argv[1]), int(sys.argv[2])
     jobs = int(sys.argv[3]) if len(sys.argv) > 3 else 3
-    if os.environ.get("TOK_SEEDS"):
+    if pinned_corpus():
+        files = pinned_corpus()
+    elif os.environ.get("TOK_SEEDS"):
         # TOK_SEEDS=dir[:dir...] : fuzz programs from these directories instead (e.g. tests/fuzz/seeds_bare for the
         # bare-metal / cross link targets, whose programs need allocator hooks and an @entry / export entry point).
         files = sorted(os.path.join(dd, f) for dd in os.environ["TOK_SEEDS"].split(":") for f in os.listdir(dd) if f.endswith(".tr"))
