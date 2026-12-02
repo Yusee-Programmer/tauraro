@@ -52,3 +52,4 @@ tests/lang/154_hardening.tr
 tests/regression/getenv_null_for_unset_var.tr
 tests/regression/coll_rc_fields.tr
 tests/regression/drop_elab_returns.tr
+tests/regression/nested_payload_boxes.tr

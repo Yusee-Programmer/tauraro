@@ -6825,6 +6825,10 @@ pub class CGenerator:
     pub def payload_free_stmt(self, slot: str, tn: str) -> str:
         if _is_str_type(tn): return "if (" + slot + ") { _tr_str_release(*(TrStr*)(" + slot + ")); _tr_free(" + slot + "); }"
         if self.value_types.contains(tn): return "if (" + slot + ") _tr_free(" + slot + ");"
+        # A nested Option / Result / user-enum payload lives in a heap box (wrap_voidp_arg): free
+        # the box. Its own payload stays with any by-value copy a match / unwrap made of it, so
+        # only the box is released here (an inner owned payload still leaks, never dangles).
+        if tn == "Option" or tn == "Result" or (self.enums.contains(tn) and not self.classes.contains(tn)): return "if (" + slot + ") _tr_free(" + slot + ");"
         return ""
 
     # Unwrap a `void*` Option[T]/Result[T,E] payload back to type `ty`.
