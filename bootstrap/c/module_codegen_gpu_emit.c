@@ -5,13 +5,13 @@ __attribute__((hot)) GVal* GVal_make(TrStr ty, TrStr val) {
 #line 61 "src/codegen/gpu/emit.tr"
     GVal* v = ((GVal*)_tr_obj_alloc(sizeof(GVal)));
 #line 62 "src/codegen/gpu/emit.tr"
-    TrStr _sfo_t12720 = v->ty;
+    TrStr _sfo_t12759 = v->ty;
     v->ty = _tr_str_retain(ty);
-    _tr_str_release(_sfo_t12720);
+    _tr_str_release(_sfo_t12759);
 #line 63 "src/codegen/gpu/emit.tr"
-    TrStr _sfo_t12721 = v->val;
+    TrStr _sfo_t12760 = v->val;
     v->val = _tr_str_retain(val);
-    _tr_str_release(_sfo_t12721);
+    _tr_str_release(_sfo_t12760);
 #line 64 "src/codegen/gpu/emit.tr"
     return v;
 }
@@ -23,9 +23,9 @@ __attribute__((malloc,returns_nonnull,hot)) GpuEmitter* GpuEmitter_init(TrStr ta
 #line 82 "src/codegen/gpu/emit.tr"
     e->sb = StringBuilder_init(1024LL);
 #line 83 "src/codegen/gpu/emit.tr"
-    TrStr _sfo_t12722 = e->target;
+    TrStr _sfo_t12761 = e->target;
     e->target = _tr_str_retain(target);
-    _tr_str_release(_sfo_t12722);
+    _tr_str_release(_sfo_t12761);
 #line 84 "src/codegen/gpu/emit.tr"
     e->tmp = 0LL;
 #line 85 "src/codegen/gpu/emit.tr"
@@ -33,21 +33,21 @@ __attribute__((malloc,returns_nonnull,hot)) GpuEmitter* GpuEmitter_init(TrStr ta
 #line 86 "src/codegen/gpu/emit.tr"
     e->ok = true;
 #line 87 "src/codegen/gpu/emit.tr"
-    TrStr _sfo_t12723 = e->fail_note;
+    TrStr _sfo_t12762 = e->fail_note;
     e->fail_note = _tr_str_lit_len("", 0LL);
-    _tr_str_release(_sfo_t12723);
+    _tr_str_release(_sfo_t12762);
 #line 88 "src/codegen/gpu/emit.tr"
-    { void* _cfn_t12725 = (void*)((void*)List_TrStr_new()); void* _cfo_t12725 = (void*)(e->var_names); e->var_names = (List_TrStr*)_cfn_t12725; _tr_ar_coll(_cfo_t12725, ({ static const _TrDropDesc _tdd_t12724 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12724; })); }
+    { void* _cfn_t12764 = (void*)((void*)List_TrStr_new()); void* _cfo_t12764 = (void*)(e->var_names); e->var_names = (List_TrStr*)_cfn_t12764; _tr_ar_coll(_cfo_t12764, ({ static const _TrDropDesc _tdd_t12763 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12763; })); }
 #line 89 "src/codegen/gpu/emit.tr"
-    { void* _cfn_t12727 = (void*)((void*)List_TrStr_new()); void* _cfo_t12727 = (void*)(e->var_ll); e->var_ll = (List_TrStr*)_cfn_t12727; _tr_ar_coll(_cfo_t12727, ({ static const _TrDropDesc _tdd_t12726 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12726; })); }
+    { void* _cfn_t12766 = (void*)((void*)List_TrStr_new()); void* _cfo_t12766 = (void*)(e->var_ll); e->var_ll = (List_TrStr*)_cfn_t12766; _tr_ar_coll(_cfo_t12766, ({ static const _TrDropDesc _tdd_t12765 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12765; })); }
 #line 90 "src/codegen/gpu/emit.tr"
-    { void* _cfn_t12729 = (void*)((void*)List_TrStr_new()); void* _cfo_t12729 = (void*)(e->var_elem); e->var_elem = (List_TrStr*)_cfn_t12729; _tr_ar_coll(_cfo_t12729, ({ static const _TrDropDesc _tdd_t12728 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12728; })); }
+    { void* _cfn_t12768 = (void*)((void*)List_TrStr_new()); void* _cfo_t12768 = (void*)(e->var_elem); e->var_elem = (List_TrStr*)_cfn_t12768; _tr_ar_coll(_cfo_t12768, ({ static const _TrDropDesc _tdd_t12767 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12767; })); }
 #line 91 "src/codegen/gpu/emit.tr"
-    TrStr _sfo_t12730 = e->ret_llty;
+    TrStr _sfo_t12769 = e->ret_llty;
     e->ret_llty = _tr_str_lit_len("void", 4LL);
-    _tr_str_release(_sfo_t12730);
+    _tr_str_release(_sfo_t12769);
 #line 92 "src/codegen/gpu/emit.tr"
-    { void* _cfn_t12733 = (void*)((void*)List_ptr_new()); void* _cfo_t12733 = (void*)(e->dev_fns); e->dev_fns = (List_ptr*)_cfn_t12733; _tr_ar_coll(_cfo_t12733, ({ static const _TrDropDesc _tdd_t12731 = {_TR_DK_OBJ, 0, _trdrop_HirFunction}; static const _TrDropDesc _tdd_t12732 = {_TR_DK_LIST_PTR, &_tdd_t12731, 0}; &_tdd_t12732; })); }
+    { void* _cfn_t12772 = (void*)((void*)List_ptr_new()); void* _cfo_t12772 = (void*)(e->dev_fns); e->dev_fns = (List_ptr*)_cfn_t12772; _tr_ar_coll(_cfo_t12772, ({ static const _TrDropDesc _tdd_t12770 = {_TR_DK_OBJ, 0, _trdrop_HirFunction}; static const _TrDropDesc _tdd_t12771 = {_TR_DK_LIST_PTR, &_tdd_t12770, 0}; &_tdd_t12771; })); }
 #line 93 "src/codegen/gpu/emit.tr"
     return e;
 }
@@ -64,7 +64,7 @@ __attribute__((hot)) TrStr GpuEmitter__gpu_ret_ty(GpuEmitter* self, AstType* t) 
         return _tr_str_lit_len("ptr addrspace(1)", 16LL);
     }
 #line 99 "src/codegen/gpu/emit.tr"
-    return ({ TrStr _apt_t12734 = _tr_str_retain(t->name); __auto_type _wr = (_gpu_scalar_ty(_apt_t12734)); _tr_str_release(_apt_t12734); _wr; });
+    return ({ TrStr _apt_t12773 = _tr_str_retain(t->name); __auto_type _wr = (_gpu_scalar_ty(_apt_t12773)); _tr_str_release(_apt_t12773); _wr; });
 }
 
 __attribute__((hot)) void GpuEmitter_w(GpuEmitter* self, TrStr s) {
@@ -100,9 +100,9 @@ __attribute__((hot)) void GpuEmitter_fail(GpuEmitter* self, TrStr why) {
 #line 116 "src/codegen/gpu/emit.tr"
     if (_tr_str_eqv((self->fail_note), (_tr_str_lit_len("", 0LL)))) {
 #line 116 "src/codegen/gpu/emit.tr"
-        TrStr _sfo_t12735 = self->fail_note;
+        TrStr _sfo_t12774 = self->fail_note;
         self->fail_note = _tr_str_retain(why);
-        _tr_str_release(_sfo_t12735);
+        _tr_str_release(_sfo_t12774);
     }
 }
 
@@ -112,7 +112,7 @@ __attribute__((hot)) void GpuEmitter_add_var(GpuEmitter* self, TrStr name, AstTy
 #line 121 "src/codegen/gpu/emit.tr"
     while ((i < self->var_names->len)) {
 #line 122 "src/codegen/gpu/emit.tr"
-        if (({ TrStr _cmpa_t12736 = (List_TrStr_get(self->var_names, i)); TrStr _cmpb_t12737 = (name); _Bool _cmpr_t12738 = _tr_str_eqv(_cmpa_t12736, _cmpb_t12737); _tr_str_release(_cmpa_t12736); _cmpr_t12738; })) {
+        if (({ TrStr _cmpa_t12775 = (List_TrStr_get(self->var_names, i)); TrStr _cmpb_t12776 = (name); _Bool _cmpr_t12777 = _tr_str_eqv(_cmpa_t12775, _cmpb_t12776); _tr_str_release(_cmpa_t12775); _cmpr_t12777; })) {
 #line 122 "src/codegen/gpu/emit.tr"
             return;
         }
@@ -122,7 +122,7 @@ __attribute__((hot)) void GpuEmitter_add_var(GpuEmitter* self, TrStr name, AstTy
 #line 124 "src/codegen/gpu/emit.tr"
     if ((_tr_str_eqv((ty->name), (_tr_str_lit_len("Pointer", 7LL))) && (ty->args->len > 0LL))) {
 #line 125 "src/codegen/gpu/emit.tr"
-        TrStr et = ({ TrStr _apt_t12739 = _tr_str_retain((*((AstType**)List_ptr_get(ty->args, 0LL)))->name); __auto_type _wr = (_gpu_scalar_ty(_apt_t12739)); _tr_str_release(_apt_t12739); _wr; });
+        TrStr et = ({ TrStr _apt_t12778 = _tr_str_retain((*((AstType**)List_ptr_get(ty->args, 0LL)))->name); __auto_type _wr = (_gpu_scalar_ty(_apt_t12778)); _tr_str_release(_apt_t12778); _wr; });
 #line 126 "src/codegen/gpu/emit.tr"
         List_TrStr_append(self->var_names, name);
 #line 127 "src/codegen/gpu/emit.tr"
@@ -134,7 +134,7 @@ __attribute__((hot)) void GpuEmitter_add_var(GpuEmitter* self, TrStr name, AstTy
 #line 130 "src/codegen/gpu/emit.tr"
         List_TrStr_append(self->var_names, name);
 #line 131 "src/codegen/gpu/emit.tr"
-        ({ TrStr _apt_t12740 = _tr_str_retain(ty->name); TrStr _ord_t12741 = (_gpu_scalar_ty(_apt_t12740)); List_TrStr_append(self->var_ll, _ord_t12741); _tr_str_release(_apt_t12740); _tr_str_release(_ord_t12741); });
+        ({ TrStr _apt_t12779 = _tr_str_retain(ty->name); TrStr _ord_t12780 = (_gpu_scalar_ty(_apt_t12779)); List_TrStr_append(self->var_ll, _ord_t12780); _tr_str_release(_apt_t12779); _tr_str_release(_ord_t12780); });
 #line 132 "src/codegen/gpu/emit.tr"
         List_TrStr_append(self->var_elem, _tr_str_lit_len("", 0LL));
     }
@@ -146,7 +146,7 @@ __attribute__((hot)) TrStr GpuEmitter_var_slot_ty(GpuEmitter* self, TrStr name) 
 #line 136 "src/codegen/gpu/emit.tr"
     while ((i < self->var_names->len)) {
 #line 137 "src/codegen/gpu/emit.tr"
-        if (({ TrStr _cmpa_t12742 = (List_TrStr_get(self->var_names, i)); TrStr _cmpb_t12743 = (name); _Bool _cmpr_t12744 = _tr_str_eqv(_cmpa_t12742, _cmpb_t12743); _tr_str_release(_cmpa_t12742); _cmpr_t12744; })) {
+        if (({ TrStr _cmpa_t12781 = (List_TrStr_get(self->var_names, i)); TrStr _cmpb_t12782 = (name); _Bool _cmpr_t12783 = _tr_str_eqv(_cmpa_t12781, _cmpb_t12782); _tr_str_release(_cmpa_t12781); _cmpr_t12783; })) {
 #line 137 "src/codegen/gpu/emit.tr"
             return List_TrStr_get(self->var_ll, i);
         }
@@ -163,7 +163,7 @@ __attribute__((hot)) TrStr GpuEmitter_var_elem_ty(GpuEmitter* self, TrStr name) 
 #line 143 "src/codegen/gpu/emit.tr"
     while ((i < self->var_names->len)) {
 #line 144 "src/codegen/gpu/emit.tr"
-        if (({ TrStr _cmpa_t12745 = (List_TrStr_get(self->var_names, i)); TrStr _cmpb_t12746 = (name); _Bool _cmpr_t12747 = _tr_str_eqv(_cmpa_t12745, _cmpb_t12746); _tr_str_release(_cmpa_t12745); _cmpr_t12747; })) {
+        if (({ TrStr _cmpa_t12784 = (List_TrStr_get(self->var_names, i)); TrStr _cmpb_t12785 = (name); _Bool _cmpr_t12786 = _tr_str_eqv(_cmpa_t12784, _cmpb_t12785); _tr_str_release(_cmpa_t12784); _cmpr_t12786; })) {
 #line 144 "src/codegen/gpu/emit.tr"
             return List_TrStr_get(self->var_elem, i);
         }
@@ -188,15 +188,15 @@ __attribute__((hot)) void GpuEmitter_scan_vars_block(GpuEmitter* self, HirBlock*
 
 __attribute__((hot)) void GpuEmitter_scan_vars_stmt(GpuEmitter* self, HirStmt s) {
 #line 156 "src/codegen/gpu/emit.tr"
-    __auto_type _t12748 = s;
-    if (_t12748.tag == HirStmt_SLet) {
-        __auto_type name = _t12748.data.SLet.name;
-__auto_type ownership = _t12748.data.SLet.ownership;
-__auto_type is_mut = _t12748.data.SLet.is_mut;
-__auto_type is_const = _t12748.data.SLet.is_const;
-__auto_type is_shared = _t12748.data.SLet.is_shared;
-__auto_type ty = _t12748.data.SLet.ty;
-__auto_type val = _t12748.data.SLet.val;
+    __auto_type _t12787 = s;
+    if (_t12787.tag == HirStmt_SLet) {
+        __auto_type name = _t12787.data.SLet.name;
+__auto_type ownership = _t12787.data.SLet.ownership;
+__auto_type is_mut = _t12787.data.SLet.is_mut;
+__auto_type is_const = _t12787.data.SLet.is_const;
+__auto_type is_shared = _t12787.data.SLet.is_shared;
+__auto_type ty = _t12787.data.SLet.ty;
+__auto_type val = _t12787.data.SLet.val;
 #line 158 "src/codegen/gpu/emit.tr"
         AstType* vt = ty;
 #line 159 "src/codegen/gpu/emit.tr"
@@ -206,25 +206,25 @@ __auto_type val = _t12748.data.SLet.val;
         }
 #line 160 "src/codegen/gpu/emit.tr"
         GpuEmitter_add_var(self, name, vt);
-    } else if (_t12748.tag == HirStmt_SIf) {
-        __auto_type cond = _t12748.data.SIf.cond;
-__auto_type then_b = _t12748.data.SIf.then_b;
-__auto_type else_b = _t12748.data.SIf.else_b;
+    } else if (_t12787.tag == HirStmt_SIf) {
+        __auto_type cond = _t12787.data.SIf.cond;
+__auto_type then_b = _t12787.data.SIf.then_b;
+__auto_type else_b = _t12787.data.SIf.else_b;
 #line 162 "src/codegen/gpu/emit.tr"
         GpuEmitter_scan_vars_block(self, then_b);
 #line 163 "src/codegen/gpu/emit.tr"
         GpuEmitter_scan_vars_block(self, else_b);
-    } else if (_t12748.tag == HirStmt_SWhile) {
-        __auto_type cond = _t12748.data.SWhile.cond;
-__auto_type body = _t12748.data.SWhile.body;
+    } else if (_t12787.tag == HirStmt_SWhile) {
+        __auto_type cond = _t12787.data.SWhile.cond;
+__auto_type body = _t12787.data.SWhile.body;
 #line 165 "src/codegen/gpu/emit.tr"
         GpuEmitter_scan_vars_block(self, body);
-    } else if (_t12748.tag == HirStmt_SUnsafe) {
-        __auto_type body = _t12748.data.SUnsafe.body;
+    } else if (_t12787.tag == HirStmt_SUnsafe) {
+        __auto_type body = _t12787.data.SUnsafe.body;
 #line 167 "src/codegen/gpu/emit.tr"
         GpuEmitter_scan_vars_block(self, body);
     } else if (1) {
-        __auto_type _ = _t12748;
+        __auto_type _ = _t12787;
 #line 169 "src/codegen/gpu/emit.tr"
         /* pass */
     }
@@ -238,7 +238,7 @@ __attribute__((hot)) TrStr GpuEmitter_emit_kernel(GpuEmitter* self, HirFunction*
 #line 176 "src/codegen/gpu/emit.tr"
         HirParam* p = ((HirParam*)List_ptr_get(f->params, pi));
 #line 177 "src/codegen/gpu/emit.tr"
-        ({ TrStr _apt_t12749 = _tr_str_retain(p->name); GpuEmitter_add_var(self, _apt_t12749, p->ty); _tr_str_release(_apt_t12749); });
+        ({ TrStr _apt_t12788 = _tr_str_retain(p->name); GpuEmitter_add_var(self, _apt_t12788, p->ty); _tr_str_release(_apt_t12788); });
 #line 178 "src/codegen/gpu/emit.tr"
         pi = (pi + 1LL);
     }
@@ -249,12 +249,12 @@ __attribute__((hot)) TrStr GpuEmitter_emit_kernel(GpuEmitter* self, HirFunction*
 #line 182 "src/codegen/gpu/emit.tr"
     if (_tr_str_eqv((self->target), (_tr_str_lit_len("nvptx", 5LL)))) {
 #line 182 "src/codegen/gpu/emit.tr"
-        TrStr _strtmp_t12750 = _tr_str_lit_len("ptx_kernel", 10LL);
+        TrStr _strtmp_t12789 = _tr_str_lit_len("ptx_kernel", 10LL);
         _tr_str_release(cc);
-        cc = _strtmp_t12750;
+        cc = _strtmp_t12789;
     }
 #line 185 "src/codegen/gpu/emit.tr"
-    ({ TrStr _at_t12751 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("define ", 7LL)), (cc))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" void @", 7LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (f->name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("(", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12751); _tr_str_release(_at_t12751); });
+    ({ TrStr _at_t12790 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("define ", 7LL)), (cc))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" void @", 7LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (f->name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("(", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12790); _tr_str_release(_at_t12790); });
 #line 186 "src/codegen/gpu/emit.tr"
     long long pj = 0LL;
 #line 187 "src/codegen/gpu/emit.tr"
@@ -267,7 +267,7 @@ __attribute__((hot)) TrStr GpuEmitter_emit_kernel(GpuEmitter* self, HirFunction*
             GpuEmitter_w(self, _tr_str_lit_len(", ", 2LL));
         }
 #line 190 "src/codegen/gpu/emit.tr"
-        ({ TrStr _apt_t12752 = _tr_str_retain(pp->name); __auto_type _ord_t12753 = (({ TrStr _tr_cl = (GpuEmitter_var_slot_ty(self, _apt_t12752)); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" %arg_", 6LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _at_t12754 = (({ TrStr _tr_cl = (_ord_t12753); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pp->name)); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12754); _tr_str_release(_apt_t12752); _tr_str_release(_at_t12754); });
+        ({ TrStr _apt_t12791 = _tr_str_retain(pp->name); __auto_type _ord_t12792 = (({ TrStr _tr_cl = (GpuEmitter_var_slot_ty(self, _apt_t12791)); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" %arg_", 6LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _at_t12793 = (({ TrStr _tr_cl = (_ord_t12792); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pp->name)); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12793); _tr_str_release(_apt_t12791); _tr_str_release(_at_t12793); });
 #line 191 "src/codegen/gpu/emit.tr"
         pj = (pj + 1LL);
     }
@@ -278,7 +278,7 @@ __attribute__((hot)) TrStr GpuEmitter_emit_kernel(GpuEmitter* self, HirFunction*
 #line 196 "src/codegen/gpu/emit.tr"
     while ((vi < self->var_names->len)) {
 #line 197 "src/codegen/gpu/emit.tr"
-        ({ __auto_type _ord_t12755 = (({ TrStr _tr_cl = (({ TrStr _tr_cr = (List_TrStr_get(self->var_names, vi)); TrStr _tr_cres = _tr_strx_concatv((_tr_str_lit_len("  %var_", 7LL)), _tr_cr); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = alloca ", 10LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _at_t12756 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t12755); TrStr _tr_cr = (List_TrStr_get(self->var_ll, vi)); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12756); _tr_str_release(_at_t12756); });
+        ({ __auto_type _ord_t12794 = (({ TrStr _tr_cl = (({ TrStr _tr_cr = (List_TrStr_get(self->var_names, vi)); TrStr _tr_cres = _tr_strx_concatv((_tr_str_lit_len("  %var_", 7LL)), _tr_cr); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = alloca ", 10LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _at_t12795 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t12794); TrStr _tr_cr = (List_TrStr_get(self->var_ll, vi)); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12795); _tr_str_release(_at_t12795); });
 #line 198 "src/codegen/gpu/emit.tr"
         vi = (vi + 1LL);
     }
@@ -289,7 +289,7 @@ __attribute__((hot)) TrStr GpuEmitter_emit_kernel(GpuEmitter* self, HirFunction*
 #line 201 "src/codegen/gpu/emit.tr"
         TrStr pn = _tr_str_retain(((HirParam*)List_ptr_get(f->params, pk))->name);
 #line 202 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12757 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cr = (GpuEmitter_var_slot_ty(self, pn)); TrStr _tr_cres = _tr_strx_concatv((_tr_str_lit_len("  store ", 8LL)), _tr_cr); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" %arg_", 6LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pn)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ptr %var_", 11LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pn)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12757); _tr_str_release(_at_t12757); });
+        ({ TrStr _at_t12796 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cr = (GpuEmitter_var_slot_ty(self, pn)); TrStr _tr_cres = _tr_strx_concatv((_tr_str_lit_len("  store ", 8LL)), _tr_cr); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" %arg_", 6LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pn)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ptr %var_", 11LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pn)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12796); _tr_str_release(_at_t12796); });
 #line 203 "src/codegen/gpu/emit.tr"
         pk = (pk + 1LL);
         _tr_str_release(pn);
@@ -313,9 +313,9 @@ __attribute__((hot)) TrStr GpuEmitter_emit_kernel(GpuEmitter* self, HirFunction*
 
 __attribute__((hot)) TrStr GpuEmitter_emit_device_fn(GpuEmitter* self, HirFunction* f) {
 #line 214 "src/codegen/gpu/emit.tr"
-    TrStr _sfo_t12758 = self->ret_llty;
+    TrStr _sfo_t12797 = self->ret_llty;
     self->ret_llty = GpuEmitter__gpu_ret_ty(self, f->ret_ty);
-    _tr_str_release(_sfo_t12758);
+    _tr_str_release(_sfo_t12797);
 #line 215 "src/codegen/gpu/emit.tr"
     long long pi = 0LL;
 #line 216 "src/codegen/gpu/emit.tr"
@@ -323,14 +323,14 @@ __attribute__((hot)) TrStr GpuEmitter_emit_device_fn(GpuEmitter* self, HirFuncti
 #line 217 "src/codegen/gpu/emit.tr"
         HirParam* p = ((HirParam*)List_ptr_get(f->params, pi));
 #line 218 "src/codegen/gpu/emit.tr"
-        ({ TrStr _apt_t12759 = _tr_str_retain(p->name); GpuEmitter_add_var(self, _apt_t12759, p->ty); _tr_str_release(_apt_t12759); });
+        ({ TrStr _apt_t12798 = _tr_str_retain(p->name); GpuEmitter_add_var(self, _apt_t12798, p->ty); _tr_str_release(_apt_t12798); });
 #line 219 "src/codegen/gpu/emit.tr"
         pi = (pi + 1LL);
     }
 #line 220 "src/codegen/gpu/emit.tr"
     GpuEmitter_scan_vars_block(self, f->body);
 #line 222 "src/codegen/gpu/emit.tr"
-    ({ TrStr _at_t12760 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("define ", 7LL)), (self->ret_llty))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" @", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (f->name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("(", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12760); _tr_str_release(_at_t12760); });
+    ({ TrStr _at_t12799 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("define ", 7LL)), (self->ret_llty))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" @", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (f->name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("(", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12799); _tr_str_release(_at_t12799); });
 #line 223 "src/codegen/gpu/emit.tr"
     long long pj = 0LL;
 #line 224 "src/codegen/gpu/emit.tr"
@@ -343,7 +343,7 @@ __attribute__((hot)) TrStr GpuEmitter_emit_device_fn(GpuEmitter* self, HirFuncti
             GpuEmitter_w(self, _tr_str_lit_len(", ", 2LL));
         }
 #line 227 "src/codegen/gpu/emit.tr"
-        ({ TrStr _apt_t12761 = _tr_str_retain(pp->name); __auto_type _ord_t12762 = (({ TrStr _tr_cl = (GpuEmitter_var_slot_ty(self, _apt_t12761)); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" %arg_", 6LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _at_t12763 = (({ TrStr _tr_cl = (_ord_t12762); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pp->name)); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12763); _tr_str_release(_apt_t12761); _tr_str_release(_at_t12763); });
+        ({ TrStr _apt_t12800 = _tr_str_retain(pp->name); __auto_type _ord_t12801 = (({ TrStr _tr_cl = (GpuEmitter_var_slot_ty(self, _apt_t12800)); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" %arg_", 6LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _at_t12802 = (({ TrStr _tr_cl = (_ord_t12801); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pp->name)); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12802); _tr_str_release(_apt_t12800); _tr_str_release(_at_t12802); });
 #line 228 "src/codegen/gpu/emit.tr"
         pj = (pj + 1LL);
     }
@@ -354,7 +354,7 @@ __attribute__((hot)) TrStr GpuEmitter_emit_device_fn(GpuEmitter* self, HirFuncti
 #line 231 "src/codegen/gpu/emit.tr"
     while ((vi < self->var_names->len)) {
 #line 232 "src/codegen/gpu/emit.tr"
-        ({ __auto_type _ord_t12764 = (({ TrStr _tr_cl = (({ TrStr _tr_cr = (List_TrStr_get(self->var_names, vi)); TrStr _tr_cres = _tr_strx_concatv((_tr_str_lit_len("  %var_", 7LL)), _tr_cr); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = alloca ", 10LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _at_t12765 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t12764); TrStr _tr_cr = (List_TrStr_get(self->var_ll, vi)); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12765); _tr_str_release(_at_t12765); });
+        ({ __auto_type _ord_t12803 = (({ TrStr _tr_cl = (({ TrStr _tr_cr = (List_TrStr_get(self->var_names, vi)); TrStr _tr_cres = _tr_strx_concatv((_tr_str_lit_len("  %var_", 7LL)), _tr_cr); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = alloca ", 10LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _at_t12804 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t12803); TrStr _tr_cr = (List_TrStr_get(self->var_ll, vi)); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12804); _tr_str_release(_at_t12804); });
 #line 233 "src/codegen/gpu/emit.tr"
         vi = (vi + 1LL);
     }
@@ -365,7 +365,7 @@ __attribute__((hot)) TrStr GpuEmitter_emit_device_fn(GpuEmitter* self, HirFuncti
 #line 236 "src/codegen/gpu/emit.tr"
         TrStr pn = _tr_str_retain(((HirParam*)List_ptr_get(f->params, pk))->name);
 #line 237 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12766 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cr = (GpuEmitter_var_slot_ty(self, pn)); TrStr _tr_cres = _tr_strx_concatv((_tr_str_lit_len("  store ", 8LL)), _tr_cr); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" %arg_", 6LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pn)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ptr %var_", 11LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pn)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12766); _tr_str_release(_at_t12766); });
+        ({ TrStr _at_t12805 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cr = (GpuEmitter_var_slot_ty(self, pn)); TrStr _tr_cres = _tr_strx_concatv((_tr_str_lit_len("  store ", 8LL)), _tr_cr); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" %arg_", 6LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pn)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ptr %var_", 11LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pn)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12805); _tr_str_release(_at_t12805); });
 #line 238 "src/codegen/gpu/emit.tr"
         pk = (pk + 1LL);
         _tr_str_release(pn);
@@ -376,15 +376,15 @@ __attribute__((hot)) TrStr GpuEmitter_emit_device_fn(GpuEmitter* self, HirFuncti
     if (_tr_str_eqv((self->ret_llty), (_tr_str_lit_len("void", 4LL)))) {
 #line 242 "src/codegen/gpu/emit.tr"
         GpuEmitter_w(self, _tr_str_lit_len("  ret void\n}\n\n", 14LL));
-    } else if (({ TrStr _apt_t12767 = _tr_str_retain(self->ret_llty); __auto_type _wr = (_gpu_is_float(_apt_t12767)); _tr_str_release(_apt_t12767); _wr; })) {
+    } else if (({ TrStr _apt_t12806 = _tr_str_retain(self->ret_llty); __auto_type _wr = (_gpu_is_float(_apt_t12806)); _tr_str_release(_apt_t12806); _wr; })) {
 #line 244 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12768 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ret ", 6LL)), (self->ret_llty))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" 0.0\n}\n\n", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12768); _tr_str_release(_at_t12768); });
+        ({ TrStr _at_t12807 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ret ", 6LL)), (self->ret_llty))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" 0.0\n}\n\n", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12807); _tr_str_release(_at_t12807); });
     } else if (_tr_str_eqv((self->ret_llty), (_tr_str_lit_len("ptr addrspace(1)", 16LL)))) {
 #line 246 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12769 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ret ", 6LL)), (self->ret_llty))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" null\n}\n\n", 9LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12769); _tr_str_release(_at_t12769); });
+        ({ TrStr _at_t12808 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ret ", 6LL)), (self->ret_llty))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" null\n}\n\n", 9LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12808); _tr_str_release(_at_t12808); });
     } else {
 #line 248 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12770 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ret ", 6LL)), (self->ret_llty))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" 0\n}\n\n", 6LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12770); _tr_str_release(_at_t12770); });
+        ({ TrStr _at_t12809 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ret ", 6LL)), (self->ret_llty))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" 0\n}\n\n", 6LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12809); _tr_str_release(_at_t12809); });
     }
 #line 249 "src/codegen/gpu/emit.tr"
     if ((!self->ok)) {
@@ -409,15 +409,15 @@ __attribute__((hot)) void GpuEmitter_emit_block(GpuEmitter* self, HirBlock* b) {
 
 __attribute__((hot)) void GpuEmitter_emit_stmt(GpuEmitter* self, HirStmt s) {
 #line 260 "src/codegen/gpu/emit.tr"
-    __auto_type _t12771 = s;
-    if (_t12771.tag == HirStmt_SLet) {
-        __auto_type name = _t12771.data.SLet.name;
-__auto_type ownership = _t12771.data.SLet.ownership;
-__auto_type is_mut = _t12771.data.SLet.is_mut;
-__auto_type is_const = _t12771.data.SLet.is_const;
-__auto_type is_shared = _t12771.data.SLet.is_shared;
-__auto_type ty = _t12771.data.SLet.ty;
-__auto_type val = _t12771.data.SLet.val;
+    __auto_type _t12810 = s;
+    if (_t12810.tag == HirStmt_SLet) {
+        __auto_type name = _t12810.data.SLet.name;
+__auto_type ownership = _t12810.data.SLet.ownership;
+__auto_type is_mut = _t12810.data.SLet.is_mut;
+__auto_type is_const = _t12810.data.SLet.is_const;
+__auto_type is_shared = _t12810.data.SLet.is_shared;
+__auto_type ty = _t12810.data.SLet.ty;
+__auto_type val = _t12810.data.SLet.val;
 #line 262 "src/codegen/gpu/emit.tr"
         GVal* v = GpuEmitter_emit_expr(self, val);
 #line 263 "src/codegen/gpu/emit.tr"
@@ -425,23 +425,23 @@ __auto_type val = _t12771.data.SLet.val;
 #line 264 "src/codegen/gpu/emit.tr"
         TrStr cv = GpuEmitter_coerce(self, v, slot);
 #line 265 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12772 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  store ", 8LL)), (slot))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (cv)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ptr %var_", 11LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12772); _tr_str_release(_at_t12772); });
+        ({ TrStr _at_t12811 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  store ", 8LL)), (slot))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (cv)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ptr %var_", 11LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12811); _tr_str_release(_at_t12811); });
         _tr_obj_release(v, _trdrop_GVal);
         _tr_str_release(slot);
         _tr_str_release(cv);
-    } else if (_t12771.tag == HirStmt_SAssign) {
-        __auto_type target = _t12771.data.SAssign.target;
-__auto_type val = _t12771.data.SAssign.val;
+    } else if (_t12810.tag == HirStmt_SAssign) {
+        __auto_type target = _t12810.data.SAssign.target;
+__auto_type val = _t12810.data.SAssign.val;
 #line 267 "src/codegen/gpu/emit.tr"
         GpuEmitter_emit_assign(self, (*target), val);
-    } else if (_t12771.tag == HirStmt_SExpr) {
-        __auto_type expr = _t12771.data.SExpr.expr;
+    } else if (_t12810.tag == HirStmt_SExpr) {
+        __auto_type expr = _t12810.data.SExpr.expr;
 #line 269 "src/codegen/gpu/emit.tr"
         GpuEmitter_emit_stmt_expr(self, (*expr));
-    } else if (_t12771.tag == HirStmt_SIf) {
-        __auto_type cond = _t12771.data.SIf.cond;
-__auto_type then_b = _t12771.data.SIf.then_b;
-__auto_type else_b = _t12771.data.SIf.else_b;
+    } else if (_t12810.tag == HirStmt_SIf) {
+        __auto_type cond = _t12810.data.SIf.cond;
+__auto_type then_b = _t12810.data.SIf.then_b;
+__auto_type else_b = _t12810.data.SIf.else_b;
 #line 271 "src/codegen/gpu/emit.tr"
         GVal* c = GpuEmitter_emit_expr(self, cond);
 #line 272 "src/codegen/gpu/emit.tr"
@@ -453,29 +453,29 @@ __auto_type else_b = _t12771.data.SIf.else_b;
 #line 275 "src/codegen/gpu/emit.tr"
         TrStr lend = GpuEmitter_newlbl(self);
 #line 276 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12773 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  br i1 ", 8LL)), (cc))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", label %", 9LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (lt)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", label %", 9LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (le)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12773); _tr_str_release(_at_t12773); });
+        ({ TrStr _at_t12812 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  br i1 ", 8LL)), (cc))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", label %", 9LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (lt)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", label %", 9LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (le)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12812); _tr_str_release(_at_t12812); });
 #line 277 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12774 = (_tr_strx_concatv((lt), (_tr_str_lit_len(":\n", 2LL)))); GpuEmitter_w(self, _at_t12774); _tr_str_release(_at_t12774); });
+        ({ TrStr _at_t12813 = (_tr_strx_concatv((lt), (_tr_str_lit_len(":\n", 2LL)))); GpuEmitter_w(self, _at_t12813); _tr_str_release(_at_t12813); });
 #line 278 "src/codegen/gpu/emit.tr"
         GpuEmitter_emit_block(self, then_b);
 #line 279 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12775 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  br label %", 12LL)), (lend))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12775); _tr_str_release(_at_t12775); });
+        ({ TrStr _at_t12814 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  br label %", 12LL)), (lend))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12814); _tr_str_release(_at_t12814); });
 #line 280 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12776 = (_tr_strx_concatv((le), (_tr_str_lit_len(":\n", 2LL)))); GpuEmitter_w(self, _at_t12776); _tr_str_release(_at_t12776); });
+        ({ TrStr _at_t12815 = (_tr_strx_concatv((le), (_tr_str_lit_len(":\n", 2LL)))); GpuEmitter_w(self, _at_t12815); _tr_str_release(_at_t12815); });
 #line 281 "src/codegen/gpu/emit.tr"
         GpuEmitter_emit_block(self, else_b);
 #line 282 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12777 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  br label %", 12LL)), (lend))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12777); _tr_str_release(_at_t12777); });
+        ({ TrStr _at_t12816 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  br label %", 12LL)), (lend))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12816); _tr_str_release(_at_t12816); });
 #line 283 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12778 = (_tr_strx_concatv((lend), (_tr_str_lit_len(":\n", 2LL)))); GpuEmitter_w(self, _at_t12778); _tr_str_release(_at_t12778); });
+        ({ TrStr _at_t12817 = (_tr_strx_concatv((lend), (_tr_str_lit_len(":\n", 2LL)))); GpuEmitter_w(self, _at_t12817); _tr_str_release(_at_t12817); });
         _tr_obj_release(c, _trdrop_GVal);
         _tr_str_release(cc);
         _tr_str_release(lt);
         _tr_str_release(le);
         _tr_str_release(lend);
-    } else if (_t12771.tag == HirStmt_SWhile) {
-        __auto_type cond = _t12771.data.SWhile.cond;
-__auto_type body = _t12771.data.SWhile.body;
+    } else if (_t12810.tag == HirStmt_SWhile) {
+        __auto_type cond = _t12810.data.SWhile.cond;
+__auto_type body = _t12810.data.SWhile.body;
 #line 285 "src/codegen/gpu/emit.tr"
         TrStr lc = GpuEmitter_newlbl(self);
 #line 286 "src/codegen/gpu/emit.tr"
@@ -483,34 +483,34 @@ __auto_type body = _t12771.data.SWhile.body;
 #line 287 "src/codegen/gpu/emit.tr"
         TrStr lend2 = GpuEmitter_newlbl(self);
 #line 288 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12779 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  br label %", 12LL)), (lc))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12779); _tr_str_release(_at_t12779); });
+        ({ TrStr _at_t12818 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  br label %", 12LL)), (lc))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12818); _tr_str_release(_at_t12818); });
 #line 289 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12780 = (_tr_strx_concatv((lc), (_tr_str_lit_len(":\n", 2LL)))); GpuEmitter_w(self, _at_t12780); _tr_str_release(_at_t12780); });
+        ({ TrStr _at_t12819 = (_tr_strx_concatv((lc), (_tr_str_lit_len(":\n", 2LL)))); GpuEmitter_w(self, _at_t12819); _tr_str_release(_at_t12819); });
 #line 290 "src/codegen/gpu/emit.tr"
         GVal* cnd = GpuEmitter_emit_expr(self, cond);
 #line 291 "src/codegen/gpu/emit.tr"
         TrStr cb = GpuEmitter_coerce_bool(self, cnd);
 #line 292 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12781 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  br i1 ", 8LL)), (cb))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", label %", 9LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (lb)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", label %", 9LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (lend2)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12781); _tr_str_release(_at_t12781); });
+        ({ TrStr _at_t12820 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  br i1 ", 8LL)), (cb))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", label %", 9LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (lb)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", label %", 9LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (lend2)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12820); _tr_str_release(_at_t12820); });
 #line 293 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12782 = (_tr_strx_concatv((lb), (_tr_str_lit_len(":\n", 2LL)))); GpuEmitter_w(self, _at_t12782); _tr_str_release(_at_t12782); });
+        ({ TrStr _at_t12821 = (_tr_strx_concatv((lb), (_tr_str_lit_len(":\n", 2LL)))); GpuEmitter_w(self, _at_t12821); _tr_str_release(_at_t12821); });
 #line 294 "src/codegen/gpu/emit.tr"
         GpuEmitter_emit_block(self, body);
 #line 295 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12783 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  br label %", 12LL)), (lc))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12783); _tr_str_release(_at_t12783); });
+        ({ TrStr _at_t12822 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  br label %", 12LL)), (lc))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12822); _tr_str_release(_at_t12822); });
 #line 296 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12784 = (_tr_strx_concatv((lend2), (_tr_str_lit_len(":\n", 2LL)))); GpuEmitter_w(self, _at_t12784); _tr_str_release(_at_t12784); });
+        ({ TrStr _at_t12823 = (_tr_strx_concatv((lend2), (_tr_str_lit_len(":\n", 2LL)))); GpuEmitter_w(self, _at_t12823); _tr_str_release(_at_t12823); });
         _tr_str_release(lc);
         _tr_str_release(lb);
         _tr_str_release(lend2);
         _tr_obj_release(cnd, _trdrop_GVal);
         _tr_str_release(cb);
-    } else if (_t12771.tag == HirStmt_SUnsafe) {
-        __auto_type body = _t12771.data.SUnsafe.body;
+    } else if (_t12810.tag == HirStmt_SUnsafe) {
+        __auto_type body = _t12810.data.SUnsafe.body;
 #line 298 "src/codegen/gpu/emit.tr"
         GpuEmitter_emit_block(self, body);
-    } else if (_t12771.tag == HirStmt_SReturn) {
-        __auto_type val = _t12771.data.SReturn.val;
+    } else if (_t12810.tag == HirStmt_SReturn) {
+        __auto_type val = _t12810.data.SReturn.val;
 #line 300 "src/codegen/gpu/emit.tr"
         if ((_tr_str_eqv((self->ret_llty), (_tr_str_lit_len("void", 4LL))) || (((unsigned long long)(val)) == ((unsigned long long)(0LL))))) {
 #line 301 "src/codegen/gpu/emit.tr"
@@ -521,28 +521,28 @@ __auto_type body = _t12771.data.SWhile.body;
 #line 304 "src/codegen/gpu/emit.tr"
             if (_tr_str_eqv((self->ret_llty), (_tr_str_lit_len("ptr addrspace(1)", 16LL)))) {
 #line 305 "src/codegen/gpu/emit.tr"
-                ({ TrStr _at_t12785 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ret ptr addrspace(1) ", 23LL)), (rv->val))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12785); _tr_str_release(_at_t12785); });
+                ({ TrStr _at_t12824 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ret ptr addrspace(1) ", 23LL)), (rv->val))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12824); _tr_str_release(_at_t12824); });
             } else {
 #line 307 "src/codegen/gpu/emit.tr"
-                TrStr cv = ({ TrStr _apt_t12786 = _tr_str_retain(self->ret_llty); __auto_type _wr = (GpuEmitter_coerce(self, rv, _apt_t12786)); _tr_str_release(_apt_t12786); _wr; });
+                TrStr cv = ({ TrStr _apt_t12825 = _tr_str_retain(self->ret_llty); __auto_type _wr = (GpuEmitter_coerce(self, rv, _apt_t12825)); _tr_str_release(_apt_t12825); _wr; });
 #line 308 "src/codegen/gpu/emit.tr"
-                ({ TrStr _at_t12787 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ret ", 6LL)), (self->ret_llty))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (cv)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12787); _tr_str_release(_at_t12787); });
+                ({ TrStr _at_t12826 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ret ", 6LL)), (self->ret_llty))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (cv)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12826); _tr_str_release(_at_t12826); });
             }
         }
 #line 310 "src/codegen/gpu/emit.tr"
         TrStr lu = GpuEmitter_newlbl(self);
 #line 311 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12788 = (_tr_strx_concatv((lu), (_tr_str_lit_len(":\n", 2LL)))); GpuEmitter_w(self, _at_t12788); _tr_str_release(_at_t12788); });
+        ({ TrStr _at_t12827 = (_tr_strx_concatv((lu), (_tr_str_lit_len(":\n", 2LL)))); GpuEmitter_w(self, _at_t12827); _tr_str_release(_at_t12827); });
         _tr_str_release(lu);
-    } else if (_t12771.tag == HirStmt_SPass) {
+    } else if (_t12810.tag == HirStmt_SPass) {
 #line 313 "src/codegen/gpu/emit.tr"
         /* pass */
-    } else if (_t12771.tag == HirStmt_SLineMarker) {
-        __auto_type n = _t12771.data.SLineMarker.n;
+    } else if (_t12810.tag == HirStmt_SLineMarker) {
+        __auto_type n = _t12810.data.SLineMarker.n;
 #line 315 "src/codegen/gpu/emit.tr"
         /* pass */
     } else if (1) {
-        __auto_type _ = _t12771;
+        __auto_type _ = _t12810;
 #line 317 "src/codegen/gpu/emit.tr"
         GpuEmitter_fail(self, _tr_str_lit_len("unsupported statement in kernel", 31LL));
     }
@@ -550,11 +550,11 @@ __auto_type body = _t12771.data.SWhile.body;
 
 __attribute__((hot)) void GpuEmitter_emit_assign(GpuEmitter* self, HirExpr target, HirExpr* val) {
 #line 321 "src/codegen/gpu/emit.tr"
-    __auto_type _t12789 = target;
-    if (_t12789.tag == HirExpr_EIdent) {
-        __auto_type name = _t12789.data.EIdent.name;
-__auto_type ty = _t12789.data.EIdent.ty;
-__auto_type is_move = _t12789.data.EIdent.is_move;
+    __auto_type _t12828 = target;
+    if (_t12828.tag == HirExpr_EIdent) {
+        __auto_type name = _t12828.data.EIdent.name;
+__auto_type ty = _t12828.data.EIdent.ty;
+__auto_type is_move = _t12828.data.EIdent.is_move;
 #line 323 "src/codegen/gpu/emit.tr"
         GVal* v = GpuEmitter_emit_expr(self, val);
 #line 324 "src/codegen/gpu/emit.tr"
@@ -562,12 +562,12 @@ __auto_type is_move = _t12789.data.EIdent.is_move;
 #line 325 "src/codegen/gpu/emit.tr"
         TrStr cv = GpuEmitter_coerce(self, v, slot);
 #line 326 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12790 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  store ", 8LL)), (slot))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (cv)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ptr %var_", 11LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12790); _tr_str_release(_at_t12790); });
+        ({ TrStr _at_t12829 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  store ", 8LL)), (slot))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (cv)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ptr %var_", 11LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12829); _tr_str_release(_at_t12829); });
         _tr_obj_release(v, _trdrop_GVal);
         _tr_str_release(slot);
         _tr_str_release(cv);
     } else if (1) {
-        __auto_type _ = _t12789;
+        __auto_type _ = _t12828;
 #line 328 "src/codegen/gpu/emit.tr"
         GpuEmitter_fail(self, _tr_str_lit_len("unsupported assignment target in kernel", 39LL));
     }
@@ -575,28 +575,28 @@ __auto_type is_move = _t12789.data.EIdent.is_move;
 
 __attribute__((hot)) void GpuEmitter_emit_stmt_expr(GpuEmitter* self, HirExpr e) {
 #line 332 "src/codegen/gpu/emit.tr"
-    __auto_type _t12791 = e;
-    if (_t12791.tag == HirExpr_EMethodCall) {
-        __auto_type obj = _t12791.data.EMethodCall.obj;
-__auto_type method = _t12791.data.EMethodCall.method;
-__auto_type args = _t12791.data.EMethodCall.args;
-__auto_type ty = _t12791.data.EMethodCall.ty;
+    __auto_type _t12830 = e;
+    if (_t12830.tag == HirExpr_EMethodCall) {
+        __auto_type obj = _t12830.data.EMethodCall.obj;
+__auto_type method = _t12830.data.EMethodCall.method;
+__auto_type args = _t12830.data.EMethodCall.args;
+__auto_type ty = _t12830.data.EMethodCall.ty;
 #line 334 "src/codegen/gpu/emit.tr"
         if ((_tr_str_eqv((method), (_tr_str_lit_len("write", 5LL))) && (args->len == 1LL))) {
 #line 335 "src/codegen/gpu/emit.tr"
-            ({ __auto_type _ord_t12792 = ((*obj)); __auto_type _ord_t12793 = (((HirExpr*)List_ptr_get(args, 0LL))); GpuEmitter_emit_store(self, _ord_t12792, _ord_t12793); });
+            ({ __auto_type _ord_t12831 = ((*obj)); __auto_type _ord_t12832 = (((HirExpr*)List_ptr_get(args, 0LL))); GpuEmitter_emit_store(self, _ord_t12831, _ord_t12832); });
 #line 336 "src/codegen/gpu/emit.tr"
             return;
         }
 #line 338 "src/codegen/gpu/emit.tr"
         GVal* _v = GpuEmitter_emit_expr_hir(self, e);
         _tr_obj_release(_v, _trdrop_GVal);
-    } else if (_t12791.tag == HirExpr_ECall) {
-        __auto_type callee = _t12791.data.ECall.callee;
-__auto_type args = _t12791.data.ECall.args;
-__auto_type ty = _t12791.data.ECall.ty;
+    } else if (_t12830.tag == HirExpr_ECall) {
+        __auto_type callee = _t12830.data.ECall.callee;
+__auto_type args = _t12830.data.ECall.args;
+__auto_type ty = _t12830.data.ECall.ty;
 #line 340 "src/codegen/gpu/emit.tr"
-        if (({ TrStr _cmpa_t12794 = (GpuEmitter_callee_name(self, (*callee))); TrStr _cmpb_t12795 = (_tr_str_lit_len("gpu_barrier", 11LL)); _Bool _cmpr_t12796 = _tr_str_eqv(_cmpa_t12794, _cmpb_t12795); _tr_str_release(_cmpa_t12794); _cmpr_t12796; })) {
+        if (({ TrStr _cmpa_t12833 = (GpuEmitter_callee_name(self, (*callee))); TrStr _cmpb_t12834 = (_tr_str_lit_len("gpu_barrier", 11LL)); _Bool _cmpr_t12835 = _tr_str_eqv(_cmpa_t12833, _cmpb_t12834); _tr_str_release(_cmpa_t12833); _cmpr_t12835; })) {
 #line 341 "src/codegen/gpu/emit.tr"
             if (_tr_str_eqv((self->target), (_tr_str_lit_len("nvptx", 5LL)))) {
 #line 341 "src/codegen/gpu/emit.tr"
@@ -612,7 +612,7 @@ __auto_type ty = _t12791.data.ECall.ty;
         GVal* _v2 = GpuEmitter_emit_expr_hir(self, e);
         _tr_obj_release(_v2, _trdrop_GVal);
     } else if (1) {
-        __auto_type _ = _t12791;
+        __auto_type _ = _t12830;
 #line 346 "src/codegen/gpu/emit.tr"
         GVal* _v3 = GpuEmitter_emit_expr_hir(self, e);
         _tr_obj_release(_v3, _trdrop_GVal);
@@ -621,12 +621,12 @@ __auto_type ty = _t12791.data.ECall.ty;
 
 __attribute__((hot)) void GpuEmitter_emit_store(GpuEmitter* self, HirExpr chain, HirExpr* valp) {
 #line 351 "src/codegen/gpu/emit.tr"
-    __auto_type _t12797 = chain;
-    if (_t12797.tag == HirExpr_EMethodCall) {
-        __auto_type pobj = _t12797.data.EMethodCall.obj;
-__auto_type pmeth = _t12797.data.EMethodCall.method;
-__auto_type pargs = _t12797.data.EMethodCall.args;
-__auto_type pty = _t12797.data.EMethodCall.ty;
+    __auto_type _t12836 = chain;
+    if (_t12836.tag == HirExpr_EMethodCall) {
+        __auto_type pobj = _t12836.data.EMethodCall.obj;
+__auto_type pmeth = _t12836.data.EMethodCall.method;
+__auto_type pargs = _t12836.data.EMethodCall.args;
+__auto_type pty = _t12836.data.EMethodCall.ty;
 #line 353 "src/codegen/gpu/emit.tr"
         if (((!_tr_str_eqv((pmeth), (_tr_str_lit_len("offset", 6LL)))) || (pargs->len != 1LL))) {
 #line 354 "src/codegen/gpu/emit.tr"
@@ -643,13 +643,13 @@ __auto_type pty = _t12797.data.EMethodCall.ty;
 #line 359 "src/codegen/gpu/emit.tr"
         TrStr gep = GpuEmitter_fresh(self);
 #line 360 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12798 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (gep))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = getelementptr ", 17LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pr->ty)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ptr addrspace(1) ", 19LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pr->val)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", i64 ", 6LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (i64idx)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12798); _tr_str_release(_at_t12798); });
+        ({ TrStr _at_t12837 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (gep))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = getelementptr ", 17LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pr->ty)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ptr addrspace(1) ", 19LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pr->val)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", i64 ", 6LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (i64idx)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12837); _tr_str_release(_at_t12837); });
 #line 361 "src/codegen/gpu/emit.tr"
         GVal* v = GpuEmitter_emit_expr(self, valp);
 #line 362 "src/codegen/gpu/emit.tr"
-        TrStr cv = ({ TrStr _apt_t12799 = _tr_str_retain(pr->ty); __auto_type _wr = (GpuEmitter_coerce(self, v, _apt_t12799)); _tr_str_release(_apt_t12799); _wr; });
+        TrStr cv = ({ TrStr _apt_t12838 = _tr_str_retain(pr->ty); __auto_type _wr = (GpuEmitter_coerce(self, v, _apt_t12838)); _tr_str_release(_apt_t12838); _wr; });
 #line 363 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12800 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  store ", 8LL)), (pr->ty))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (cv)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ptr addrspace(1) ", 19LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (gep)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12800); _tr_str_release(_at_t12800); });
+        ({ TrStr _at_t12839 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  store ", 8LL)), (pr->ty))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (cv)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ptr addrspace(1) ", 19LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (gep)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12839); _tr_str_release(_at_t12839); });
         _tr_obj_release(pr, _trdrop_GVal);
         _tr_obj_release(idx, _trdrop_GVal);
         _tr_str_release(i64idx);
@@ -657,7 +657,7 @@ __auto_type pty = _t12797.data.EMethodCall.ty;
         _tr_obj_release(v, _trdrop_GVal);
         _tr_str_release(cv);
     } else if (1) {
-        __auto_type _ = _t12797;
+        __auto_type _ = _t12836;
 #line 365 "src/codegen/gpu/emit.tr"
         GpuEmitter_fail(self, _tr_str_lit_len("store target must be p.offset(i).write(v)", 41LL));
     }
@@ -665,42 +665,42 @@ __auto_type pty = _t12797.data.EMethodCall.ty;
 
 __attribute__((hot)) GVal* GpuEmitter_emit_ptr(GpuEmitter* self, HirExpr e) {
 #line 370 "src/codegen/gpu/emit.tr"
-    __auto_type _t12801 = e;
-    if (_t12801.tag == HirExpr_EIdent) {
-        __auto_type name = _t12801.data.EIdent.name;
-__auto_type ty = _t12801.data.EIdent.ty;
-__auto_type is_move = _t12801.data.EIdent.is_move;
+    __auto_type _t12840 = e;
+    if (_t12840.tag == HirExpr_EIdent) {
+        __auto_type name = _t12840.data.EIdent.name;
+__auto_type ty = _t12840.data.EIdent.ty;
+__auto_type is_move = _t12840.data.EIdent.is_move;
 #line 372 "src/codegen/gpu/emit.tr"
         TrStr et = GpuEmitter_var_elem_ty(self, name);
 #line 373 "src/codegen/gpu/emit.tr"
         if (_tr_str_eqv((et), (_tr_str_lit_len("", 0LL)))) {
 #line 373 "src/codegen/gpu/emit.tr"
-            TrStr _strtmp_t12802 = _tr_str_lit_len("float", 5LL);
+            TrStr _strtmp_t12841 = _tr_str_lit_len("float", 5LL);
             _tr_str_release(et);
-            et = _strtmp_t12802;
+            et = _strtmp_t12841;
         }
 #line 374 "src/codegen/gpu/emit.tr"
         TrStr r = GpuEmitter_fresh(self);
 #line 375 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12803 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = load ptr addrspace(1), ptr %var_", 35LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12803); _tr_str_release(_at_t12803); });
+        ({ TrStr _at_t12842 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = load ptr addrspace(1), ptr %var_", 35LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12842); _tr_str_release(_at_t12842); });
 #line 376 "src/codegen/gpu/emit.tr"
         return GVal_make(et, r);
-    } else if (_t12801.tag == HirExpr_ECast) {
-        __auto_type inner = _t12801.data.ECast.expr;
-__auto_type target_ty = _t12801.data.ECast.target_ty;
+    } else if (_t12840.tag == HirExpr_ECast) {
+        __auto_type inner = _t12840.data.ECast.expr;
+__auto_type target_ty = _t12840.data.ECast.target_ty;
 #line 378 "src/codegen/gpu/emit.tr"
         GVal* g = GpuEmitter_emit_ptr(self, (*inner));
 #line 379 "src/codegen/gpu/emit.tr"
         if ((_tr_str_eqv((target_ty->name), (_tr_str_lit_len("Pointer", 7LL))) && (target_ty->args->len > 0LL))) {
 #line 380 "src/codegen/gpu/emit.tr"
-            TrStr _sfo_t12805 = g->ty;
-            g->ty = ({ TrStr _apt_t12804 = _tr_str_retain((*((AstType**)List_ptr_get(target_ty->args, 0LL)))->name); __auto_type _wr = (_gpu_scalar_ty(_apt_t12804)); _tr_str_release(_apt_t12804); _wr; });
-            _tr_str_release(_sfo_t12805);
+            TrStr _sfo_t12844 = g->ty;
+            g->ty = ({ TrStr _apt_t12843 = _tr_str_retain((*((AstType**)List_ptr_get(target_ty->args, 0LL)))->name); __auto_type _wr = (_gpu_scalar_ty(_apt_t12843)); _tr_str_release(_apt_t12843); _wr; });
+            _tr_str_release(_sfo_t12844);
         }
 #line 381 "src/codegen/gpu/emit.tr"
         return g;
     } else if (1) {
-        __auto_type _ = _t12801;
+        __auto_type _ = _t12840;
 #line 383 "src/codegen/gpu/emit.tr"
         GpuEmitter_fail(self, _tr_str_lit_len("unsupported pointer expression in kernel", 40LL));
 #line 384 "src/codegen/gpu/emit.tr"
@@ -715,38 +715,38 @@ __attribute__((hot)) GVal* GpuEmitter_emit_expr(GpuEmitter* self, HirExpr* ep) {
 
 __attribute__((hot)) GVal* GpuEmitter_emit_expr_hir(GpuEmitter* self, HirExpr e) {
 #line 391 "src/codegen/gpu/emit.tr"
-    __auto_type _t12806 = e;
-    if (_t12806.tag == HirExpr_ELitInt) {
-        __auto_type val = _t12806.data.ELitInt.val;
-__auto_type ty = _t12806.data.ELitInt.ty;
+    __auto_type _t12845 = e;
+    if (_t12845.tag == HirExpr_ELitInt) {
+        __auto_type val = _t12845.data.ELitInt.val;
+__auto_type ty = _t12845.data.ELitInt.ty;
 #line 393 "src/codegen/gpu/emit.tr"
-        TrStr t = ({ TrStr _apt_t12807 = _tr_str_retain(ty->name); __auto_type _wr = (_gpu_scalar_ty(_apt_t12807)); _tr_str_release(_apt_t12807); _wr; });
+        TrStr t = ({ TrStr _apt_t12846 = _tr_str_retain(ty->name); __auto_type _wr = (_gpu_scalar_ty(_apt_t12846)); _tr_str_release(_apt_t12846); _wr; });
 #line 394 "src/codegen/gpu/emit.tr"
         if (_gpu_is_float(t)) {
 #line 394 "src/codegen/gpu/emit.tr"
-            TrStr _strtmp_t12808 = _tr_str_lit_len("i64", 3LL);
+            TrStr _strtmp_t12847 = _tr_str_lit_len("i64", 3LL);
             _tr_str_release(t);
-            t = _strtmp_t12808;
+            t = _strtmp_t12847;
         }
 #line 395 "src/codegen/gpu/emit.tr"
-        return ({ TrStr _at_t12809 = (_tr_str_wrap(_tr_int_to_str((long long)(val)))); __auto_type _wr = (GVal_make(t, _at_t12809)); _tr_str_release(_at_t12809); _wr; });
-    } else if (_t12806.tag == HirExpr_ELitFloat) {
-        __auto_type val = _t12806.data.ELitFloat.val;
-__auto_type ty = _t12806.data.ELitFloat.ty;
+        return ({ TrStr _at_t12848 = (_tr_str_wrap(_tr_int_to_str((long long)(val)))); __auto_type _wr = (GVal_make(t, _at_t12848)); _tr_str_release(_at_t12848); _wr; });
+    } else if (_t12845.tag == HirExpr_ELitFloat) {
+        __auto_type val = _t12845.data.ELitFloat.val;
+__auto_type ty = _t12845.data.ELitFloat.ty;
 #line 397 "src/codegen/gpu/emit.tr"
-        TrStr ft = ({ TrStr _apt_t12810 = _tr_str_retain(ty->name); __auto_type _wr = (_gpu_scalar_ty(_apt_t12810)); _tr_str_release(_apt_t12810); _wr; });
+        TrStr ft = ({ TrStr _apt_t12849 = _tr_str_retain(ty->name); __auto_type _wr = (_gpu_scalar_ty(_apt_t12849)); _tr_str_release(_apt_t12849); _wr; });
 #line 398 "src/codegen/gpu/emit.tr"
         if ((!_gpu_is_float(ft))) {
 #line 398 "src/codegen/gpu/emit.tr"
-            TrStr _strtmp_t12811 = _tr_str_lit_len("double", 6LL);
+            TrStr _strtmp_t12850 = _tr_str_lit_len("double", 6LL);
             _tr_str_release(ft);
-            ft = _strtmp_t12811;
+            ft = _strtmp_t12850;
         }
 #line 399 "src/codegen/gpu/emit.tr"
-        return ({ TrStr _at_t12812 = (GpuEmitter_float_lit(self, val)); __auto_type _wr = (GVal_make(ft, _at_t12812)); _tr_str_release(_at_t12812); _wr; });
-    } else if (_t12806.tag == HirExpr_ELitBool) {
-        __auto_type val = _t12806.data.ELitBool.val;
-__auto_type ty = _t12806.data.ELitBool.ty;
+        return ({ TrStr _at_t12851 = (GpuEmitter_float_lit(self, val)); __auto_type _wr = (GVal_make(ft, _at_t12851)); _tr_str_release(_at_t12851); _wr; });
+    } else if (_t12845.tag == HirExpr_ELitBool) {
+        __auto_type val = _t12845.data.ELitBool.val;
+__auto_type ty = _t12845.data.ELitBool.ty;
 #line 401 "src/codegen/gpu/emit.tr"
         if (val) {
 #line 401 "src/codegen/gpu/emit.tr"
@@ -754,29 +754,29 @@ __auto_type ty = _t12806.data.ELitBool.ty;
         }
 #line 402 "src/codegen/gpu/emit.tr"
         return GVal_make(_tr_str_lit_len("i1", 2LL), _tr_str_lit_len("0", 1LL));
-    } else if (_t12806.tag == HirExpr_EIdent) {
-        __auto_type name = _t12806.data.EIdent.name;
-__auto_type ty = _t12806.data.EIdent.ty;
-__auto_type is_move = _t12806.data.EIdent.is_move;
+    } else if (_t12845.tag == HirExpr_EIdent) {
+        __auto_type name = _t12845.data.EIdent.name;
+__auto_type ty = _t12845.data.EIdent.ty;
+__auto_type is_move = _t12845.data.EIdent.is_move;
 #line 404 "src/codegen/gpu/emit.tr"
         TrStr slot = GpuEmitter_var_slot_ty(self, name);
 #line 405 "src/codegen/gpu/emit.tr"
         TrStr r = GpuEmitter_fresh(self);
 #line 406 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12813 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = load ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (slot)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ptr %var_", 11LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12813); _tr_str_release(_at_t12813); });
+        ({ TrStr _at_t12852 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = load ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (slot)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ptr %var_", 11LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12852); _tr_str_release(_at_t12852); });
 #line 407 "src/codegen/gpu/emit.tr"
         return GVal_make(slot, r);
-    } else if (_t12806.tag == HirExpr_EBinOp) {
-        __auto_type op = _t12806.data.EBinOp.op;
-__auto_type left = _t12806.data.EBinOp.left;
-__auto_type right = _t12806.data.EBinOp.right;
-__auto_type ty = _t12806.data.EBinOp.ty;
+    } else if (_t12845.tag == HirExpr_EBinOp) {
+        __auto_type op = _t12845.data.EBinOp.op;
+__auto_type left = _t12845.data.EBinOp.left;
+__auto_type right = _t12845.data.EBinOp.right;
+__auto_type ty = _t12845.data.EBinOp.ty;
 #line 409 "src/codegen/gpu/emit.tr"
         return GpuEmitter_emit_binop(self, op, left, right);
-    } else if (_t12806.tag == HirExpr_EUnaryOp) {
-        __auto_type op = _t12806.data.EUnaryOp.op;
-__auto_type expr = _t12806.data.EUnaryOp.expr;
-__auto_type ty = _t12806.data.EUnaryOp.ty;
+    } else if (_t12845.tag == HirExpr_EUnaryOp) {
+        __auto_type op = _t12845.data.EUnaryOp.op;
+__auto_type expr = _t12845.data.EUnaryOp.expr;
+__auto_type ty = _t12845.data.EUnaryOp.ty;
 #line 411 "src/codegen/gpu/emit.tr"
         GVal* v = GpuEmitter_emit_expr(self, expr);
 #line 412 "src/codegen/gpu/emit.tr"
@@ -784,25 +784,25 @@ __auto_type ty = _t12806.data.EUnaryOp.ty;
 #line 413 "src/codegen/gpu/emit.tr"
             TrStr r = GpuEmitter_fresh(self);
 #line 414 "src/codegen/gpu/emit.tr"
-            if (({ TrStr _apt_t12814 = _tr_str_retain(v->ty); __auto_type _wr = (_gpu_is_float(_apt_t12814)); _tr_str_release(_apt_t12814); _wr; })) {
+            if (({ TrStr _apt_t12853 = _tr_str_retain(v->ty); __auto_type _wr = (_gpu_is_float(_apt_t12853)); _tr_str_release(_apt_t12853); _wr; })) {
 #line 414 "src/codegen/gpu/emit.tr"
-                ({ TrStr _at_t12815 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = fneg ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->ty)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->val)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12815); _tr_str_release(_at_t12815); });
+                ({ TrStr _at_t12854 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = fneg ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->ty)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->val)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12854); _tr_str_release(_at_t12854); });
             } else {
 #line 415 "src/codegen/gpu/emit.tr"
-                ({ TrStr _at_t12816 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = sub ", 7LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->ty)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" 0, ", 4LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->val)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12816); _tr_str_release(_at_t12816); });
+                ({ TrStr _at_t12855 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = sub ", 7LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->ty)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" 0, ", 4LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->val)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12855); _tr_str_release(_at_t12855); });
             }
 #line 416 "src/codegen/gpu/emit.tr"
-            return ({ TrStr _apt_t12817 = _tr_str_retain(v->ty); __auto_type _wr = (GVal_make(_apt_t12817, r)); _tr_str_release(_apt_t12817); _wr; });
+            return ({ TrStr _apt_t12856 = _tr_str_retain(v->ty); __auto_type _wr = (GVal_make(_apt_t12856, r)); _tr_str_release(_apt_t12856); _wr; });
         }
 #line 417 "src/codegen/gpu/emit.tr"
         return v;
-    } else if (_t12806.tag == HirExpr_ECast) {
-        __auto_type inner = _t12806.data.ECast.expr;
-__auto_type target_ty = _t12806.data.ECast.target_ty;
+    } else if (_t12845.tag == HirExpr_ECast) {
+        __auto_type inner = _t12845.data.ECast.expr;
+__auto_type target_ty = _t12845.data.ECast.target_ty;
 #line 419 "src/codegen/gpu/emit.tr"
         GVal* iv = GpuEmitter_emit_expr(self, inner);
 #line 420 "src/codegen/gpu/emit.tr"
-        TrStr tt = ({ TrStr _apt_t12818 = _tr_str_retain(target_ty->name); __auto_type _wr = (_gpu_scalar_ty(_apt_t12818)); _tr_str_release(_apt_t12818); _wr; });
+        TrStr tt = ({ TrStr _apt_t12857 = _tr_str_retain(target_ty->name); __auto_type _wr = (_gpu_scalar_ty(_apt_t12857)); _tr_str_release(_apt_t12857); _wr; });
 #line 421 "src/codegen/gpu/emit.tr"
         if (_tr_str_eqv((target_ty->name), (_tr_str_lit_len("Pointer", 7LL)))) {
 #line 421 "src/codegen/gpu/emit.tr"
@@ -810,29 +810,29 @@ __auto_type target_ty = _t12806.data.ECast.target_ty;
             return iv;
         }
 #line 422 "src/codegen/gpu/emit.tr"
-        return ({ TrStr _at_t12819 = (GpuEmitter_coerce(self, iv, tt)); __auto_type _wr = (GVal_make(tt, _at_t12819)); _tr_str_release(_at_t12819); _wr; });
-    } else if (_t12806.tag == HirExpr_EMethodCall) {
-        __auto_type obj = _t12806.data.EMethodCall.obj;
-__auto_type method = _t12806.data.EMethodCall.method;
-__auto_type args = _t12806.data.EMethodCall.args;
-__auto_type ty = _t12806.data.EMethodCall.ty;
+        return ({ TrStr _at_t12858 = (GpuEmitter_coerce(self, iv, tt)); __auto_type _wr = (GVal_make(tt, _at_t12858)); _tr_str_release(_at_t12858); _wr; });
+    } else if (_t12845.tag == HirExpr_EMethodCall) {
+        __auto_type obj = _t12845.data.EMethodCall.obj;
+__auto_type method = _t12845.data.EMethodCall.method;
+__auto_type args = _t12845.data.EMethodCall.args;
+__auto_type ty = _t12845.data.EMethodCall.ty;
 #line 424 "src/codegen/gpu/emit.tr"
         if ((_tr_str_eqv((method), (_tr_str_lit_len("read", 4LL))) && (args->len == 0LL))) {
 #line 425 "src/codegen/gpu/emit.tr"
             return GpuEmitter_emit_load(self, (*obj));
         }
 #line 426 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12820 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("unsupported method '", 20LL)), (method))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("' in kernel", 11LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_fail(self, _at_t12820); _tr_str_release(_at_t12820); });
+        ({ TrStr _at_t12859 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("unsupported method '", 20LL)), (method))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("' in kernel", 11LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_fail(self, _at_t12859); _tr_str_release(_at_t12859); });
 #line 427 "src/codegen/gpu/emit.tr"
         return GVal_make(_tr_str_lit_len("i64", 3LL), _tr_str_lit_len("0", 1LL));
-    } else if (_t12806.tag == HirExpr_ECall) {
-        __auto_type callee = _t12806.data.ECall.callee;
-__auto_type args = _t12806.data.ECall.args;
-__auto_type ty = _t12806.data.ECall.ty;
+    } else if (_t12845.tag == HirExpr_ECall) {
+        __auto_type callee = _t12845.data.ECall.callee;
+__auto_type args = _t12845.data.ECall.args;
+__auto_type ty = _t12845.data.ECall.ty;
 #line 429 "src/codegen/gpu/emit.tr"
         return GpuEmitter_emit_call(self, (*callee), args);
     } else if (1) {
-        __auto_type _ = _t12806;
+        __auto_type _ = _t12845;
 #line 431 "src/codegen/gpu/emit.tr"
         GpuEmitter_fail(self, _tr_str_lit_len("unsupported expression in kernel", 32LL));
 #line 432 "src/codegen/gpu/emit.tr"
@@ -842,12 +842,12 @@ __auto_type ty = _t12806.data.ECall.ty;
 
 __attribute__((hot)) GVal* GpuEmitter_emit_load(GpuEmitter* self, HirExpr chain) {
 #line 436 "src/codegen/gpu/emit.tr"
-    __auto_type _t12821 = chain;
-    if (_t12821.tag == HirExpr_EMethodCall) {
-        __auto_type pobj = _t12821.data.EMethodCall.obj;
-__auto_type pmeth = _t12821.data.EMethodCall.method;
-__auto_type pargs = _t12821.data.EMethodCall.args;
-__auto_type pty = _t12821.data.EMethodCall.ty;
+    __auto_type _t12860 = chain;
+    if (_t12860.tag == HirExpr_EMethodCall) {
+        __auto_type pobj = _t12860.data.EMethodCall.obj;
+__auto_type pmeth = _t12860.data.EMethodCall.method;
+__auto_type pargs = _t12860.data.EMethodCall.args;
+__auto_type pty = _t12860.data.EMethodCall.ty;
 #line 438 "src/codegen/gpu/emit.tr"
         if (((!_tr_str_eqv((pmeth), (_tr_str_lit_len("offset", 6LL)))) || (pargs->len != 1LL))) {
 #line 439 "src/codegen/gpu/emit.tr"
@@ -864,18 +864,18 @@ __auto_type pty = _t12821.data.EMethodCall.ty;
 #line 444 "src/codegen/gpu/emit.tr"
         TrStr gep = GpuEmitter_fresh(self);
 #line 445 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12822 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (gep))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = getelementptr ", 17LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pr->ty)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ptr addrspace(1) ", 19LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pr->val)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", i64 ", 6LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (i64idx)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12822); _tr_str_release(_at_t12822); });
+        ({ TrStr _at_t12861 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (gep))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = getelementptr ", 17LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pr->ty)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ptr addrspace(1) ", 19LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pr->val)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", i64 ", 6LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (i64idx)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12861); _tr_str_release(_at_t12861); });
 #line 446 "src/codegen/gpu/emit.tr"
         TrStr r = GpuEmitter_fresh(self);
 #line 447 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12823 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = load ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pr->ty)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ptr addrspace(1) ", 19LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (gep)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12823); _tr_str_release(_at_t12823); });
+        ({ TrStr _at_t12862 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = load ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pr->ty)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ptr addrspace(1) ", 19LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (gep)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12862); _tr_str_release(_at_t12862); });
 #line 448 "src/codegen/gpu/emit.tr"
         _tr_obj_release(idx, _trdrop_GVal);
         _tr_str_release(i64idx);
         _tr_str_release(gep);
-        return ({ TrStr _apt_t12824 = _tr_str_retain(pr->ty); __auto_type _wr = (GVal_make(_apt_t12824, r)); _tr_str_release(_apt_t12824); _wr; });
+        return ({ TrStr _apt_t12863 = _tr_str_retain(pr->ty); __auto_type _wr = (GVal_make(_apt_t12863, r)); _tr_str_release(_apt_t12863); _wr; });
     } else if (1) {
-        __auto_type _ = _t12821;
+        __auto_type _ = _t12860;
 #line 450 "src/codegen/gpu/emit.tr"
         GpuEmitter_fail(self, _tr_str_lit_len("load must be p.offset(i).read()", 31LL));
 #line 451 "src/codegen/gpu/emit.tr"
@@ -885,15 +885,15 @@ __auto_type pty = _t12821.data.EMethodCall.ty;
 
 __attribute__((hot)) TrStr GpuEmitter_callee_name(GpuEmitter* self, HirExpr c) {
 #line 454 "src/codegen/gpu/emit.tr"
-    __auto_type _t12825 = c;
-    if (_t12825.tag == HirExpr_EIdent) {
-        __auto_type name = _t12825.data.EIdent.name;
-__auto_type ty = _t12825.data.EIdent.ty;
-__auto_type is_move = _t12825.data.EIdent.is_move;
+    __auto_type _t12864 = c;
+    if (_t12864.tag == HirExpr_EIdent) {
+        __auto_type name = _t12864.data.EIdent.name;
+__auto_type ty = _t12864.data.EIdent.ty;
+__auto_type is_move = _t12864.data.EIdent.is_move;
         TrStr _trret2342 = _tr_str_retain(name);
         return _trret2342;
     } else if (1) {
-        __auto_type _ = _t12825;
+        __auto_type _ = _t12864;
         return _tr_str_lit_len("", 0LL);
     }
 }
@@ -932,7 +932,7 @@ __attribute__((hot)) GVal* GpuEmitter_emit_call(GpuEmitter* self, HirExpr callee
 #line 475 "src/codegen/gpu/emit.tr"
                 if ((ai > 0LL)) {
 #line 475 "src/codegen/gpu/emit.tr"
-                    ({ TrStr _ap_t12826 = (_tr_str_lit_len(", ", 2LL)); _tr_str_append(&argstr, _ap_t12826); });
+                    ({ TrStr _ap_t12865 = (_tr_str_lit_len(", ", 2LL)); _tr_str_append(&argstr, _ap_t12865); });
                 }
 #line 476 "src/codegen/gpu/emit.tr"
                 GVal* av = GpuEmitter_emit_expr(self, ((HirExpr*)List_ptr_get(args, ai)));
@@ -947,17 +947,17 @@ __attribute__((hot)) GVal* GpuEmitter_emit_call(GpuEmitter* self, HirExpr callee
 #line 481 "src/codegen/gpu/emit.tr"
                     if (((!_tr_str_eqv((ptt), (_tr_str_lit_len("ptr addrspace(1)", 16LL)))) && (!_tr_str_eqv((aty), (ptt))))) {
 #line 482 "src/codegen/gpu/emit.tr"
-                        TrStr _strtmp_t12827 = GpuEmitter_coerce(self, av, ptt);
+                        TrStr _strtmp_t12866 = GpuEmitter_coerce(self, av, ptt);
                         _tr_str_release(aval);
-                        aval = _strtmp_t12827;
+                        aval = _strtmp_t12866;
 #line 483 "src/codegen/gpu/emit.tr"
-                        TrStr _strtmp_t12828 = _tr_str_retain(ptt);
+                        TrStr _strtmp_t12867 = _tr_str_retain(ptt);
                         _tr_str_release(aty);
-                        aty = _strtmp_t12828;
+                        aty = _strtmp_t12867;
                     }
                 }
 #line 484 "src/codegen/gpu/emit.tr"
-                ({ TrStr _ap_t12829 = (aty); TrStr _ap_t12830 = (_tr_str_lit_len(" ", 1LL)); TrStr _ap_t12831 = (aval); _tr_str_append(&argstr, _ap_t12829); _tr_str_append(&argstr, _ap_t12830); _tr_str_append(&argstr, _ap_t12831); });
+                ({ TrStr _ap_t12868 = (aty); TrStr _ap_t12869 = (_tr_str_lit_len(" ", 1LL)); TrStr _ap_t12870 = (aval); _tr_str_append(&argstr, _ap_t12868); _tr_str_append(&argstr, _ap_t12869); _tr_str_append(&argstr, _ap_t12870); });
 #line 485 "src/codegen/gpu/emit.tr"
                 ai = (ai + 1LL);
                 _tr_obj_release(av, _trdrop_GVal);
@@ -967,7 +967,7 @@ __attribute__((hot)) GVal* GpuEmitter_emit_call(GpuEmitter* self, HirExpr callee
 #line 486 "src/codegen/gpu/emit.tr"
             if (_tr_str_eqv((rty), (_tr_str_lit_len("void", 4LL)))) {
 #line 487 "src/codegen/gpu/emit.tr"
-                ({ TrStr _at_t12832 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  call void @", 13LL)), (nm))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("(", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (argstr)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(")\n", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12832); _tr_str_release(_at_t12832); });
+                ({ TrStr _at_t12871 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  call void @", 13LL)), (nm))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("(", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (argstr)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(")\n", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12871); _tr_str_release(_at_t12871); });
 #line 488 "src/codegen/gpu/emit.tr"
                 _tr_str_release(nm);
                 _tr_str_release(rty);
@@ -977,7 +977,7 @@ __attribute__((hot)) GVal* GpuEmitter_emit_call(GpuEmitter* self, HirExpr callee
 #line 489 "src/codegen/gpu/emit.tr"
             TrStr r = GpuEmitter_fresh(self);
 #line 490 "src/codegen/gpu/emit.tr"
-            ({ TrStr _at_t12833 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = call ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (rty)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" @", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (nm)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("(", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (argstr)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(")\n", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12833); _tr_str_release(_at_t12833); });
+            ({ TrStr _at_t12872 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = call ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (rty)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" @", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (nm)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("(", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (argstr)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(")\n", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12872); _tr_str_release(_at_t12872); });
 #line 491 "src/codegen/gpu/emit.tr"
             _tr_str_release(nm);
             _tr_str_release(argstr);
@@ -987,7 +987,7 @@ __attribute__((hot)) GVal* GpuEmitter_emit_call(GpuEmitter* self, HirExpr callee
         di = (di + 1LL);
     }
 #line 493 "src/codegen/gpu/emit.tr"
-    ({ TrStr _at_t12834 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("call to '", 9LL)), (nm))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("' not allowed in kernel (mark it @device, or use a GPU builtin)", 63LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_fail(self, _at_t12834); _tr_str_release(_at_t12834); });
+    ({ TrStr _at_t12873 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("call to '", 9LL)), (nm))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("' not allowed in kernel (mark it @device, or use a GPU builtin)", 63LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_fail(self, _at_t12873); _tr_str_release(_at_t12873); });
 #line 494 "src/codegen/gpu/emit.tr"
     _tr_str_release(nm);
     return GVal_make(_tr_str_lit_len("i64", 3LL), _tr_str_lit_len("0", 1LL));
@@ -1001,23 +1001,23 @@ __attribute__((hot)) GVal* GpuEmitter_emit_gpu_builtin(GpuEmitter* self, TrStr n
 #line 499 "src/codegen/gpu/emit.tr"
         if ((dim == 1LL)) {
 #line 499 "src/codegen/gpu/emit.tr"
-            TrStr _strtmp_t12835 = _tr_str_lit_len("y", 1LL);
+            TrStr _strtmp_t12874 = _tr_str_lit_len("y", 1LL);
             _tr_str_release(axis);
-            axis = _strtmp_t12835;
+            axis = _strtmp_t12874;
         }
 #line 500 "src/codegen/gpu/emit.tr"
         if ((dim == 2LL)) {
 #line 500 "src/codegen/gpu/emit.tr"
-            TrStr _strtmp_t12836 = _tr_str_lit_len("z", 1LL);
+            TrStr _strtmp_t12875 = _tr_str_lit_len("z", 1LL);
             _tr_str_release(axis);
-            axis = _strtmp_t12836;
+            axis = _strtmp_t12875;
         }
 #line 501 "src/codegen/gpu/emit.tr"
         if (_tr_str_eqv((nm), (_tr_str_lit_len("gpu_local_id", 12LL)))) {
 #line 502 "src/codegen/gpu/emit.tr"
             TrStr r = GpuEmitter_fresh(self);
 #line 503 "src/codegen/gpu/emit.tr"
-            ({ TrStr _at_t12837 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = call i32 @llvm.nvvm.read.ptx.sreg.tid.", 41LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (axis)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("()\n", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12837); _tr_str_release(_at_t12837); });
+            ({ TrStr _at_t12876 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = call i32 @llvm.nvvm.read.ptx.sreg.tid.", 41LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (axis)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("()\n", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12876); _tr_str_release(_at_t12876); });
 #line 504 "src/codegen/gpu/emit.tr"
             _tr_str_release(axis);
             return GpuEmitter_i32_to_i64(self, r);
@@ -1027,7 +1027,7 @@ __attribute__((hot)) GVal* GpuEmitter_emit_gpu_builtin(GpuEmitter* self, TrStr n
 #line 506 "src/codegen/gpu/emit.tr"
             TrStr r2 = GpuEmitter_fresh(self);
 #line 507 "src/codegen/gpu/emit.tr"
-            ({ TrStr _at_t12838 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r2))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = call i32 @llvm.nvvm.read.ptx.sreg.ctaid.", 43LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (axis)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("()\n", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12838); _tr_str_release(_at_t12838); });
+            ({ TrStr _at_t12877 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r2))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = call i32 @llvm.nvvm.read.ptx.sreg.ctaid.", 43LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (axis)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("()\n", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12877); _tr_str_release(_at_t12877); });
 #line 508 "src/codegen/gpu/emit.tr"
             _tr_str_release(axis);
             return GpuEmitter_i32_to_i64(self, r2);
@@ -1037,7 +1037,7 @@ __attribute__((hot)) GVal* GpuEmitter_emit_gpu_builtin(GpuEmitter* self, TrStr n
 #line 510 "src/codegen/gpu/emit.tr"
             TrStr r3 = GpuEmitter_fresh(self);
 #line 511 "src/codegen/gpu/emit.tr"
-            ({ TrStr _at_t12839 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r3))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = call i32 @llvm.nvvm.read.ptx.sreg.ntid.", 42LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (axis)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("()\n", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12839); _tr_str_release(_at_t12839); });
+            ({ TrStr _at_t12878 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r3))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = call i32 @llvm.nvvm.read.ptx.sreg.ntid.", 42LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (axis)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("()\n", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12878); _tr_str_release(_at_t12878); });
 #line 512 "src/codegen/gpu/emit.tr"
             _tr_str_release(axis);
             return GpuEmitter_i32_to_i64(self, r3);
@@ -1047,7 +1047,7 @@ __attribute__((hot)) GVal* GpuEmitter_emit_gpu_builtin(GpuEmitter* self, TrStr n
 #line 514 "src/codegen/gpu/emit.tr"
             TrStr r4 = GpuEmitter_fresh(self);
 #line 515 "src/codegen/gpu/emit.tr"
-            ({ TrStr _at_t12840 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r4))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = call i32 @llvm.nvvm.read.ptx.sreg.nctaid.", 44LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (axis)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("()\n", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12840); _tr_str_release(_at_t12840); });
+            ({ TrStr _at_t12879 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r4))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = call i32 @llvm.nvvm.read.ptx.sreg.nctaid.", 44LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (axis)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("()\n", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12879); _tr_str_release(_at_t12879); });
 #line 516 "src/codegen/gpu/emit.tr"
             _tr_str_release(axis);
             return GpuEmitter_i32_to_i64(self, r4);
@@ -1055,25 +1055,25 @@ __attribute__((hot)) GVal* GpuEmitter_emit_gpu_builtin(GpuEmitter* self, TrStr n
 #line 518 "src/codegen/gpu/emit.tr"
         TrStr ct = GpuEmitter_fresh(self);
 #line 518 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12841 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (ct))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = call i32 @llvm.nvvm.read.ptx.sreg.ctaid.", 43LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (axis)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("()\n", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12841); _tr_str_release(_at_t12841); });
+        ({ TrStr _at_t12880 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (ct))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = call i32 @llvm.nvvm.read.ptx.sreg.ctaid.", 43LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (axis)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("()\n", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12880); _tr_str_release(_at_t12880); });
 #line 519 "src/codegen/gpu/emit.tr"
         TrStr nt = GpuEmitter_fresh(self);
 #line 519 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12842 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (nt))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = call i32 @llvm.nvvm.read.ptx.sreg.ntid.", 42LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (axis)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("()\n", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12842); _tr_str_release(_at_t12842); });
+        ({ TrStr _at_t12881 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (nt))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = call i32 @llvm.nvvm.read.ptx.sreg.ntid.", 42LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (axis)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("()\n", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12881); _tr_str_release(_at_t12881); });
 #line 520 "src/codegen/gpu/emit.tr"
         TrStr m = GpuEmitter_fresh(self);
 #line 520 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12843 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (m))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = mul i32 ", 11LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (nt)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12843); _tr_str_release(_at_t12843); });
+        ({ TrStr _at_t12882 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (m))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = mul i32 ", 11LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (nt)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12882); _tr_str_release(_at_t12882); });
 #line 521 "src/codegen/gpu/emit.tr"
         if (_tr_str_eqv((nm), (_tr_str_lit_len("gpu_global_size", 15LL)))) {
 #line 522 "src/codegen/gpu/emit.tr"
             TrStr nc = GpuEmitter_fresh(self);
 #line 522 "src/codegen/gpu/emit.tr"
-            ({ TrStr _at_t12844 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (nc))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = call i32 @llvm.nvvm.read.ptx.sreg.nctaid.", 44LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (axis)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("()\n", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12844); _tr_str_release(_at_t12844); });
+            ({ TrStr _at_t12883 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (nc))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = call i32 @llvm.nvvm.read.ptx.sreg.nctaid.", 44LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (axis)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("()\n", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12883); _tr_str_release(_at_t12883); });
 #line 523 "src/codegen/gpu/emit.tr"
             TrStr gs = GpuEmitter_fresh(self);
 #line 523 "src/codegen/gpu/emit.tr"
-            ({ TrStr _at_t12845 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (gs))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = mul i32 ", 11LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (nc)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (nt)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12845); _tr_str_release(_at_t12845); });
+            ({ TrStr _at_t12884 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (gs))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = mul i32 ", 11LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (nc)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (nt)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12884); _tr_str_release(_at_t12884); });
 #line 524 "src/codegen/gpu/emit.tr"
             _tr_str_release(axis);
             _tr_str_release(ct);
@@ -1085,11 +1085,11 @@ __attribute__((hot)) GVal* GpuEmitter_emit_gpu_builtin(GpuEmitter* self, TrStr n
 #line 525 "src/codegen/gpu/emit.tr"
         TrStr tid = GpuEmitter_fresh(self);
 #line 525 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12846 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (tid))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = call i32 @llvm.nvvm.read.ptx.sreg.tid.", 41LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (axis)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("()\n", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12846); _tr_str_release(_at_t12846); });
+        ({ TrStr _at_t12885 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (tid))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = call i32 @llvm.nvvm.read.ptx.sreg.tid.", 41LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (axis)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("()\n", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12885); _tr_str_release(_at_t12885); });
 #line 526 "src/codegen/gpu/emit.tr"
         TrStr g = GpuEmitter_fresh(self);
 #line 526 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12847 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (g))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = add i32 ", 11LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (m)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (tid)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12847); _tr_str_release(_at_t12847); });
+        ({ TrStr _at_t12886 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (g))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = add i32 ", 11LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (m)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (tid)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12886); _tr_str_release(_at_t12886); });
 #line 527 "src/codegen/gpu/emit.tr"
         _tr_str_release(axis);
         _tr_str_release(ct);
@@ -1103,42 +1103,42 @@ __attribute__((hot)) GVal* GpuEmitter_emit_gpu_builtin(GpuEmitter* self, TrStr n
 #line 530 "src/codegen/gpu/emit.tr"
     if (_tr_str_eqv((nm), (_tr_str_lit_len("gpu_local_id", 12LL)))) {
 #line 530 "src/codegen/gpu/emit.tr"
-        TrStr _strtmp_t12848 = _tr_str_lit_len("@_Z12get_local_idj", 18LL);
+        TrStr _strtmp_t12887 = _tr_str_lit_len("@_Z12get_local_idj", 18LL);
         _tr_str_release(mangled);
-        mangled = _strtmp_t12848;
+        mangled = _strtmp_t12887;
     }
 #line 531 "src/codegen/gpu/emit.tr"
     if (_tr_str_eqv((nm), (_tr_str_lit_len("gpu_group_id", 12LL)))) {
 #line 531 "src/codegen/gpu/emit.tr"
-        TrStr _strtmp_t12849 = _tr_str_lit_len("@_Z12get_group_idj", 18LL);
+        TrStr _strtmp_t12888 = _tr_str_lit_len("@_Z12get_group_idj", 18LL);
         _tr_str_release(mangled);
-        mangled = _strtmp_t12849;
+        mangled = _strtmp_t12888;
     }
 #line 532 "src/codegen/gpu/emit.tr"
     if (_tr_str_eqv((nm), (_tr_str_lit_len("gpu_local_size", 14LL)))) {
 #line 532 "src/codegen/gpu/emit.tr"
-        TrStr _strtmp_t12850 = _tr_str_lit_len("@_Z14get_local_sizej", 20LL);
+        TrStr _strtmp_t12889 = _tr_str_lit_len("@_Z14get_local_sizej", 20LL);
         _tr_str_release(mangled);
-        mangled = _strtmp_t12850;
+        mangled = _strtmp_t12889;
     }
 #line 533 "src/codegen/gpu/emit.tr"
     if (_tr_str_eqv((nm), (_tr_str_lit_len("gpu_global_size", 15LL)))) {
 #line 533 "src/codegen/gpu/emit.tr"
-        TrStr _strtmp_t12851 = _tr_str_lit_len("@_Z15get_global_sizej", 21LL);
+        TrStr _strtmp_t12890 = _tr_str_lit_len("@_Z15get_global_sizej", 21LL);
         _tr_str_release(mangled);
-        mangled = _strtmp_t12851;
+        mangled = _strtmp_t12890;
     }
 #line 534 "src/codegen/gpu/emit.tr"
     if (_tr_str_eqv((nm), (_tr_str_lit_len("gpu_num_groups", 14LL)))) {
 #line 534 "src/codegen/gpu/emit.tr"
-        TrStr _strtmp_t12852 = _tr_str_lit_len("@_Z14get_num_groupsj", 20LL);
+        TrStr _strtmp_t12891 = _tr_str_lit_len("@_Z14get_num_groupsj", 20LL);
         _tr_str_release(mangled);
-        mangled = _strtmp_t12852;
+        mangled = _strtmp_t12891;
     }
 #line 535 "src/codegen/gpu/emit.tr"
     TrStr sr = GpuEmitter_fresh(self);
 #line 536 "src/codegen/gpu/emit.tr"
-    ({ TrStr _at_t12853 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (sr))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = call spir_func i64 ", 22LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (mangled)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("(i32 ", 5LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(dim)))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(")\n", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12853); _tr_str_release(_at_t12853); });
+    ({ TrStr _at_t12892 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (sr))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = call spir_func i64 ", 22LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (mangled)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("(i32 ", 5LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(dim)))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(")\n", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12892); _tr_str_release(_at_t12892); });
 #line 537 "src/codegen/gpu/emit.tr"
     _tr_str_release(mangled);
     return GVal_make(_tr_str_lit_len("i64", 3LL), sr);
@@ -1148,7 +1148,7 @@ __attribute__((hot)) GVal* GpuEmitter_i32_to_i64(GpuEmitter* self, TrStr v) {
 #line 540 "src/codegen/gpu/emit.tr"
     TrStr r = GpuEmitter_fresh(self);
 #line 541 "src/codegen/gpu/emit.tr"
-    ({ TrStr _at_t12854 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = sext i32 ", 12LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" to i64\n", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12854); _tr_str_release(_at_t12854); });
+    ({ TrStr _at_t12893 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = sext i32 ", 12LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" to i64\n", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12893); _tr_str_release(_at_t12893); });
 #line 542 "src/codegen/gpu/emit.tr"
     return GVal_make(_tr_str_lit_len("i64", 3LL), r);
 }
@@ -1159,7 +1159,7 @@ __attribute__((hot)) GVal* GpuEmitter_emit_binop(GpuEmitter* self, TrStr op, Hir
 #line 547 "src/codegen/gpu/emit.tr"
     GVal* r = GpuEmitter_emit_expr(self, rp);
 #line 548 "src/codegen/gpu/emit.tr"
-    TrStr ct = ({ TrStr _apt_t12855 = _tr_str_retain(l->ty); TrStr _apt_t12856 = _tr_str_retain(r->ty); __auto_type _wr = (GpuEmitter_common_ty(self, _apt_t12855, _apt_t12856)); _tr_str_release(_apt_t12855); _tr_str_release(_apt_t12856); _wr; });
+    TrStr ct = ({ TrStr _apt_t12894 = _tr_str_retain(l->ty); TrStr _apt_t12895 = _tr_str_retain(r->ty); __auto_type _wr = (GpuEmitter_common_ty(self, _apt_t12894, _apt_t12895)); _tr_str_release(_apt_t12894); _tr_str_release(_apt_t12895); _wr; });
 #line 549 "src/codegen/gpu/emit.tr"
     TrStr la = GpuEmitter_coerce(self, l, ct);
 #line 550 "src/codegen/gpu/emit.tr"
@@ -1173,10 +1173,10 @@ __attribute__((hot)) GVal* GpuEmitter_emit_binop(GpuEmitter* self, TrStr op, Hir
 #line 554 "src/codegen/gpu/emit.tr"
         if (isf) {
 #line 554 "src/codegen/gpu/emit.tr"
-            ({ TrStr _at_t12857 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (res))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = fadd ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (la)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ra)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12857); _tr_str_release(_at_t12857); });
+            ({ TrStr _at_t12896 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (res))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = fadd ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (la)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ra)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12896); _tr_str_release(_at_t12896); });
         } else {
 #line 555 "src/codegen/gpu/emit.tr"
-            ({ TrStr _at_t12858 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (res))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = add ", 7LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (la)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ra)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12858); _tr_str_release(_at_t12858); });
+            ({ TrStr _at_t12897 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (res))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = add ", 7LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (la)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ra)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12897); _tr_str_release(_at_t12897); });
         }
 #line 556 "src/codegen/gpu/emit.tr"
         _tr_obj_release(l, _trdrop_GVal);
@@ -1190,10 +1190,10 @@ __attribute__((hot)) GVal* GpuEmitter_emit_binop(GpuEmitter* self, TrStr op, Hir
 #line 558 "src/codegen/gpu/emit.tr"
         if (isf) {
 #line 558 "src/codegen/gpu/emit.tr"
-            ({ TrStr _at_t12859 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (res))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = fsub ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (la)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ra)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12859); _tr_str_release(_at_t12859); });
+            ({ TrStr _at_t12898 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (res))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = fsub ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (la)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ra)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12898); _tr_str_release(_at_t12898); });
         } else {
 #line 559 "src/codegen/gpu/emit.tr"
-            ({ TrStr _at_t12860 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (res))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = sub ", 7LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (la)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ra)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12860); _tr_str_release(_at_t12860); });
+            ({ TrStr _at_t12899 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (res))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = sub ", 7LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (la)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ra)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12899); _tr_str_release(_at_t12899); });
         }
 #line 560 "src/codegen/gpu/emit.tr"
         _tr_obj_release(l, _trdrop_GVal);
@@ -1207,10 +1207,10 @@ __attribute__((hot)) GVal* GpuEmitter_emit_binop(GpuEmitter* self, TrStr op, Hir
 #line 562 "src/codegen/gpu/emit.tr"
         if (isf) {
 #line 562 "src/codegen/gpu/emit.tr"
-            ({ TrStr _at_t12861 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (res))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = fmul ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (la)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ra)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12861); _tr_str_release(_at_t12861); });
+            ({ TrStr _at_t12900 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (res))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = fmul ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (la)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ra)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12900); _tr_str_release(_at_t12900); });
         } else {
 #line 563 "src/codegen/gpu/emit.tr"
-            ({ TrStr _at_t12862 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (res))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = mul ", 7LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (la)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ra)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12862); _tr_str_release(_at_t12862); });
+            ({ TrStr _at_t12901 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (res))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = mul ", 7LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (la)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ra)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12901); _tr_str_release(_at_t12901); });
         }
 #line 564 "src/codegen/gpu/emit.tr"
         _tr_obj_release(l, _trdrop_GVal);
@@ -1224,10 +1224,10 @@ __attribute__((hot)) GVal* GpuEmitter_emit_binop(GpuEmitter* self, TrStr op, Hir
 #line 566 "src/codegen/gpu/emit.tr"
         if (isf) {
 #line 566 "src/codegen/gpu/emit.tr"
-            ({ TrStr _at_t12863 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (res))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = fdiv ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (la)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ra)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12863); _tr_str_release(_at_t12863); });
+            ({ TrStr _at_t12902 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (res))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = fdiv ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (la)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ra)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12902); _tr_str_release(_at_t12902); });
         } else {
 #line 567 "src/codegen/gpu/emit.tr"
-            ({ TrStr _at_t12864 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (res))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = sdiv ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (la)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ra)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12864); _tr_str_release(_at_t12864); });
+            ({ TrStr _at_t12903 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (res))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = sdiv ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (la)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ra)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12903); _tr_str_release(_at_t12903); });
         }
 #line 568 "src/codegen/gpu/emit.tr"
         _tr_obj_release(l, _trdrop_GVal);
@@ -1241,10 +1241,10 @@ __attribute__((hot)) GVal* GpuEmitter_emit_binop(GpuEmitter* self, TrStr op, Hir
 #line 570 "src/codegen/gpu/emit.tr"
         if (isf) {
 #line 570 "src/codegen/gpu/emit.tr"
-            ({ TrStr _at_t12865 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (res))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = frem ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (la)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ra)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12865); _tr_str_release(_at_t12865); });
+            ({ TrStr _at_t12904 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (res))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = frem ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (la)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ra)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12904); _tr_str_release(_at_t12904); });
         } else {
 #line 571 "src/codegen/gpu/emit.tr"
-            ({ TrStr _at_t12866 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (res))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = srem ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (la)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ra)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12866); _tr_str_release(_at_t12866); });
+            ({ TrStr _at_t12905 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (res))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = srem ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (la)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ra)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12905); _tr_str_release(_at_t12905); });
         }
 #line 572 "src/codegen/gpu/emit.tr"
         _tr_obj_release(l, _trdrop_GVal);
@@ -1258,7 +1258,7 @@ __attribute__((hot)) GVal* GpuEmitter_emit_binop(GpuEmitter* self, TrStr op, Hir
 #line 575 "src/codegen/gpu/emit.tr"
     if (_tr_str_eqv((pred), (_tr_str_lit_len("", 0LL)))) {
 #line 576 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12867 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("unsupported operator '", 22LL)), (op))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("' in kernel", 11LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_fail(self, _at_t12867); _tr_str_release(_at_t12867); });
+        ({ TrStr _at_t12906 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("unsupported operator '", 22LL)), (op))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("' in kernel", 11LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_fail(self, _at_t12906); _tr_str_release(_at_t12906); });
 #line 577 "src/codegen/gpu/emit.tr"
         _tr_obj_release(l, _trdrop_GVal);
         _tr_obj_release(r, _trdrop_GVal);
@@ -1272,10 +1272,10 @@ __attribute__((hot)) GVal* GpuEmitter_emit_binop(GpuEmitter* self, TrStr op, Hir
 #line 578 "src/codegen/gpu/emit.tr"
     if (isf) {
 #line 578 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12868 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (res))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = fcmp ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pred)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (la)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ra)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12868); _tr_str_release(_at_t12868); });
+        ({ TrStr _at_t12907 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (res))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = fcmp ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pred)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (la)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ra)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12907); _tr_str_release(_at_t12907); });
     } else {
 #line 579 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12869 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (res))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = icmp ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pred)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (la)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ra)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12869); _tr_str_release(_at_t12869); });
+        ({ TrStr _at_t12908 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (res))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = icmp ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pred)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ct)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (la)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (ra)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12908); _tr_str_release(_at_t12908); });
     }
 #line 580 "src/codegen/gpu/emit.tr"
     _tr_obj_release(l, _trdrop_GVal);
@@ -1373,7 +1373,7 @@ __attribute__((hot)) TrStr GpuEmitter_common_ty(GpuEmitter* self, TrStr a, TrStr
         return _tr_str_lit_len("float", 5LL);
     }
 #line 611 "src/codegen/gpu/emit.tr"
-    if (({ __auto_type _ord_t12870 = (_gpu_iwidth(a)); __auto_type _wr = ((_ord_t12870 >= _gpu_iwidth(b))); _wr; })) {
+    if (({ __auto_type _ord_t12909 = (_gpu_iwidth(a)); __auto_type _wr = ((_ord_t12909 >= _gpu_iwidth(b))); _wr; })) {
 #line 611 "src/codegen/gpu/emit.tr"
         return _tr_str_retain(a);
     }
@@ -1390,7 +1390,7 @@ __attribute__((hot)) TrStr GpuEmitter_coerce(GpuEmitter* self, GVal* v, TrStr ta
 #line 617 "src/codegen/gpu/emit.tr"
     TrStr r = GpuEmitter_fresh(self);
 #line 618 "src/codegen/gpu/emit.tr"
-    bool sf = ({ TrStr _apt_t12871 = _tr_str_retain(v->ty); __auto_type _wr = (_gpu_is_float(_apt_t12871)); _tr_str_release(_apt_t12871); _wr; });
+    bool sf = ({ TrStr _apt_t12910 = _tr_str_retain(v->ty); __auto_type _wr = (_gpu_is_float(_apt_t12910)); _tr_str_release(_apt_t12910); _wr; });
 #line 619 "src/codegen/gpu/emit.tr"
     bool tf = _gpu_is_float(target);
 #line 620 "src/codegen/gpu/emit.tr"
@@ -1398,10 +1398,10 @@ __attribute__((hot)) TrStr GpuEmitter_coerce(GpuEmitter* self, GVal* v, TrStr ta
 #line 621 "src/codegen/gpu/emit.tr"
         if (_tr_str_eqv((target), (_tr_str_lit_len("double", 6LL)))) {
 #line 621 "src/codegen/gpu/emit.tr"
-            ({ TrStr _at_t12872 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = fpext float ", 15LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->val)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" to double\n", 11LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12872); _tr_str_release(_at_t12872); });
+            ({ TrStr _at_t12911 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = fpext float ", 15LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->val)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" to double\n", 11LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12911); _tr_str_release(_at_t12911); });
         } else {
 #line 622 "src/codegen/gpu/emit.tr"
-            ({ TrStr _at_t12873 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = fptrunc double ", 18LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->val)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" to float\n", 10LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12873); _tr_str_release(_at_t12873); });
+            ({ TrStr _at_t12912 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = fptrunc double ", 18LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->val)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" to float\n", 10LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12912); _tr_str_release(_at_t12912); });
         }
 #line 623 "src/codegen/gpu/emit.tr"
         TrStr _trret2343 = _tr_str_retain(r);
@@ -1411,7 +1411,7 @@ __attribute__((hot)) TrStr GpuEmitter_coerce(GpuEmitter* self, GVal* v, TrStr ta
 #line 624 "src/codegen/gpu/emit.tr"
     if ((tf && (!sf))) {
 #line 625 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12874 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = sitofp ", 10LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->ty)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->val)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" to ", 4LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (target)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12874); _tr_str_release(_at_t12874); });
+        ({ TrStr _at_t12913 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = sitofp ", 10LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->ty)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->val)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" to ", 4LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (target)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12913); _tr_str_release(_at_t12913); });
 #line 626 "src/codegen/gpu/emit.tr"
         TrStr _trret2344 = _tr_str_retain(r);
         _tr_str_release(r);
@@ -1420,20 +1420,20 @@ __attribute__((hot)) TrStr GpuEmitter_coerce(GpuEmitter* self, GVal* v, TrStr ta
 #line 627 "src/codegen/gpu/emit.tr"
     if ((sf && (!tf))) {
 #line 628 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12875 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = fptosi ", 10LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->ty)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->val)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" to ", 4LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (target)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12875); _tr_str_release(_at_t12875); });
+        ({ TrStr _at_t12914 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = fptosi ", 10LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->ty)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->val)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" to ", 4LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (target)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12914); _tr_str_release(_at_t12914); });
 #line 629 "src/codegen/gpu/emit.tr"
         TrStr _trret2345 = _tr_str_retain(r);
         _tr_str_release(r);
         return _trret2345;
     }
 #line 630 "src/codegen/gpu/emit.tr"
-    long long sw = ({ TrStr _apt_t12876 = _tr_str_retain(v->ty); __auto_type _wr = (_gpu_iwidth(_apt_t12876)); _tr_str_release(_apt_t12876); _wr; });
+    long long sw = ({ TrStr _apt_t12915 = _tr_str_retain(v->ty); __auto_type _wr = (_gpu_iwidth(_apt_t12915)); _tr_str_release(_apt_t12915); _wr; });
 #line 631 "src/codegen/gpu/emit.tr"
     long long tw = _gpu_iwidth(target);
 #line 632 "src/codegen/gpu/emit.tr"
     if ((tw > sw)) {
 #line 633 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12877 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = sext ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->ty)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->val)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" to ", 4LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (target)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12877); _tr_str_release(_at_t12877); });
+        ({ TrStr _at_t12916 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = sext ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->ty)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->val)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" to ", 4LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (target)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12916); _tr_str_release(_at_t12916); });
 #line 634 "src/codegen/gpu/emit.tr"
         TrStr _trret2346 = _tr_str_retain(r);
         _tr_str_release(r);
@@ -1442,7 +1442,7 @@ __attribute__((hot)) TrStr GpuEmitter_coerce(GpuEmitter* self, GVal* v, TrStr ta
 #line 635 "src/codegen/gpu/emit.tr"
     if ((tw < sw)) {
 #line 636 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12878 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = trunc ", 9LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->ty)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->val)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" to ", 4LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (target)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12878); _tr_str_release(_at_t12878); });
+        ({ TrStr _at_t12917 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = trunc ", 9LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->ty)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->val)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" to ", 4LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (target)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12917); _tr_str_release(_at_t12917); });
 #line 637 "src/codegen/gpu/emit.tr"
         TrStr _trret2347 = _tr_str_retain(r);
         _tr_str_release(r);
@@ -1463,12 +1463,12 @@ __attribute__((hot)) TrStr GpuEmitter_coerce_bool(GpuEmitter* self, GVal* v) {
 #line 643 "src/codegen/gpu/emit.tr"
     TrStr r = GpuEmitter_fresh(self);
 #line 644 "src/codegen/gpu/emit.tr"
-    if (({ TrStr _apt_t12879 = _tr_str_retain(v->ty); __auto_type _wr = (_gpu_is_float(_apt_t12879)); _tr_str_release(_apt_t12879); _wr; })) {
+    if (({ TrStr _apt_t12918 = _tr_str_retain(v->ty); __auto_type _wr = (_gpu_is_float(_apt_t12918)); _tr_str_release(_apt_t12918); _wr; })) {
 #line 644 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12880 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = fcmp one ", 12LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->ty)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->val)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", 0.0\n", 6LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12880); _tr_str_release(_at_t12880); });
+        ({ TrStr _at_t12919 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = fcmp one ", 12LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->ty)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->val)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", 0.0\n", 6LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12919); _tr_str_release(_at_t12919); });
     } else {
 #line 645 "src/codegen/gpu/emit.tr"
-        ({ TrStr _at_t12881 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = icmp ne ", 11LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->ty)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->val)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", 0\n", 4LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12881); _tr_str_release(_at_t12881); });
+        ({ TrStr _at_t12920 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (r))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = icmp ne ", 11LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->ty)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (v->val)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", 0\n", 4LL))); _tr_str_release(_tr_cl); _tr_cres; })); GpuEmitter_w(self, _at_t12920); _tr_str_release(_at_t12920); });
     }
 #line 646 "src/codegen/gpu/emit.tr"
     TrStr _trret2349 = _tr_str_retain(r);
@@ -1478,14 +1478,14 @@ __attribute__((hot)) TrStr GpuEmitter_coerce_bool(GpuEmitter* self, GVal* v) {
 
 __attribute__((hot)) long long GpuEmitter_literal_int(GpuEmitter* self, HirExpr e) {
 #line 650 "src/codegen/gpu/emit.tr"
-    __auto_type _t12882 = e;
-    if (_t12882.tag == HirExpr_ELitInt) {
-        __auto_type val = _t12882.data.ELitInt.val;
-__auto_type ty = _t12882.data.ELitInt.ty;
+    __auto_type _t12921 = e;
+    if (_t12921.tag == HirExpr_ELitInt) {
+        __auto_type val = _t12921.data.ELitInt.val;
+__auto_type ty = _t12921.data.ELitInt.ty;
         long long _trret2350 = val;
         return _trret2350;
     } else if (1) {
-        __auto_type _ = _t12882;
+        __auto_type _ = _t12921;
         return 0LL;
     }
 }
