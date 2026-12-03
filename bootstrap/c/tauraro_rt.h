@@ -843,6 +843,22 @@ static inline void _tr_init_lock(void) {
 }
 static inline void _tr_init_unlock(void) { atomic_store_explicit(&_tr_init_lock_flag, 0, memory_order_release); }
 
+/* A detached spawn whose argument was MOVED into the thread: run the worker, then release it. */
+typedef struct { void* (*fn)(void*); void* arg; void (*drop)(void*); } _TrOwnedSpawn;
+static void* _tr_owned_spawn_pack(void* (*fn)(void*), void* arg, void (*drop)(void*)) {
+    _TrOwnedSpawn* s = (_TrOwnedSpawn*)_tr_checked_alloc(sizeof(_TrOwnedSpawn));
+    s->fn = fn; s->arg = arg; s->drop = drop;
+    return s;
+}
+static void _tr_obj_release(void* p, void (*drop)(void*));
+static void* _tr_owned_spawn_tramp(void* p) {
+    _TrOwnedSpawn* s = (_TrOwnedSpawn*)p;
+    void* r = s->fn(s->arg);
+    _tr_obj_release(s->arg, s->drop);
+    _tr_free(s);
+    return r;
+}
+
 /* ── Collection ARC (List/Set/Dict headers) ─────────────────────────────────
  * Every collection header ends in `size_t __rc` at offset 3*sizeof(void*) (lists/sets:
  * {data,len,capacity,__rc}; hash maps/sets: {buckets,cap,len,__rc}). It counts the EXTRA
@@ -10564,6 +10580,17 @@ static int64_t _tr_iset_is_subset(_TrISet* a, _TrISet* b) {
  * layout, so a generic header view + element-size + per-element formatter
  * is enough to render "[1, 2, 3]" / "{'a': 1}" style output for any T. */
 typedef struct { void* data; size_t len; size_t capacity; size_t __rc; } _TrListHdr;
+
+/* A plain update/copy just copied every value pointer of `d`: give each copy its own reference
+ * (values that are collections). */
+static inline void _tr_dict_retain_vals(Dict* d) {
+    if (!d) return;
+    for (size_t i = 0; i < d->cap; i++) for (_DictNode* n = d->buckets[i]; n; n = n->next) _tr_coll_retain(n->value);
+}
+static inline void _tr_idict_retain_vals(TrIDict* d) {
+    if (!d) return;
+    for (size_t i = 0; i < d->cap; i++) for (_TrIDictNode* n = d->buckets[i]; n; n = n->next) _tr_coll_retain(n->value);
+}
 
 /* ── Deep collection release (drop glue for every collection type) ──────────
  * Codegen describes a collection type with a static descriptor tree and calls

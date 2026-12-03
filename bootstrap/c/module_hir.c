@@ -8,19 +8,19 @@ __attribute__((malloc,returns_nonnull,hot)) HirFStringPart* HirFStringPart_init(
 #line 81 "src/hir.tr"
     p->is_expr = false;
 #line 82 "src/hir.tr"
-    TrStr _sfo_t1465 = p->text;
+    TrStr _sfo_t1463 = p->text;
     p->text = _tr_str_lit_len("", 0LL);
-    _tr_str_release(_sfo_t1465);
+    _tr_str_release(_sfo_t1463);
 #line 83 "src/hir.tr"
     p->text_len = 0LL;
 #line 84 "src/hir.tr"
     p->expr = (HirExpr*)(0LL);
 #line 85 "src/hir.tr"
-    TrStr _sfo_t1466 = p->fmt_spec;
+    TrStr _sfo_t1464 = p->fmt_spec;
     p->fmt_spec = _tr_str_lit_len("", 0LL);
-    _tr_str_release(_sfo_t1466);
+    _tr_str_release(_sfo_t1464);
 #line 86 "src/hir.tr"
-    { void* _cfn_t1468 = (void*)((void*)List_ptr_new()); void* _cfo_t1468 = (void*)(p->spec_args); p->spec_args = (List_ptr*)_cfn_t1468; _tr_ar_coll(_cfo_t1468, ({ static const _TrDropDesc _tdd_t1467 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t1467; })); }
+    { void* _cfn_t1466 = (void*)((void*)List_ptr_new()); void* _cfo_t1466 = (void*)(p->spec_args); p->spec_args = (List_ptr*)_cfn_t1466; _tr_ar_coll(_cfo_t1466, ({ static const _TrDropDesc _tdd_t1465 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t1465; })); }
 #line 87 "src/hir.tr"
     return p;
 }
@@ -31,9 +31,9 @@ __attribute__((malloc,returns_nonnull,hot)) HirMatchArm* HirMatchArm_init(Patter
 #line 99 "src/hir.tr"
     a->pat = pat;
 #line 100 "src/hir.tr"
-    HirBlock* _cltmp_t1469 = _tr_obj_retain(body);
+    HirBlock* _cltmp_t1467 = _tr_obj_retain(body);
     _tr_obj_release(a->body, _trdrop_HirBlock);
-    a->body = _cltmp_t1469;
+    a->body = _cltmp_t1467;
 #line 101 "src/hir.tr"
     a->guard = (HirExpr*)(0LL);
 #line 102 "src/hir.tr"
@@ -45,7 +45,7 @@ __attribute__((malloc,returns_nonnull,hot)) HirBlock* HirBlock_init() {
 #line 152 "src/hir.tr"
     HirBlock* b = ((HirBlock*)_tr_obj_alloc(sizeof(HirBlock)));
 #line 153 "src/hir.tr"
-    { void* _cfn_t1471 = (void*)((void*)List_ptr_new()); void* _cfo_t1471 = (void*)(b->stmts); b->stmts = (List_ptr*)_cfn_t1471; _tr_ar_coll(_cfo_t1471, ({ static const _TrDropDesc _tdd_t1470 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t1470; })); }
+    { void* _cfn_t1469 = (void*)((void*)List_ptr_new()); void* _cfo_t1469 = (void*)(b->stmts); b->stmts = (List_ptr*)_cfn_t1469; _tr_ar_coll(_cfo_t1469, ({ static const _TrDropDesc _tdd_t1468 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t1468; })); }
 #line 154 "src/hir.tr"
     return b;
 }
@@ -60,51 +60,49 @@ __attribute__((malloc,returns_nonnull,hot)) HirProgram* HirProgram_init() {
 #line 255 "src/hir.tr"
     HirProgram* p = ((HirProgram*)_tr_obj_alloc(sizeof(HirProgram)));
 #line 256 "src/hir.tr"
-    { void* _cfn_t1474 = (void*)((void*)List_ptr_new()); void* _cfo_t1474 = (void*)(p->functions); p->functions = (List_ptr*)_cfn_t1474; _tr_ar_coll(_cfo_t1474, ({ static const _TrDropDesc _tdd_t1472 = {_TR_DK_OBJ, 0, _trdrop_HirFunction}; static const _TrDropDesc _tdd_t1473 = {_TR_DK_LIST_PTR, &_tdd_t1472, 0}; &_tdd_t1473; })); }
+    { void* _cfn_t1472 = (void*)((void*)List_ptr_new()); void* _cfo_t1472 = (void*)(p->functions); p->functions = (List_ptr*)_cfn_t1472; _tr_ar_coll(_cfo_t1472, ({ static const _TrDropDesc _tdd_t1470 = {_TR_DK_OBJ, 0, _trdrop_HirFunction}; static const _TrDropDesc _tdd_t1471 = {_TR_DK_LIST_PTR, &_tdd_t1470, 0}; &_tdd_t1471; })); }
 #line 257 "src/hir.tr"
-    { void* _cfn_t1477 = (void*)((void*)List_ptr_new()); void* _cfo_t1477 = (void*)(p->classes); p->classes = (List_ptr*)_cfn_t1477; _tr_ar_coll(_cfo_t1477, ({ static const _TrDropDesc _tdd_t1475 = {_TR_DK_OBJ, 0, _trdrop_HirClass}; static const _TrDropDesc _tdd_t1476 = {_TR_DK_LIST_PTR, &_tdd_t1475, 0}; &_tdd_t1476; })); }
+    { void* _cfn_t1475 = (void*)((void*)List_ptr_new()); void* _cfo_t1475 = (void*)(p->classes); p->classes = (List_ptr*)_cfn_t1475; _tr_ar_coll(_cfo_t1475, ({ static const _TrDropDesc _tdd_t1473 = {_TR_DK_OBJ, 0, _trdrop_HirClass}; static const _TrDropDesc _tdd_t1474 = {_TR_DK_LIST_PTR, &_tdd_t1473, 0}; &_tdd_t1474; })); }
 #line 258 "src/hir.tr"
-    { void* _cfn_t1480 = (void*)((void*)List_ptr_new()); void* _cfo_t1480 = (void*)(p->enums); p->enums = (List_ptr*)_cfn_t1480; _tr_ar_coll(_cfo_t1480, ({ static const _TrDropDesc _tdd_t1478 = {_TR_DK_OBJ, 0, _trdrop_HirEnum}; static const _TrDropDesc _tdd_t1479 = {_TR_DK_LIST_PTR, &_tdd_t1478, 0}; &_tdd_t1479; })); }
+    { void* _cfn_t1478 = (void*)((void*)List_ptr_new()); void* _cfo_t1478 = (void*)(p->enums); p->enums = (List_ptr*)_cfn_t1478; _tr_ar_coll(_cfo_t1478, ({ static const _TrDropDesc _tdd_t1476 = {_TR_DK_OBJ, 0, _trdrop_HirEnum}; static const _TrDropDesc _tdd_t1477 = {_TR_DK_LIST_PTR, &_tdd_t1476, 0}; &_tdd_t1477; })); }
 #line 259 "src/hir.tr"
-    { void* _cfn_t1483 = (void*)((void*)List_ptr_new()); void* _cfo_t1483 = (void*)(p->interfaces); p->interfaces = (List_ptr*)_cfn_t1483; _tr_ar_coll(_cfo_t1483, ({ static const _TrDropDesc _tdd_t1481 = {_TR_DK_OBJ, 0, _trdrop_HirInterface}; static const _TrDropDesc _tdd_t1482 = {_TR_DK_LIST_PTR, &_tdd_t1481, 0}; &_tdd_t1482; })); }
+    { void* _cfn_t1481 = (void*)((void*)List_ptr_new()); void* _cfo_t1481 = (void*)(p->interfaces); p->interfaces = (List_ptr*)_cfn_t1481; _tr_ar_coll(_cfo_t1481, ({ static const _TrDropDesc _tdd_t1479 = {_TR_DK_OBJ, 0, _trdrop_HirInterface}; static const _TrDropDesc _tdd_t1480 = {_TR_DK_LIST_PTR, &_tdd_t1479, 0}; &_tdd_t1480; })); }
 #line 260 "src/hir.tr"
-    { void* _cfn_t1485 = (void*)((void*)List_ptr_new()); void* _cfo_t1485 = (void*)(p->top_level_stmts); p->top_level_stmts = (List_ptr*)_cfn_t1485; _tr_ar_coll(_cfo_t1485, ({ static const _TrDropDesc _tdd_t1484 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t1484; })); }
+    { void* _cfn_t1483 = (void*)((void*)List_ptr_new()); void* _cfo_t1483 = (void*)(p->top_level_stmts); p->top_level_stmts = (List_ptr*)_cfn_t1483; _tr_ar_coll(_cfo_t1483, ({ static const _TrDropDesc _tdd_t1482 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t1482; })); }
 #line 261 "src/hir.tr"
-    { void* _cfn_t1488 = (void*)((void*)List_ptr_new()); void* _cfo_t1488 = (void*)(p->extern_funcs); p->extern_funcs = (List_ptr*)_cfn_t1488; _tr_ar_coll(_cfo_t1488, ({ static const _TrDropDesc _tdd_t1486 = {_TR_DK_OBJ, 0, _trdrop_HirFunction}; static const _TrDropDesc _tdd_t1487 = {_TR_DK_LIST_PTR, &_tdd_t1486, 0}; &_tdd_t1487; })); }
+    { void* _cfn_t1486 = (void*)((void*)List_ptr_new()); void* _cfo_t1486 = (void*)(p->extern_funcs); p->extern_funcs = (List_ptr*)_cfn_t1486; _tr_ar_coll(_cfo_t1486, ({ static const _TrDropDesc _tdd_t1484 = {_TR_DK_OBJ, 0, _trdrop_HirFunction}; static const _TrDropDesc _tdd_t1485 = {_TR_DK_LIST_PTR, &_tdd_t1484, 0}; &_tdd_t1485; })); }
 #line 262 "src/hir.tr"
-    { void* _cfn_t1491 = (void*)((void*)List_ptr_new()); void* _cfo_t1491 = (void*)(p->decorator_defs); p->decorator_defs = (List_ptr*)_cfn_t1491; _tr_ar_coll(_cfo_t1491, ({ static const _TrDropDesc _tdd_t1489 = {_TR_DK_OBJ, 0, _trdrop_HirFunction}; static const _TrDropDesc _tdd_t1490 = {_TR_DK_LIST_PTR, &_tdd_t1489, 0}; &_tdd_t1490; })); }
+    { void* _cfn_t1489 = (void*)((void*)List_ptr_new()); void* _cfo_t1489 = (void*)(p->decorator_defs); p->decorator_defs = (List_ptr*)_cfn_t1489; _tr_ar_coll(_cfo_t1489, ({ static const _TrDropDesc _tdd_t1487 = {_TR_DK_OBJ, 0, _trdrop_HirFunction}; static const _TrDropDesc _tdd_t1488 = {_TR_DK_LIST_PTR, &_tdd_t1487, 0}; &_tdd_t1488; })); }
 #line 263 "src/hir.tr"
-    { void* _cfn_t1493 = (void*)((void*)List_TrStr_new()); void* _cfo_t1493 = (void*)(p->type_alias_names); p->type_alias_names = (List_TrStr*)_cfn_t1493; _tr_ar_coll(_cfo_t1493, ({ static const _TrDropDesc _tdd_t1492 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1492; })); }
+    { void* _cfn_t1491 = (void*)((void*)List_TrStr_new()); void* _cfo_t1491 = (void*)(p->type_alias_names); p->type_alias_names = (List_TrStr*)_cfn_t1491; _tr_ar_coll(_cfo_t1491, ({ static const _TrDropDesc _tdd_t1490 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1490; })); }
 #line 264 "src/hir.tr"
-    { void* _cfn_t1495 = (void*)((void*)List_ptr_new()); void* _cfo_t1495 = (void*)(p->type_alias_types); p->type_alias_types = (List_ptr*)_cfn_t1495; _tr_ar_coll(_cfo_t1495, ({ static const _TrDropDesc _tdd_t1494 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t1494; })); }
+    { void* _cfn_t1493 = (void*)((void*)List_ptr_new()); void* _cfo_t1493 = (void*)(p->type_alias_types); p->type_alias_types = (List_ptr*)_cfn_t1493; _tr_ar_coll(_cfo_t1493, ({ static const _TrDropDesc _tdd_t1492 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t1492; })); }
 #line 265 "src/hir.tr"
-    { void* _cfn_t1497 = (void*)((void*)List_TrStr_new()); void* _cfo_t1497 = (void*)(p->borrow_params); p->borrow_params = (List_TrStr*)_cfn_t1497; _tr_ar_coll(_cfo_t1497, ({ static const _TrDropDesc _tdd_t1496 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1496; })); }
+    { void* _cfn_t1495 = (void*)((void*)List_TrStr_new()); void* _cfo_t1495 = (void*)(p->borrow_params); p->borrow_params = (List_TrStr*)_cfn_t1495; _tr_ar_coll(_cfo_t1495, ({ static const _TrDropDesc _tdd_t1494 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1494; })); }
 #line 266 "src/hir.tr"
     return p;
 }
 
 __attribute__((hot)) HirExpr* box_hirexpr(HirExpr e) {
 #line 271 "src/hir.tr"
-    { /* unsafe block */
+    /* unsafe block */
 #line 272 "src/hir.tr"
-        HirExpr* p = ((HirExpr*)_tr_c_calloc((size_t)(1LL), sizeof(HirExpr)));
+    HirExpr* p = ((HirExpr*)_tr_c_calloc((size_t)(1LL), sizeof(HirExpr)));
 #line 273 "src/hir.tr"
-        (*p = e);
+    (*p = e);
 #line 274 "src/hir.tr"
-        return p;
-    }
+    return p;
 }
 
 __attribute__((hot)) HirStmt* box_hirstmt(HirStmt s) {
 #line 277 "src/hir.tr"
-    { /* unsafe block */
+    /* unsafe block */
 #line 278 "src/hir.tr"
-        HirStmt* p = ((HirStmt*)_tr_c_calloc((size_t)(1LL), sizeof(HirStmt)));
+    HirStmt* p = ((HirStmt*)_tr_c_calloc((size_t)(1LL), sizeof(HirStmt)));
 #line 279 "src/hir.tr"
-        (*p = s);
+    (*p = s);
 #line 280 "src/hir.tr"
-        return p;
-    }
+    return p;
 }
 
 __attribute__((hot)) AstType* hir_expr_type(HirExpr* e) {
@@ -114,48 +112,48 @@ __attribute__((hot)) AstType* hir_expr_type(HirExpr* e) {
         return AstType_init(_tr_str_lit_len("void", 4LL));
     }
 #line 284 "src/hir.tr"
-    __auto_type _t1498 = (*e);
-    if (_t1498.tag == HirExpr_ELitInt) {
-        __auto_type ty = _t1498.data.ELitInt.ty;
+    __auto_type _t1496 = (*e);
+    if (_t1496.tag == HirExpr_ELitInt) {
+        __auto_type ty = _t1496.data.ELitInt.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_ELitFloat) {
-        __auto_type ty = _t1498.data.ELitFloat.ty;
+    } else if (_t1496.tag == HirExpr_ELitFloat) {
+        __auto_type ty = _t1496.data.ELitFloat.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_ELitStr) {
-        __auto_type ty = _t1498.data.ELitStr.ty;
+    } else if (_t1496.tag == HirExpr_ELitStr) {
+        __auto_type ty = _t1496.data.ELitStr.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_ELitBytes) {
-        __auto_type ty = _t1498.data.ELitBytes.ty;
+    } else if (_t1496.tag == HirExpr_ELitBytes) {
+        __auto_type ty = _t1496.data.ELitBytes.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_ERawStr) {
-        __auto_type ty = _t1498.data.ERawStr.ty;
+    } else if (_t1496.tag == HirExpr_ERawStr) {
+        __auto_type ty = _t1496.data.ERawStr.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_ELitChar) {
-        __auto_type ty = _t1498.data.ELitChar.ty;
+    } else if (_t1496.tag == HirExpr_ELitChar) {
+        __auto_type ty = _t1496.data.ELitChar.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_ELitBool) {
-        __auto_type ty = _t1498.data.ELitBool.ty;
+    } else if (_t1496.tag == HirExpr_ELitBool) {
+        __auto_type ty = _t1496.data.ELitBool.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_ELitNone) {
-        __auto_type ty = _t1498.data.ELitNone.ty;
+    } else if (_t1496.tag == HirExpr_ELitNone) {
+        __auto_type ty = _t1496.data.ELitNone.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_EIdent) {
-        __auto_type ty = _t1498.data.EIdent.ty;
+    } else if (_t1496.tag == HirExpr_EIdent) {
+        __auto_type ty = _t1496.data.EIdent.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_EBinOp) {
-        __auto_type ty = _t1498.data.EBinOp.ty;
+    } else if (_t1496.tag == HirExpr_EBinOp) {
+        __auto_type ty = _t1496.data.EBinOp.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_EUnaryOp) {
-        __auto_type ty = _t1498.data.EUnaryOp.ty;
+    } else if (_t1496.tag == HirExpr_EUnaryOp) {
+        __auto_type ty = _t1496.data.EUnaryOp.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_ECall) {
-        __auto_type ty = _t1498.data.ECall.ty;
+    } else if (_t1496.tag == HirExpr_ECall) {
+        __auto_type ty = _t1496.data.ECall.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_EMethodCall) {
-        __auto_type ty = _t1498.data.EMethodCall.ty;
+    } else if (_t1496.tag == HirExpr_EMethodCall) {
+        __auto_type ty = _t1496.data.EMethodCall.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_EPropAccess) {
-        __auto_type ty = _t1498.data.EPropAccess.ty;
+    } else if (_t1496.tag == HirExpr_EPropAccess) {
+        __auto_type ty = _t1496.data.EPropAccess.ty;
 #line 302 "src/hir.tr"
         if ((_tr_str_eqv((ty->name), (_tr_str_lit_len("Bits", 4LL))) && (ty->args->len > 0LL))) {
 #line 302 "src/hir.tr"
@@ -163,21 +161,21 @@ __attribute__((hot)) AstType* hir_expr_type(HirExpr* e) {
         }
 #line 303 "src/hir.tr"
         return ty;
-    } else if (_t1498.tag == HirExpr_EIndex) {
-        __auto_type ty = _t1498.data.EIndex.ty;
+    } else if (_t1496.tag == HirExpr_EIndex) {
+        __auto_type ty = _t1496.data.EIndex.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_ECast) {
-        __auto_type ty = _t1498.data.ECast.target_ty;
+    } else if (_t1496.tag == HirExpr_ECast) {
+        __auto_type ty = _t1496.data.ECast.target_ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_EFString) {
-        __auto_type ty = _t1498.data.EFString.ty;
+    } else if (_t1496.tag == HirExpr_EFString) {
+        __auto_type ty = _t1496.data.EFString.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_ETryExpr) {
-        __auto_type ty = _t1498.data.ETryExpr.ty;
+    } else if (_t1496.tag == HirExpr_ETryExpr) {
+        __auto_type ty = _t1496.data.ETryExpr.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_EClosure) {
-        __auto_type _cl_ps = _t1498.data.EClosure.params;
-__auto_type _cl_ret = _t1498.data.EClosure.ret_ty;
+    } else if (_t1496.tag == HirExpr_EClosure) {
+        __auto_type _cl_ps = _t1496.data.EClosure.params;
+__auto_type _cl_ret = _t1496.data.EClosure.ret_ty;
 #line 312 "src/hir.tr"
         AstType* _clt = AstType_init(_tr_str_lit_len("def", 3LL));
 #line 313 "src/hir.tr"
@@ -185,90 +183,88 @@ __auto_type _cl_ret = _t1498.data.EClosure.ret_ty;
 #line 314 "src/hir.tr"
         while ((_cli < _cl_ps->len)) {
 #line 315 "src/hir.tr"
-            { /* unsafe block */
+            /* unsafe block */
 #line 316 "src/hir.tr"
-                AstType** _clp = ((AstType**)_tr_c_calloc((size_t)(1LL), sizeof(AstType*)));
+            AstType** _clp = ((AstType**)_tr_c_calloc((size_t)(1LL), sizeof(AstType*)));
 #line 317 "src/hir.tr"
-                (*_clp = ((HirParam*)List_ptr_get(_cl_ps, _cli))->ty);
+            (*_clp = ((HirParam*)List_ptr_get(_cl_ps, _cli))->ty);
 #line 318 "src/hir.tr"
-                List_ptr_append(_clt->args, _clp);
-            }
+            List_ptr_append(_clt->args, _clp);
 #line 319 "src/hir.tr"
             _cli = (_cli + 1LL);
         }
 #line 320 "src/hir.tr"
-        { /* unsafe block */
+        /* unsafe block */
 #line 321 "src/hir.tr"
-            AstType** _clrp = ((AstType**)_tr_c_calloc((size_t)(1LL), sizeof(AstType*)));
+        AstType** _clrp = ((AstType**)_tr_c_calloc((size_t)(1LL), sizeof(AstType*)));
 #line 322 "src/hir.tr"
-            (*_clrp = _cl_ret);
+        (*_clrp = _cl_ret);
 #line 323 "src/hir.tr"
-            List_ptr_append(_clt->args, _clrp);
-        }
+        List_ptr_append(_clt->args, _clrp);
 #line 324 "src/hir.tr"
         return _clt;
-    } else if (_t1498.tag == HirExpr_ESuperMethodCall) {
-        __auto_type ty = _t1498.data.ESuperMethodCall.ty;
+    } else if (_t1496.tag == HirExpr_ESuperMethodCall) {
+        __auto_type ty = _t1496.data.ESuperMethodCall.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_ESuperPropAccess) {
-        __auto_type ty = _t1498.data.ESuperPropAccess.ty;
+    } else if (_t1496.tag == HirExpr_ESuperPropAccess) {
+        __auto_type ty = _t1496.data.ESuperPropAccess.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_EList) {
-        __auto_type ty = _t1498.data.EList.ty;
+    } else if (_t1496.tag == HirExpr_EList) {
+        __auto_type ty = _t1496.data.EList.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_ESet) {
-        __auto_type ty = _t1498.data.ESet.ty;
+    } else if (_t1496.tag == HirExpr_ESet) {
+        __auto_type ty = _t1496.data.ESet.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_EDict) {
-        __auto_type ty = _t1498.data.EDict.ty;
+    } else if (_t1496.tag == HirExpr_EDict) {
+        __auto_type ty = _t1496.data.EDict.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_ETuple) {
-        __auto_type ty = _t1498.data.ETuple.ty;
+    } else if (_t1496.tag == HirExpr_ETuple) {
+        __auto_type ty = _t1496.data.ETuple.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_EListComp) {
-        __auto_type ty = _t1498.data.EListComp.ty;
+    } else if (_t1496.tag == HirExpr_EListComp) {
+        __auto_type ty = _t1496.data.EListComp.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_EGeneratorExpr) {
-        __auto_type ty = _t1498.data.EGeneratorExpr.ty;
+    } else if (_t1496.tag == HirExpr_EGeneratorExpr) {
+        __auto_type ty = _t1496.data.EGeneratorExpr.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_ESlice) {
-        __auto_type ty = _t1498.data.ESlice.ty;
+    } else if (_t1496.tag == HirExpr_ESlice) {
+        __auto_type ty = _t1496.data.ESlice.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_EAwait) {
-        __auto_type ty = _t1498.data.EAwait.ty;
+    } else if (_t1496.tag == HirExpr_EAwait) {
+        __auto_type ty = _t1496.data.EAwait.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_EAwaitTimeout) {
-        __auto_type ty = _t1498.data.EAwaitTimeout.ty;
+    } else if (_t1496.tag == HirExpr_EAwaitTimeout) {
+        __auto_type ty = _t1496.data.EAwaitTimeout.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_EYield) {
-        __auto_type ty = _t1498.data.EYield.ty;
+    } else if (_t1496.tag == HirExpr_EYield) {
+        __auto_type ty = _t1496.data.EYield.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_ETry) {
-        __auto_type ty = _t1498.data.ETry.ty;
+    } else if (_t1496.tag == HirExpr_ETry) {
+        __auto_type ty = _t1496.data.ETry.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_ERange) {
-        __auto_type ty = _t1498.data.ERange.ty;
+    } else if (_t1496.tag == HirExpr_ERange) {
+        __auto_type ty = _t1496.data.ERange.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_ESizeOf) {
-        __auto_type ty = _t1498.data.ESizeOf.ty;
+    } else if (_t1496.tag == HirExpr_ESizeOf) {
+        __auto_type ty = _t1496.data.ESizeOf.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_EIfElse) {
-        __auto_type ty = _t1498.data.EIfElse.ty;
+    } else if (_t1496.tag == HirExpr_EIfElse) {
+        __auto_type ty = _t1496.data.EIfElse.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_EDo) {
-        __auto_type ty = _t1498.data.EDo.ty;
+    } else if (_t1496.tag == HirExpr_EDo) {
+        __auto_type ty = _t1496.data.EDo.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_EMatchExpr) {
-        __auto_type ty = _t1498.data.EMatchExpr.ty;
+    } else if (_t1496.tag == HirExpr_EMatchExpr) {
+        __auto_type ty = _t1496.data.EMatchExpr.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_ELoop) {
-        __auto_type ty = _t1498.data.ELoop.ty;
+    } else if (_t1496.tag == HirExpr_ELoop) {
+        __auto_type ty = _t1496.data.ELoop.ty;
         return ty;
-    } else if (_t1498.tag == HirExpr_EWhileExpr) {
-        __auto_type ty = _t1498.data.EWhileExpr.ty;
+    } else if (_t1496.tag == HirExpr_EWhileExpr) {
+        __auto_type ty = _t1496.data.EWhileExpr.ty;
         return ty;
     } else if (1) {
-        __auto_type _ = _t1498;
+        __auto_type _ = _t1496;
 #line 346 "src/hir.tr"
         /* pass */
     }
@@ -278,18 +274,17 @@ __auto_type _cl_ret = _t1498.data.EClosure.ret_ty;
 
 __attribute__((hot)) long long _tr_str_len(TrStr s) {
 #line 350 "src/hir.tr"
-    { /* unsafe block */
+    /* unsafe block */
 #line 351 "src/hir.tr"
-        char* p = ((char*)(_tr_strz(s)));
+    char* p = ((char*)(_tr_strz(s)));
 #line 352 "src/hir.tr"
-        long long i = 0LL;
+    long long i = 0LL;
 #line 353 "src/hir.tr"
-        while ((((long long)((*_TR_PTR_OFF(p, i)))) != 0LL)) {
+    while ((((long long)((*_TR_PTR_OFF(p, i)))) != 0LL)) {
 #line 354 "src/hir.tr"
-            i = (i + 1LL);
-        }
-#line 355 "src/hir.tr"
-        return i;
+        i = (i + 1LL);
     }
+#line 355 "src/hir.tr"
+    return i;
 }
 
