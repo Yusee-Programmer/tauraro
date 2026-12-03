@@ -1964,8 +1964,11 @@ def _lower_obj_call(m: LModule, lf: LFunc, mangled: str, self_vreg: int, margs: 
     lf.emit(LInst.ICall(rd, mangled, cargs))
     lf.set_vreg_type(rd, rtag)
     if rtag == 1: _fresh_mark(lf, rd)           # ARC: owned str returned by callee
-    if (rtag == 10 or rtag == 11) and m.fn_ret_owned(mangled):
-        _fresh_mark_obj(lf, rd)                 # ARC: owned object returned by callee (factory/producer)
+    if rtag == 10 or rtag == 11:
+        # ARC: every lowered `return` hands the caller its own reference (an owned local moves out,
+        # anything else is retained, see SReturn), so the result is a fresh +1: an unbound
+        # temporary is released at the statement end, a binding takes it over.
+        _fresh_mark_obj(lf, rd)
     return rd
 
 def lower_block(m: LModule, lf: LFunc, hb: HirBlock) -> bool:
@@ -6217,6 +6220,7 @@ def _lower_expr_impl(m: LModule, lf: LFunc, e: Pointer[HirExpr]) -> int:
                 lf.emit(LInst.ICall(gd, gmangled, gvregs))
                 lf.set_vreg_type(gd, grtag)
                 if grtag == 1: _fresh_mark(lf, gd)
+                if grtag == 10 or grtag == 11: _fresh_mark_obj(lf, gd)   # +1 from the callee's return
                 return gd
             if args.len > _arg_limit(m): return -1                 # System V: rdi,rsi,rdx,rcx,r8,r9
             mut rtag = m.fn_ret_tag(fn)
@@ -6246,6 +6250,8 @@ def _lower_expr_impl(m: LModule, lf: LFunc, e: Pointer[HirExpr]) -> int:
                     _fresh_mark(lf, d4wd)
                     return d4wd
                 _fresh_mark(lf, d4)                      # ARC: owned str returned by callee
+            if (rtag == 10 or rtag == 11) and not _is_runtime_fn(fn):
+                _fresh_mark_obj(lf, d4)                  # ARC: +1 from the callee's lowered `return`
             return d4
         case HirExpr.ETuple(titems, _):
             # Tuple literal -> heap block of n 8-byte slots (no tag word — the arity/types

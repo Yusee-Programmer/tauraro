@@ -11132,7 +11132,7 @@ pub class CGenerator:
                 if _ol_ty.name != "Option" and v as usize != 0 as usize: _ol_ty = hir_expr_type(v)
                 if _ol_ty.name == "Option" and _ol_ty.args.len >= 1:
                     self.coll_local_sfx.insert("@opt:" + n, self.resolve_generic_prim(_ol_ty.args.get(0).read().name))
-                    if self._is_builtin_coll_tn(_ol_ty.args.get(0).read().name): self.coll_local_ty.insert("@opt:" + n, _ol_ty.args.get(0).read())
+                    if self._is_builtin_coll_tn(_ol_ty.args.get(0).read().name) or self.is_heap_class_tn(self.resolve_generic_tyname(_ol_ty.args.get(0).read().name)): self.coll_local_ty.insert("@opt:" + n, _ol_ty.args.get(0).read())
                 # Tuple local bound to a FRESH tuple: it owns one reference per str / class slot, released at
                 # scope exit (sema only schedules the drop when the local never escapes or is reassigned).
                 if v as usize != 0 as usize and self._tuple_expr_fresh(v):
@@ -12499,7 +12499,10 @@ pub class CGenerator:
                     if self.coll_local_ty.contains("@opt:" + adn) and self.coll_local_sfx.contains("@opt:" + adn):
                         # Option.Some(<fresh collection>) (sema drops only that form): release the payload.
                         mut _ovc = _safe_c_varname(adn)
-                        mut _ovd = self.coll_release_stmt(_ovc + ".data.Some.val", self.coll_local_ty.get("@opt:" + adn))
+                        mut _ovt = self.coll_local_ty.get("@opt:" + adn)
+                        mut _ovd = ""
+                        if self._is_builtin_coll_tn(_ovt.name): _ovd = self.coll_release_stmt(_ovc + ".data.Some.val", _ovt)
+                        else: _ovd = "_tr_obj_release(" + _ovc + ".data.Some.val, " + self.obj_drop_fn(self.resolve_generic_tyname(_ovt.name)) + ");"
                         if _ovd != "": self.w(pad + "if (" + _ovc + ".tag == Option_Some) { " + _ovd + " }\n")
                     elif self.coll_local_sfx.contains("@opt:" + adn):
                         mut _ov = _safe_c_varname(adn)

@@ -7085,7 +7085,7 @@ extend Sema:
                             if not self._pc_coll_consumed(nm, b):
                                 add_names.push(nm)
                                 add_cls.push(cn)
-                    elif cn == "Option" and _ty.args.len > 0 and self._opt_some_ctor(val) and (self._opt_boxed_payload(_ty.args.get(0).read().name) or (self._is_builtin_coll_ty(_ty.args.get(0).read()) and self._opt_some_fresh_arg(val))):
+                    elif cn == "Option" and _ty.args.len > 0 and self._opt_some_ctor(val) and (self._opt_boxed_payload(_ty.args.get(0).read().name) or (self._is_builtin_coll_ty(_ty.args.get(0).read()) and self._opt_some_fresh_arg(val)) or self._opt_some_fresh_obj(val, _ty.args.get(0).read().name)):
                         # Option holding a str it boxed itself: free the box (and release the str) when the
                         # local is provably only borrowed.
                         if not self._block_has_drop_or_reassign(b, nm):
@@ -7111,6 +7111,13 @@ extend Sema:
                         if _ca_drop:
                             add_names.push(nm)
                             add_cls.push(cn + "#rc")
+                    elif cn == "Shared" and self._shared_fresh_val(val):
+                        # A local holding the strong handle `Shared[T].init(..)` / `x.clone()` created:
+                        # release it at scope exit unless something takes the handle over.
+                        if not self._block_has_drop_or_reassign(b, nm) and not self._coll_name_dropped_deep(b, nm):
+                            if not self._pc_coll_consumed(nm, b):
+                                add_names.push(nm)
+                                add_cls.push(cn)
                     elif self._pc_is_coll_tn(cn) and self._coll_fresh_val(val):
                         if not self._block_has_drop_or_reassign(b, nm) and not self._pc_name_captured(b, nm):
                             # `return nm` on some path hands the reference to the caller there (no drop is
@@ -7180,12 +7187,32 @@ extend Sema:
         if pn == "str" or pn == "Option" or pn == "Result": return true
         return self.enums.contains(pn) and not self.classes.contains(pn)
 
+    # `Option.Some(<fresh refcounted instance>)`: the Option owns the instance's only reference.
+    pub def _opt_some_fresh_obj(self, v: Pointer[HirExpr], pn: str) -> bool:
+        if v as usize == 0 as usize: return false
+        if not self._is_rc_class(pn) or self.class_method_exists(pn, "free") or self.classes.get(pn).generics.len > 0: return false
+        match v.read():
+            case HirExpr.EMethodCall(_, _, sargs, _):
+                return sargs.len == 1 and self._is_fresh_owned_producer(sargs.get(0), pn)
+            case _: return false
+
     # `Option.Some(<fresh collection>)`: the Option holds the only reference to its payload.
     pub def _opt_some_fresh_arg(self, v: Pointer[HirExpr]) -> bool:
         if v as usize == 0 as usize: return false
         match v.read():
             case HirExpr.EMethodCall(_, _, sargs, _):
                 return sargs.len == 1 and self._coll_fresh_val(sargs.get(0))
+            case _: return false
+
+    pub def _shared_fresh_val(self, v: Pointer[HirExpr]) -> bool:
+        if v as usize == 0 as usize: return false
+        match v.read():
+            case HirExpr.EMethodCall(recv, m, _, _):
+                if m == "clone": return hir_expr_type(recv).name == "Shared"
+                if m != "init" and m != "new": return false
+                match recv.read():
+                    case HirExpr.EIdent(rn, _, _): return rn == "Shared"
+                    case _: return false
             case _: return false
 
     pub def _opt_some_ctor(self, v: Pointer[HirExpr]) -> bool:
@@ -10876,6 +10903,9 @@ extend Sema:
                 self.block_depth = self.block_depth + 1
                 self.open_block()
                 mut hthen = self.lower_block(then_b)
+                # Heap locals declared in the branch are released at the branch's end (they used
+                # to leak: the function-exit drops never see a closed branch's locals).
+                self.append_block_local_drops(hthen, self.block_stack.get(self.block_stack.len - 1))
                 self.block_depth = self.block_depth - 1
                 self.close_block()
                 mut si_then_moved = self.branch_moved_buf
@@ -10907,6 +10937,7 @@ extend Sema:
                     # decl_block_id distinct so it's only dropped within its arm.
                     self.open_block()
                     mut base_else = self.lower_block(else_b)
+                    self.append_block_local_drops(base_else, self.block_stack.get(self.block_stack.len - 1))
                     self.close_block()
                     mut chain = base_else
                     mut k = elifs.len - 1
@@ -10916,6 +10947,7 @@ extend Sema:
                         self.check_bool_ctx(elif_cond, "an 'elif' condition")
                         self.open_block()
                         mut elif_body = self.lower_block(elif_c.body.read())
+                        self.append_block_local_drops(elif_body, self.block_stack.get(self.block_stack.len - 1))
                         self.close_block()
                         mut nested = HirBlock.init()
                         nested.push(box_hirstmt(HirStmt.SIf(elif_cond, elif_body, chain)))
@@ -10924,6 +10956,7 @@ extend Sema:
                     helse = chain
                 else:
                     helse = self.lower_block(else_b)
+                    self.append_block_local_drops(helse, self.block_stack.get(self.block_stack.len - 1))
                 self.block_depth = self.block_depth - 1
                 self.close_block()
                 mut si_else_moved = self.branch_moved_buf
