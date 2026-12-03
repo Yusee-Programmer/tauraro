@@ -1414,7 +1414,7 @@ pub class CGenerator:
         self.buf = self.fn_mono_body
         self.struct_buf = self.fn_mono_body
         self.proto_buf = self.fn_mono_body
-        self.w("static void* _tr_spawn_wrap_" + mono_name + "(void* _vp) { " + mono_name + "((" + cty + ")_vp); return NULL; }\n")
+        self.w("static void* _tr_spawn_wrap_" + mono_name + "(void* _vp) { " + mono_name + "(" + self._sp_unbox(cty, "_vp") + "); return NULL; }\n")
         self.fn_mono_body = self.buf
         self.buf = ob
         self.struct_buf = osb
@@ -6214,6 +6214,7 @@ pub class CGenerator:
                         mut aa_vcast = "(void*)(uintptr_t)(" + self.gen_expr(aa_call_args.get(0)) + ")"
                         if not _is_int_type(aa_aty) and aa_aty != "bool" and aa_aty != "char":
                             aa_vcast = "(void*)(" + self.gen_expr(aa_call_args.get(0)) + ")"
+                        if self._sp_is_fnval(aa_call_args.get(0)): aa_vcast = self._sp_pack_fnval(aa_call_args.get(0), false)
                         aa_code = aa_code + "_tr_atg_spawn(_tr_spawn_wrap_" + aa_fn + ", " + aa_vcast + "); "
                     else:
                         # multi-arg: heap-pack
@@ -6223,7 +6224,8 @@ pub class CGenerator:
                         while aa_ai2 < aa_na:
                             mut aa_atn = hir_expr_type(aa_call_args.get(aa_ai2)).name
                             if not _is_int_type(aa_atn) and aa_atn != "bool" and aa_atn != "char":
-                                aa_code = aa_code + "_aab" + str(aa_i) + "[" + str(aa_ai2 + 1) + "] = (long long)" + self.gen_expr(aa_call_args.get(aa_ai2)) + "; "
+                                if self._sp_is_fnval(aa_call_args.get(aa_ai2)): aa_code = aa_code + "_aab" + str(aa_i) + "[" + str(aa_ai2 + 1) + "] = " + self._sp_pack_fnval(aa_call_args.get(aa_ai2), true) + "; "
+                                else: aa_code = aa_code + "_aab" + str(aa_i) + "[" + str(aa_ai2 + 1) + "] = (long long)" + self.gen_expr(aa_call_args.get(aa_ai2)) + "; "
                             else:
                                 aa_code = aa_code + "_aab" + str(aa_i) + "[" + str(aa_ai2 + 1) + "] = (long long)(" + self.gen_expr(aa_call_args.get(aa_ai2)) + "); "
                             aa_ai2 = aa_ai2 + 1
@@ -6435,6 +6437,8 @@ pub class CGenerator:
                     if variant == "auto":
                         return "_tr_threadpool_auto()"
                 if oi_ctor_name == "Thread":
+                    if (variant == "spawn" or variant == "new") and args.len >= 1 and self._sp_fnval_target(args.get(0)):
+                        return self._sp_fnval_spawn(args.get(0), args, 1, "_tr_threadobj_spawn(%W, %B)")
                     if variant == "spawn" or variant == "new":
                         if args.len >= 2:
                             mut th2_fn_nm = ""
@@ -6445,6 +6449,7 @@ pub class CGenerator:
                             mut th2_aty = hir_expr_type(args.get(1)).name
                             if _is_int_type(th2_aty) or th2_aty == "bool" or th2_aty == "char":
                                 th2_arg_s = "(void*)(uintptr_t)(" + self.gen_expr(args.get(1)) + ")"
+                            elif self._sp_is_fnval(args.get(1)): th2_arg_s = self._sp_pack_fnval(args.get(1), false)
                             if th2_fn_nm != "":
                                 mut th2_use = th2_fn_nm
                                 if self.functions.contains(th2_fn_nm) and self._fn_open_covered(self.functions.get(th2_fn_nm)):
@@ -7799,6 +7804,8 @@ pub class CGenerator:
                 return "_tr_threadpool_new(" + tp_nw + ")"
             if method == "auto":
                 return "_tr_threadpool_auto()"
+            if method == "spawn" and args.len >= 1 and self._sp_fnval_target(args.get(0)):
+                return self._sp_fnval_spawn(args.get(0), args, 1, "_tr_threadpool_spawn(" + obj_s + ", %W, %B)")
             if method == "spawn":
                 # ThreadPool.spawn(fn, a, b, ...) - heap-pack the args like Thread.spawn does (slot 0 = result,
                 # slots 1..N = args); the wrapper emitted by prescan unpacks and frees the block. Before this the
@@ -7816,6 +7823,7 @@ pub class CGenerator:
                     mut tp_aty = hir_expr_type(args.get(1)).name
                     if _is_int_type(tp_aty) or tp_aty == "bool" or tp_aty == "char":
                         tp_arg_s = "(void*)(uintptr_t)(" + self.gen_expr(args.get(1)) + ")"
+                    elif self._sp_is_fnval(args.get(1)): tp_arg_s = self._sp_pack_fnval(args.get(1), false)
                     if tp_fn_nm != "":
                         return "_tr_threadpool_spawn(" + obj_s + ", _tr_spawn_wrap_" + tp_fn_nm + ", " + tp_arg_s + ")"
                     return "_tr_threadpool_spawn(" + obj_s + ", (void*(*)(void*))(" + tp_fn_s + "), " + tp_arg_s + ")"
@@ -7844,6 +7852,8 @@ pub class CGenerator:
                 return "_tr_asyncpool_new(" + ap_nw + ")"
             if method == "auto":
                 return "_tr_asyncpool_new(_tr_threadpool_auto_n())"
+            if method == "spawn" and args.len >= 1 and self._sp_fnval_target(args.get(0)):
+                return self._sp_fnval_spawn(args.get(0), args, 1, "_tr_asyncpool_spawn(" + obj_s + ", %W, %B)")
             if method == "spawn":
                 if args.len >= 3:
                     return self._pool_spawn_packed("_tr_asyncpool_spawn", obj_s, args)
@@ -7859,6 +7869,7 @@ pub class CGenerator:
                     mut ap_aty = hir_expr_type(args.get(1)).name
                     if _is_int_type(ap_aty) or ap_aty == "bool" or ap_aty == "char":
                         ap_arg_s = "(void*)(uintptr_t)(" + self.gen_expr(args.get(1)) + ")"
+                    elif self._sp_is_fnval(args.get(1)): ap_arg_s = self._sp_pack_fnval(args.get(1), false)
                     if ap_fn_nm != "":
                         return "_tr_asyncpool_spawn(" + obj_s + ", _tr_spawn_wrap_" + ap_fn_nm + ", " + ap_arg_s + ")"
                     return "_tr_asyncpool_spawn(" + obj_s + ", (void*(*)(void*))(" + ap_fn_s + "), " + ap_arg_s + ")"
@@ -7885,6 +7896,8 @@ pub class CGenerator:
 
         # Thread method dispatch - Thread.spawn(fn, arg), t.join(), t.detach(), Thread.sleep(ms), Thread.id()
         if t_n == "Thread" or obj_s == "Thread":
+            if method == "spawn" and args.len >= 1 and self._sp_fnval_target(args.get(0)):
+                return self._sp_fnval_spawn(args.get(0), args, 1, "_tr_threadobj_spawn(%W, %B)")
             if method == "spawn":
                 if args.len >= 3:
                     # multi-arg: heap-pack args[1..] into long long[N]
@@ -7902,7 +7915,8 @@ pub class CGenerator:
                         if _is_int_type(th_ma_aty) or th_ma_aty == "bool" or th_ma_aty == "char":
                             th_ma_s = th_ma_s + "_thab" + th_ma_tmp + "[" + str(th_ma_di) + "] = (long long)(" + self.gen_expr(args.get(th_ma_ai)) + "); "
                         else:
-                            th_ma_s = th_ma_s + "_thab" + th_ma_tmp + "[" + str(th_ma_di) + "] = (long long)(uintptr_t)(" + self.gen_expr(args.get(th_ma_ai)) + "); "
+                            if self._sp_is_fnval(args.get(th_ma_ai)): th_ma_s = th_ma_s + "_thab" + th_ma_tmp + "[" + str(th_ma_di) + "] = " + self._sp_pack_fnval(args.get(th_ma_ai), true) + "; "
+                            else: th_ma_s = th_ma_s + "_thab" + th_ma_tmp + "[" + str(th_ma_di) + "] = (long long)(uintptr_t)(" + self.gen_expr(args.get(th_ma_ai)) + "); "
                         th_ma_ai = th_ma_ai + 1
                         th_ma_di = th_ma_di + 1
                     if th_ma_fn != "":
@@ -7926,6 +7940,7 @@ pub class CGenerator:
                         # Option[T]/Result[T,E]'s generic void* payload slot hits
                         # the identical problem). Box it the same way.
                         th_arg_s = "_tr_str_box(" + self.gen_expr(args.get(1)) + ")"
+                    elif self._sp_is_fnval(args.get(1)): th_arg_s = self._sp_pack_fnval(args.get(1), false)
                     if th_fn_nm != "":
                         mut th_use = th_fn_nm
                         if self.functions.contains(th_fn_nm) and self._fn_open_covered(self.functions.get(th_fn_nm)):
@@ -10240,6 +10255,106 @@ pub class CGenerator:
 
     # -- Spawn wrapper pre-scan ------------------------------------------------
 
+    # A `def(...)` value (TrFnVal, two words) handed to a thread travels BOXED in the void* /
+    # long long slot (_tr_fnval_box at the spawn site); the wrapper unboxes and frees it.
+    pub def _sp_unbox(self, cty: str, src: str) -> str:
+        if cty == "TrFnVal": return "_tr_fnval_unbox((void*)(uintptr_t)(" + src + "))"
+        return "(" + cty + ")" + src
+
+    # Is the spawn TARGET a function value (a parameter / local / field of a `def(...)` type) rather than
+    # a named function? Such a target has no `_tr_spawn_wrap_<name>`; it goes through _sp_fnval_spawn.
+    pub def _sp_fnval_target(self, f: Pointer[HirExpr]) -> bool:
+        if _is_invalid_ptr(f as usize): return false
+        mut tn = hir_expr_type(f).name
+        if tn != "def" and tn != "lambda": return false
+        match f.read():
+            case HirExpr.EIdent(n, _, _):
+                if self.functions.contains(n) and not self.decl_vars.contains(n): return false
+            case _: pass
+        return true
+
+    # Hand a function VALUE `f` and its arguments args[first..] to a thread: pack the boxed TrFnVal and
+    # the arguments into a long long block; a wrapper per argument-type signature (emitted by the spawn
+    # prescan, _sp_fv_emit_wrapper) unpacks them with their own types and calls through the value (the
+    # closure env as the hidden first argument when non-NULL). `submit` contains %W (the wrapper) and %B
+    # (the block), e.g. "_tr_threadobj_spawn(%W, %B)".
+    pub def _sp_fv_cty(self, a: Pointer[HirExpr]) -> str:
+        mut atn = hir_expr_type(a).name
+        if _is_int_type(atn) or atn == "bool" or atn == "char": return "long long"
+        if atn == "str": return "TrStr"
+        return self.type_to_c(hir_expr_type(a))
+
+    pub def _sp_fv_name(self, args: Vec[Pointer[HirExpr]], first: int) -> str:
+        mut nm = "_tr_fvspawn"
+        mut i = first
+        while i < args.len:
+            mut c = self._sp_fv_cty(args.get(i))
+            mut m = ""
+            mut j = 0
+            while j < c.len():
+                mut ch = c.slice(j, j + 1)
+                if ch == "*": m = m + "P"
+                elif ch == " ": m = m + "_"
+                else: m = m + ch
+                j = j + 1
+            nm = nm + "_" + m
+            i = i + 1
+        return nm
+
+    pub def _sp_fv_emit_wrapper(self, args: Vec[Pointer[HirExpr]], first: int):
+        mut wn = self._sp_fv_name(args, first)
+        if self.spawn_wrappers.contains(wn): return
+        self.spawn_wrappers.insert(wn, true)
+        mut sig = ""
+        mut cargs = ""
+        mut i = first
+        while i < args.len:
+            mut k = i - first + 1
+            mut cty = self._sp_fv_cty(args.get(i))
+            if i > first:
+                sig = sig + ", "
+                cargs = cargs + ", "
+            sig = sig + cty
+            if cty == "long long": cargs = cargs + "_ab[" + str(k) + "]"
+            elif cty == "TrStr": cargs = cargs + "_tr_str_unbox((void*)(uintptr_t)_ab[" + str(k) + "])"
+            else: cargs = cargs + self._sp_unbox(cty, "_ab[" + str(k) + "]")
+            i = i + 1
+        mut dsig = sig
+        if dsig == "": dsig = "void"
+        mut esig = "void*"
+        if sig != "": esig = "void*, " + sig
+        mut eargs = "__ce"
+        if cargs != "": eargs = "__ce, " + cargs
+        self.w("static void* " + wn + "(void* _vp) { long long* _ab = (long long*)_vp; TrFnVal __cl = _tr_fnval_unbox((void*)(uintptr_t)_ab[0]); void* __ce = __cl.env; if (__ce) ((void(*)(" + esig + "))__cl.fn)(" + eargs + "); else ((void(*)(" + dsig + "))__cl.fn)(" + cargs + "); _tr_free(_ab); return NULL; }\n")
+
+    pub def _sp_fnval_spawn(self, f: Pointer[HirExpr], args: Vec[Pointer[HirExpr]], first: int, submit: str) -> str:
+        mut k = self.next_temp()
+        mut wn = self._sp_fv_name(args, first)
+        mut n = args.len - first
+        mut blk = "_fvb" + k
+        mut r = "({ long long* " + blk + " = (long long*)_tr_checked_alloc(" + str(n + 1) + " * sizeof(long long)); " + blk + "[0] = (long long)(uintptr_t)_tr_fnval_box(" + self.gen_expr(f) + "); "
+        mut i = 0
+        while i < n:
+            mut a = args.get(first + i)
+            mut cty = self._sp_fv_cty(a)
+            if cty == "long long": r = r + blk + "[" + str(i + 1) + "] = (long long)(" + self.gen_expr(a) + "); "
+            elif cty == "TrFnVal": r = r + blk + "[" + str(i + 1) + "] = " + self._sp_pack_fnval(a, true) + "; "
+            elif cty == "TrStr": r = r + blk + "[" + str(i + 1) + "] = (long long)(uintptr_t)_tr_str_box(_tr_str_retain(" + self.gen_expr(a) + ")); "
+            else: r = r + blk + "[" + str(i + 1) + "] = (long long)(uintptr_t)(" + self.gen_expr(a) + "); "
+            i = i + 1
+        return r + submit.replace("%W", wn).replace("%B", blk) + "; })"
+
+    pub def _sp_is_fnval(self, a: Pointer[HirExpr]) -> bool:
+        if _is_invalid_ptr(a as usize): return false
+        mut n = hir_expr_type(a).name
+        return n == "def" or n == "lambda"
+
+    # Pack one spawn argument into a void* (as_ll = false) or long long slot.
+    pub def _sp_pack_fnval(self, a: Pointer[HirExpr], as_ll: bool) -> str:
+        mut b = "_tr_fnval_box(" + self.gen_expr(a) + ")"
+        if as_ll: return "(long long)(uintptr_t)" + b
+        return b
+
     # The C type to cast a spawn wrapper's void* arg to: the WORKER's declared
     # param type (a shared value / x.clone() is typed as its inner T, but the
     # worker's param is Shared[T] -> _TrSharedBox*). Falls back to the arg type.
@@ -10280,6 +10395,9 @@ pub class CGenerator:
                 # unspecialized function, which is no longer emitted.
                 if self.functions.contains(fn_name) and self._fn_has_bare_class_generic(self.functions.get(fn_name)):
                     return
+                if self._sp_fnval_target(callee):
+                    self._sp_fv_emit_wrapper(args, 0)
+                    return
                 if self.spawn_wrappers.contains(fn_name): return
                 self.spawn_wrappers.insert(fn_name, true)
                 if args.len == 0:
@@ -10296,7 +10414,7 @@ pub class CGenerator:
                             mut _wf = self.functions.get(fn_name)
                             if _wf.params.len > 0:
                                 c_arg_ty = self.type_to_c(_wf.params.get(0).ty)
-                        cast_back = "(" + c_arg_ty + ")_vp"
+                        cast_back = self._sp_unbox(c_arg_ty, "_vp")
                     self.w("static void* _tr_spawn_wrap_" + fn_name + "(void* _vp) { " + self.fn_cname(fn_name) + "(" + cast_back + "); return NULL; }\n")
                 else:
                     # multi-arg: wrapper receives heap long long[N+1] where [0]=return slot, [1..N]=args
@@ -10320,7 +10438,7 @@ pub class CGenerator:
                                 mut _ma_wf = self.functions.get(fn_name)
                                 if _ma_wf.params.len > ma_ai:
                                     ma_cty = self.type_to_c(_ma_wf.params.get(ma_ai).ty)
-                            ma_call_s = ma_call_s + "(" + ma_cty + ")_ab[" + str(ma_ai + 1) + "]"
+                            ma_call_s = ma_call_s + self._sp_unbox(ma_cty, "_ab[" + str(ma_ai + 1) + "]")
                         else:
                             ma_call_s = ma_call_s + "_ab[" + str(ma_ai + 1) + "]"
                         ma_ai = ma_ai + 1
@@ -10396,7 +10514,8 @@ pub class CGenerator:
             if _is_int_type(aty) or aty == "bool" or aty == "char":
                 r = r + "_pb" + tmp + "[" + str(ai) + "] = (long long)(" + self.gen_expr(args.get(ai)) + "); "
             else:
-                r = r + "_pb" + tmp + "[" + str(ai) + "] = (long long)(uintptr_t)(" + self.gen_expr(args.get(ai)) + "); "
+                if self._sp_is_fnval(args.get(ai)): r = r + "_pb" + tmp + "[" + str(ai) + "] = " + self._sp_pack_fnval(args.get(ai), true) + "; "
+                else: r = r + "_pb" + tmp + "[" + str(ai) + "] = (long long)(uintptr_t)(" + self.gen_expr(args.get(ai)) + "); "
             ai = ai + 1
         if fn_nm != "":
             r = r + submit + "(" + obj_s + ", _tr_spawn_wrap_" + fn_nm + ", _pb" + tmp + "); })"
@@ -10425,6 +10544,7 @@ pub class CGenerator:
                             case HirExpr.EIdent(thn2, _, _): th_ctor2 = thn2
                             case _: pass
                         if th_ctor2 == "Thread" and (th_var2 == "spawn" or th_var2 == "new"):
+                            if aa_args.len >= 1 and self._sp_fnval_target(aa_args.get(0)): self._sp_fv_emit_wrapper(aa_args, 1)
                             if aa_args.len >= 1:
                                 mut th2_fn_nm = ""
                                 match aa_args.get(0).read():
@@ -10433,7 +10553,7 @@ pub class CGenerator:
                                 mut _th2_bare_fn = false
                                 if th2_fn_nm != "" and self.functions.contains(th2_fn_nm) and self._fn_has_bare_class_generic(self.functions.get(th2_fn_nm)):
                                     _th2_bare_fn = true
-                                if th2_fn_nm != "" and not _th2_bare_fn and not self.spawn_wrappers.contains(th2_fn_nm):
+                                if th2_fn_nm != "" and not _th2_bare_fn and not self.spawn_wrappers.contains(th2_fn_nm) and not self._sp_fnval_target(aa_args.get(0)):
                                     self.spawn_wrappers.insert(th2_fn_nm, true)
                                     if aa_args.len == 1:
                                         self.w("static void* _tr_spawn_wrap_" + th2_fn_nm + "(void* _vp) { (void)_vp; " + self.fn_cname(th2_fn_nm) + "(); return NULL; }\n")
@@ -10442,7 +10562,7 @@ pub class CGenerator:
                                         mut th2_sp_cast = "(long long)(uintptr_t)_vp"
                                         if not _is_int_type(th2_sp_aty) and th2_sp_aty != "bool" and th2_sp_aty != "char":
                                             mut th2_sp_cty = self._spawn_wrap_cast_ty(th2_fn_nm, aa_args.get(1))
-                                            th2_sp_cast = "(" + th2_sp_cty + ")_vp"
+                                            th2_sp_cast = self._sp_unbox(th2_sp_cty, "_vp")
                                         self.w("static void* _tr_spawn_wrap_" + th2_fn_nm + "(void* _vp) { " + self.fn_cname(th2_fn_nm) + "(" + th2_sp_cast + "); return NULL; }\n")
                     case _: pass
                 if aa_fn_n == "await_all":
@@ -10462,6 +10582,7 @@ pub class CGenerator:
                     match pool_obj.read():
                         case HirExpr.EIdent(tpn2, _, _): th_ps_nm = tpn2
                         case _: pass
+                    if th_ps_nm == "Thread" and pool_args.len >= 1 and self._sp_fnval_target(pool_args.get(0)): self._sp_fv_emit_wrapper(pool_args, 1)
                     if th_ps_nm == "Thread" and pool_args.len >= 1:
                         mut th_ps_fn = ""
                         match pool_args.get(0).read():
@@ -10470,7 +10591,7 @@ pub class CGenerator:
                         mut _th_ps_bare = false
                         if th_ps_fn != "" and self.functions.contains(th_ps_fn) and self._fn_has_bare_class_generic(self.functions.get(th_ps_fn)):
                             _th_ps_bare = true
-                        if th_ps_fn != "" and not _th_ps_bare and not self.spawn_wrappers.contains(th_ps_fn):
+                        if th_ps_fn != "" and not _th_ps_bare and not self.spawn_wrappers.contains(th_ps_fn) and not self._sp_fnval_target(pool_args.get(0)):
                             self.spawn_wrappers.insert(th_ps_fn, true)
                             if pool_args.len == 1:
                                 self.w("static void* _tr_spawn_wrap_" + th_ps_fn + "(void* _vp) { (void)_vp; " + self.fn_cname(th_ps_fn) + "(); return NULL; }\n")
@@ -10484,7 +10605,7 @@ pub class CGenerator:
                                     th_ps_cast = "_tr_str_unbox(_vp)"
                                 elif not _is_int_type(th_ps_aty) and th_ps_aty != "bool" and th_ps_aty != "char":
                                     mut th_ps_cty = self._spawn_wrap_cast_ty(th_ps_fn, pool_args.get(1))
-                                    th_ps_cast = "(" + th_ps_cty + ")_vp"
+                                    th_ps_cast = self._sp_unbox(th_ps_cty, "_vp")
                                 self.w("static void* _tr_spawn_wrap_" + th_ps_fn + "(void* _vp) { " + self.fn_cname(th_ps_fn) + "(" + th_ps_cast + "); return NULL; }\n")
                             else:
                                 # multi-arg: wrapper receives heap long long[N] where [0..N-1] = fn args
@@ -10498,7 +10619,7 @@ pub class CGenerator:
                                     mut th_ps_atn = hir_expr_type(pool_args.get(th_ps_ii + 1)).name
                                     if not _is_int_type(th_ps_atn) and th_ps_atn != "bool" and th_ps_atn != "char":
                                         mut th_ps_cty2 = self._spawn_wrap_cast_ty_n(th_ps_fn, th_ps_ii, pool_args.get(th_ps_ii + 1))
-                                        th_ps_cs = th_ps_cs + "(" + th_ps_cty2 + ")_ab[" + str(th_ps_ii) + "]"
+                                        th_ps_cs = th_ps_cs + self._sp_unbox(th_ps_cty2, "_ab[" + str(th_ps_ii) + "]")
                                     else:
                                         th_ps_cs = th_ps_cs + "_ab[" + str(th_ps_ii) + "]"
                                     th_ps_ii = th_ps_ii + 1
@@ -10511,6 +10632,7 @@ pub class CGenerator:
                 # its result, return NULL/boxed void*) - only the SUBMISSION call
                 # differs (_tr_threadpool_spawn vs _tr_asyncpool_spawn, below).
                 if pool_meth == "spawn" and (hir_expr_type(pool_obj).name == "ThreadPool" or hir_expr_type(pool_obj).name == "AsyncPool"):
+                    if pool_args.len >= 1 and self._sp_fnval_target(pool_args.get(0)): self._sp_fv_emit_wrapper(pool_args, 1)
                     if pool_args.len >= 1:
                         # Build a synthetic ECall with fn as callee and remaining args as args
                         mut sp_fn_nm = ""
@@ -10518,7 +10640,7 @@ pub class CGenerator:
                             case HirExpr.EIdent(spn, _, _): sp_fn_nm = spn
                             case _: pass
                         if sp_fn_nm != "":
-                            if not self.spawn_wrappers.contains(sp_fn_nm):
+                            if not self.spawn_wrappers.contains(sp_fn_nm) and not self._sp_fnval_target(pool_args.get(0)):
                                 self.spawn_wrappers.insert(sp_fn_nm, true)
                                 if pool_args.len == 1:
                                     self.w("static void* _tr_spawn_wrap_" + sp_fn_nm + "(void* _vp) { (void)_vp; " + self.fn_cname(sp_fn_nm) + "(); return NULL; }\n")
@@ -10527,7 +10649,7 @@ pub class CGenerator:
                                     mut sp_cast = "(long long)(uintptr_t)_vp"
                                     if not _is_int_type(sp_aty) and sp_aty != "bool" and sp_aty != "char":
                                         mut sp_cty = self._spawn_wrap_cast_ty(sp_fn_nm, pool_args.get(1))
-                                        sp_cast = "(" + sp_cty + ")_vp"
+                                        sp_cast = self._sp_unbox(sp_cty, "_vp")
                                     self.w("static void* _tr_spawn_wrap_" + sp_fn_nm + "(void* _vp) { " + self.fn_cname(sp_fn_nm) + "(" + sp_cast + "); return NULL; }\n")
                                 else:
                                     mut sp_na = pool_args.len - 1
@@ -10544,7 +10666,7 @@ pub class CGenerator:
                                         mut sp_atn2 = hir_expr_type(pool_args.get(sp_ii + 1)).name
                                         if not _is_int_type(sp_atn2) and sp_atn2 != "bool" and sp_atn2 != "char":
                                             mut sp_ct2 = self._spawn_wrap_cast_ty_n(sp_fn_nm, sp_ii, pool_args.get(sp_ii + 1))
-                                            sp_cs = sp_cs + "(" + sp_ct2 + ")_ab[" + str(sp_ii + 1) + "]"
+                                            sp_cs = sp_cs + self._sp_unbox(sp_ct2, "_ab[" + str(sp_ii + 1) + "]")
                                         else:
                                             sp_cs = sp_cs + "_ab[" + str(sp_ii + 1) + "]"
                                         sp_ii = sp_ii + 1
@@ -12113,7 +12235,11 @@ pub class CGenerator:
                         match callee.read():
                             case HirExpr.EIdent(n, _, _): sp_fn = n
                             case _: pass
-                        if sp_fn == "":
+                        if self._sp_fnval_target(callee):
+                            mut _fvs_sub = "_tr_thread_detach(_tr_thread_start(%W, %B))"
+                            if self.in_task_group > 0: _fvs_sub = "_tr_tg_push(_tr_thread_start(%W, %B))"
+                            self.w(pad + self._sp_fnval_spawn(callee, args, 0, _fvs_sub) + ";\n")
+                        elif sp_fn == "":
                             self.w(pad + self.gen_expr(e) + "; /* spawn: inline */\n")
                         elif args.len == 0:
                             if self.in_task_group > 0:
@@ -12125,6 +12251,7 @@ pub class CGenerator:
                             mut void_cast = "(void*)(uintptr_t)(" + self.gen_expr(args.get(0)) + ")"
                             if not _is_int_type(arg_ty_n) and arg_ty_n != "bool" and arg_ty_n != "char":
                                 void_cast = "(void*)(" + self.gen_expr(args.get(0)) + ")"
+                            if self._sp_is_fnval(args.get(0)): void_cast = self._sp_pack_fnval(args.get(0), false)
                             if self.in_task_group > 0:
                                 self.w(pad + "_tr_tg_push(_tr_thread_start(_tr_spawn_wrap_" + sp_fn + ", " + void_cast + "));\n")
                             else:
@@ -12136,7 +12263,9 @@ pub class CGenerator:
                             mut sp_ai = 0
                             while sp_ai < sp_nargs:
                                 mut sp_atn = hir_expr_type(args.get(sp_ai)).name
-                                if not _is_int_type(sp_atn) and sp_atn != "bool" and sp_atn != "char":
+                                if self._sp_is_fnval(args.get(sp_ai)):
+                                    self.w(pad + "  _sa[" + str(sp_ai + 1) + "] = " + self._sp_pack_fnval(args.get(sp_ai), true) + ";\n")
+                                elif not _is_int_type(sp_atn) and sp_atn != "bool" and sp_atn != "char":
                                     self.w(pad + "  _sa[" + str(sp_ai + 1) + "] = (long long)" + self.gen_expr(args.get(sp_ai)) + ";\n")
                                 else:
                                     self.w(pad + "  _sa[" + str(sp_ai + 1) + "] = (long long)(" + self.gen_expr(args.get(sp_ai)) + ");\n")

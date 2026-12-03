@@ -3192,6 +3192,11 @@ extend Sema:
             else: self._t3_strict_crossing(inner_nm)
         elif self._t7_scoped(arg_ty, a):
             self.error("[T-7] '" + arg_ty.name + "' is a plain reference-counted class shared with another thread — it is not 'Send' under --strict (this is exactly why Rust's 'Rc' is '!Send').\n      FIX: share it as 'Shared[" + arg_ty.name + "]' (atomic refcount, like Rust's 'Arc'), 'Mutex[" + arg_ty.name + "]' for exclusive access, or make the spawn its last use (it then moves into the thread).")
+        elif self._is_fn_value_arg(a):
+            # A function VALUE carries no data of its own: whether it may run on another thread is its
+            # EFFECT (does it touch unsynchronised globals? does a closure capture the spawning frame?),
+            # which racecheck checks wherever it is handed to a thread (roadmap 3.2).
+            pass
         elif not self.is_sendable_ty(arg_ty) and not (self.expr_is_borrow(a) and self.tg_depth > 0):
             # A value no other code can reach (a fresh local whose last use this spawn is, never aliased)
             # may be HANDED to a scoped thread even when it is unsynchronised (Send, not Sync): the thread
@@ -3222,6 +3227,18 @@ extend Sema:
                 self.error("[T-3] '" + cn + "' crosses a thread boundary but has the unsynchronised mutable field '" + fd.name + ": " + fd.ty.read().name + "': it is written after construction, so two threads holding the object can race on it.\n      FIX: make it 'Atomic[" + fd.ty.read().name + "]' (or share the object as Mutex[" + cn + "]), or only set it while building the object, before it is shared.")
                 return
             fi = fi + 1
+
+    pub def _is_fn_value_arg(self, e: Pointer[HirExpr]) -> bool:
+        if _is_invalid_ptr(e as usize): return false
+        mut tn = hir_expr_type(e).name
+        match e.read():
+            case HirExpr.EIdent(nm, _, _):
+                mut sym = self.resolve(nm)
+                if sym.name == "": return false
+                if sym.kind == SymbolKind.SFunction: return true
+                if (tn == "def" or tn == "lambda") and sym.kind == SymbolKind.SVariable: return true
+            case _: pass
+        return false
 
     pub def _expr_is_mut_borrow(self, e: Pointer[HirExpr]) -> bool:
         if _is_invalid_ptr(e as usize): return false
@@ -14548,7 +14565,7 @@ extend Sema:
                         if self.expr_is_borrow(hl.get(_tsi)):
                             self.error("[T-6] a borrow (`ref`/`mut ref`) cannot be passed to Thread.spawn: the borrowed value may be mutated or freed by another thread, or outlive its source.\n      FIX: pass an owned value, a `Shared[T]`, or a `Mutex[T]`/`Atomic[T]` handle instead of a borrow.")
                         mut _tsa_ty = hir_expr_type(hl.get(_tsi))
-                        if not self.is_sendable_ty(_tsa_ty):
+                        if not self.is_sendable_ty(_tsa_ty) and not self._is_fn_value_arg(hl.get(_tsi)):
                             self.error("[T-1] Type '" + _tsa_ty.name + "' is not Sendable and cannot be passed to Thread.spawn.\n      FIX: Wrap in Mutex[" + _tsa_ty.name + "] for exclusive access, or add 'implements Sendable' to '" + _tsa_ty.name + "' to confirm it is thread-safe.")
                         elif self._t7_direct(_tsa_ty, hl.get(_tsi)):
                             self.error("[T-7] '" + _tsa_ty.name + "' is a plain reference-counted class that the spawning frame keeps (and releases) while the thread started by Thread.spawn may still use it: the thread can outlive the frame, and nothing serialises the two holders.\n      FIX: make the spawn the last use of the value (it then moves into the thread), or share it as 'Shared[" + _tsa_ty.name + "]' (atomic refcount, like Rust's 'Arc').")
@@ -14564,7 +14581,7 @@ extend Sema:
                         if self.expr_is_borrow(hl.get(_psi)):
                             self.error("[T-6] a borrow (`ref`/`mut ref`) cannot be passed to ThreadPool.spawn: the borrowed value may be mutated or freed by another thread, or outlive its source.\n      FIX: pass an owned value, a `Shared[T]`, or a `Mutex[T]`/`Atomic[T]` handle instead of a borrow.")
                         mut _psa_ty = hir_expr_type(hl.get(_psi))
-                        if not self.is_sendable_ty(_psa_ty):
+                        if not self.is_sendable_ty(_psa_ty) and not self._is_fn_value_arg(hl.get(_psi)):
                             self.error("[T-1] Type '" + _psa_ty.name + "' is not Sendable and cannot be passed to ThreadPool.spawn.\n      FIX: Wrap in Mutex[" + _psa_ty.name + "] for exclusive access, or add 'implements Sendable' to '" + _psa_ty.name + "' to confirm it is thread-safe.")
                         elif self._t7_direct(_psa_ty, hl.get(_psi)):
                             self.error("[T-7] '" + _psa_ty.name + "' is a plain reference-counted class that the spawning frame keeps (and releases) while the thread started by ThreadPool.spawn may still use it: the thread can outlive the frame, and nothing serialises the two holders.\n      FIX: make the spawn the last use of the value (it then moves into the thread), or share it as 'Shared[" + _psa_ty.name + "]' (atomic refcount, like Rust's 'Arc').")
@@ -14586,7 +14603,7 @@ extend Sema:
                         if self.expr_is_borrow(hl.get(_asi)):
                             self.error("[T-6] a borrow (`ref`/`mut ref`) cannot be passed to AsyncPool.spawn: the borrowed value may be mutated or freed by another thread, or outlive its source.\n      FIX: pass an owned value, a `Shared[T]`, or a `Mutex[T]`/`Atomic[T]` handle instead of a borrow.")
                         mut _asa_ty = hir_expr_type(hl.get(_asi))
-                        if not self.is_sendable_ty(_asa_ty):
+                        if not self.is_sendable_ty(_asa_ty) and not self._is_fn_value_arg(hl.get(_asi)):
                             self.error("[T-1] Type '" + _asa_ty.name + "' is not Sendable and cannot be passed to AsyncPool.spawn.\n      FIX: Wrap in Mutex[" + _asa_ty.name + "] for exclusive access, or add 'implements Sendable' to '" + _asa_ty.name + "' to confirm it is thread-safe.")
                         elif self._t7_direct(_asa_ty, hl.get(_asi)):
                             self.error("[T-7] '" + _asa_ty.name + "' is a plain reference-counted class that the spawning frame keeps (and releases) while the thread started by AsyncPool.spawn may still use it: the thread can outlive the frame, and nothing serialises the two holders.\n      FIX: make the spawn the last use of the value (it then moves into the thread), or share it as 'Shared[" + _asa_ty.name + "]' (atomic refcount, like Rust's 'Arc').")

@@ -7352,6 +7352,12 @@ static inline long long _tr_idict_len(TrIDict* d) { return d ? (long long)d->len
  * garbage read from inside the function's own machine code. This struct form
  * has no pointer-bit dependency and is portable to every target. */
 typedef struct { void* fn; void* env; } TrFnVal;
+/* A function value handed to another thread (Thread.spawn(f, ..), a spawn argument of a def(...) type):
+ * it does not fit a pointer-sized slot, so it travels boxed; the receiving wrapper unboxes (and frees)
+ * it. A closure's env is the closure's own heap environment (racecheck rejects closures that capture
+ * the spawning frame, [T-6]). */
+static inline void* _tr_fnval_box(TrFnVal v) { TrFnVal* p = (TrFnVal*)_tr_checked_alloc(sizeof(TrFnVal)); *p = v; return (void*)p; }
+static inline TrFnVal _tr_fnval_unbox(void* p) { TrFnVal v = { 0, 0 }; if (p) { v = *(TrFnVal*)p; _tr_free(p); } return v; }
 
 /* List_TrFnVal: vector of function values (Vec[def(...)->R]). Predefined
  * here so codegen needn't lazily emit it (mirrors List_TrTuple below). */
