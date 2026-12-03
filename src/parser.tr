@@ -664,6 +664,8 @@ extend Parser:
             case Token.LBracket:
                 self.pos = self.pos + 1
                 mut t = AstType.init(name)
+                if self.peek() == Token.RBracket:
+                    self.emit_diag("empty type argument list in '" + name + "[]'", "name the type argument(s), e.g. " + name + "[int].")
                 mut going = True
                 while going:
                     match self.peek():

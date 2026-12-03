@@ -6134,14 +6134,15 @@ extend Sema:
                         mut _ea_j = 0
                         while _ea_j < _ea_ms.len:
                             mut em = _ea_ms.get(_ea_j)
+                            mut _ema = -1   # static (no self): the arity is not checked here
                             if em.params.len > 0 and em.params.get(0).name == "self":
-                                mut _ema = em.params.len - 1
+                                _ema = em.params.len - 1
                                 mut _emv = 0
                                 while _emv < em.params.len:
                                     if em.params.get(_emv).is_variadic: _ema = -1
                                     _emv = _emv + 1
-                                if self.enum_method_arity.contains(_ea_t + "." + em.name): _ema = -1
-                                self.enum_method_arity.insert(_ea_t + "." + em.name, _ema)
+                            if self.enum_method_arity.contains(_ea_t + "." + em.name): _ema = -1
+                            self.enum_method_arity.insert(_ea_t + "." + em.name, _ema)
                             _ea_j = _ea_j + 1
                 case _: pass
             _ea_i = _ea_i + 1
@@ -13553,6 +13554,7 @@ extend Sema:
                         match base.read():
                             case Expr.EIdent(gn):
                                 self.check_explicit_type_arg_count(gn, idx)
+                                if self.classes.contains(gn) and self.resolve(gn).kind != SymbolKind.SVariable: self.check_type_arg_expr(idx)
                                 if gn == "alloc" or gn == "dealloc":
                                     if not self.cur_fn_is_lib: self.pf_trigger = true
                                     if gn == "alloc" and hl.len >= 1:
@@ -13898,6 +13900,9 @@ extend Sema:
                             if free_sym.name != "": self.mark_freed(free_nm)
                         case _: pass
                 mut hobj_ty = hir_expr_type(hobj)
+                # raw-pointer methods on a str (`s.offset(0)`): a str is not a Pointer
+                if hobj_ty.name == "str" and (method == "offset" or method == "read" or method == "write") and not self.class_method_exists("str", method) and self.firm_family(hobj) == "str":
+                    self.error("[E-1] No method '" + method + "' found on type 'str' (it is a raw-pointer method).\n      FIX: index the string (s[i]) or iterate it; for raw bytes take a pointer explicitly: (s as Pointer[char]).offset(i) inside 'unsafe:'.")
                 # instance method of a user enum (`Level.Error.at_least(x)`): the argument count must match
                 if self.enums.contains(hobj_ty.name) and self.enum_method_arity.contains(hobj_ty.name + "." + method):
                     mut _ema_w = self.enum_method_arity.get(hobj_ty.name + "." + method)
@@ -14573,6 +14578,16 @@ extend Sema:
                             _gi5 = _gi5 + 1
                 elif self.enums.contains(hobj_ty.name):
                     ret_ty = AstType.init(hobj_ty.name)
+                    # `E.Nope()` on a user enum: neither a variant nor a method of it
+                    if hobj_ty.name != "Option" and hobj_ty.name != "Result" and not self.classes.contains(hobj_ty.name) and not self.ambiguous_classes.contains(hobj_ty.name) and not self.is_universal_method(method):
+                        mut _ev_ed = self.enums.get(hobj_ty.name)
+                        mut _ev_ok = self.enum_has_method(_ev_ed, method) or self.enum_method_arity.contains(hobj_ty.name + "." + method) or self.fn_defs.contains(hobj_ty.name + "_" + method)
+                        mut _ev_i = 0
+                        while _ev_i < _ev_ed.variants.len:
+                            if _ev_ed.variants.get(_ev_i).name == method: _ev_ok = true
+                            _ev_i = _ev_i + 1
+                        if not _ev_ok:
+                            self.error("[E-1] '" + hobj_ty.name + "' has no variant or method '" + method + "'.\n      FIX: check the spelling (variants: " + hobj_ty.name + ".<Variant>, methods: value.<method>()).")
                     # Builtin generic enum ctors carry the payload's CONCRETE type so a
                     # later `case Option.Some(v):` can bind `v` with the right type
                     # (Option.Some(2.5) -> Option[float], Result.Err(e) -> Result[void, E]).
