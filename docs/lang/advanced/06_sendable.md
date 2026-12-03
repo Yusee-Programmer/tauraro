@@ -83,7 +83,7 @@ mut ch: Chan[MyClass] = Chan[MyClass].init(16)
 | a **user class** | If its fields are | Structural: Sendable when every field is (no `implements` needed). A class with a `List` field is Send but not shareable. |
 | a **plain class** handed to a *detached* thread | Only if moved | `Thread.spawn`/`ThreadPool.spawn`/`AsyncPool.spawn` may outlive the spawning frame, so a class argument must be moved in (its last use) or shared through `Shared[T]` (`[T-7]`). Under `--strict` the same holds for `task_group` spawns (Rust's `Rc: !Send`). |
 | a **borrow** `ref T` / `mut ref T` | Inside `task_group:` only (`ref`) | A detached thread may outlive the borrow (`[T-6]`). `task_group:` threads are scoped — joined before the block exits — so they may take a shared `ref`, never a `mut ref`. |
-| a **function value** | If thread-safe | A function handed to a thread (directly, or through any function that spawns or calls its function-typed parameter on another thread) must not touch an unsynchronised module-level `mut` (`[T-8]`). |
+| a **function value** | If thread-safe | A named function (or a local/parameter/field holding one) may be handed to a thread (`Thread.spawn(f)`, `pool.spawn(f, x)`, a `def` spawn argument) when its effect touches no unsynchronised module-level `mut` (`[T-8]`) — directly, or through any function that spawns or calls its function-typed parameter on another thread. A closure is `[T-6]`: it captures the spawning frame. |
 
 ---
 

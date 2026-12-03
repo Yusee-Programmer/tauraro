@@ -582,7 +582,9 @@ def worker():
 direct calls, methods and function values. A function-typed parameter that a function
 spawns, calls on another thread, or hands on to such a parameter is *thread-run*, so
 every caller must pass a thread-safe function — a user-written spawn wrapper inherits
-the rule, like Rust's `F: Send` bound:
+the rule, like Rust's `F: Send` bound. A call through a local, a global, a `def` field or a
+collection element reaches the functions ever stored there; a closure handed to a thread
+is `[T-6]` (it captures the spawning frame):
 
 ```python
 def run_bg(f: def() -> void) -> Thread:
