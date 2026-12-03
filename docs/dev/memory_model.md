@@ -138,10 +138,10 @@ optimization, never as a correctness prerequisite.
   returns, so a borrowed alias in this or a calling frame never dangles;
   `_trdrop_T` releases the field) and locals bound to an alias (`ys = obj.items`,
   `ys = xs`, `ys = grid[i]`: sema wraps the value in the `_tr_coll_retain`
-  intrinsic and drops the local when nothing takes it over). Still on the
-  escape-analysis path: collections nested in collections (inserts and copies do
-  not retain them yet, so element descriptors stop at a nested collection),
-  `Option`/`Result`/tuple/enum payloads, closure captures and generic containers.
+  intrinsic and drops the local when nothing takes it over). Nested collections are co-owned by their container (every insert and
+  copy retains; element descriptors recurse). Still on the escape-analysis path:
+  `Result`/tuple/enum payloads, `Option` payloads not built in place, closure
+  captures and generic class instances.
   Sema's `compute_coll_fresh` infers which functions return a fresh collection;
   codegen moves those results into an owning slot and retains anything else.
 - ~234 manual `_tr_c_free`/`_tr_free` sites (~150 in `.tr`, rest vendored

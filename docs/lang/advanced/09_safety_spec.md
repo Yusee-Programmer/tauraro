@@ -68,9 +68,10 @@ strong reference cycles, are leaked rather than risk a use-after-free (G-04).
 Collections now carry a reference count (`List`/`Dict`/`Set` headers end in a
 `size_t __rc`): a collection stored in a class field is co-owned by the field and
 released by the owner's drop glue, and a local bound to an alias of a collection
-takes its own reference, so those forms are no longer leaked. Nested collections,
-`Option`/`Result`/tuple/enum payloads and generic containers are still on the
-escape-analysis path (roadmap 1.2, in progress).
+takes its own reference, so those forms are no longer leaked; nested collections
+are co-owned by their container. `Result`/tuple/enum payloads, closure captures
+and generic class instances are still on the escape-analysis path (roadmap 1.2,
+in progress).
 
 > **Draft — target restatement of INV-2 (roadmap 1.6). Not yet in force.** It
 > becomes the normative INV-2 only once collections are refcounted with drop glue
@@ -129,9 +130,9 @@ Under `--strict`, the compiler enforces:
   leak (its refcounts never reach zero); `--strict` rejects it (break it with a
   `Weak[T]`/`Pointer[T]` non-owning edge). With `[U-1]` this removes the cycle and
   manual-allocation leak sources. It does **not** yet make a `--strict` program
-  leak-free: a collection whose ownership the analysis cannot track (nested in
-  another collection, in an `Option`/`Result`/tuple/enum payload, in a generic
-  container) is still leaked (G-04). Collections are refcounted and collection
+  leak-free: a collection whose ownership the analysis cannot track (in a
+  `Result`/tuple/enum payload, a closure capture or a generic class instance) is
+  still leaked (G-04). Collections are refcounted and collection
   fields own their value, so total leak-freedom under `--strict` is reached as the
   remaining payload kinds move onto the refcount (roadmap 1.2).
 

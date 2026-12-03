@@ -109,7 +109,6 @@
 97_str_substr_split
 arc_escaping_closures
 chan_str_tuple_fstring
-dict_coll_value_borrow
 enum_payload_drop
 gen_multi_let_fresh_obj_arg
 generic_2param_class_get_return_ty
