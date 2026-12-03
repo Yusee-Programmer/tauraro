@@ -627,7 +627,7 @@ pub class CGenerator:
         self.wlt("static inline void " + dn + "_clear(" + dn + "* d){ if(!d) return; for(size_t i=0;i<d->cap;i++){ " + node + "* n=d->buckets[i]; while(n){ " + node + "* nx=n->next; " + keyfree + "_tr_free(n); n=nx; } if(d->buckets) d->buckets[i]=NULL; } d->len=0; }\n")
         self.wlt("static inline List_" + vname + "* " + dn + "_values(" + dn + "* d){ List_" + vname + "* l=List_" + vname + "_new(); if(d){ for(size_t i=0;i<d->cap;i++){ " + node + "* n=d->buckets[i]; while(n){ List_" + vname + "_append(l,n->value); n=n->next; } } } return l; }\n")
         if is_str:
-            self.wlt("static inline List_TrStr* " + dn + "_keys(" + dn + "* d){ List_TrStr* l=List_TrStr_new(); if(d){ for(size_t i=0;i<d->cap;i++){ " + node + "* n=d->buckets[i]; while(n){ List_TrStr_append(l,_tr_str_lit(n->key)); n=n->next; } } } return l; }\n")
+            self.wlt("static inline List_TrStr* " + dn + "_keys(" + dn + "* d){ List_TrStr* l=List_TrStr_new(); if(d){ for(size_t i=0;i<d->cap;i++){ " + node + "* n=d->buckets[i]; while(n){ List_TrStr_append_owned(l,_tr_str_wrap(_tr_str_dup_owned(n->key))); n=n->next; } } } return l; }\n")
         else:
             self.wlt("static inline List_i64* " + dn + "_keys(" + dn + "* d){ List_i64* l=List_i64_new(); if(d){ for(size_t i=0;i<d->cap;i++){ " + node + "* n=d->buckets[i]; while(n){ List_i64_append(l,n->key); n=n->next; } } } return l; }\n")
 
@@ -12408,8 +12408,25 @@ pub class CGenerator:
                             self.w(pad + "{ TrMap* " + bw + "d = " + d_s + ";\n")
                             self.w(pad + "  if (" + bw + "d) for (size_t " + bw + "b = 0; " + bw + "b < " + bw + "d->cap; " + bw + "b++)\n")
                             self.w(pad + "  for (_DictNode* " + bw + "n = " + bw + "d->buckets[" + bw + "b]; " + bw + "n; " + bw + "n = " + bw + "n->next) {\n")
-                            self.w(pad + "    TrStr " + cvar + " = _tr_str_lit(" + bw + "n->key);\n")
+                            # The borrowed view dangles once the dict is freed, so when the body may
+                            # store the key (append/insert/set/field store/return), bind an owned copy
+                            # instead and release it when the iteration ends.
+                            mut _dk_saved = self.buf
+                            self.buf = StringBuilder.init(256)
                             self.gen_block(body, indent + 2)
+                            mut _dk_body = self.buf.to_string().as_str()
+                            self.buf = _dk_saved
+                            mut _dk_store = _tr_str_contains(_dk_body, cvar) and (_tr_str_contains(_dk_body, "_append") or _tr_str_contains(_dk_body, "_insert") or _tr_str_contains(_dk_body, "_push") or _tr_str_contains(_dk_body, "_set(") or _tr_str_contains(_dk_body, "_add(") or _tr_str_contains(_dk_body, "_send(") or _tr_str_contains(_dk_body, "return") or _tr_str_contains(_dk_body, "= " + cvar + ";") or _tr_str_contains(_dk_body, "_tr_str_retain(" + cvar + ")"))
+                            if not _dk_store:
+                                self.w(pad + "    TrStr " + cvar + " = _tr_str_lit(" + bw + "n->key);\n")
+                                self.w(_dk_body)
+                            elif _tr_str_contains(_dk_body, "return"):
+                                self.w(pad + "    TrStr " + cvar + " = _tr_str_wrap(_tr_str_dup_owned(" + bw + "n->key));\n")
+                                self.w(_dk_body)
+                                self.w(pad + "    _tr_str_release(" + cvar + ");\n")
+                            else:
+                                self.w(pad + "    TrStr " + cvar + " __attribute__((cleanup(_tr_str_cleanup))) = _tr_str_wrap(_tr_str_dup_owned(" + bw + "n->key));\n")
+                                self.w(_dk_body)
                             self.w(pad + "  }\n")
                             self.w(pad + "}\n")
                             return
@@ -12629,14 +12646,27 @@ pub class CGenerator:
                         self.w(pad + "  for (size_t " + tmp + "_bi = 0; " + tmp + "_bi < " + tmp + "_d->cap; " + tmp + "_bi++) {\n")
                         self.w(pad + "    _DictNode* " + tmp + "_nd = " + tmp + "_d->buckets[" + tmp + "_bi];\n")
                         self.w(pad + "    while (" + tmp + "_nd) {\n")
-                        self.w(pad + "      TrStr " + di_v0 + " = _tr_str_lit(" + tmp + "_nd->key);\n")
+                        mut _di_saved = self.buf
+                        self.buf = StringBuilder.init(256)
+                        self.gen_block(body, indent + 3)
+                        mut _di_body = self.buf.to_string().as_str()
+                        self.buf = _di_saved
+                        # a key the body stores must outlive the dict: bind an owned copy then
+                        mut _di_store = _tr_str_contains(_di_body, di_v0) and (_tr_str_contains(_di_body, "_append") or _tr_str_contains(_di_body, "_insert") or _tr_str_contains(_di_body, "_push") or _tr_str_contains(_di_body, "_set(") or _tr_str_contains(_di_body, "_add(") or _tr_str_contains(_di_body, "_send(") or _tr_str_contains(_di_body, "return") or _tr_str_contains(_di_body, "= " + di_v0 + ";") or _tr_str_contains(_di_body, "_tr_str_retain(" + di_v0 + ")"))
+                        if not _di_store:
+                            self.w(pad + "      TrStr " + di_v0 + " = _tr_str_lit(" + tmp + "_nd->key);\n")
+                        elif _tr_str_contains(_di_body, "return"):
+                            self.w(pad + "      TrStr " + di_v0 + " = _tr_str_wrap(_tr_str_dup_owned(" + tmp + "_nd->key));\n")
+                        else:
+                            self.w(pad + "      TrStr " + di_v0 + " __attribute__((cleanup(_tr_str_cleanup))) = _tr_str_wrap(_tr_str_dup_owned(" + tmp + "_nd->key));\n")
                         if di_val_c == "void*" or di_val_c == "void":
                             self.w(pad + "      void* " + di_v1 + " = " + tmp + "_nd->value;\n")
                         elif di_val_c == "TrStr":
                             self.w(pad + "      TrStr " + di_v1 + " = _tr_str_unbox(" + tmp + "_nd->value);\n")
                         else:
                             self.w(pad + "      " + di_val_c + " " + di_v1 + " = (" + di_val_c + ")(uintptr_t)" + tmp + "_nd->value;\n")
-                        self.gen_block(body, indent + 3)
+                        self.w(_di_body)
+                        if _di_store and _tr_str_contains(_di_body, "return"): self.w(pad + "      _tr_str_release(" + di_v0 + ");\n")
                         self.w(pad + "      " + tmp + "_nd = " + tmp + "_nd->next;\n")
                         self.w(pad + "    }\n")
                         self.w(pad + "  }\n")

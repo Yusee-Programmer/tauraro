@@ -675,6 +675,7 @@ pub class Sema:
     pub no_heap: bool                   # --no-heap: reject heap-allocating constructs -> [H-1] error (bare-metal zero-heap guarantee)
     pub heap_boxes_tuples: bool         # true when the selected backend heap-allocates tuples/enums (llvm/native). The C backend keeps them as stack value structs, so under --no-heap it allows them; the other backends must reject them to keep the zero-heap guarantee honest.
     pub mutating_methods: Map[str, bool] # "ClassName.method" -> true if it stores into self.<field> (implicit-borrow check)
+    pub enum_method_arity: Map[str, int]   # "Enum.method" -> parameter count without self (-1: variadic / overloaded)
     pub fn_coll_fresh:   Map[str, bool] # collection-ownership inference: fn/method key -> every return path yields a FRESH collection the caller owns (see compute_coll_fresh)
     pub pc_ret_ok_name:  str            # _param_consumed_*: a bare `return <this name>` does not count as consuming it (compute_coll_fresh)
     pub fn_tuple_fresh:  Map[str, bool] # tuple-ownership inference: fn/method key -> every return path builds a fresh tuple (see compute_tuple_fresh)
@@ -869,6 +870,7 @@ extend Sema:
         s.no_heap                = false
         s.heap_boxes_tuples      = false
         s.mutating_methods       = Map[str, bool].init(32)
+        s.enum_method_arity      = Map[str, int].init(8)
         s.fn_ret_owned           = Map[str, bool].init(64)
         s.fn_tuple_fresh         = Map[str, bool].init(64)
         s.fn_coll_fresh          = Map[str, bool].init(64)
@@ -6123,6 +6125,26 @@ extend Sema:
         if self.strict_mode:
             self.check_ownership_cycles(prog)
 
+        # Argument counts of user-enum instance methods (`extend E: def m(self, ...)`), for [E-4].
+        mut _ea_i = 0
+        while _ea_i < prog.decls.len:
+            match prog.decls.get(_ea_i).read():
+                case Decl.DExtend(_ea_t, _ea_ms):
+                    if self.enums.contains(_ea_t):
+                        mut _ea_j = 0
+                        while _ea_j < _ea_ms.len:
+                            mut em = _ea_ms.get(_ea_j)
+                            if em.params.len > 0 and em.params.get(0).name == "self":
+                                mut _ema = em.params.len - 1
+                                mut _emv = 0
+                                while _emv < em.params.len:
+                                    if em.params.get(_emv).is_variadic: _ema = -1
+                                    _emv = _emv + 1
+                                if self.enum_method_arity.contains(_ea_t + "." + em.name): _ema = -1
+                                self.enum_method_arity.insert(_ea_t + "." + em.name, _ema)
+                            _ea_j = _ea_j + 1
+                case _: pass
+            _ea_i = _ea_i + 1
         # Implicit-borrow support (--strict only, additive): pre-compute which methods
         # mutate self, so the borrow checker can flag `a.mutate()` while `a` is borrowed.
         # Runs AFTER register_decl so `extend T` methods are included; keyed "Type.method".
@@ -11509,7 +11531,26 @@ extend Sema:
                 while poi < pors.len:
                     self.check_pattern_subject(pors.get(poi), hsubj)
                     poi = poi + 1
+            case Pattern.PVariant(vt, vv): self.check_variant_subject(vt, vv, fam)
+            case Pattern.PVariantBind(vt, vv, _): self.check_variant_subject(vt, vv, fam)
+            case Pattern.PVariantBindMany(vt, vv, _): self.check_variant_subject(vt, vv, fam)
+            case Pattern.PVariantNested(vt, vv, _): self.check_variant_subject(vt, vv, fam)
             case _: pass
+
+    # A variant pattern against a value that is certainly a scalar, or a variant Option/Result lacks.
+    pub def check_variant_subject(self, vt: str, vv: str, fam: str):
+        if fam == "int" or fam == "float" or fam == "bool" or fam == "str" or fam == "List" or fam == "Dict" or fam == "Tuple":
+            self.error("[E-5] Type mismatch: this 'case' pattern is the enum variant '" + vt + "." + vv + "' but the matched value is " + self.family_word(fam) + ".\n      FIX: match the value against patterns of its own type, or match the enum value you meant.")
+            return
+        if (vt == "Option" or vt == "Result") and not self.enums.contains(vt) and not self.classes.contains(vt):
+            mut vs = self.match_variants_of(vt)
+            mut found = false
+            mut vi = 0
+            while vi < vs.len:
+                if vs.get(vi) == vv: found = true
+                vi = vi + 1
+            if not found and vv != "some" and vv != "none" and vv != "ok" and vv != "err":
+                self.error("[E-1] '" + vt + "' has no variant '" + vv + "'.\n      FIX: the variants of " + vt + " are " + (if vt == "Option": "Some and None" else: "Ok and Err") + ".")
 
     # The variant names a `match` on `ty_name` must cover: a user enum's, or the built-in
     # Option / Result (empty for any other type).
@@ -13462,6 +13503,10 @@ extend Sema:
                                     mut _lf = self.firm_family(hl.get(0))
                                     if _lf == "int" or _lf == "float" or _lf == "bool" or _lf == "None":
                                         self.error("[E-5] Type mismatch: len() needs a string, list, dict or set, but is given " + self.family_word(_lf) + ".\n      FIX: len() counts elements; for a number use str(x).len() or compare the value directly.")
+                                if (n == "int" or n == "float") and hl.len == 1:
+                                    mut _cf = self.firm_family(hl.get(0))
+                                    if _cf == "Tuple" or _cf == "List" or _cf == "Dict" or _cf == "None":
+                                        self.error("[E-5] Type mismatch: " + n + "() converts a number, string or bool, but is given " + self.family_word(_cf) + ".\n      FIX: convert one element (e.g. " + n + "(t[0])), or check that the value is the one you meant.")
                             if self.extern_defs.contains(n) and not self.fn_defs.contains(n) and self.resolve(n).kind != SymbolKind.SVariable:
                                 self.check_call_args(self.extern_defs.get(n), hl, 0, "'" + n + "()'")
                             if self.fn_defs.contains(n):
@@ -13853,6 +13898,11 @@ extend Sema:
                             if free_sym.name != "": self.mark_freed(free_nm)
                         case _: pass
                 mut hobj_ty = hir_expr_type(hobj)
+                # instance method of a user enum (`Level.Error.at_least(x)`): the argument count must match
+                if self.enums.contains(hobj_ty.name) and self.enum_method_arity.contains(hobj_ty.name + "." + method):
+                    mut _ema_w = self.enum_method_arity.get(hobj_ty.name + "." + method)
+                    if _ema_w >= 0 and _ema_w != hl.len:
+                        self.error("[E-4] '" + hobj_ty.name + "." + method + "()' takes " + _ema_w.to_str() + " argument(s) but " + hl.len.to_str() + " given.\n      FIX: call it with exactly " + _ema_w.to_str() + " argument(s) (see its definition).")
                 if hobj_ty.name == "void" and not self.is_universal_method(method):
                     mut _vr_call = false
                     match obj.read():
