@@ -15105,6 +15105,7 @@ extend Sema:
                 mut hitems = Vec[Pointer[HirExpr]].init(items.len)
                 mut n = 0
                 while n < items.len:
+                    self.check_not_type_value(items.get(n))   # `[Item]`: a type is not a list element
                     hitems.push(self.lower_expr(items.get(n)))
                     self.check_not_void_call(hitems.get(n), "a list element")
                     n = n + 1
