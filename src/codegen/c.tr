@@ -4824,6 +4824,13 @@ pub class CGenerator:
             # and is fixed instead: only a value that's actually being handed to a
             # longer-lived container needs its own retain; a value merely bound to a
             # local and read/forwarded needs none, exactly like `.get(i)` already works.
+            # RETURNING `coll[i]` is different: the caller of a user method treats the
+            # result as owned (_is_user_borrow_wrapper_call), so the function must hand back
+            # its own reference, exactly like `return self.items.get(i)` above (std xlsx
+            # `cell_at` returned `self.cells[i]` unretained and its caller released it).
+            case HirExpr.EIndex(_, _, _):
+                if is_return: return "_tr_obj_retain(" + s + ")"
+                return s
             case _:
                 return s
 
