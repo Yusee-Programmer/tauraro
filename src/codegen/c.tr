@@ -5942,6 +5942,23 @@ pub class CGenerator:
         s = s + bv + "->x, " + bv + "->y, " + bv + "->z); })"
         return s
 
+    # `fnref, arg` for a detached spawn. An argument sema marked as MOVED into the thread (its last
+    # use here, see sema._check_detached_arg) is owned by the thread: a trampoline runs the worker and
+    # then releases it (it used to leak, so the object's `__del__` never ran).
+    pub def _spawn_owned(self, fnref: str, arg_s: str, a: Pointer[HirExpr]) -> str:
+        if _is_invalid_ptr(a as usize): return fnref + ", " + arg_s
+        match a.read():
+            case HirExpr.ECall(cal, cargs, cty):
+                match cal.read():
+                    case HirExpr.EIdent(cn, _, _):
+                        if cn == "_tr_spawn_moved" and cargs.len == 1:
+                            mut tn = self.resolve_generic_tyname(cty.name)
+                            if self.is_heap_class_tn(tn) and not self.has_method(tn, "free"):
+                                return "_tr_owned_spawn_tramp, _tr_owned_spawn_pack(" + fnref + ", " + arg_s + ", " + self.obj_drop_fn(tn) + ")"
+                    case _: pass
+            case _: pass
+        return fnref + ", " + arg_s
+
     pub def gen_call(self, callee: Pointer[HirExpr], args: Vec[Pointer[HirExpr]], call_ty: AstType) -> str:
         # kernel_launch("name", grid, block, args...): rewrite into a cached kernel
         # load + per-arg bind (typed by the @kernel's signature) + launch.
@@ -5950,6 +5967,7 @@ pub class CGenerator:
                 if _kl_n == "kernel_launch": return self.gen_kernel_launch(args)
                 # sema's collection-ARC intrinsic (apply_borrow_drops): the local bound to an alias
                 # takes its own reference.
+                if _kl_n == "_tr_spawn_moved" and args.len == 1: return self.gen_expr(args.get(0))
                 if _kl_n == "_tr_coll_retain" and args.len == 1:
                     return "((" + self.type_to_c(call_ty) + ")_tr_coll_retain(" + self.gen_expr(args.get(0)) + "))"
                 # A rebound collection local: its value is parked on the frame's autorelease stack.
@@ -6513,7 +6531,7 @@ pub class CGenerator:
                                     if _thn != "":
                                         th2_use = _thn
                                         self._emit_open_spawn_wrapper(th2_use, th2_fn_nm)
-                                return "_tr_threadobj_spawn(_tr_spawn_wrap_" + th2_use + ", " + th2_arg_s + ")"
+                                return "_tr_threadobj_spawn(" + self._spawn_owned("_tr_spawn_wrap_" + th2_use, th2_arg_s, args.get(1)) + ")"
                             return "_tr_threadobj_spawn((void*(*)(void*))(" + self.gen_expr(args.get(0)) + "), " + th2_arg_s + ")"
                         elif args.len == 1:
                             mut th2_fn_nm2 = ""
@@ -7896,7 +7914,7 @@ pub class CGenerator:
                         tp_arg_s = "(void*)(uintptr_t)(" + self.gen_expr(args.get(1)) + ")"
                     elif self._sp_is_fnval(args.get(1)): tp_arg_s = self._sp_pack_fnval(args.get(1), false)
                     if tp_fn_nm != "":
-                        return "_tr_threadpool_spawn(" + obj_s + ", _tr_spawn_wrap_" + tp_fn_nm + ", " + tp_arg_s + ")"
+                        return "_tr_threadpool_spawn(" + obj_s + ", " + self._spawn_owned("_tr_spawn_wrap_" + tp_fn_nm, tp_arg_s, args.get(1)) + ")"
                     return "_tr_threadpool_spawn(" + obj_s + ", (void*(*)(void*))(" + tp_fn_s + "), " + tp_arg_s + ")"
                 elif args.len == 1:
                     mut tp_fn2_s = self.gen_expr(args.get(0))
@@ -7942,7 +7960,7 @@ pub class CGenerator:
                         ap_arg_s = "(void*)(uintptr_t)(" + self.gen_expr(args.get(1)) + ")"
                     elif self._sp_is_fnval(args.get(1)): ap_arg_s = self._sp_pack_fnval(args.get(1), false)
                     if ap_fn_nm != "":
-                        return "_tr_asyncpool_spawn(" + obj_s + ", _tr_spawn_wrap_" + ap_fn_nm + ", " + ap_arg_s + ")"
+                        return "_tr_asyncpool_spawn(" + obj_s + ", " + self._spawn_owned("_tr_spawn_wrap_" + ap_fn_nm, ap_arg_s, args.get(1)) + ")"
                     return "_tr_asyncpool_spawn(" + obj_s + ", (void*(*)(void*))(" + ap_fn_s + "), " + ap_arg_s + ")"
                 elif args.len == 1:
                     mut ap_fn2_s = self.gen_expr(args.get(0))
@@ -8019,7 +8037,7 @@ pub class CGenerator:
                             if _thn_m != "":
                                 th_use = _thn_m
                                 self._emit_open_spawn_wrapper(th_use, th_fn_nm)
-                        return "_tr_threadobj_spawn(_tr_spawn_wrap_" + th_use + ", " + th_arg_s + ")"
+                        return "_tr_threadobj_spawn(" + self._spawn_owned("_tr_spawn_wrap_" + th_use, th_arg_s, args.get(1)) + ")"
                     return "_tr_threadobj_spawn((void*(*)(void*))(" + self.gen_expr(args.get(0)) + "), " + th_arg_s + ")"
                 elif args.len == 1:
                     mut th_fn_nm2 = ""

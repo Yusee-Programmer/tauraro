@@ -4485,6 +4485,12 @@ extend Sema:
             case HirExpr.EIdent(nm, _, _):
                 if self._is_transfer(e, false):
                     self.mark_moved(nm)
+                    # the thread owns the moved instance: codegen releases it after the worker returns
+                    if not is_str:
+                        mut _sm_args = Vec[Pointer[HirExpr]].init(1)
+                        _sm_args.push(box_hirexpr(e.read()))
+                        unsafe:
+                            e.write(HirExpr.ECall(box_hirexpr(HirExpr.EIdent("_tr_spawn_moved", ty, false)), _sm_args, ty))
                     return
                 if is_str:
                     self.error("[T-12] '" + nm + "' is a `str` the spawning function still owns, but " + api + " starts a DETACHED thread that may outlive this frame: the frame releases '" + nm + "' when it returns, under the running thread (use-after-free).\n      FIX: make the spawn the last use of '" + nm + "' (it then moves into the thread), pass a copy made just for the thread, or use `task_group:`/`spawn` (scoped: joined before the frame exits).")
