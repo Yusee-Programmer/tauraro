@@ -6393,6 +6393,7 @@ extend Sema:
         # suppressed for locals that are only BORROWED (never consumed) by their callees.
         self.apply_coll_park(hp)
         self.apply_borrow_drops(hp)
+        self.apply_coll_return_retain(hp)
         self.check_free_fn_method_c_name_collisions(hp)
         self.check_generic_insts()
         self.run_ptrflow(hp)
@@ -6595,8 +6596,9 @@ extend Sema:
                     case HirExpr.EIdent(rn, _, _):
                         if self.classes.contains(rn): rt = rn
                     case _: pass
+                # (an override has the same collection return type, so it returns +1 too)
                 mut k = rt + "." + m
-                return self.fn_coll_fresh.contains(k) and self.fn_coll_fresh.get(k) and self.fn_coll_fresh.contains("." + m) and self.fn_coll_fresh.get("." + m)
+                return self.fn_coll_fresh.contains(k) and self.fn_coll_fresh.get(k)
             case _: return false
 
     # Record every binding of a name in `b`: names bound only by fresh SLet/SAssign go in
@@ -6684,6 +6686,12 @@ extend Sema:
             case _: pass
 
     pub def _coll_ret_fresh(self, f: HirFunction, e: Pointer[HirExpr]) -> bool:
+        # Every `return` of a collection-returning function hands the caller its own reference
+        # (apply_coll_return_retain retains anything that is not already owned), so the result
+        # is always fresh.
+        return true
+
+    pub def _coll_ret_fresh_old(self, f: HirFunction, e: Pointer[HirExpr]) -> bool:
         if e as usize == 0 as usize: return false
         if self._coll_fresh_val(e): return true
         match e.read():
@@ -6763,8 +6771,6 @@ extend Sema:
         while pi < fns.len:
             mut hf2 = fns.get(pi)
             hf2.returns_fresh_coll = self.fn_coll_fresh.get(keys.get(pi))
-            if hf2.class_name != "":
-                hf2.returns_fresh_coll = hf2.returns_fresh_coll and self.fn_coll_fresh.get("." + hf2.name)
             pi = pi + 1
 
     pub def compute_tuple_fresh(self, hp: HirProgram):
@@ -7594,6 +7600,137 @@ extend Sema:
                 case HirStmt.SUnsafe(ub): self._coll_park_rewrite(ub, nm, ty)
                 case _: pass
             i = i + 1
+
+    # ---- Collection returns hand back an owned reference (roadmap 1.2 item 4) ----
+    # `return self.items` / `return param` / `return xs[i]` returned a BORROW: once the owner overwrote
+    # or dropped the collection, the caller's copy dangled (the self-host's MvCtx `return cx.errs`
+    # crashed once field overwrites released the old list). Retain every returned collection that
+    # the function does not already own (a local bound only to owned values transfers).
+    pub def apply_coll_return_retain(self, hp: HirProgram):
+        mut fi = 0
+        while fi < hp.functions.len:
+            self._coll_ret_retain_fn(hp.functions.get(fi))
+            fi = fi + 1
+        mut ci = 0
+        while ci < hp.classes.len:
+            mut c = hp.classes.get(ci)
+            if c.generics.len == 0:
+                mut mi = 0
+                while mi < c.methods.len:
+                    self._coll_ret_retain_fn(c.methods.get(mi))
+                    mi = mi + 1
+            ci = ci + 1
+
+    pub def _coll_ret_retain_fn(self, f: HirFunction):
+        if f.body as usize == 0 as usize: return
+        if not self._coll_fresh_fn_ok(f): return
+        self._coll_ret_retain_block(f, f.body, f.ret_ty)
+
+    pub def _coll_ret_retain_block(self, f: HirFunction, b: HirBlock, ty: AstType):
+        if b as usize == 0 as usize: return
+        mut i = 0
+        while i < b.stmts.len:
+            mut sp = b.stmts.get(i)
+            match sp.read():
+                case HirStmt.SReturn(rv):
+                    if rv as usize != 0 as usize and not self._coll_ret_owned(f, rv):
+                        mut rargs = Vec[Pointer[HirExpr]].init(1)
+                        rargs.push(box_hirexpr(rv.read()))
+                        unsafe:
+                            rv.write(HirExpr.ECall(box_hirexpr(HirExpr.EIdent("_tr_coll_retain", ty, false)), rargs, ty))
+                case HirStmt.SIf(_, tb, eb):
+                    self._coll_ret_retain_block(f, tb, ty)
+                    self._coll_ret_retain_block(f, eb, ty)
+                case HirStmt.SWhile(_, wb): self._coll_ret_retain_block(f, wb, ty)
+                case HirStmt.SFor(_, _, fb): self._coll_ret_retain_block(f, fb, ty)
+                case HirStmt.SForUnpack(_, _, fub): self._coll_ret_retain_block(f, fub, ty)
+                case HirStmt.SMatch(_, arms):
+                    mut ai = 0
+                    while ai < arms.len:
+                        self._coll_ret_retain_block(f, arms.get(ai).body, ty)
+                        ai = ai + 1
+                case HirStmt.SUnsafe(ub): self._coll_ret_retain_block(f, ub, ty)
+                case HirStmt.SWith(_, _, wb2): self._coll_ret_retain_block(f, wb2, ty)
+                case HirStmt.STaskGroup(tgb): self._coll_ret_retain_block(f, tgb, ty)
+                case HirStmt.STry(tb2, catches, fb2):
+                    self._coll_ret_retain_block(f, tb2, ty)
+                    self._coll_ret_retain_block(f, fb2, ty)
+                    mut ci = 0
+                    while ci < catches.len:
+                        self._coll_ret_retain_block(f, catches.get(ci).read().body, ty)
+                        ci = ci + 1
+                case _: pass
+            i = i + 1
+
+    # The returned value already carries a reference the caller may take over.
+    pub def _coll_ret_owned(self, f: HirFunction, rv: Pointer[HirExpr]) -> bool:
+        if self._coll_fresh_val(rv): return true
+        match rv.read():
+            case HirExpr.ELitNone(_): return true
+            case HirExpr.ECall(cal, _, _):
+                match cal.read():
+                    case HirExpr.EIdent(cn, _, _): return cn == "_tr_coll_retain" or cn == "_tr_coll_park" or cn == "_tr_coll_park_retain"
+                    case _: return false
+            case HirExpr.EIdent(nm, _, _):
+                mut pi = 0
+                while pi < f.params.len:
+                    if f.params.get(pi).name == nm: return false
+                    pi = pi + 1
+                if self._coll_count_plain(f.body, nm) == 0: return false
+                if self._coll_count_plain(f.body, nm) != self._coll_count_binds(f.body, nm): return false
+                return self._coll_binds_owned(f.body, nm)
+            case _: return false
+
+    # Every SLet / SAssign binding of `nm` in `b` is an owned value (fresh, or a retain / park intrinsic).
+    pub def _coll_binds_owned(self, b: HirBlock, nm: str) -> bool:
+        if b as usize == 0 as usize: return true
+        mut i = 0
+        while i < b.stmts.len:
+            mut sp = b.stmts.get(i)
+            match sp.read():
+                case HirStmt.SLet(ln, _, _, _, _, _, lv):
+                    if ln == nm and not self._coll_owned_rhs(lv): return false
+                case HirStmt.SAssign(t, av):
+                    match t.read():
+                        case HirExpr.EIdent(an, _, _):
+                            if an == nm and not self._coll_owned_rhs(av): return false
+                        case _: pass
+                case HirStmt.SIf(_, tb, eb):
+                    if not self._coll_binds_owned(tb, nm) or not self._coll_binds_owned(eb, nm): return false
+                case HirStmt.SWhile(_, wb):
+                    if not self._coll_binds_owned(wb, nm): return false
+                case HirStmt.SFor(_, _, fb):
+                    if not self._coll_binds_owned(fb, nm): return false
+                case HirStmt.SForUnpack(_, _, fub):
+                    if not self._coll_binds_owned(fub, nm): return false
+                case HirStmt.SMatch(_, arms):
+                    mut ai = 0
+                    while ai < arms.len:
+                        if not self._coll_binds_owned(arms.get(ai).body, nm): return false
+                        ai = ai + 1
+                case HirStmt.SUnsafe(ub):
+                    if not self._coll_binds_owned(ub, nm): return false
+                case HirStmt.SWith(_, _, wb2):
+                    if not self._coll_binds_owned(wb2, nm): return false
+                case HirStmt.STry(tb2, catches, fb2):
+                    if not self._coll_binds_owned(tb2, nm) or not self._coll_binds_owned(fb2, nm): return false
+                    mut ci = 0
+                    while ci < catches.len:
+                        if not self._coll_binds_owned(catches.get(ci).read().body, nm): return false
+                        ci = ci + 1
+                case _: pass
+            i = i + 1
+        return true
+
+    pub def _coll_owned_rhs(self, v: Pointer[HirExpr]) -> bool:
+        if v as usize == 0 as usize: return false
+        if self._coll_fresh_val(v): return true
+        match v.read():
+            case HirExpr.ECall(cal, _, _):
+                match cal.read():
+                    case HirExpr.EIdent(cn, _, _): return cn == "_tr_coll_retain" or cn == "_tr_coll_park" or cn == "_tr_coll_park_retain"
+                    case _: return false
+            case _: return false
 
     pub def _pc_is_any_ident(self, e: Pointer[HirExpr]) -> bool:
         if e as usize == 0 as usize: return false

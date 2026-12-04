@@ -3199,7 +3199,13 @@ pub class CGenerator:
             case HirExpr.EUnaryOp(op, expr, _): return self.gen_unary(op, expr)
             case HirExpr.ECall(callee, args, call_ty): return self.gen_call(callee, args, call_ty)
             case HirExpr.EMethodCall(o, m, a, ty): return self.gen_method_call(o, m, a, ty)
-            case HirExpr.EPropAccess(o, p, _): return self.gen_prop_access(o, p)
+            case HirExpr.EPropAccess(o, p, pty):
+                # `make().v` (a scalar field of a fresh instance): bind the instance to a temporary
+                # released after the statement (the read copies the scalar out), else it leaked.
+                mut _pn = self.resolve_generic_prim(pty.name)
+                if self._is_fresh_obj_expr(o) and (_is_int_type(_pn) or _is_float_type(_pn) or _pn == "int" or _pn == "float" or _pn == "bool" or _pn == "char"):
+                    return self.gen_prop_access(self.order_operand(o, true), p)
+                return self.gen_prop_access(o, p)
             case HirExpr.EIndex(o, idx, _): return self.gen_index(o, idx)
             case HirExpr.ESizeOf(target_ty, _):
                 mut sizeof_cty = self.type_to_c(target_ty)
@@ -6085,6 +6091,11 @@ pub class CGenerator:
                     mut fl_ct = self.type_to_c(hir_expr_type(arg0))
                     mut fl_t = "_fl" + self.next_temp()
                     return "({ " + fl_ct + " " + fl_t + " = " + self.gen_expr(arg0) + "; long long " + fl_t + "n = (long long)" + fl_t + "->len; " + fl_ct.slice(0, fl_ct.length() - 1) + "_free(" + fl_t + "); " + fl_t + "n; })"
+                if self._is_builtin_coll_tn(arg0_ty_n) and self._coll_expr_fresh(arg0) and self.coll_desc(hir_expr_type(arg0)) != "":
+                    # len(make_list()): the fresh collection is released once its length is read.
+                    mut fc_ct = self.type_to_c(hir_expr_type(arg0))
+                    mut fc_t = "_flc" + self.next_temp()
+                    return "({ " + fc_ct + " " + fc_t + " = " + self.gen_expr(arg0) + "; long long " + fc_t + "n = (long long)" + fc_t + "->len; " + self.coll_release_stmt(fc_t, hir_expr_type(arg0)) + " " + fc_t + "n; })"
                 return self.gen_expr(arg0) + "->len"
             return "0LL"
 
@@ -7475,6 +7486,16 @@ pub class CGenerator:
         # Only when the result cannot borrow from the receiver (a retained class instance, a scalar, a str).
         if self._is_fresh_obj_expr(obj) and self._result_independent_of_recv(call_ty):
             obj = self.order_operand(obj, true)
+        elif self._is_builtin_coll_tn(hir_expr_type(obj).name) and self._coll_expr_fresh(obj) and self.coll_desc(hir_expr_type(obj)) != "":
+            # `f().len()` / `make_list().contains(x)`: a fresh collection used only as the receiver of a
+            # call with a scalar (or no) result is released after the statement.
+            mut _rcn = self.resolve_generic_prim(call_ty.name)
+            if _rcn == "" or _rcn == "void" or _is_int_type(_rcn) or _is_float_type(_rcn) or _rcn == "int" or _rcn == "float" or _rcn == "bool" or _rcn == "char":
+                mut _rct = "_rcv" + self.next_temp()
+                self.wrap_temp_decls.push(self.type_to_c(hir_expr_type(obj)) + " " + _rct + " = (" + self.gen_expr(obj) + ")")
+                self.wrap_obj_names.push(_rct)
+                self.wrap_obj_drops.push("@coll" + self.coll_desc(hir_expr_type(obj)))
+                obj = box_hirexpr(HirExpr.EIdent(_rct, hir_expr_type(obj), false))
         if args.len > 0:
             mut parts = Vec[Pointer[HirExpr]].init(args.len + 1)
             parts.push(obj)
@@ -12822,7 +12843,13 @@ pub class CGenerator:
             case HirExpr.EList(_, _): _lit_free = true
             case _: pass
         if self._is_fresh_list_do(iter): _lit_free = true
-        if _lit_free and (iter_ty.name == "List" or iter_ty.name == "Vec") and iter_ty.args.len > 0:
+        mut _fc_rel = ""
+        if not _lit_free and self._is_builtin_coll_tn(iter_ty.name) and self._coll_expr_fresh(iter): _fc_rel = self.coll_release_stmt(tmp + "_col", iter_ty)
+        if _fc_rel != "":
+            # `for x in make_list()`: the fresh collection (and the elements it co-owns) is released
+            # once the loop is done (an early `return` from the body still leaks it).
+            self.w(pad + "  " + _fc_rel + "\n")
+        elif _lit_free and (iter_ty.name == "List" or iter_ty.name == "Vec") and iter_ty.args.len > 0:
             mut _lf_et = self.resolve_generic_tyname(iter_ty.args.get(0).read().name)
             if self.is_heap_class_tn(_lf_et) and not self.has_method(_lf_et, "free") and not self.interfaces.contains(_lf_et) and elem_c != "__auto_type" and elem_c != "TrStr":
                 self.w(pad + "  List_ptr_free_obj((List_ptr*)" + tmp + "_col, " + self.obj_drop_fn(_lf_et) + ");\n")
@@ -14853,6 +14880,20 @@ pub class CGenerator:
         self.w(self.emit_tier_hooks(prog))
         self.w("#include \"tauraro_types.h\"\n\n")
 
+        # Register the module-level globals BEFORE any function body is generated: a method of a
+        # main-module class assigning one (`cnt = cnt + 1`) was emitted as a new shadowing local
+        # (the registration below ran after the class bodies), so the write was silently lost.
+        mut _mgv = 0
+        if not _is_invalid_ptr(prog as usize) and not _is_invalid_ptr(prog.top_level_stmts as usize):
+            while _mgv < prog.top_level_stmts.len:
+                match prog.top_level_stmts.get(_mgv).read():
+                    case HirStmt.SLet(_mgn, _, _, _, _, _, _): self.global_vars.insert(_mgn, true)
+                    case HirStmt.SAssign(_mgt, _):
+                        match _mgt.read():
+                            case HirExpr.EIdent(_mgn2, _, _): self.global_vars.insert(_mgn2, true)
+                            case _: pass
+                    case _: pass
+                _mgv = _mgv + 1
         # Emit spawn + async wrappers (static thread-entry functions) before any function body
         self.prescan_spawns(prog)
         self.prescan_awaits(prog)
