@@ -2134,7 +2134,7 @@ __attribute__((hot)) List_TrStr* mv_run_fn(MvCtx* cx, HirFunction* hf) {
     mv_block(cx, hf->body, st);
 #line 923 "src/movecheck.tr"
     _tr_obj_release(st, _trdrop_MvState);
-    return cx->errs;
+    return ((List_TrStr*)_tr_coll_retain(cx->errs));
 }
 
 __attribute__((hot)) void mv_add_sig(MvCtx* cx, HirFunction* f, TrStr key, List_TrStr* cgens) {

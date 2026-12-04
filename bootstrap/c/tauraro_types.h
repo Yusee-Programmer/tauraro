@@ -5097,6 +5097,7 @@ __attribute__((hot)) void Sema__coll_bind_scan(Sema* self, HirBlock* b, TrMap* f
 __attribute__((hot)) void Sema__coll_bind_scan_stmt(Sema* self, HirStmt* sp, TrMap* fresh, TrMap* other);
 __attribute__((hot)) void Sema__coll_pat_names(Sema* self, Pattern p, TrMap* other);
 __attribute__((hot)) bool Sema__coll_ret_fresh(Sema* self, HirFunction* f, HirExpr* e);
+__attribute__((hot)) bool Sema__coll_ret_fresh_old(Sema* self, HirFunction* f, HirExpr* e);
 __attribute__((hot)) void Sema_compute_coll_fresh(Sema* self, HirProgram* hp);
 __attribute__((hot)) void Sema_compute_tuple_fresh(Sema* self, HirProgram* hp);
 __attribute__((hot)) bool Sema__ret_yields_fresh_closure(Sema* self, HirExpr* e);
@@ -5131,6 +5132,12 @@ __attribute__((hot)) bool Sema__coll_bound_by_pattern(Sema* self, HirBlock* b, T
 __attribute__((hot)) long long Sema__coll_count_plain(Sema* self, HirBlock* b, TrStr nm);
 __attribute__((hot)) void Sema__coll_park_wrap(Sema* self, HirExpr* val, AstType* ty);
 __attribute__((hot)) void Sema__coll_park_rewrite(Sema* self, HirBlock* b, TrStr nm, AstType* ty);
+__attribute__((hot)) void Sema_apply_coll_return_retain(Sema* self, HirProgram* hp);
+__attribute__((hot)) void Sema__coll_ret_retain_fn(Sema* self, HirFunction* f);
+__attribute__((hot)) void Sema__coll_ret_retain_block(Sema* self, HirFunction* f, HirBlock* b, AstType* ty);
+__attribute__((hot)) bool Sema__coll_ret_owned(Sema* self, HirFunction* f, HirExpr* rv);
+__attribute__((hot)) bool Sema__coll_binds_owned(Sema* self, HirBlock* b, TrStr nm);
+__attribute__((hot)) bool Sema__coll_owned_rhs(Sema* self, HirExpr* v);
 __attribute__((hot)) bool Sema__pc_is_any_ident(Sema* self, HirExpr* e);
 __attribute__((hot)) bool Sema__pc_is_coll_tn(Sema* self, TrStr tn);
 __attribute__((hot)) bool Sema__pc_fresh_coll(Sema* self, HirExpr* v);
