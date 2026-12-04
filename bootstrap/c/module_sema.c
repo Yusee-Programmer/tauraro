@@ -34279,86 +34279,88 @@ __auto_type ty = _t5021.data.ECast.ty;
 #line 15184 "src/sema.tr"
         while ((n < items->len)) {
 #line 15185 "src/sema.tr"
-            List_ptr_append(hitems, Sema_lower_expr(self, ((Expr*)List_ptr_get(items, n))));
+            Sema_check_not_type_value(self, ((Expr*)List_ptr_get(items, n)));
 #line 15186 "src/sema.tr"
-            Sema_check_not_void_call(self, ((HirExpr*)List_ptr_get(hitems, n)), _tr_str_lit_len("a list element", 14LL));
+            List_ptr_append(hitems, Sema_lower_expr(self, ((Expr*)List_ptr_get(items, n))));
 #line 15187 "src/sema.tr"
+            Sema_check_not_void_call(self, ((HirExpr*)List_ptr_get(hitems, n)), _tr_str_lit_len("a list element", 14LL));
+#line 15188 "src/sema.tr"
             n = (n + 1LL);
         }
-#line 15188 "src/sema.tr"
-        AstType* list_ty = AstType_init(_tr_str_lit_len("List", 4LL));
 #line 15189 "src/sema.tr"
-        if ((hitems->len > 1LL)) {
+        AstType* list_ty = AstType_init(_tr_str_lit_len("List", 4LL));
 #line 15190 "src/sema.tr"
-            bool _hl_str = false;
+        if ((hitems->len > 1LL)) {
 #line 15191 "src/sema.tr"
-            bool _hl_num = false;
+            bool _hl_str = false;
 #line 15192 "src/sema.tr"
-            long long _hl_i = 0LL;
+            bool _hl_num = false;
 #line 15193 "src/sema.tr"
-            while ((_hl_i < hitems->len)) {
+            long long _hl_i = 0LL;
 #line 15194 "src/sema.tr"
+            while ((_hl_i < hitems->len)) {
+#line 15195 "src/sema.tr"
                 TrStr _hl_f = Sema_firm_family(self, ((HirExpr*)List_ptr_get(hitems, _hl_i)));
-#line 15195 "src/sema.tr"
+#line 15196 "src/sema.tr"
                 if (_tr_str_eqv((_hl_f), (_tr_str_lit_len("str", 3LL)))) {
-#line 15195 "src/sema.tr"
+#line 15196 "src/sema.tr"
                     _hl_str = true;
                 }
-#line 15196 "src/sema.tr"
+#line 15197 "src/sema.tr"
                 if ((_tr_str_eqv((_hl_f), (_tr_str_lit_len("int", 3LL))) || _tr_str_eqv((_hl_f), (_tr_str_lit_len("float", 5LL))))) {
-#line 15196 "src/sema.tr"
+#line 15197 "src/sema.tr"
                     _hl_num = true;
                 }
-#line 15197 "src/sema.tr"
+#line 15198 "src/sema.tr"
                 _hl_i = (_hl_i + 1LL);
                 _tr_str_release(_hl_f);
             }
-#line 15198 "src/sema.tr"
-            if ((_hl_str && _hl_num)) {
 #line 15199 "src/sema.tr"
+            if ((_hl_str && _hl_num)) {
+#line 15200 "src/sema.tr"
                 Sema_error(self, _tr_str_lit_len("[E-5] Type mismatch: a list literal mixes strings and numbers.\n      FIX: a list holds one element type; convert the items (str(x) / int(s)) or use separate lists.", 163LL));
             }
         }
-#line 15200 "src/sema.tr"
-        if ((hitems->len > 0LL)) {
 #line 15201 "src/sema.tr"
-            { void* _cfn_t5512 = (void*)((void*)List_ptr_new()); void* _cfo_t5512 = (void*)(list_ty->args); list_ty->args = (List_ptr*)_cfn_t5512; _tr_ar_coll(_cfo_t5512, ({ static const _TrDropDesc _tdd_t5511 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t5511; })); }
+        if ((hitems->len > 0LL)) {
 #line 15202 "src/sema.tr"
+            { void* _cfn_t5512 = (void*)((void*)List_ptr_new()); void* _cfo_t5512 = (void*)(list_ty->args); list_ty->args = (List_ptr*)_cfn_t5512; _tr_ar_coll(_cfo_t5512, ({ static const _TrDropDesc _tdd_t5511 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t5511; })); }
+#line 15203 "src/sema.tr"
             ({ __auto_type _ord_t5513 = (box_asttype(hir_expr_type(((HirExpr*)List_ptr_get(hitems, 0LL))))); List_ptr_append(list_ty->args, _ord_t5513); });
         } else if ((((unsigned long long)(self->list_hint)) != ((unsigned long long)(0LL)))) {
-#line 15205 "src/sema.tr"
+#line 15206 "src/sema.tr"
             list_ty = (*self->list_hint);
         }
-#line 15206 "src/sema.tr"
-        self->list_hint = (AstType**)(0LL);
 #line 15207 "src/sema.tr"
+        self->list_hint = (AstType**)(0LL);
+#line 15208 "src/sema.tr"
         HirExpr* _trret497 = box_hirexpr(HirExpr_ctor_EList(hitems, list_ty));
         return _trret497;
     } else if (_t5021.tag == Expr_ESet) {
         __auto_type items = _t5021.data.ESet.items;
-#line 15209 "src/sema.tr"
-        Sema_check_no_heap(self, _tr_str_lit_len("a set literal", 13LL), _tr_str_lit_len("use a fixed-size array [T; N] + linear scan, or a bitset over a fixed word", 74LL));
 #line 15210 "src/sema.tr"
-        List_ptr* sitems = (void*)List_ptr_new();
+        Sema_check_no_heap(self, _tr_str_lit_len("a set literal", 13LL), _tr_str_lit_len("use a fixed-size array [T; N] + linear scan, or a bitset over a fixed word", 74LL));
 #line 15211 "src/sema.tr"
-        long long sn = 0LL;
+        List_ptr* sitems = (void*)List_ptr_new();
 #line 15212 "src/sema.tr"
-        while ((sn < items->len)) {
+        long long sn = 0LL;
 #line 15213 "src/sema.tr"
-            List_ptr_append(sitems, Sema_lower_expr(self, ((Expr*)List_ptr_get(items, sn))));
+        while ((sn < items->len)) {
 #line 15214 "src/sema.tr"
+            List_ptr_append(sitems, Sema_lower_expr(self, ((Expr*)List_ptr_get(items, sn))));
+#line 15215 "src/sema.tr"
             sn = (sn + 1LL);
         }
-#line 15217 "src/sema.tr"
-        AstType* set_ty = AstType_init(_tr_str_lit_len("Set", 3LL));
 #line 15218 "src/sema.tr"
-        if ((sitems->len > 0LL)) {
+        AstType* set_ty = AstType_init(_tr_str_lit_len("Set", 3LL));
 #line 15219 "src/sema.tr"
-            { void* _cfn_t5515 = (void*)((void*)List_ptr_new()); void* _cfo_t5515 = (void*)(set_ty->args); set_ty->args = (List_ptr*)_cfn_t5515; _tr_ar_coll(_cfo_t5515, ({ static const _TrDropDesc _tdd_t5514 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t5514; })); }
+        if ((sitems->len > 0LL)) {
 #line 15220 "src/sema.tr"
+            { void* _cfn_t5515 = (void*)((void*)List_ptr_new()); void* _cfo_t5515 = (void*)(set_ty->args); set_ty->args = (List_ptr*)_cfn_t5515; _tr_ar_coll(_cfo_t5515, ({ static const _TrDropDesc _tdd_t5514 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t5514; })); }
+#line 15221 "src/sema.tr"
             ({ __auto_type _ord_t5516 = (box_asttype(hir_expr_type(((HirExpr*)List_ptr_get(sitems, 0LL))))); List_ptr_append(set_ty->args, _ord_t5516); });
         }
-#line 15221 "src/sema.tr"
+#line 15222 "src/sema.tr"
         HirExpr* _trret498 = box_hirexpr(HirExpr_ctor_ESet(sitems, set_ty));
         return _trret498;
     } else if (_t5021.tag == Expr_EClosure) {
@@ -34366,260 +34368,260 @@ __auto_type ty = _t5021.data.ECast.ty;
 __auto_type ret_ty = _t5021.data.EClosure.ret_ty;
 __auto_type body = _t5021.data.EClosure.body;
 __auto_type is_async = _t5021.data.EClosure.is_async;
-#line 15223 "src/sema.tr"
+#line 15224 "src/sema.tr"
         if ((!self->infer_mode)) {
-#line 15224 "src/sema.tr"
+#line 15225 "src/sema.tr"
             if ((((unsigned long long)(ret_ty)) != ((unsigned long long)(0LL)))) {
-#line 15224 "src/sema.tr"
+#line 15225 "src/sema.tr"
                 Sema_check_type_known(self, ret_ty, _tr_str_lit_len("the return type of this closure", 31LL));
             }
-#line 15225 "src/sema.tr"
-            long long cl_pi = 0LL;
 #line 15226 "src/sema.tr"
+            long long cl_pi = 0LL;
+#line 15227 "src/sema.tr"
             while ((cl_pi < params->len)) {
-#line 15227 "src/sema.tr"
+#line 15228 "src/sema.tr"
                 if ((((unsigned long long)(((Param*)List_ptr_get(params, cl_pi))->ty)) != ((unsigned long long)(0LL)))) {
-#line 15227 "src/sema.tr"
+#line 15228 "src/sema.tr"
                     ({ __auto_type _ord_t5517 = (((Param*)List_ptr_get(params, cl_pi))->ty); TrStr _ord_t5518 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("parameter '", 11LL)), (((Param*)List_ptr_get(params, cl_pi))->name))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("' of this closure", 17LL))); _tr_str_release(_tr_cl); _tr_cres; })); Sema_check_type_known(self, _ord_t5517, _ord_t5518); _tr_str_release(_ord_t5518); });
                 }
-#line 15228 "src/sema.tr"
+#line 15229 "src/sema.tr"
                 cl_pi = (cl_pi + 1LL);
             }
         }
-#line 15229 "src/sema.tr"
-        self->closure_depth = (self->closure_depth + 1LL);
 #line 15230 "src/sema.tr"
-        bool _cl_int_ok = self->lam_int_ok;
+        self->closure_depth = (self->closure_depth + 1LL);
 #line 15231 "src/sema.tr"
+        bool _cl_int_ok = self->lam_int_ok;
+#line 15232 "src/sema.tr"
         self->lam_int_ok = false;
-#line 15234 "src/sema.tr"
-        AstType** _cl_hint = self->closure_hint;
 #line 15235 "src/sema.tr"
-        self->closure_hint = (AstType**)(0LL);
+        AstType** _cl_hint = self->closure_hint;
 #line 15236 "src/sema.tr"
-        bool _cl_hint_ok = ((((unsigned long long)(_cl_hint)) != ((unsigned long long)(0LL))) && ({ __auto_type _ord_t5519 = ((*_cl_hint)->args->len); __auto_type _wr = ((_ord_t5519 == (params->len + 1LL))); _wr; }));
+        self->closure_hint = (AstType**)(0LL);
 #line 15237 "src/sema.tr"
-        Sema_enter_scope(self);
+        bool _cl_hint_ok = ((((unsigned long long)(_cl_hint)) != ((unsigned long long)(0LL))) && ({ __auto_type _ord_t5519 = ((*_cl_hint)->args->len); __auto_type _wr = ((_ord_t5519 == (params->len + 1LL))); _wr; }));
 #line 15238 "src/sema.tr"
-        long long cap_idx = (self->scopes->len - 1LL);
+        Sema_enter_scope(self);
 #line 15239 "src/sema.tr"
-        List_ptr* hparams = (void*)List_ptr_new();
+        long long cap_idx = (self->scopes->len - 1LL);
 #line 15240 "src/sema.tr"
-        long long l = 0LL;
+        List_ptr* hparams = (void*)List_ptr_new();
 #line 15241 "src/sema.tr"
-        while ((l < params->len)) {
+        long long l = 0LL;
 #line 15242 "src/sema.tr"
-            Param* pa = ((Param*)List_ptr_get(params, l));
+        while ((l < params->len)) {
 #line 15243 "src/sema.tr"
-            AstType* pa_ty = AstType_init(_tr_str_lit_len("int", 3LL));
+            Param* pa = ((Param*)List_ptr_get(params, l));
 #line 15244 "src/sema.tr"
-            if ((((unsigned long long)(pa->ty)) != ((unsigned long long)(0LL)))) {
+            AstType* pa_ty = AstType_init(_tr_str_lit_len("int", 3LL));
 #line 15245 "src/sema.tr"
+            if ((((unsigned long long)(pa->ty)) != ((unsigned long long)(0LL)))) {
+#line 15246 "src/sema.tr"
                 pa_ty = (*pa->ty);
             } else if ((_cl_hint_ok && (((unsigned long long)(((AstType**)List_ptr_get((*_cl_hint)->args, l)))) != ((unsigned long long)(0LL))))) {
-#line 15247 "src/sema.tr"
+#line 15248 "src/sema.tr"
                 pa_ty = (*((AstType**)List_ptr_get((*_cl_hint)->args, l)));
             } else if ((((!_tr_str_eqv((self->current_func_name), (_tr_str_lit_len("", 0LL)))) && (!self->infer_mode)) && (!_cl_int_ok))) {
-#line 15249 "src/sema.tr"
+#line 15250 "src/sema.tr"
                 ({ TrStr _at_t5520 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("[R-6] cannot infer the type of the lambda parameter '", 53LL)), (pa->name))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("': nothing here shows what it is.\n      FIX: write the parameter types, e.g. `def (", 83LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pa->name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(": int) -> int: ...`, or use it where its type is known (call it, or pass it to a `def(int) -> int` parameter).", 110LL))); _tr_str_release(_tr_cl); _tr_cres; })); Sema_error(self, _at_t5520); _tr_str_release(_at_t5520); });
             }
-#line 15250 "src/sema.tr"
-            ({ __auto_type _ord_t5521 = (pa->name); __auto_type _ord_t5522 = (SymbolKind_make_SVariable()); __auto_type _ord_t5523 = (box_asttype(pa_ty)); Sema_declare(self, _ord_t5521, _ord_t5522, _ord_t5523, false); });
 #line 15251 "src/sema.tr"
+            ({ __auto_type _ord_t5521 = (pa->name); __auto_type _ord_t5522 = (SymbolKind_make_SVariable()); __auto_type _ord_t5523 = (box_asttype(pa_ty)); Sema_declare(self, _ord_t5521, _ord_t5522, _ord_t5523, false); });
+#line 15252 "src/sema.tr"
             if (((((unsigned long long)(pa->ty)) != ((unsigned long long)(0LL))) || (_cl_hint_ok && (((unsigned long long)(((AstType**)List_ptr_get((*_cl_hint)->args, l)))) != ((unsigned long long)(0LL)))))) {
-#line 15253 "src/sema.tr"
-                TrStr _cp_fam = Sema_decl_family(self, pa_ty);
 #line 15254 "src/sema.tr"
-                if ((!_tr_str_eqv((_cp_fam), (_tr_str_lit_len("", 0LL))))) {
+                TrStr _cp_fam = Sema_decl_family(self, pa_ty);
 #line 15255 "src/sema.tr"
+                if ((!_tr_str_eqv((_cp_fam), (_tr_str_lit_len("", 0LL))))) {
+#line 15256 "src/sema.tr"
                     TrStr _cp_cls = _tr_str_lit_len("", 0LL);
-#line 15256 "src/sema.tr"
+#line 15257 "src/sema.tr"
                     if ((_tr_str_eqv((_cp_fam), (_tr_str_lit_len("class", 5LL))) && _tr_dict_contains(self->classes, _tr_strz(pa_ty->name)))) {
-#line 15256 "src/sema.tr"
+#line 15257 "src/sema.tr"
                         TrStr _strtmp_t5524 = _tr_str_retain(pa_ty->name);
                         _tr_str_release(_cp_cls);
                         _cp_cls = _strtmp_t5524;
                     }
-#line 15257 "src/sema.tr"
+#line 15258 "src/sema.tr"
                     ({ TrStr _apt_t5525 = _tr_str_retain(pa->name); Sema_set_symbol_firm_ty(self, _apt_t5525, _cp_fam, _cp_cls, pa_ty); _tr_str_release(_apt_t5525); });
                     _tr_str_release(_cp_cls);
                 }
                 _tr_str_release(_cp_fam);
             }
-#line 15258 "src/sema.tr"
-            HirParam* hpa = ((HirParam*)_tr_obj_alloc(sizeof(HirParam)));
 #line 15259 "src/sema.tr"
+            HirParam* hpa = ((HirParam*)_tr_obj_alloc(sizeof(HirParam)));
+#line 15260 "src/sema.tr"
             TrStr _sfo_t5526 = hpa->name;
             hpa->name = _tr_str_retain(pa->name);
             _tr_str_release(_sfo_t5526);
-#line 15260 "src/sema.tr"
-            hpa->ty = pa_ty;
 #line 15261 "src/sema.tr"
-            List_ptr_append(hparams, _tr_obj_retain(hpa));
+            hpa->ty = pa_ty;
 #line 15262 "src/sema.tr"
+            List_ptr_append(hparams, _tr_obj_retain(hpa));
+#line 15263 "src/sema.tr"
             l = (l + 1LL);
             _tr_obj_release(hpa, _trdrop_HirParam);
         }
-#line 15263 "src/sema.tr"
+#line 15264 "src/sema.tr"
         AstType* r_ty = AstType_init(_tr_str_lit_len("void", 4LL));
-#line 15264 "src/sema.tr"
+#line 15265 "src/sema.tr"
         if ((((unsigned long long)(ret_ty)) != ((unsigned long long)(0LL)))) {
-#line 15264 "src/sema.tr"
+#line 15265 "src/sema.tr"
             Sema_check_type_known(self, ret_ty, _tr_str_lit_len("the return type of this closure", 31LL));
         }
-#line 15265 "src/sema.tr"
+#line 15266 "src/sema.tr"
         if ((((unsigned long long)(ret_ty)) != ((unsigned long long)(0LL)))) {
-#line 15265 "src/sema.tr"
+#line 15266 "src/sema.tr"
             r_ty = (*ret_ty);
         }
-#line 15268 "src/sema.tr"
+#line 15269 "src/sema.tr"
         List_i64_append(self->fn_scope_base, (self->scopes->len - 1LL));
-#line 15270 "src/sema.tr"
-        TrStr clo_saved_family = _tr_str_retain(self->current_func_ret_family);
 #line 15271 "src/sema.tr"
+        TrStr clo_saved_family = _tr_str_retain(self->current_func_ret_family);
+#line 15272 "src/sema.tr"
         TrStr _sfo_t5527 = self->current_func_ret_family;
         self->current_func_ret_family = _tr_str_lit_len("", 0LL);
         _tr_str_release(_sfo_t5527);
-#line 15272 "src/sema.tr"
+#line 15273 "src/sema.tr"
         if ((((unsigned long long)(ret_ty)) != ((unsigned long long)(0LL)))) {
-#line 15272 "src/sema.tr"
+#line 15273 "src/sema.tr"
             TrStr _sfo_t5528 = self->current_func_ret_family;
             self->current_func_ret_family = Sema_decl_family(self, (*ret_ty));
             _tr_str_release(_sfo_t5528);
         }
-#line 15274 "src/sema.tr"
+#line 15275 "src/sema.tr"
         if (_tr_str_eqv((self->current_func_ret_family), (_tr_str_lit_len("Result", 6LL)))) {
-#line 15274 "src/sema.tr"
+#line 15275 "src/sema.tr"
             TrStr _sfo_t5529 = self->current_func_ret_family;
             self->current_func_ret_family = _tr_str_lit_len("", 0LL);
             _tr_str_release(_sfo_t5529);
         }
-#line 15275 "src/sema.tr"
-        HirBlock* clo_body = Sema_lower_block(self, body);
 #line 15276 "src/sema.tr"
+        HirBlock* clo_body = Sema_lower_block(self, body);
+#line 15277 "src/sema.tr"
         TrStr _sfo_t5530 = self->current_func_ret_family;
         self->current_func_ret_family = _tr_str_retain(clo_saved_family);
         _tr_str_release(_sfo_t5530);
-#line 15277 "src/sema.tr"
-        List_i64_pop(self->fn_scope_base);
 #line 15278 "src/sema.tr"
+        List_i64_pop(self->fn_scope_base);
+#line 15279 "src/sema.tr"
         Sema_finalize_scope_drops(self, clo_body);
-#line 15284 "src/sema.tr"
-        List_TrStr* clo_refs = (void*)List_TrStr_new();
 #line 15285 "src/sema.tr"
-        Sema_collect_block_refs(self, clo_body, clo_refs);
+        List_TrStr* clo_refs = (void*)List_TrStr_new();
 #line 15286 "src/sema.tr"
-        List_TrStr* clo_assigned = (void*)List_TrStr_new();
+        Sema_collect_block_refs(self, clo_body, clo_refs);
 #line 15287 "src/sema.tr"
-        Sema_collect_block_assigns(self, clo_body, clo_assigned);
+        List_TrStr* clo_assigned = (void*)List_TrStr_new();
 #line 15288 "src/sema.tr"
-        List_ptr* clo_caps = (void*)List_ptr_new();
+        Sema_collect_block_assigns(self, clo_body, clo_assigned);
 #line 15289 "src/sema.tr"
-        TrMap* clo_seen = _tr_dict_new(8LL);
+        List_ptr* clo_caps = (void*)List_ptr_new();
 #line 15290 "src/sema.tr"
-        long long cri = 0LL;
+        TrMap* clo_seen = _tr_dict_new(8LL);
 #line 15291 "src/sema.tr"
-        while ((cri < clo_refs->len)) {
+        long long cri = 0LL;
 #line 15292 "src/sema.tr"
-            TrStr rn = List_TrStr_get(clo_refs, cri);
+        while ((cri < clo_refs->len)) {
 #line 15293 "src/sema.tr"
-            if ((!_tr_dict_contains(clo_seen, _tr_strz(rn)))) {
+            TrStr rn = List_TrStr_get(clo_refs, cri);
 #line 15294 "src/sema.tr"
-                _tr_dict_set(clo_seen, _tr_strz(rn), true);
+            if ((!_tr_dict_contains(clo_seen, _tr_strz(rn)))) {
 #line 15295 "src/sema.tr"
-                if ((!_tr_dict_contains(((Scope*)List_ptr_get(self->scopes, cap_idx))->variables, _tr_strz(rn)))) {
+                _tr_dict_set(clo_seen, _tr_strz(rn), true);
 #line 15296 "src/sema.tr"
-                    long long si = (cap_idx - 1LL);
+                if ((!_tr_dict_contains(((Scope*)List_ptr_get(self->scopes, cap_idx))->variables, _tr_strz(rn)))) {
 #line 15297 "src/sema.tr"
-                    AstType** cty_p = (AstType**)(0LL);
+                    long long si = (cap_idx - 1LL);
 #line 15298 "src/sema.tr"
-                    bool cap_mut = true;
+                    AstType** cty_p = (AstType**)(0LL);
 #line 15299 "src/sema.tr"
-                    while ((si >= 0LL)) {
+                    bool cap_mut = true;
 #line 15300 "src/sema.tr"
-                        if (_tr_dict_contains(((Scope*)List_ptr_get(self->scopes, si))->variables, _tr_strz(rn))) {
+                    while ((si >= 0LL)) {
 #line 15301 "src/sema.tr"
-                            Symbol* cap_sym = ((Symbol*)(uintptr_t)_tr_dict_get(((Scope*)List_ptr_get(self->scopes, si))->variables, _tr_strz(rn)));
+                        if (_tr_dict_contains(((Scope*)List_ptr_get(self->scopes, si))->variables, _tr_strz(rn))) {
 #line 15302 "src/sema.tr"
-                            cty_p = cap_sym->ty;
+                            Symbol* cap_sym = ((Symbol*)(uintptr_t)_tr_dict_get(((Scope*)List_ptr_get(self->scopes, si))->variables, _tr_strz(rn)));
 #line 15303 "src/sema.tr"
-                            cap_mut = (cap_sym->is_mut || (cap_sym->kind.tag != SymbolKind_make_SVariable().tag));
+                            cty_p = cap_sym->ty;
 #line 15304 "src/sema.tr"
+                            cap_mut = (cap_sym->is_mut || (cap_sym->kind.tag != SymbolKind_make_SVariable().tag));
+#line 15305 "src/sema.tr"
                             si = (0LL - 1LL);
                         } else {
-#line 15306 "src/sema.tr"
+#line 15307 "src/sema.tr"
                             si = (si - 1LL);
                         }
                     }
-#line 15307 "src/sema.tr"
-                    if ((((unsigned long long)(cty_p)) != ((unsigned long long)(0LL)))) {
 #line 15308 "src/sema.tr"
-                        HirParam* ccp = ((HirParam*)_tr_obj_alloc(sizeof(HirParam)));
+                    if ((((unsigned long long)(cty_p)) != ((unsigned long long)(0LL)))) {
 #line 15309 "src/sema.tr"
+                        HirParam* ccp = ((HirParam*)_tr_obj_alloc(sizeof(HirParam)));
+#line 15310 "src/sema.tr"
                         TrStr _sfo_t5531 = ccp->name;
                         ccp->name = _tr_str_retain(rn);
                         _tr_str_release(_sfo_t5531);
-#line 15310 "src/sema.tr"
+#line 15311 "src/sema.tr"
                         ccp->ty = (*cty_p);
-#line 15315 "src/sema.tr"
+#line 15316 "src/sema.tr"
                         ccp->by_val = (!cap_mut);
-#line 15320 "src/sema.tr"
-                        if (((cap_mut && ({ TrStr _dkt_t5532 = (_tr_strx_concatv((_tr_str_lit_len("=", 1LL)), (rn))); __auto_type _wr = ((!_tr_dict_contains(self->alias_assigned, _tr_strz(_dkt_t5532)))); _tr_str_release(_dkt_t5532); _wr; })) && Sema__cap_copy_safe(self, ccp->ty))) {
 #line 15321 "src/sema.tr"
-                            bool _cl_as = false;
+                        if (((cap_mut && ({ TrStr _dkt_t5532 = (_tr_strx_concatv((_tr_str_lit_len("=", 1LL)), (rn))); __auto_type _wr = ((!_tr_dict_contains(self->alias_assigned, _tr_strz(_dkt_t5532)))); _tr_str_release(_dkt_t5532); _wr; })) && Sema__cap_copy_safe(self, ccp->ty))) {
 #line 15322 "src/sema.tr"
-                            long long _cla = 0LL;
+                            bool _cl_as = false;
 #line 15323 "src/sema.tr"
+                            long long _cla = 0LL;
+#line 15324 "src/sema.tr"
                             while ((_cla < clo_assigned->len)) {
-#line 15324 "src/sema.tr"
+#line 15325 "src/sema.tr"
                                 if (({ TrStr _cmpa_t5533 = (List_TrStr_get(clo_assigned, _cla)); TrStr _cmpb_t5534 = (rn); _Bool _cmpr_t5535 = _tr_str_eqv(_cmpa_t5533, _cmpb_t5534); _tr_str_release(_cmpa_t5533); _cmpr_t5535; })) {
-#line 15324 "src/sema.tr"
+#line 15325 "src/sema.tr"
                                     _cl_as = true;
                                 }
-#line 15325 "src/sema.tr"
+#line 15326 "src/sema.tr"
                                 _cla = (_cla + 1LL);
                             }
-#line 15326 "src/sema.tr"
+#line 15327 "src/sema.tr"
                             if ((!_cl_as)) {
-#line 15326 "src/sema.tr"
+#line 15327 "src/sema.tr"
                                 ccp->by_val = true;
                             }
                         }
-#line 15327 "src/sema.tr"
+#line 15328 "src/sema.tr"
                         if ((ccp->by_val && _tr_dict_contains(self->classes, _tr_strz(ccp->ty->name)))) {
-#line 15328 "src/sema.tr"
+#line 15329 "src/sema.tr"
                             if ((!((ClassDef*)(uintptr_t)_tr_dict_get(self->classes, _tr_strz(ccp->ty->name)))->is_class)) {
-#line 15328 "src/sema.tr"
+#line 15329 "src/sema.tr"
                                 ccp->by_val = false;
                             }
                         }
-#line 15329 "src/sema.tr"
+#line 15330 "src/sema.tr"
                         List_ptr_append(clo_caps, _tr_obj_retain(ccp));
                         _tr_obj_release(ccp, _trdrop_HirParam);
                     }
                 }
             }
-#line 15330 "src/sema.tr"
+#line 15331 "src/sema.tr"
             cri = (cri + 1LL);
             _tr_str_release(rn);
         }
-#line 15334 "src/sema.tr"
-        if ((((unsigned long long)(ret_ty)) == ((unsigned long long)(0LL)))) {
 #line 15335 "src/sema.tr"
-            AstType* inf_ty = Sema_closure_return_type(self, clo_body);
+        if ((((unsigned long long)(ret_ty)) == ((unsigned long long)(0LL)))) {
 #line 15336 "src/sema.tr"
-            if ((((!_tr_str_eqv((inf_ty->name), (_tr_str_lit_len("", 0LL)))) && (!_tr_str_eqv((inf_ty->name), (_tr_str_lit_len("void", 4LL))))) && (!_tr_str_eqv((inf_ty->name), (_tr_str_lit_len("None", 4LL)))))) {
+            AstType* inf_ty = Sema_closure_return_type(self, clo_body);
 #line 15337 "src/sema.tr"
+            if ((((!_tr_str_eqv((inf_ty->name), (_tr_str_lit_len("", 0LL)))) && (!_tr_str_eqv((inf_ty->name), (_tr_str_lit_len("void", 4LL))))) && (!_tr_str_eqv((inf_ty->name), (_tr_str_lit_len("None", 4LL)))))) {
+#line 15338 "src/sema.tr"
                 r_ty = inf_ty;
             }
         }
-#line 15338 "src/sema.tr"
-        HirExpr hexpr = HirExpr_ctor_EClosure(hparams, r_ty, clo_body, is_async, clo_caps);
 #line 15339 "src/sema.tr"
-        self->closure_depth = (self->closure_depth - 1LL);
+        HirExpr hexpr = HirExpr_ctor_EClosure(hparams, r_ty, clo_body, is_async, clo_caps);
 #line 15340 "src/sema.tr"
-        Sema_exit_scope(self);
+        self->closure_depth = (self->closure_depth - 1LL);
 #line 15341 "src/sema.tr"
+        Sema_exit_scope(self);
+#line 15342 "src/sema.tr"
         HirExpr* _trret499 = box_hirexpr(hexpr);
         _tr_str_release(clo_saved_family);
         _tr_obj_release(clo_body, _trdrop_HirBlock);
@@ -34629,139 +34631,139 @@ __auto_type is_async = _t5021.data.EClosure.is_async;
         __auto_type cond = _t5021.data.EIfElse.cond;
 __auto_type then_e = _t5021.data.EIfElse.then_expr;
 __auto_type else_e = _t5021.data.EIfElse.else_expr;
-#line 15343 "src/sema.tr"
-        HirExpr* hcond = Sema_lower_expr(self, cond);
 #line 15344 "src/sema.tr"
-        HirExpr* hthen = Sema_lower_expr(self, then_e);
+        HirExpr* hcond = Sema_lower_expr(self, cond);
 #line 15345 "src/sema.tr"
-        HirExpr* helse = Sema_lower_expr(self, else_e);
+        HirExpr* hthen = Sema_lower_expr(self, then_e);
 #line 15346 "src/sema.tr"
-        Sema_check_bool_ctx(self, hcond, _tr_str_lit_len("the condition of this conditional expression", 44LL));
+        HirExpr* helse = Sema_lower_expr(self, else_e);
 #line 15347 "src/sema.tr"
-        TrStr _te_a = Sema_firm_family(self, hthen);
+        Sema_check_bool_ctx(self, hcond, _tr_str_lit_len("the condition of this conditional expression", 44LL));
 #line 15348 "src/sema.tr"
-        TrStr _te_b = Sema_firm_family(self, helse);
+        TrStr _te_a = Sema_firm_family(self, hthen);
 #line 15349 "src/sema.tr"
-        bool _te_num = ((_tr_str_eqv((_te_a), (_tr_str_lit_len("int", 3LL))) && _tr_str_eqv((_te_b), (_tr_str_lit_len("float", 5LL)))) || (_tr_str_eqv((_te_a), (_tr_str_lit_len("float", 5LL))) && _tr_str_eqv((_te_b), (_tr_str_lit_len("int", 3LL)))));
+        TrStr _te_b = Sema_firm_family(self, helse);
 #line 15350 "src/sema.tr"
-        if (((((((!_tr_str_eqv((_te_a), (_tr_str_lit_len("None", 4LL)))) && (!_tr_str_eqv((_te_b), (_tr_str_lit_len("None", 4LL))))) && (!_tr_str_eqv((_te_a), (_tr_str_lit_len("Option", 6LL))))) && (!_tr_str_eqv((_te_b), (_tr_str_lit_len("Option", 6LL))))) && (!_te_num)) && (Sema_family_mismatch(self, _te_a, _te_b) || Sema_family_mismatch(self, _te_b, _te_a)))) {
+        bool _te_num = ((_tr_str_eqv((_te_a), (_tr_str_lit_len("int", 3LL))) && _tr_str_eqv((_te_b), (_tr_str_lit_len("float", 5LL)))) || (_tr_str_eqv((_te_a), (_tr_str_lit_len("float", 5LL))) && _tr_str_eqv((_te_b), (_tr_str_lit_len("int", 3LL)))));
 #line 15351 "src/sema.tr"
+        if (((((((!_tr_str_eqv((_te_a), (_tr_str_lit_len("None", 4LL)))) && (!_tr_str_eqv((_te_b), (_tr_str_lit_len("None", 4LL))))) && (!_tr_str_eqv((_te_a), (_tr_str_lit_len("Option", 6LL))))) && (!_tr_str_eqv((_te_b), (_tr_str_lit_len("Option", 6LL))))) && (!_te_num)) && (Sema_family_mismatch(self, _te_a, _te_b) || Sema_family_mismatch(self, _te_b, _te_a)))) {
+#line 15352 "src/sema.tr"
             ({ __auto_type _ord_t5536 = (({ TrStr _tr_cl = (({ TrStr _tr_cr = (Sema_family_word(self, _te_a)); TrStr _tr_cres = _tr_strx_concatv((_tr_str_lit_len("[E-5] Type mismatch: the two branches of this conditional expression have different types (", 91LL)), _tr_cr); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" and ", 5LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _at_t5537 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t5536); TrStr _tr_cr = (Sema_family_word(self, _te_b)); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(").\n      FIX: make both branches the same type, converting one with str(x) / int(x) if needed.", 94LL))); _tr_str_release(_tr_cl); _tr_cres; })); Sema_error(self, _at_t5537); _tr_str_release(_at_t5537); });
         }
-#line 15352 "src/sema.tr"
+#line 15353 "src/sema.tr"
         AstType* ite_ty = hir_expr_type(hthen);
-#line 15355 "src/sema.tr"
+#line 15356 "src/sema.tr"
         if ((_tr_str_eqv((_te_a), (_tr_str_lit_len("int", 3LL))) && _tr_str_eqv((_te_b), (_tr_str_lit_len("float", 5LL))))) {
-#line 15355 "src/sema.tr"
+#line 15356 "src/sema.tr"
             ite_ty = hir_expr_type(helse);
         }
-#line 15356 "src/sema.tr"
+#line 15357 "src/sema.tr"
         HirExpr* _trret500 = box_hirexpr(HirExpr_ctor_EIfElse(hcond, hthen, helse, ite_ty));
         _tr_str_release(_te_a);
         _tr_str_release(_te_b);
         return _trret500;
     } else if (_t5021.tag == Expr_EDo) {
         __auto_type do_body = _t5021.data.EDo.body;
-#line 15367 "src/sema.tr"
+#line 15368 "src/sema.tr"
         HirExpr* _trret501 = Sema_lower_do_value(self, do_body);
         return _trret501;
     } else if (_t5021.tag == Expr_EMatch) {
         __auto_type m_subj = _t5021.data.EMatch.subj;
 __auto_type m_arms0 = _t5021.data.EMatch.arms;
-#line 15369 "src/sema.tr"
-        bool em_synth = Sema_pn_is_synth_subject(self, m_subj);
 #line 15370 "src/sema.tr"
-        bool em_nested = Sema_pn_arms_nested(self, m_arms0);
+        bool em_synth = Sema_pn_is_synth_subject(self, m_subj);
 #line 15371 "src/sema.tr"
+        bool em_nested = Sema_pn_arms_nested(self, m_arms0);
+#line 15372 "src/sema.tr"
         List_ptr* m_arms = ((List_ptr*)_tr_coll_retain(m_arms0));
-#line 15372 "src/sema.tr"
+#line 15373 "src/sema.tr"
         if (em_nested) {
-#line 15372 "src/sema.tr"
+#line 15373 "src/sema.tr"
             m_arms = Sema_pn_desugar_arms(self, m_arms0, true);
         }
-#line 15377 "src/sema.tr"
-        HirExpr* hm_subj = Sema_lower_expr(self, m_subj);
 #line 15378 "src/sema.tr"
-        AstType* hm_subj_ty = hir_expr_type(hm_subj);
+        HirExpr* hm_subj = Sema_lower_expr(self, m_subj);
 #line 15379 "src/sema.tr"
-        List_ptr* hm_arms = (void*)List_ptr_new();
+        AstType* hm_subj_ty = hir_expr_type(hm_subj);
 #line 15380 "src/sema.tr"
-        AstType* hm_ty = AstType_init(_tr_str_lit_len("void", 4LL));
+        List_ptr* hm_arms = (void*)List_ptr_new();
 #line 15381 "src/sema.tr"
-        long long hm_k = 0LL;
+        AstType* hm_ty = AstType_init(_tr_str_lit_len("void", 4LL));
 #line 15382 "src/sema.tr"
-        while ((hm_k < m_arms->len)) {
+        long long hm_k = 0LL;
 #line 15383 "src/sema.tr"
-            MatchArm* hm_arm = ((MatchArm*)List_ptr_get(m_arms, hm_k));
+        while ((hm_k < m_arms->len)) {
 #line 15384 "src/sema.tr"
-            Sema_check_pattern_subject(self, hm_arm->pat, hm_subj);
+            MatchArm* hm_arm = ((MatchArm*)List_ptr_get(m_arms, hm_k));
 #line 15385 "src/sema.tr"
-            Sema_enter_scope(self);
+            Sema_check_pattern_subject(self, hm_arm->pat, hm_subj);
 #line 15386 "src/sema.tr"
-            Sema_declare_pattern_binds_typed(self, hm_arm->pat, hm_subj_ty);
+            Sema_enter_scope(self);
 #line 15387 "src/sema.tr"
+            Sema_declare_pattern_binds_typed(self, hm_arm->pat, hm_subj_ty);
+#line 15388 "src/sema.tr"
             HirExpr* hm_edo = Sema_lower_do_value(self, (*hm_arm->body));
-#line 15388 "src/sema.tr"
+#line 15389 "src/sema.tr"
             if ((!_tr_str_eqv((hir_expr_type(hm_edo)->name), (_tr_str_lit_len("void", 4LL))))) {
-#line 15388 "src/sema.tr"
+#line 15389 "src/sema.tr"
                 hm_ty = hir_expr_type(hm_edo);
             }
-#line 15389 "src/sema.tr"
-            HirBlock* hm_body = HirBlock_init();
 #line 15390 "src/sema.tr"
-            HirBlock_push(hm_body, box_hirstmt(HirStmt_ctor_SExpr(hm_edo)));
+            HirBlock* hm_body = HirBlock_init();
 #line 15391 "src/sema.tr"
-            HirMatchArm* h_marm = HirMatchArm_init(hm_arm->pat, hm_body);
+            HirBlock_push(hm_body, box_hirstmt(HirStmt_ctor_SExpr(hm_edo)));
 #line 15392 "src/sema.tr"
-            if ((((unsigned long long)(hm_arm->guard)) != ((unsigned long long)(0LL)))) {
+            HirMatchArm* h_marm = HirMatchArm_init(hm_arm->pat, hm_body);
 #line 15393 "src/sema.tr"
+            if ((((unsigned long long)(hm_arm->guard)) != ((unsigned long long)(0LL)))) {
+#line 15394 "src/sema.tr"
                 h_marm->guard = Sema_lower_expr(self, hm_arm->guard);
             }
-#line 15394 "src/sema.tr"
-            List_ptr_append(hm_arms, _tr_obj_retain(h_marm));
 #line 15395 "src/sema.tr"
-            Sema_exit_scope(self);
+            List_ptr_append(hm_arms, _tr_obj_retain(h_marm));
 #line 15396 "src/sema.tr"
+            Sema_exit_scope(self);
+#line 15397 "src/sema.tr"
             hm_k = (hm_k + 1LL);
             _tr_obj_release(hm_body, _trdrop_HirBlock);
             _tr_obj_release(h_marm, _trdrop_HirMatchArm);
         }
-#line 15397 "src/sema.tr"
-        if ((em_nested && (!em_synth))) {
 #line 15398 "src/sema.tr"
+        if ((em_nested && (!em_synth))) {
+#line 15399 "src/sema.tr"
             bool em_exh = ({ TrStr _apt_t5538 = _tr_str_retain(hm_subj_ty->name); __auto_type _wr = (Sema_pn_check_exhaustive(self, _apt_t5538, m_arms0, true)); _tr_str_release(_apt_t5538); _wr; });
         } else if ((!em_synth)) {
-#line 15399 "src/sema.tr"
+#line 15400 "src/sema.tr"
             ({ TrStr _apt_t5539 = _tr_str_retain(hm_subj_ty->name); Sema_check_match_expr_exhaustive(self, _apt_t5539, m_arms); _tr_str_release(_apt_t5539); });
         }
-#line 15400 "src/sema.tr"
+#line 15401 "src/sema.tr"
         HirExpr* _trret502 = box_hirexpr(HirExpr_ctor_EMatchExpr(hm_subj, hm_arms, hm_ty));
         return _trret502;
     } else if (_t5021.tag == Expr_ELoop) {
         __auto_type loop_body = _t5021.data.ELoop.body;
-#line 15403 "src/sema.tr"
-        Sema_enter_scope(self);
 #line 15404 "src/sema.tr"
-        List_i64_append(self->loop_scope_base, (self->scopes->len - 1LL));
+        Sema_enter_scope(self);
 #line 15405 "src/sema.tr"
-        List_i64_append(self->loop_blk_floor, (-1LL));
+        List_i64_append(self->loop_scope_base, (self->scopes->len - 1LL));
 #line 15406 "src/sema.tr"
-        List_i64_append(self->loop_blk_scope, (-1LL));
+        List_i64_append(self->loop_blk_floor, (-1LL));
 #line 15407 "src/sema.tr"
-        HirBlock* h_loop_body = Sema_lower_block(self, loop_body);
+        List_i64_append(self->loop_blk_scope, (-1LL));
 #line 15408 "src/sema.tr"
-        List_i64_pop(self->loop_scope_base);
+        HirBlock* h_loop_body = Sema_lower_block(self, loop_body);
 #line 15409 "src/sema.tr"
-        List_i64_pop(self->loop_blk_floor);
+        List_i64_pop(self->loop_scope_base);
 #line 15410 "src/sema.tr"
-        List_i64_pop(self->loop_blk_scope);
+        List_i64_pop(self->loop_blk_floor);
 #line 15411 "src/sema.tr"
-        Sema_finalize_scope_drops(self, h_loop_body);
+        List_i64_pop(self->loop_blk_scope);
 #line 15412 "src/sema.tr"
-        Sema_exit_scope(self);
+        Sema_finalize_scope_drops(self, h_loop_body);
 #line 15413 "src/sema.tr"
-        AstType* loop_ty = Sema_infer_break_type(self, h_loop_body);
+        Sema_exit_scope(self);
 #line 15414 "src/sema.tr"
+        AstType* loop_ty = Sema_infer_break_type(self, h_loop_body);
+#line 15415 "src/sema.tr"
         HirExpr* _trret503 = box_hirexpr(HirExpr_ctor_ELoop(h_loop_body, loop_ty));
         _tr_obj_release(h_loop_body, _trdrop_HirBlock);
         return _trret503;
@@ -34769,391 +34771,391 @@ __auto_type m_arms0 = _t5021.data.EMatch.arms;
         __auto_type we_cond = _t5021.data.EWhileExpr.cond;
 __auto_type we_body = _t5021.data.EWhileExpr.body;
 __auto_type we_else = _t5021.data.EWhileExpr.else_body;
-#line 15418 "src/sema.tr"
-        HirExpr* h_we_cond = Sema_lower_expr(self, we_cond);
 #line 15419 "src/sema.tr"
-        Sema_enter_scope(self);
+        HirExpr* h_we_cond = Sema_lower_expr(self, we_cond);
 #line 15420 "src/sema.tr"
-        List_i64_append(self->loop_scope_base, (self->scopes->len - 1LL));
+        Sema_enter_scope(self);
 #line 15421 "src/sema.tr"
-        List_i64_append(self->loop_blk_floor, (-1LL));
+        List_i64_append(self->loop_scope_base, (self->scopes->len - 1LL));
 #line 15422 "src/sema.tr"
-        List_i64_append(self->loop_blk_scope, (-1LL));
+        List_i64_append(self->loop_blk_floor, (-1LL));
 #line 15423 "src/sema.tr"
-        HirBlock* h_we_body = Sema_lower_block(self, we_body);
+        List_i64_append(self->loop_blk_scope, (-1LL));
 #line 15424 "src/sema.tr"
-        List_i64_pop(self->loop_scope_base);
+        HirBlock* h_we_body = Sema_lower_block(self, we_body);
 #line 15425 "src/sema.tr"
-        List_i64_pop(self->loop_blk_floor);
+        List_i64_pop(self->loop_scope_base);
 #line 15426 "src/sema.tr"
-        List_i64_pop(self->loop_blk_scope);
+        List_i64_pop(self->loop_blk_floor);
 #line 15427 "src/sema.tr"
-        Sema_finalize_scope_drops(self, h_we_body);
+        List_i64_pop(self->loop_blk_scope);
 #line 15428 "src/sema.tr"
+        Sema_finalize_scope_drops(self, h_we_body);
+#line 15429 "src/sema.tr"
         Sema_exit_scope(self);
-#line 15430 "src/sema.tr"
-        HirExpr* h_we_else = Sema_lower_do_value(self, we_else);
 #line 15431 "src/sema.tr"
+        HirExpr* h_we_else = Sema_lower_do_value(self, we_else);
+#line 15432 "src/sema.tr"
         AstType* we_ty = Sema_infer_break_type(self, h_we_body);
-#line 15432 "src/sema.tr"
+#line 15433 "src/sema.tr"
         if (_tr_str_eqv((we_ty->name), (_tr_str_lit_len("void", 4LL)))) {
-#line 15432 "src/sema.tr"
+#line 15433 "src/sema.tr"
             we_ty = hir_expr_type(h_we_else);
         }
-#line 15434 "src/sema.tr"
-        HirBlock* h_we_else_b = HirBlock_init();
 #line 15435 "src/sema.tr"
-        HirBlock_push(h_we_else_b, box_hirstmt(HirStmt_ctor_SExpr(h_we_else)));
+        HirBlock* h_we_else_b = HirBlock_init();
 #line 15436 "src/sema.tr"
+        HirBlock_push(h_we_else_b, box_hirstmt(HirStmt_ctor_SExpr(h_we_else)));
+#line 15437 "src/sema.tr"
         HirExpr* _trret504 = box_hirexpr(HirExpr_ctor_EWhileExpr(h_we_cond, h_we_body, h_we_else_b, we_ty));
         _tr_obj_release(h_we_body, _trdrop_HirBlock);
         _tr_obj_release(h_we_else_b, _trdrop_HirBlock);
         return _trret504;
     } else if (_t5021.tag == Expr_ETryExpr) {
         __auto_type inner = _t5021.data.ETryExpr.expr;
-#line 15438 "src/sema.tr"
-        if ((((!self->fn_try_ok) && (self->closure_depth == 0LL)) && (!_tr_str_eqv((self->current_func_name), (_tr_str_lit_len("", 0LL)))))) {
 #line 15439 "src/sema.tr"
+        if ((((!self->fn_try_ok) && (self->closure_depth == 0LL)) && (!_tr_str_eqv((self->current_func_name), (_tr_str_lit_len("", 0LL)))))) {
+#line 15440 "src/sema.tr"
             ({ TrStr _at_t5540 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("[F-4] '?' used in '", 19LL)), (self->current_func_name))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("', which neither throws nor returns a Result/Option. FIX: declare it 'def ", 74LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (self->current_func_name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("(...) throws str -> T' (or return Result[T, E]), or handle the error with 'if r.is_err:' instead of '?'.", 104LL))); _tr_str_release(_tr_cl); _tr_cres; })); Sema_error(self, _at_t5540); _tr_str_release(_at_t5540); });
         }
-#line 15440 "src/sema.tr"
-        HirExpr* hinner = Sema_lower_expr(self, inner);
 #line 15441 "src/sema.tr"
+        HirExpr* hinner = Sema_lower_expr(self, inner);
+#line 15442 "src/sema.tr"
         AstType* inner_ty = hir_expr_type(hinner);
-#line 15443 "src/sema.tr"
-        AstType* ok_ty = AstType_init(_tr_str_lit_len("void", 4LL));
 #line 15444 "src/sema.tr"
-        if ((_tr_str_eqv((inner_ty->name), (_tr_str_lit_len("Result", 6LL))) && (inner_ty->args->len > 0LL))) {
+        AstType* ok_ty = AstType_init(_tr_str_lit_len("void", 4LL));
 #line 15445 "src/sema.tr"
+        if ((_tr_str_eqv((inner_ty->name), (_tr_str_lit_len("Result", 6LL))) && (inner_ty->args->len > 0LL))) {
+#line 15446 "src/sema.tr"
             ok_ty = (*((AstType**)List_ptr_get(inner_ty->args, 0LL)));
         } else if ((!_tr_str_eqv((inner_ty->name), (_tr_str_lit_len("void", 4LL))))) {
-#line 15447 "src/sema.tr"
+#line 15448 "src/sema.tr"
             ok_ty = inner_ty;
         }
-#line 15448 "src/sema.tr"
+#line 15449 "src/sema.tr"
         HirExpr* _trret505 = box_hirexpr(HirExpr_ctor_ETryExpr(hinner, ok_ty));
         return _trret505;
     } else if (_t5021.tag == Expr_EAwait) {
         __auto_type inner_await = _t5021.data.EAwait.expr;
-#line 15451 "src/sema.tr"
-        if ((!self->in_async_fn)) {
 #line 15452 "src/sema.tr"
+        if ((!self->in_async_fn)) {
+#line 15453 "src/sema.tr"
             ({ TrStr _at_t5541 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("[C-4] 'await' used outside an async function. FIX: Declare '", 60LL)), (self->current_func_name))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("' as 'async def ", 16LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (self->current_func_name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("(...)' to use await inside it.", 30LL))); _tr_str_release(_tr_cl); _tr_cres; })); Sema_error(self, _at_t5541); _tr_str_release(_at_t5541); });
         }
-#line 15453 "src/sema.tr"
-        HirExpr* hinner_await = Sema_lower_expr(self, inner_await);
 #line 15454 "src/sema.tr"
-        AstType* await_ty = hir_expr_type(hinner_await);
+        HirExpr* hinner_await = Sema_lower_expr(self, inner_await);
 #line 15455 "src/sema.tr"
+        AstType* await_ty = hir_expr_type(hinner_await);
+#line 15456 "src/sema.tr"
         HirExpr* _trret506 = box_hirexpr(HirExpr_ctor_EAwait(hinner_await, await_ty));
         return _trret506;
     } else if (_t5021.tag == Expr_EDict) {
         __auto_type keys = _t5021.data.EDict.keys;
 __auto_type vals = _t5021.data.EDict.vals;
-#line 15457 "src/sema.tr"
-        Sema_check_no_heap(self, _tr_str_lit_len("a dict/map literal", 18LL), _tr_str_lit_len("use parallel fixed-size arrays [K; N]/[V; N], or a static lookup table", 70LL));
 #line 15458 "src/sema.tr"
-        List_ptr* h_keys = (void*)List_ptr_new();
+        Sema_check_no_heap(self, _tr_str_lit_len("a dict/map literal", 18LL), _tr_str_lit_len("use parallel fixed-size arrays [K; N]/[V; N], or a static lookup table", 70LL));
 #line 15459 "src/sema.tr"
-        List_ptr* h_vals = (void*)List_ptr_new();
+        List_ptr* h_keys = (void*)List_ptr_new();
 #line 15460 "src/sema.tr"
-        long long di = 0LL;
+        List_ptr* h_vals = (void*)List_ptr_new();
 #line 15461 "src/sema.tr"
-        while ((di < keys->len)) {
+        long long di = 0LL;
 #line 15462 "src/sema.tr"
-            List_ptr_append(h_keys, Sema_lower_expr(self, ((Expr*)List_ptr_get(keys, di))));
+        while ((di < keys->len)) {
 #line 15463 "src/sema.tr"
-            List_ptr_append(h_vals, Sema_lower_expr(self, ((Expr*)List_ptr_get(vals, di))));
+            List_ptr_append(h_keys, Sema_lower_expr(self, ((Expr*)List_ptr_get(keys, di))));
 #line 15464 "src/sema.tr"
+            List_ptr_append(h_vals, Sema_lower_expr(self, ((Expr*)List_ptr_get(vals, di))));
+#line 15465 "src/sema.tr"
             di = (di + 1LL);
         }
-#line 15468 "src/sema.tr"
-        AstType* dict_ty = AstType_init(_tr_str_lit_len("Dict", 4LL));
 #line 15469 "src/sema.tr"
-        if ((h_keys->len > 0LL)) {
+        AstType* dict_ty = AstType_init(_tr_str_lit_len("Dict", 4LL));
 #line 15470 "src/sema.tr"
-            ({ __auto_type _ord_t5542 = (box_asttype(hir_expr_type(((HirExpr*)List_ptr_get(h_keys, 0LL))))); List_ptr_append(dict_ty->args, _ord_t5542); });
+        if ((h_keys->len > 0LL)) {
 #line 15471 "src/sema.tr"
+            ({ __auto_type _ord_t5542 = (box_asttype(hir_expr_type(((HirExpr*)List_ptr_get(h_keys, 0LL))))); List_ptr_append(dict_ty->args, _ord_t5542); });
+#line 15472 "src/sema.tr"
             ({ __auto_type _ord_t5543 = (box_asttype(hir_expr_type(((HirExpr*)List_ptr_get(h_vals, 0LL))))); List_ptr_append(dict_ty->args, _ord_t5543); });
         }
-#line 15472 "src/sema.tr"
+#line 15473 "src/sema.tr"
         HirExpr* _trret507 = box_hirexpr(HirExpr_ctor_EDict(h_keys, h_vals, dict_ty));
         return _trret507;
     } else if (_t5021.tag == Expr_EListComp) {
         __auto_type element = _t5021.data.EListComp.element;
 __auto_type generators = _t5021.data.EListComp.generators;
-#line 15474 "src/sema.tr"
-        Sema_check_no_heap(self, _tr_str_lit_len("a list comprehension", 20LL), _tr_str_lit_len("loop over a fixed-size array [T; N] and write into another", 58LL));
 #line 15475 "src/sema.tr"
-        Sema_enter_scope(self);
+        Sema_check_no_heap(self, _tr_str_lit_len("a list comprehension", 20LL), _tr_str_lit_len("loop over a fixed-size array [T; N] and write into another", 58LL));
 #line 15476 "src/sema.tr"
-        List_ptr* hgens = (void*)List_ptr_new();
+        Sema_enter_scope(self);
 #line 15477 "src/sema.tr"
-        long long gc = 0LL;
+        List_ptr* hgens = (void*)List_ptr_new();
 #line 15478 "src/sema.tr"
-        while ((gc < generators->len)) {
+        long long gc = 0LL;
 #line 15479 "src/sema.tr"
-            Comprehension* gen_ast = (*((Comprehension**)List_ptr_get(generators, gc)));
+        while ((gc < generators->len)) {
 #line 15480 "src/sema.tr"
+            Comprehension* gen_ast = (*((Comprehension**)List_ptr_get(generators, gc)));
+#line 15481 "src/sema.tr"
             HirComprehension** hgen_ptr = (HirComprehension**)(0LL);
-#line 15481 "src/sema.tr"
-            /* unsafe block */
-#line 15481 "src/sema.tr"
-            hgen_ptr = ((HirComprehension**)_tr_c_calloc((size_t)(1LL), sizeof(HirComprehension*)));
 #line 15482 "src/sema.tr"
-            HirComprehension* hgen_val = ((HirComprehension*)_tr_obj_alloc(sizeof(HirComprehension)));
+            /* unsafe block */
+#line 15482 "src/sema.tr"
+            hgen_ptr = ((HirComprehension**)_tr_c_calloc((size_t)(1LL), sizeof(HirComprehension*)));
 #line 15483 "src/sema.tr"
-            hgen_val->target = _tr_str_retain(gen_ast->target);
+            HirComprehension* hgen_val = ((HirComprehension*)_tr_obj_alloc(sizeof(HirComprehension)));
 #line 15484 "src/sema.tr"
-            HirExpr* h_iter_lc = Sema_lower_expr(self, gen_ast->iter);
+            hgen_val->target = _tr_str_retain(gen_ast->target);
 #line 15485 "src/sema.tr"
-            Sema_check_iterable(self, h_iter_lc);
+            HirExpr* h_iter_lc = Sema_lower_expr(self, gen_ast->iter);
 #line 15486 "src/sema.tr"
-            hgen_val->iter = h_iter_lc;
+            Sema_check_iterable(self, h_iter_lc);
 #line 15487 "src/sema.tr"
-            TrStr lc_itn = _tr_str_retain(hir_expr_type(h_iter_lc)->name);
+            hgen_val->iter = h_iter_lc;
 #line 15488 "src/sema.tr"
-            long long lc_ial = hir_expr_type(h_iter_lc)->args->len;
+            TrStr lc_itn = _tr_str_retain(hir_expr_type(h_iter_lc)->name);
 #line 15489 "src/sema.tr"
-            AstType* lc_elem_ty = AstType_init(_tr_str_lit_len("int", 3LL));
+            long long lc_ial = hir_expr_type(h_iter_lc)->args->len;
 #line 15490 "src/sema.tr"
-            if (((_tr_str_eqv((lc_itn), (_tr_str_lit_len("List", 4LL))) || _tr_str_eqv((lc_itn), (_tr_str_lit_len("Vec", 3LL)))) && (lc_ial > 0LL))) {
+            AstType* lc_elem_ty = AstType_init(_tr_str_lit_len("int", 3LL));
 #line 15491 "src/sema.tr"
+            if (((_tr_str_eqv((lc_itn), (_tr_str_lit_len("List", 4LL))) || _tr_str_eqv((lc_itn), (_tr_str_lit_len("Vec", 3LL)))) && (lc_ial > 0LL))) {
+#line 15492 "src/sema.tr"
                 lc_elem_ty = (*((AstType**)List_ptr_get(hir_expr_type(h_iter_lc)->args, 0LL)));
             } else if (_tr_str_eqv((lc_itn), (_tr_str_lit_len("str", 3LL)))) {
-#line 15493 "src/sema.tr"
+#line 15494 "src/sema.tr"
                 lc_elem_ty = AstType_init(_tr_str_lit_len("char", 4LL));
             }
-#line 15494 "src/sema.tr"
-            ({ __auto_type _ord_t5544 = (gen_ast->target); __auto_type _ord_t5545 = (SymbolKind_make_SVariable()); __auto_type _ord_t5546 = (box_asttype(lc_elem_ty)); Sema_declare(self, _ord_t5544, _ord_t5545, _ord_t5546, false); });
 #line 15495 "src/sema.tr"
-            List_ptr* hifs = (void*)List_ptr_new();
+            ({ __auto_type _ord_t5544 = (gen_ast->target); __auto_type _ord_t5545 = (SymbolKind_make_SVariable()); __auto_type _ord_t5546 = (box_asttype(lc_elem_ty)); Sema_declare(self, _ord_t5544, _ord_t5545, _ord_t5546, false); });
 #line 15496 "src/sema.tr"
-            long long lc_fi = 0LL;
+            List_ptr* hifs = (void*)List_ptr_new();
 #line 15497 "src/sema.tr"
-            while ((lc_fi < gen_ast->ifs->len)) {
+            long long lc_fi = 0LL;
 #line 15498 "src/sema.tr"
-                List_ptr_append(hifs, Sema_lower_expr(self, ((Expr*)List_ptr_get(gen_ast->ifs, lc_fi))));
+            while ((lc_fi < gen_ast->ifs->len)) {
 #line 15499 "src/sema.tr"
+                List_ptr_append(hifs, Sema_lower_expr(self, ((Expr*)List_ptr_get(gen_ast->ifs, lc_fi))));
+#line 15500 "src/sema.tr"
                 lc_fi = (lc_fi + 1LL);
             }
-#line 15500 "src/sema.tr"
-            { void* _cfn_t5548 = (void*)(((List_ptr*)_tr_coll_retain(hifs))); void* _cfo_t5548 = (void*)(hgen_val->ifs); hgen_val->ifs = (List_ptr*)_cfn_t5548; _tr_ar_coll(_cfo_t5548, ({ static const _TrDropDesc _tdd_t5547 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t5547; })); }
 #line 15501 "src/sema.tr"
+            { void* _cfn_t5548 = (void*)(((List_ptr*)_tr_coll_retain(hifs))); void* _cfo_t5548 = (void*)(hgen_val->ifs); hgen_val->ifs = (List_ptr*)_cfn_t5548; _tr_ar_coll(_cfo_t5548, ({ static const _TrDropDesc _tdd_t5547 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t5547; })); }
+#line 15502 "src/sema.tr"
             hgen_val->is_async = gen_ast->is_async;
-#line 15502 "src/sema.tr"
-            /* unsafe block */
-#line 15502 "src/sema.tr"
-            (*hgen_ptr = hgen_val);
 #line 15503 "src/sema.tr"
-            List_ptr_append(hgens, hgen_ptr);
+            /* unsafe block */
+#line 15503 "src/sema.tr"
+            (*hgen_ptr = hgen_val);
 #line 15504 "src/sema.tr"
+            List_ptr_append(hgens, hgen_ptr);
+#line 15505 "src/sema.tr"
             gc = (gc + 1LL);
             _tr_str_release(lc_itn);
             List_ptr_free(hifs);
         }
-#line 15505 "src/sema.tr"
-        HirExpr* h_lc_elem = Sema_lower_expr(self, element);
 #line 15506 "src/sema.tr"
-        AstType* lc_elem_hty = hir_expr_type(h_lc_elem);
+        HirExpr* h_lc_elem = Sema_lower_expr(self, element);
 #line 15507 "src/sema.tr"
-        AstType* comp_ty = AstType_init(_tr_str_lit_len("List", 4LL));
+        AstType* lc_elem_hty = hir_expr_type(h_lc_elem);
 #line 15508 "src/sema.tr"
-        { void* _cfn_t5550 = (void*)((void*)List_ptr_new()); void* _cfo_t5550 = (void*)(comp_ty->args); comp_ty->args = (List_ptr*)_cfn_t5550; _tr_ar_coll(_cfo_t5550, ({ static const _TrDropDesc _tdd_t5549 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t5549; })); }
+        AstType* comp_ty = AstType_init(_tr_str_lit_len("List", 4LL));
 #line 15509 "src/sema.tr"
-        ({ __auto_type _ord_t5551 = (box_asttype(lc_elem_hty)); List_ptr_append(comp_ty->args, _ord_t5551); });
+        { void* _cfn_t5550 = (void*)((void*)List_ptr_new()); void* _cfo_t5550 = (void*)(comp_ty->args); comp_ty->args = (List_ptr*)_cfn_t5550; _tr_ar_coll(_cfo_t5550, ({ static const _TrDropDesc _tdd_t5549 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t5549; })); }
 #line 15510 "src/sema.tr"
-        Sema_exit_scope(self);
+        ({ __auto_type _ord_t5551 = (box_asttype(lc_elem_hty)); List_ptr_append(comp_ty->args, _ord_t5551); });
 #line 15511 "src/sema.tr"
+        Sema_exit_scope(self);
+#line 15512 "src/sema.tr"
         HirExpr* _trret508 = box_hirexpr(HirExpr_ctor_EListComp(h_lc_elem, hgens, comp_ty));
         return _trret508;
     } else if (_t5021.tag == Expr_EGeneratorExpr) {
         __auto_type element = _t5021.data.EGeneratorExpr.element;
 __auto_type generators = _t5021.data.EGeneratorExpr.generators;
-#line 15513 "src/sema.tr"
-        Sema_enter_scope(self);
 #line 15514 "src/sema.tr"
-        List_ptr* hgens2 = (void*)List_ptr_new();
+        Sema_enter_scope(self);
 #line 15515 "src/sema.tr"
-        long long gc2 = 0LL;
+        List_ptr* hgens2 = (void*)List_ptr_new();
 #line 15516 "src/sema.tr"
-        while ((gc2 < generators->len)) {
+        long long gc2 = 0LL;
 #line 15517 "src/sema.tr"
-            Comprehension* gen_ast2 = (*((Comprehension**)List_ptr_get(generators, gc2)));
+        while ((gc2 < generators->len)) {
 #line 15518 "src/sema.tr"
+            Comprehension* gen_ast2 = (*((Comprehension**)List_ptr_get(generators, gc2)));
+#line 15519 "src/sema.tr"
             HirComprehension** hgen_ptr2 = (HirComprehension**)(0LL);
-#line 15519 "src/sema.tr"
-            /* unsafe block */
-#line 15519 "src/sema.tr"
-            hgen_ptr2 = ((HirComprehension**)_tr_c_calloc((size_t)(1LL), sizeof(HirComprehension*)));
 #line 15520 "src/sema.tr"
-            HirComprehension* hgen_val2 = ((HirComprehension*)_tr_obj_alloc(sizeof(HirComprehension)));
+            /* unsafe block */
+#line 15520 "src/sema.tr"
+            hgen_ptr2 = ((HirComprehension**)_tr_c_calloc((size_t)(1LL), sizeof(HirComprehension*)));
 #line 15521 "src/sema.tr"
-            hgen_val2->target = _tr_str_retain(gen_ast2->target);
+            HirComprehension* hgen_val2 = ((HirComprehension*)_tr_obj_alloc(sizeof(HirComprehension)));
 #line 15522 "src/sema.tr"
-            HirExpr* h_iter_ge = Sema_lower_expr(self, gen_ast2->iter);
+            hgen_val2->target = _tr_str_retain(gen_ast2->target);
 #line 15523 "src/sema.tr"
-            Sema_check_iterable(self, h_iter_ge);
+            HirExpr* h_iter_ge = Sema_lower_expr(self, gen_ast2->iter);
 #line 15524 "src/sema.tr"
-            hgen_val2->iter = h_iter_ge;
+            Sema_check_iterable(self, h_iter_ge);
 #line 15525 "src/sema.tr"
-            TrStr ge_itn = _tr_str_retain(hir_expr_type(h_iter_ge)->name);
+            hgen_val2->iter = h_iter_ge;
 #line 15526 "src/sema.tr"
-            long long ge_ial = hir_expr_type(h_iter_ge)->args->len;
+            TrStr ge_itn = _tr_str_retain(hir_expr_type(h_iter_ge)->name);
 #line 15527 "src/sema.tr"
-            AstType* ge_elem_ty = AstType_init(_tr_str_lit_len("int", 3LL));
+            long long ge_ial = hir_expr_type(h_iter_ge)->args->len;
 #line 15528 "src/sema.tr"
-            if (((_tr_str_eqv((ge_itn), (_tr_str_lit_len("List", 4LL))) || _tr_str_eqv((ge_itn), (_tr_str_lit_len("Vec", 3LL)))) && (ge_ial > 0LL))) {
+            AstType* ge_elem_ty = AstType_init(_tr_str_lit_len("int", 3LL));
 #line 15529 "src/sema.tr"
+            if (((_tr_str_eqv((ge_itn), (_tr_str_lit_len("List", 4LL))) || _tr_str_eqv((ge_itn), (_tr_str_lit_len("Vec", 3LL)))) && (ge_ial > 0LL))) {
+#line 15530 "src/sema.tr"
                 ge_elem_ty = (*((AstType**)List_ptr_get(hir_expr_type(h_iter_ge)->args, 0LL)));
             } else if (_tr_str_eqv((ge_itn), (_tr_str_lit_len("str", 3LL)))) {
-#line 15531 "src/sema.tr"
+#line 15532 "src/sema.tr"
                 ge_elem_ty = AstType_init(_tr_str_lit_len("char", 4LL));
             }
-#line 15532 "src/sema.tr"
-            ({ __auto_type _ord_t5552 = (gen_ast2->target); __auto_type _ord_t5553 = (SymbolKind_make_SVariable()); __auto_type _ord_t5554 = (box_asttype(ge_elem_ty)); Sema_declare(self, _ord_t5552, _ord_t5553, _ord_t5554, false); });
 #line 15533 "src/sema.tr"
-            List_ptr* hifs2 = (void*)List_ptr_new();
+            ({ __auto_type _ord_t5552 = (gen_ast2->target); __auto_type _ord_t5553 = (SymbolKind_make_SVariable()); __auto_type _ord_t5554 = (box_asttype(ge_elem_ty)); Sema_declare(self, _ord_t5552, _ord_t5553, _ord_t5554, false); });
 #line 15534 "src/sema.tr"
-            long long ge_fi = 0LL;
+            List_ptr* hifs2 = (void*)List_ptr_new();
 #line 15535 "src/sema.tr"
-            while ((ge_fi < gen_ast2->ifs->len)) {
+            long long ge_fi = 0LL;
 #line 15536 "src/sema.tr"
-                List_ptr_append(hifs2, Sema_lower_expr(self, ((Expr*)List_ptr_get(gen_ast2->ifs, ge_fi))));
+            while ((ge_fi < gen_ast2->ifs->len)) {
 #line 15537 "src/sema.tr"
+                List_ptr_append(hifs2, Sema_lower_expr(self, ((Expr*)List_ptr_get(gen_ast2->ifs, ge_fi))));
+#line 15538 "src/sema.tr"
                 ge_fi = (ge_fi + 1LL);
             }
-#line 15538 "src/sema.tr"
-            { void* _cfn_t5556 = (void*)(((List_ptr*)_tr_coll_retain(hifs2))); void* _cfo_t5556 = (void*)(hgen_val2->ifs); hgen_val2->ifs = (List_ptr*)_cfn_t5556; _tr_ar_coll(_cfo_t5556, ({ static const _TrDropDesc _tdd_t5555 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t5555; })); }
 #line 15539 "src/sema.tr"
+            { void* _cfn_t5556 = (void*)(((List_ptr*)_tr_coll_retain(hifs2))); void* _cfo_t5556 = (void*)(hgen_val2->ifs); hgen_val2->ifs = (List_ptr*)_cfn_t5556; _tr_ar_coll(_cfo_t5556, ({ static const _TrDropDesc _tdd_t5555 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t5555; })); }
+#line 15540 "src/sema.tr"
             hgen_val2->is_async = gen_ast2->is_async;
-#line 15540 "src/sema.tr"
-            /* unsafe block */
-#line 15540 "src/sema.tr"
-            (*hgen_ptr2 = hgen_val2);
 #line 15541 "src/sema.tr"
-            List_ptr_append(hgens2, hgen_ptr2);
+            /* unsafe block */
+#line 15541 "src/sema.tr"
+            (*hgen_ptr2 = hgen_val2);
 #line 15542 "src/sema.tr"
+            List_ptr_append(hgens2, hgen_ptr2);
+#line 15543 "src/sema.tr"
             gc2 = (gc2 + 1LL);
             _tr_str_release(ge_itn);
             List_ptr_free(hifs2);
         }
-#line 15543 "src/sema.tr"
-        HirExpr* h_ge_elem = Sema_lower_expr(self, element);
 #line 15544 "src/sema.tr"
-        AstType* ge_elem_hty = hir_expr_type(h_ge_elem);
+        HirExpr* h_ge_elem = Sema_lower_expr(self, element);
 #line 15545 "src/sema.tr"
-        AstType* gen_ty = AstType_init(_tr_str_lit_len("List", 4LL));
+        AstType* ge_elem_hty = hir_expr_type(h_ge_elem);
 #line 15546 "src/sema.tr"
-        { void* _cfn_t5558 = (void*)((void*)List_ptr_new()); void* _cfo_t5558 = (void*)(gen_ty->args); gen_ty->args = (List_ptr*)_cfn_t5558; _tr_ar_coll(_cfo_t5558, ({ static const _TrDropDesc _tdd_t5557 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t5557; })); }
+        AstType* gen_ty = AstType_init(_tr_str_lit_len("List", 4LL));
 #line 15547 "src/sema.tr"
-        ({ __auto_type _ord_t5559 = (box_asttype(ge_elem_hty)); List_ptr_append(gen_ty->args, _ord_t5559); });
+        { void* _cfn_t5558 = (void*)((void*)List_ptr_new()); void* _cfo_t5558 = (void*)(gen_ty->args); gen_ty->args = (List_ptr*)_cfn_t5558; _tr_ar_coll(_cfo_t5558, ({ static const _TrDropDesc _tdd_t5557 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t5557; })); }
 #line 15548 "src/sema.tr"
-        Sema_exit_scope(self);
+        ({ __auto_type _ord_t5559 = (box_asttype(ge_elem_hty)); List_ptr_append(gen_ty->args, _ord_t5559); });
 #line 15549 "src/sema.tr"
+        Sema_exit_scope(self);
+#line 15550 "src/sema.tr"
         HirExpr* _trret509 = box_hirexpr(HirExpr_ctor_EGeneratorExpr(h_ge_elem, hgens2, gen_ty));
         return _trret509;
     } else if (_t5021.tag == Expr_ESuperMethodCall) {
         __auto_type base_class = _t5021.data.ESuperMethodCall.base_class;
 __auto_type method = _t5021.data.ESuperMethodCall.method;
 __auto_type args = _t5021.data.ESuperMethodCall.args;
-#line 15551 "src/sema.tr"
-        List_ptr* h_super_args = (void*)List_ptr_new();
 #line 15552 "src/sema.tr"
-        long long k_smc = 0LL;
+        List_ptr* h_super_args = (void*)List_ptr_new();
 #line 15553 "src/sema.tr"
-        while ((k_smc < args->len)) {
+        long long k_smc = 0LL;
 #line 15554 "src/sema.tr"
-            List_ptr_append(h_super_args, Sema_lower_expr(self, ((Expr*)List_ptr_get(args, k_smc))));
+        while ((k_smc < args->len)) {
 #line 15555 "src/sema.tr"
+            List_ptr_append(h_super_args, Sema_lower_expr(self, ((Expr*)List_ptr_get(args, k_smc))));
+#line 15556 "src/sema.tr"
             k_smc = (k_smc + 1LL);
         }
-#line 15557 "src/sema.tr"
-        TrStr resolved_base = _tr_str_retain(base_class);
 #line 15558 "src/sema.tr"
-        if ((_tr_str_eqv((resolved_base), (_tr_str_lit_len("", 0LL))) && (!_tr_str_eqv((self->current_class_name), (_tr_str_lit_len("", 0LL)))))) {
+        TrStr resolved_base = _tr_str_retain(base_class);
 #line 15559 "src/sema.tr"
-            if (_tr_dict_contains(self->classes, _tr_strz(self->current_class_name))) {
+        if ((_tr_str_eqv((resolved_base), (_tr_str_lit_len("", 0LL))) && (!_tr_str_eqv((self->current_class_name), (_tr_str_lit_len("", 0LL)))))) {
 #line 15560 "src/sema.tr"
-                ClassDef* cur_cls = ((ClassDef*)(uintptr_t)_tr_dict_get(self->classes, _tr_strz(self->current_class_name)));
+            if (_tr_dict_contains(self->classes, _tr_strz(self->current_class_name))) {
 #line 15561 "src/sema.tr"
-                if ((cur_cls->base_classes->len > 0LL)) {
+                ClassDef* cur_cls = ((ClassDef*)(uintptr_t)_tr_dict_get(self->classes, _tr_strz(self->current_class_name)));
 #line 15562 "src/sema.tr"
+                if ((cur_cls->base_classes->len > 0LL)) {
+#line 15563 "src/sema.tr"
                     TrStr _strtmp_t5560 = List_TrStr_get(cur_cls->base_classes, 0LL);
                     _tr_str_release(resolved_base);
                     resolved_base = _strtmp_t5560;
                 }
             }
         }
-#line 15563 "src/sema.tr"
-        AstType* super_ret_ty = AstType_init(_tr_str_lit_len("void", 4LL));
 #line 15564 "src/sema.tr"
-        if (_tr_dict_contains(self->classes, _tr_strz(resolved_base))) {
+        AstType* super_ret_ty = AstType_init(_tr_str_lit_len("void", 4LL));
 #line 15565 "src/sema.tr"
-            ClassDef* bc_def = ((ClassDef*)(uintptr_t)_tr_dict_get(self->classes, _tr_strz(resolved_base)));
+        if (_tr_dict_contains(self->classes, _tr_strz(resolved_base))) {
 #line 15566 "src/sema.tr"
-            long long k_smc2 = 0LL;
+            ClassDef* bc_def = ((ClassDef*)(uintptr_t)_tr_dict_get(self->classes, _tr_strz(resolved_base)));
 #line 15567 "src/sema.tr"
-            while ((k_smc2 < bc_def->methods->len)) {
+            long long k_smc2 = 0LL;
 #line 15568 "src/sema.tr"
-                if (_tr_str_eqv((((FunctionDef*)List_ptr_get(bc_def->methods, k_smc2))->name), (method))) {
+            while ((k_smc2 < bc_def->methods->len)) {
 #line 15569 "src/sema.tr"
-                    if ((((unsigned long long)(((FunctionDef*)List_ptr_get(bc_def->methods, k_smc2))->ret_ty)) != ((unsigned long long)(0LL)))) {
+                if (_tr_str_eqv((((FunctionDef*)List_ptr_get(bc_def->methods, k_smc2))->name), (method))) {
 #line 15570 "src/sema.tr"
+                    if ((((unsigned long long)(((FunctionDef*)List_ptr_get(bc_def->methods, k_smc2))->ret_ty)) != ((unsigned long long)(0LL)))) {
+#line 15571 "src/sema.tr"
                         super_ret_ty = (*((FunctionDef*)List_ptr_get(bc_def->methods, k_smc2))->ret_ty);
                     }
                 }
-#line 15571 "src/sema.tr"
+#line 15572 "src/sema.tr"
                 k_smc2 = (k_smc2 + 1LL);
             }
         }
-#line 15572 "src/sema.tr"
+#line 15573 "src/sema.tr"
         HirExpr* _trret510 = box_hirexpr(HirExpr_ctor_ESuperMethodCall(resolved_base, method, h_super_args, super_ret_ty));
         _tr_str_release(resolved_base);
         return _trret510;
     } else if (_t5021.tag == Expr_ESuperPropAccess) {
         __auto_type base_class = _t5021.data.ESuperPropAccess.base_class;
 __auto_type prop = _t5021.data.ESuperPropAccess.prop;
-#line 15574 "src/sema.tr"
-        TrStr resolved_base2 = _tr_str_retain(base_class);
 #line 15575 "src/sema.tr"
-        if ((_tr_str_eqv((resolved_base2), (_tr_str_lit_len("", 0LL))) && (!_tr_str_eqv((self->current_class_name), (_tr_str_lit_len("", 0LL)))))) {
+        TrStr resolved_base2 = _tr_str_retain(base_class);
 #line 15576 "src/sema.tr"
-            if (_tr_dict_contains(self->classes, _tr_strz(self->current_class_name))) {
+        if ((_tr_str_eqv((resolved_base2), (_tr_str_lit_len("", 0LL))) && (!_tr_str_eqv((self->current_class_name), (_tr_str_lit_len("", 0LL)))))) {
 #line 15577 "src/sema.tr"
-                ClassDef* cur_cls2 = ((ClassDef*)(uintptr_t)_tr_dict_get(self->classes, _tr_strz(self->current_class_name)));
+            if (_tr_dict_contains(self->classes, _tr_strz(self->current_class_name))) {
 #line 15578 "src/sema.tr"
-                if ((cur_cls2->base_classes->len > 0LL)) {
+                ClassDef* cur_cls2 = ((ClassDef*)(uintptr_t)_tr_dict_get(self->classes, _tr_strz(self->current_class_name)));
 #line 15579 "src/sema.tr"
+                if ((cur_cls2->base_classes->len > 0LL)) {
+#line 15580 "src/sema.tr"
                     TrStr _strtmp_t5561 = List_TrStr_get(cur_cls2->base_classes, 0LL);
                     _tr_str_release(resolved_base2);
                     resolved_base2 = _strtmp_t5561;
                 }
             }
         }
-#line 15580 "src/sema.tr"
-        AstType* super_field_ty = AstType_init(_tr_str_lit_len("void", 4LL));
 #line 15581 "src/sema.tr"
-        if (_tr_dict_contains(self->classes, _tr_strz(resolved_base2))) {
+        AstType* super_field_ty = AstType_init(_tr_str_lit_len("void", 4LL));
 #line 15582 "src/sema.tr"
-            ClassDef* bc_def2 = ((ClassDef*)(uintptr_t)_tr_dict_get(self->classes, _tr_strz(resolved_base2)));
+        if (_tr_dict_contains(self->classes, _tr_strz(resolved_base2))) {
 #line 15583 "src/sema.tr"
-            long long k_spa = 0LL;
+            ClassDef* bc_def2 = ((ClassDef*)(uintptr_t)_tr_dict_get(self->classes, _tr_strz(resolved_base2)));
 #line 15584 "src/sema.tr"
-            while ((k_spa < bc_def2->fields->len)) {
+            long long k_spa = 0LL;
 #line 15585 "src/sema.tr"
-                if (_tr_str_eqv((((FieldDef*)List_ptr_get(bc_def2->fields, k_spa))->name), (prop))) {
+            while ((k_spa < bc_def2->fields->len)) {
 #line 15586 "src/sema.tr"
-                    if ((((unsigned long long)(((FieldDef*)List_ptr_get(bc_def2->fields, k_spa))->ty)) != ((unsigned long long)(0LL)))) {
+                if (_tr_str_eqv((((FieldDef*)List_ptr_get(bc_def2->fields, k_spa))->name), (prop))) {
 #line 15587 "src/sema.tr"
+                    if ((((unsigned long long)(((FieldDef*)List_ptr_get(bc_def2->fields, k_spa))->ty)) != ((unsigned long long)(0LL)))) {
+#line 15588 "src/sema.tr"
                         super_field_ty = (*((FieldDef*)List_ptr_get(bc_def2->fields, k_spa))->ty);
                     }
                 }
-#line 15588 "src/sema.tr"
+#line 15589 "src/sema.tr"
                 k_spa = (k_spa + 1LL);
             }
         }
-#line 15589 "src/sema.tr"
+#line 15590 "src/sema.tr"
         HirExpr* _trret511 = box_hirexpr(HirExpr_ctor_ESuperPropAccess(resolved_base2, prop, super_field_ty));
         _tr_str_release(resolved_base2);
         return _trret511;
@@ -35164,142 +35166,142 @@ __auto_type prop = _t5021.data.ESuperPropAccess.prop;
 }
 
 __attribute__((hot)) TrStr Sema_is_reserved_error(Sema* self, TrStr name) {
-#line 15594 "src/sema.tr"
+#line 15595 "src/sema.tr"
     if ((_tr_str_eqv((name), (_tr_str_lit_len("true", 4LL))) || _tr_str_eqv((name), (_tr_str_lit_len("True", 4LL))))) {
-#line 15594 "src/sema.tr"
+#line 15595 "src/sema.tr"
         return _tr_str_lit_len("built-in boolean constant 'true'", 32LL);
     }
-#line 15595 "src/sema.tr"
+#line 15596 "src/sema.tr"
     if ((_tr_str_eqv((name), (_tr_str_lit_len("false", 5LL))) || _tr_str_eqv((name), (_tr_str_lit_len("False", 5LL))))) {
-#line 15595 "src/sema.tr"
+#line 15596 "src/sema.tr"
         return _tr_str_lit_len("built-in boolean constant 'false'", 33LL);
     }
-#line 15596 "src/sema.tr"
+#line 15597 "src/sema.tr"
     if ((_tr_str_eqv((name), (_tr_str_lit_len("none", 4LL))) || _tr_str_eqv((name), (_tr_str_lit_len("None", 4LL))))) {
-#line 15596 "src/sema.tr"
+#line 15597 "src/sema.tr"
         return _tr_str_lit_len("built-in null constant 'none'", 29LL);
     }
-#line 15597 "src/sema.tr"
+#line 15598 "src/sema.tr"
     if (_tr_str_eqv((name), (_tr_str_lit_len("Some", 4LL)))) {
-#line 15597 "src/sema.tr"
+#line 15598 "src/sema.tr"
         return _tr_str_lit_len("built-in Option constructor 'Some'", 34LL);
     }
-#line 15598 "src/sema.tr"
+#line 15599 "src/sema.tr"
     if (_tr_str_eqv((name), (_tr_str_lit_len("Ok", 2LL)))) {
-#line 15598 "src/sema.tr"
+#line 15599 "src/sema.tr"
         return _tr_str_lit_len("built-in Result constructor 'Ok'", 32LL);
     }
-#line 15599 "src/sema.tr"
+#line 15600 "src/sema.tr"
     if (_tr_str_eqv((name), (_tr_str_lit_len("Err", 3LL)))) {
-#line 15599 "src/sema.tr"
+#line 15600 "src/sema.tr"
         return _tr_str_lit_len("built-in Result constructor 'Err'", 33LL);
     }
-#line 15600 "src/sema.tr"
+#line 15601 "src/sema.tr"
     return _tr_str_lit_len("", 0LL);
 }
 
 __attribute__((hot)) TrStr Sema_is_reserved_keyword(Sema* self, TrStr name) {
-#line 15607 "src/sema.tr"
+#line 15608 "src/sema.tr"
     if ((_tr_str_eqv((name), (_tr_str_lit_len("print", 5LL))) || _tr_str_eqv((name), (_tr_str_lit_len("input", 5LL))))) {
-#line 15607 "src/sema.tr"
+#line 15608 "src/sema.tr"
         return _tr_str_lit_len("built-in I/O function", 21LL);
     }
-#line 15608 "src/sema.tr"
+#line 15609 "src/sema.tr"
     if (_tr_str_eqv((name), (_tr_str_lit_len("range", 5LL)))) {
-#line 15608 "src/sema.tr"
+#line 15609 "src/sema.tr"
         return _tr_str_lit_len("built-in range function", 23LL);
     }
-#line 15609 "src/sema.tr"
+#line 15610 "src/sema.tr"
     if (_tr_str_eqv((name), (_tr_str_lit_len("len", 3LL)))) {
-#line 15609 "src/sema.tr"
+#line 15610 "src/sema.tr"
         return _tr_str_lit_len("built-in len function", 21LL);
     }
-#line 15610 "src/sema.tr"
+#line 15611 "src/sema.tr"
     if (_tr_str_eqv((name), (_tr_str_lit_len("type", 4LL)))) {
-#line 15610 "src/sema.tr"
+#line 15611 "src/sema.tr"
         return _tr_str_lit_len("built-in type function", 22LL);
     }
-#line 15611 "src/sema.tr"
+#line 15612 "src/sema.tr"
     if ((((_tr_str_eqv((name), (_tr_str_lit_len("abs", 3LL))) || _tr_str_eqv((name), (_tr_str_lit_len("max", 3LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("min", 3LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("sum", 3LL))))) {
-#line 15611 "src/sema.tr"
+#line 15612 "src/sema.tr"
         return _tr_str_lit_len("built-in math function", 22LL);
     }
-#line 15612 "src/sema.tr"
+#line 15613 "src/sema.tr"
     if ((((_tr_str_eqv((name), (_tr_str_lit_len("str", 3LL))) || _tr_str_eqv((name), (_tr_str_lit_len("int", 3LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("float", 5LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("bool", 4LL))))) {
-#line 15612 "src/sema.tr"
+#line 15613 "src/sema.tr"
         return _tr_str_lit_len("built-in primitive type", 23LL);
     }
-#line 15613 "src/sema.tr"
+#line 15614 "src/sema.tr"
     if ((_tr_str_eqv((name), (_tr_str_lit_len("List", 4LL))) || _tr_str_eqv((name), (_tr_str_lit_len("Dict", 4LL))))) {
-#line 15613 "src/sema.tr"
+#line 15614 "src/sema.tr"
         return _tr_str_lit_len("built-in container type", 23LL);
     }
-#line 15614 "src/sema.tr"
+#line 15615 "src/sema.tr"
     if ((_tr_str_eqv((name), (_tr_str_lit_len("Option", 6LL))) || _tr_str_eqv((name), (_tr_str_lit_len("Result", 6LL))))) {
-#line 15614 "src/sema.tr"
+#line 15615 "src/sema.tr"
         return _tr_str_lit_len("built-in enum type", 18LL);
     }
-#line 15615 "src/sema.tr"
+#line 15616 "src/sema.tr"
     if ((_tr_str_eqv((name), (_tr_str_lit_len("Exception", 9LL))) || _tr_str_eqv((name), (_tr_str_lit_len("Error", 5LL))))) {
-#line 15615 "src/sema.tr"
+#line 15616 "src/sema.tr"
         return _tr_str_lit_len("built-in exception type", 23LL);
     }
-#line 15618 "src/sema.tr"
+#line 15619 "src/sema.tr"
     if ((((((((((_tr_str_eqv((name), (_tr_str_lit_len("_Complex", 8LL))) || _tr_str_eqv((name), (_tr_str_lit_len("_Imaginary", 10LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("_Bool", 5LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("_Atomic", 7LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("_Generic", 8LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("_Noreturn", 9LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("_Alignas", 8LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("_Alignof", 8LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("_Static_assert", 14LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("_Thread_local", 13LL))))) {
-#line 15618 "src/sema.tr"
+#line 15619 "src/sema.tr"
         return _tr_str_lit_len("C99/C11 keyword", 15LL);
     }
-#line 15619 "src/sema.tr"
+#line 15620 "src/sema.tr"
     if ((((((((_tr_str_eqv((name), (_tr_str_lit_len("DIR", 3LL))) || _tr_str_eqv((name), (_tr_str_lit_len("FILE", 4LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("EOF", 3LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("NULL", 4LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("errno", 5LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("stdin", 5LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("stdout", 6LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("stderr", 6LL))))) {
-#line 15619 "src/sema.tr"
+#line 15620 "src/sema.tr"
         return _tr_str_lit_len("C library identifier", 20LL);
     }
-#line 15620 "src/sema.tr"
+#line 15621 "src/sema.tr"
     if ((((((((((((((((((((((((_tr_str_eqv((name), (_tr_str_lit_len("INT_MAX", 7LL))) || _tr_str_eqv((name), (_tr_str_lit_len("INT_MIN", 7LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("UINT_MAX", 8LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("LONG_MAX", 8LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("LONG_MIN", 8LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("ULONG_MAX", 9LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("LLONG_MAX", 9LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("LLONG_MIN", 9LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("CHAR_BIT", 8LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("SIZE_MAX", 8LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("BUFSIZ", 6LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("RAND_MAX", 8LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("EXIT_SUCCESS", 12LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("EXIT_FAILURE", 12LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("NAN", 3LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("INFINITY", 8LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("HUGE_VAL", 8LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("M_PI", 4LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("M_E", 3LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("unix", 4LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("linux", 5LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("i386", 4LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("assert", 6LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("offsetof", 8LL))))) {
-#line 15620 "src/sema.tr"
+#line 15621 "src/sema.tr"
         return _tr_str_lit_len("C library macro", 15LL);
     }
-#line 15621 "src/sema.tr"
+#line 15622 "src/sema.tr"
     if ((((((((((((((((((((((((((_tr_str_eqv((name), (_tr_str_lit_len("size_t", 6LL))) || _tr_str_eqv((name), (_tr_str_lit_len("ssize_t", 7LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("off_t", 5LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("pid_t", 5LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("uint8_t", 7LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("uint16_t", 8LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("uint32_t", 8LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("uint64_t", 8LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("int8_t", 6LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("int16_t", 7LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("int32_t", 7LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("int64_t", 7LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("uintptr_t", 9LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("intptr_t", 8LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("ptrdiff_t", 9LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("wchar_t", 7LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("va_list", 7LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("jmp_buf", 7LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("environ", 7LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("optarg", 6LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("div_t", 5LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("ldiv_t", 6LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("fd_set", 6LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("sigset_t", 8LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("pthread_t", 9LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("pthread_mutex_t", 15LL))))) {
-#line 15621 "src/sema.tr"
+#line 15622 "src/sema.tr"
         return _tr_str_lit_len("C library identifier", 20LL);
     }
-#line 15622 "src/sema.tr"
+#line 15623 "src/sema.tr"
     if ((((((((((((((_tr_str_eqv((name), (_tr_str_lit_len("ERROR", 5LL))) || _tr_str_eqv((name), (_tr_str_lit_len("DELETE", 6LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("IN", 2LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("OUT", 3LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("OPTIONAL", 8LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("NEAR", 4LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("FAR", 3LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("VOID", 4LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("CONST", 5LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("TRUE", 4LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("FALSE", 5LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("INFINITE", 8LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("SEVERITY_ERROR", 14LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("SEVERITY_SUCCESS", 16LL))))) {
-#line 15622 "src/sema.tr"
+#line 15623 "src/sema.tr"
         return _tr_str_lit_len("Windows SDK macro", 17LL);
     }
-#line 15623 "src/sema.tr"
+#line 15624 "src/sema.tr"
     return _tr_str_lit_len("", 0LL);
 }
 
 __attribute__((hot)) bool Sema_block_returns(Sema* self, Block* b) {
-#line 15627 "src/sema.tr"
+#line 15628 "src/sema.tr"
     if ((b->stmts->len == 0LL)) {
-#line 15627 "src/sema.tr"
+#line 15628 "src/sema.tr"
         return false;
     }
-#line 15630 "src/sema.tr"
-    long long last_idx = (b->stmts->len - 1LL);
 #line 15631 "src/sema.tr"
-    bool sl_going = true;
+    long long last_idx = (b->stmts->len - 1LL);
 #line 15632 "src/sema.tr"
+    bool sl_going = true;
+#line 15633 "src/sema.tr"
     while ((last_idx > 0LL)) {
-#line 15633 "src/sema.tr"
+#line 15634 "src/sema.tr"
         if ((!sl_going)) {
-#line 15633 "src/sema.tr"
+#line 15634 "src/sema.tr"
             break;
         }
-#line 15634 "src/sema.tr"
-        Stmt* sl_s = ((Stmt*)List_ptr_get(b->stmts, last_idx));
 #line 15635 "src/sema.tr"
-        if ((((unsigned long long)(sl_s)) == ((unsigned long long)(0LL)))) {
+        Stmt* sl_s = ((Stmt*)List_ptr_get(b->stmts, last_idx));
 #line 15636 "src/sema.tr"
+        if ((((unsigned long long)(sl_s)) == ((unsigned long long)(0LL)))) {
+#line 15637 "src/sema.tr"
             last_idx = (last_idx - 1LL);
         } else {
-#line 15638 "src/sema.tr"
-            bool is_sline = false;
 #line 15639 "src/sema.tr"
+            bool is_sline = false;
+#line 15640 "src/sema.tr"
             __auto_type _t5562 = (*sl_s);
             if (_t5562.tag == Stmt_SLine) {
                 __auto_type _ = _t5562.data.SLine.n;
@@ -35308,24 +35310,24 @@ __attribute__((hot)) bool Sema_block_returns(Sema* self, Block* b) {
                 __auto_type _ = _t5562;
                 /* pass */
             }
-#line 15642 "src/sema.tr"
-            if (is_sline) {
 #line 15643 "src/sema.tr"
+            if (is_sline) {
+#line 15644 "src/sema.tr"
                 last_idx = (last_idx - 1LL);
             } else {
-#line 15645 "src/sema.tr"
+#line 15646 "src/sema.tr"
                 sl_going = false;
             }
         }
     }
-#line 15646 "src/sema.tr"
+#line 15647 "src/sema.tr"
     Stmt* last_s = ((Stmt*)List_ptr_get(b->stmts, last_idx));
-#line 15647 "src/sema.tr"
+#line 15648 "src/sema.tr"
     if ((((unsigned long long)(last_s)) == ((unsigned long long)(0LL)))) {
-#line 15647 "src/sema.tr"
+#line 15648 "src/sema.tr"
         return false;
     }
-#line 15648 "src/sema.tr"
+#line 15649 "src/sema.tr"
     __auto_type _t5563 = (*last_s);
     if (_t5563.tag == Stmt_SReturn) {
         __auto_type _ = _t5563.data.SReturn.val;
@@ -35342,32 +35344,32 @@ __attribute__((hot)) bool Sema_block_returns(Sema* self, Block* b) {
 __auto_type then_b = _t5563.data.SIf.then_b;
 __auto_type elifs = _t5563.data.SIf.elifs;
 __auto_type else_b = _t5563.data.SIf.else_b;
-#line 15653 "src/sema.tr"
+#line 15654 "src/sema.tr"
         if ((else_b->stmts->len == 0LL)) {
-#line 15653 "src/sema.tr"
+#line 15654 "src/sema.tr"
             return false;
         }
-#line 15654 "src/sema.tr"
+#line 15655 "src/sema.tr"
         bool _trret513 = (Sema_block_returns(self, then_b) && Sema_block_returns(self, else_b));
         return _trret513;
     } else if (_t5563.tag == Stmt_SMatch) {
         __auto_type subj = _t5563.data.SMatch.expr;
 __auto_type arms = _t5563.data.SMatch.arms;
-#line 15661 "src/sema.tr"
-        bool has_wild = false;
 #line 15662 "src/sema.tr"
-        bool all_ret = true;
+        bool has_wild = false;
 #line 15663 "src/sema.tr"
-        List_TrStr* _fr_tnames = (void*)List_TrStr_new();
+        bool all_ret = true;
 #line 15664 "src/sema.tr"
-        List_TrStr* _fr_vnames = (void*)List_TrStr_new();
+        List_TrStr* _fr_tnames = (void*)List_TrStr_new();
 #line 15665 "src/sema.tr"
-        long long mi = 0LL;
+        List_TrStr* _fr_vnames = (void*)List_TrStr_new();
 #line 15666 "src/sema.tr"
-        while ((mi < arms->len)) {
+        long long mi = 0LL;
 #line 15667 "src/sema.tr"
-            MatchArm* arm = ((MatchArm*)List_ptr_get(arms, mi));
+        while ((mi < arms->len)) {
 #line 15668 "src/sema.tr"
+            MatchArm* arm = ((MatchArm*)List_ptr_get(arms, mi));
+#line 15669 "src/sema.tr"
             __auto_type _t5564 = arm->pat;
             if (_t5564.tag == Pattern_PWild) {
                 has_wild = true;
@@ -35378,77 +35380,77 @@ __auto_type arms = _t5563.data.SMatch.arms;
                 __auto_type _ = _t5564;
                 Sema_pattern_covers(self, arm->pat, _fr_tnames, _fr_vnames);
             }
-#line 15672 "src/sema.tr"
-            if ((((unsigned long long)(arm->body)) != ((unsigned long long)(0LL)))) {
 #line 15673 "src/sema.tr"
-                if ((!Sema_block_returns(self, (*arm->body)))) {
+            if ((((unsigned long long)(arm->body)) != ((unsigned long long)(0LL)))) {
 #line 15674 "src/sema.tr"
+                if ((!Sema_block_returns(self, (*arm->body)))) {
+#line 15675 "src/sema.tr"
                     all_ret = false;
                 }
             }
-#line 15675 "src/sema.tr"
+#line 15676 "src/sema.tr"
             mi = (mi + 1LL);
         }
-#line 15676 "src/sema.tr"
+#line 15677 "src/sema.tr"
         if (has_wild) {
-#line 15676 "src/sema.tr"
+#line 15677 "src/sema.tr"
             bool _trret514 = all_ret;
             return _trret514;
         }
-#line 15677 "src/sema.tr"
-        if ((!all_ret)) {
-#line 15677 "src/sema.tr"
-            return false;
-        }
 #line 15678 "src/sema.tr"
-        if ((_fr_vnames->len == 0LL)) {
+        if ((!all_ret)) {
 #line 15678 "src/sema.tr"
             return false;
         }
 #line 15679 "src/sema.tr"
-        TrStr _fr_ety = List_TrStr_get(_fr_tnames, 0LL);
+        if ((_fr_vnames->len == 0LL)) {
+#line 15679 "src/sema.tr"
+            return false;
+        }
 #line 15680 "src/sema.tr"
-        bool _fr_same_ty = true;
+        TrStr _fr_ety = List_TrStr_get(_fr_tnames, 0LL);
 #line 15681 "src/sema.tr"
-        long long _fr_ti = 1LL;
+        bool _fr_same_ty = true;
 #line 15682 "src/sema.tr"
+        long long _fr_ti = 1LL;
+#line 15683 "src/sema.tr"
         while ((_fr_ti < _fr_tnames->len)) {
-#line 15683 "src/sema.tr"
+#line 15684 "src/sema.tr"
             if (({ TrStr _cmpa_t5565 = (List_TrStr_get(_fr_tnames, _fr_ti)); TrStr _cmpb_t5566 = (_fr_ety); _Bool _cmpr_t5567 = !_tr_str_eqv(_cmpa_t5565, _cmpb_t5566); _tr_str_release(_cmpa_t5565); _cmpr_t5567; })) {
-#line 15683 "src/sema.tr"
+#line 15684 "src/sema.tr"
                 _fr_same_ty = false;
             }
-#line 15684 "src/sema.tr"
+#line 15685 "src/sema.tr"
             _fr_ti = (_fr_ti + 1LL);
         }
-#line 15685 "src/sema.tr"
+#line 15686 "src/sema.tr"
         if ((!_fr_same_ty)) {
-#line 15685 "src/sema.tr"
+#line 15686 "src/sema.tr"
             _tr_str_release(_fr_ety);
             return false;
         }
-#line 15687 "src/sema.tr"
+#line 15688 "src/sema.tr"
         List_TrStr* _fr_all = Sema_match_variants_of(self, _fr_ety);
-#line 15688 "src/sema.tr"
+#line 15689 "src/sema.tr"
         if ((_fr_all->len == 0LL)) {
-#line 15688 "src/sema.tr"
+#line 15689 "src/sema.tr"
             _tr_str_release(_fr_ety);
             return false;
         }
-#line 15689 "src/sema.tr"
-        long long _fr_ei = 0LL;
 #line 15690 "src/sema.tr"
+        long long _fr_ei = 0LL;
+#line 15691 "src/sema.tr"
         while ((_fr_ei < _fr_all->len)) {
-#line 15691 "src/sema.tr"
+#line 15692 "src/sema.tr"
             if (({ TrStr _at_t5568 = (List_TrStr_get(_fr_all, _fr_ei)); __auto_type _wr = ((!Sema__variant_covered(self, _fr_vnames, _at_t5568))); _tr_str_release(_at_t5568); _wr; })) {
-#line 15691 "src/sema.tr"
+#line 15692 "src/sema.tr"
                 _tr_str_release(_fr_ety);
                 return false;
             }
-#line 15692 "src/sema.tr"
+#line 15693 "src/sema.tr"
             _fr_ei = (_fr_ei + 1LL);
         }
-#line 15693 "src/sema.tr"
+#line 15694 "src/sema.tr"
         _tr_str_release(_fr_ety);
         return true;
     } else if (1) {
@@ -35458,38 +35460,38 @@ __auto_type arms = _t5563.data.SMatch.arms;
 }
 
 __attribute__((hot)) void Sema_pattern_covers(Sema* self, Pattern p, List_TrStr* tnames, List_TrStr* vnames) {
-#line 15702 "src/sema.tr"
+#line 15703 "src/sema.tr"
     __auto_type _t5569 = p;
     if (_t5569.tag == Pattern_PVariant) {
         __auto_type tn = _t5569.data.PVariant.type_name;
 __auto_type vn = _t5569.data.PVariant.variant;
-#line 15704 "src/sema.tr"
-        List_TrStr_append(tnames, tn);
 #line 15705 "src/sema.tr"
+        List_TrStr_append(tnames, tn);
+#line 15706 "src/sema.tr"
         List_TrStr_append(vnames, vn);
     } else if (_t5569.tag == Pattern_PVariantBind) {
         __auto_type tn = _t5569.data.PVariantBind.type_name;
 __auto_type vn = _t5569.data.PVariantBind.variant;
-#line 15707 "src/sema.tr"
-        List_TrStr_append(tnames, tn);
 #line 15708 "src/sema.tr"
+        List_TrStr_append(tnames, tn);
+#line 15709 "src/sema.tr"
         List_TrStr_append(vnames, vn);
     } else if (_t5569.tag == Pattern_PVariantBindMany) {
         __auto_type tn = _t5569.data.PVariantBindMany.type_name;
 __auto_type vn = _t5569.data.PVariantBindMany.variant;
-#line 15710 "src/sema.tr"
-        List_TrStr_append(tnames, tn);
 #line 15711 "src/sema.tr"
+        List_TrStr_append(tnames, tn);
+#line 15712 "src/sema.tr"
         List_TrStr_append(vnames, vn);
     } else if (_t5569.tag == Pattern_POr) {
         __auto_type pats = _t5569.data.POr.patterns;
-#line 15713 "src/sema.tr"
-        long long oi = 0LL;
 #line 15714 "src/sema.tr"
-        while ((oi < pats->len)) {
+        long long oi = 0LL;
 #line 15715 "src/sema.tr"
-            Sema_pattern_covers(self, List_Pattern_get(pats, oi), tnames, vnames);
+        while ((oi < pats->len)) {
 #line 15716 "src/sema.tr"
+            Sema_pattern_covers(self, List_Pattern_get(pats, oi), tnames, vnames);
+#line 15717 "src/sema.tr"
             oi = (oi + 1LL);
         }
     } else if (1) {
@@ -35499,162 +35501,162 @@ __auto_type vn = _t5569.data.PVariantBindMany.variant;
 }
 
 __attribute__((hot)) bool Sema_is_primitive(Sema* self, AstType* ty) {
-#line 15719 "src/sema.tr"
+#line 15720 "src/sema.tr"
     return ({ TrStr _apt_t5570 = _tr_str_retain(ty->name); __auto_type _wr = (Sema_is_primitive_name(self, _apt_t5570)); _tr_str_release(_apt_t5570); _wr; });
 }
 
 __attribute__((hot)) bool Sema__is_plain_local_callee(Sema* self, TrStr n) {
-#line 15727 "src/sema.tr"
-    if ((((((((((((((((_tr_str_eqv((n), (_tr_str_lit_len("sum", 3LL))) || _tr_str_eqv((n), (_tr_str_lit_len("min", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("max", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("len", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("abs", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("str", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("int", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("float", 5LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("bool", 4LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("print", 5LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("println", 7LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("range", 5LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("sorted", 6LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("reversed", 8LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("map", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("filter", 6LL))))) {
-#line 15727 "src/sema.tr"
-        return false;
-    }
 #line 15728 "src/sema.tr"
-    if ((((((((((((((((((((((_tr_str_eqv((n), (_tr_str_lit_len("set", 3LL))) || _tr_str_eqv((n), (_tr_str_lit_len("list", 4LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("dict", 4LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("tuple", 5LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("round", 5LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("pow", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("divmod", 6LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("any", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("all", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("input", 5LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("open", 4LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("zip", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("enumerate", 9LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("id", 2LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("hash", 4LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("type", 4LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("chr", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("ord", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("bytes", 5LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("repr", 4LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("format", 6LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("isinstance", 10LL))))) {
+    if ((((((((((((((((_tr_str_eqv((n), (_tr_str_lit_len("sum", 3LL))) || _tr_str_eqv((n), (_tr_str_lit_len("min", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("max", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("len", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("abs", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("str", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("int", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("float", 5LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("bool", 4LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("print", 5LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("println", 7LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("range", 5LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("sorted", 6LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("reversed", 8LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("map", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("filter", 6LL))))) {
 #line 15728 "src/sema.tr"
         return false;
     }
 #line 15729 "src/sema.tr"
+    if ((((((((((((((((((((((_tr_str_eqv((n), (_tr_str_lit_len("set", 3LL))) || _tr_str_eqv((n), (_tr_str_lit_len("list", 4LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("dict", 4LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("tuple", 5LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("round", 5LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("pow", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("divmod", 6LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("any", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("all", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("input", 5LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("open", 4LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("zip", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("enumerate", 9LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("id", 2LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("hash", 4LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("type", 4LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("chr", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("ord", 3LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("bytes", 5LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("repr", 4LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("format", 6LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("isinstance", 10LL))))) {
+#line 15729 "src/sema.tr"
+        return false;
+    }
+#line 15730 "src/sema.tr"
     return true;
 }
 
 __attribute__((hot)) bool Sema__is_known_type_name(Sema* self, TrStr name) {
-#line 15732 "src/sema.tr"
+#line 15733 "src/sema.tr"
     if (_tr_str_eqv((name), (_tr_str_lit_len("", 0LL)))) {
-#line 15732 "src/sema.tr"
+#line 15733 "src/sema.tr"
         return true;
     }
-#line 15733 "src/sema.tr"
+#line 15734 "src/sema.tr"
     if (Sema_is_primitive_name(self, name)) {
-#line 15733 "src/sema.tr"
+#line 15734 "src/sema.tr"
         return true;
     }
-#line 15734 "src/sema.tr"
+#line 15735 "src/sema.tr"
     if ((((((_tr_str_eqv((name), (_tr_str_lit_len("str", 3LL))) || _tr_str_eqv((name), (_tr_str_lit_len("Str", 3LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("StringObj", 9LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("StringBuilder", 13LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("ptr", 3LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("object", 6LL))))) {
-#line 15734 "src/sema.tr"
+#line 15735 "src/sema.tr"
         return true;
     }
-#line 15735 "src/sema.tr"
+#line 15736 "src/sema.tr"
     if ((_tr_strlen(_tr_strz(name)) == 1LL)) {
-#line 15735 "src/sema.tr"
+#line 15736 "src/sema.tr"
         return true;
     }
-#line 15736 "src/sema.tr"
+#line 15737 "src/sema.tr"
     if (_tr_dict_contains(self->classes, _tr_strz(name))) {
-#line 15736 "src/sema.tr"
+#line 15737 "src/sema.tr"
         return true;
     }
-#line 15737 "src/sema.tr"
+#line 15738 "src/sema.tr"
     if (_tr_dict_contains(self->enums, _tr_strz(name))) {
-#line 15737 "src/sema.tr"
+#line 15738 "src/sema.tr"
         return true;
     }
-#line 15738 "src/sema.tr"
+#line 15739 "src/sema.tr"
     if (((((unsigned long long)(self->interfaces)) != ((unsigned long long)(0LL))) && _tr_dict_contains(self->interfaces, _tr_strz(name)))) {
-#line 15738 "src/sema.tr"
+#line 15739 "src/sema.tr"
         return true;
     }
-#line 15739 "src/sema.tr"
+#line 15740 "src/sema.tr"
     if (((((((((_tr_str_eqv((name), (_tr_str_lit_len("Vec", 3LL))) || _tr_str_eqv((name), (_tr_str_lit_len("List", 4LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("Map", 3LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("Dict", 4LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("Set", 3LL)))) || (_tr_str_eqv((name), (_tr_str_lit_len("Box", 3LL))) && (!_tr_dict_contains(self->classes, _tr_strz(_tr_str_lit_len("Box", 3LL)))))) || _tr_str_eqv((name), (_tr_str_lit_len("Tuple", 5LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("tuple", 5LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("Pointer", 7LL))))) {
-#line 15739 "src/sema.tr"
+#line 15740 "src/sema.tr"
         return true;
     }
-#line 15740 "src/sema.tr"
+#line 15741 "src/sema.tr"
     if (((((((((_tr_str_eqv((name), (_tr_str_lit_len("Mutex", 5LL))) || _tr_str_eqv((name), (_tr_str_lit_len("RwLock", 6LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("Atomic", 6LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("Shared", 6LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("Weak", 4LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("Option", 6LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("Result", 6LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("Chan", 4LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("Channel", 7LL))))) {
-#line 15740 "src/sema.tr"
+#line 15741 "src/sema.tr"
         return true;
     }
-#line 15741 "src/sema.tr"
+#line 15742 "src/sema.tr"
     if ((((_tr_str_eqv((name), (_tr_str_lit_len("Thread", 6LL))) || _tr_str_eqv((name), (_tr_str_lit_len("ThreadPool", 10LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("ThreadLocal", 11LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("Coro", 4LL))))) {
-#line 15741 "src/sema.tr"
+#line 15742 "src/sema.tr"
         return true;
     }
-#line 15742 "src/sema.tr"
+#line 15743 "src/sema.tr"
     if ((_tr_str_eqv((name), (_tr_str_lit_len("AsyncPool", 9LL))) || _tr_str_eqv((name), (_tr_str_lit_len("AsyncTask", 9LL))))) {
-#line 15742 "src/sema.tr"
-        return true;
-    }
-#line 15748 "src/sema.tr"
-    if (((((_tr_str_eqv((name), (_tr_str_lit_len("OS", 2LL))) || _tr_str_eqv((name), (_tr_str_lit_len("Process", 7LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("Env", 3LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("Hash", 4LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("File", 4LL))))) {
-#line 15748 "src/sema.tr"
+#line 15743 "src/sema.tr"
         return true;
     }
 #line 15749 "src/sema.tr"
-    if (((((_tr_str_eqv((name), (_tr_str_lit_len("Math", 4LL))) || _tr_str_eqv((name), (_tr_str_lit_len("Clock", 5LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("Time", 4LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("Random", 6LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("Hmac", 4LL))))) {
+    if (((((_tr_str_eqv((name), (_tr_str_lit_len("OS", 2LL))) || _tr_str_eqv((name), (_tr_str_lit_len("Process", 7LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("Env", 3LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("Hash", 4LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("File", 4LL))))) {
 #line 15749 "src/sema.tr"
         return true;
     }
 #line 15750 "src/sema.tr"
-    if ((((_tr_str_eqv((name), (_tr_str_lit_len("Json", 4LL))) || _tr_str_eqv((name), (_tr_str_lit_len("JsonDoc", 7LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("JsonWriter", 10LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("JsonReader", 10LL))))) {
+    if (((((_tr_str_eqv((name), (_tr_str_lit_len("Math", 4LL))) || _tr_str_eqv((name), (_tr_str_lit_len("Clock", 5LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("Time", 4LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("Random", 6LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("Hmac", 4LL))))) {
 #line 15750 "src/sema.tr"
         return true;
     }
 #line 15751 "src/sema.tr"
+    if ((((_tr_str_eqv((name), (_tr_str_lit_len("Json", 4LL))) || _tr_str_eqv((name), (_tr_str_lit_len("JsonDoc", 7LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("JsonWriter", 10LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("JsonReader", 10LL))))) {
+#line 15751 "src/sema.tr"
+        return true;
+    }
+#line 15752 "src/sema.tr"
     return false;
 }
 
 __attribute__((hot)) bool Sema_is_primitive_name(Sema* self, TrStr name) {
-#line 15754 "src/sema.tr"
+#line 15755 "src/sema.tr"
     if ((((((_tr_str_eqv((name), (_tr_str_lit_len("int", 3LL))) || _tr_str_eqv((name), (_tr_str_lit_len("float", 5LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("bool", 4LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("char", 4LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("void", 4LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("None", 4LL))))) {
-#line 15754 "src/sema.tr"
+#line 15755 "src/sema.tr"
         return true;
     }
-#line 15755 "src/sema.tr"
+#line 15756 "src/sema.tr"
     if ((((_tr_str_eqv((name), (_tr_str_lit_len("i64", 3LL))) || _tr_str_eqv((name), (_tr_str_lit_len("i32", 3LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("i16", 3LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("i8", 2LL))))) {
-#line 15755 "src/sema.tr"
+#line 15756 "src/sema.tr"
         return true;
     }
-#line 15756 "src/sema.tr"
+#line 15757 "src/sema.tr"
     if (((((_tr_str_eqv((name), (_tr_str_lit_len("u64", 3LL))) || _tr_str_eqv((name), (_tr_str_lit_len("u32", 3LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("u16", 3LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("u8", 2LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("usize", 5LL))))) {
-#line 15756 "src/sema.tr"
+#line 15757 "src/sema.tr"
         return true;
     }
-#line 15757 "src/sema.tr"
+#line 15758 "src/sema.tr"
     if (((_tr_str_eqv((name), (_tr_str_lit_len("f64", 3LL))) || _tr_str_eqv((name), (_tr_str_lit_len("f32", 3LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("lambda", 6LL))))) {
-#line 15757 "src/sema.tr"
+#line 15758 "src/sema.tr"
         return true;
     }
-#line 15760 "src/sema.tr"
+#line 15761 "src/sema.tr"
     if (((_tr_str_starts_withv((name), (_tr_str_lit_len("c_", 2LL))) && (!_tr_str_eqv((name), (_tr_str_lit_len("c_void_ptr", 10LL))))) && (!_tr_str_eqv((name), (_tr_str_lit_len("c_FILE", 6LL)))))) {
-#line 15760 "src/sema.tr"
+#line 15761 "src/sema.tr"
         return true;
     }
-#line 15764 "src/sema.tr"
+#line 15765 "src/sema.tr"
     if ((((_tr_str_eqv((name), (_tr_str_lit_len("str", 3LL))) || _tr_str_eqv((name), (_tr_str_lit_len("Str", 3LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("StringObj", 9LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("Bytes", 5LL))))) {
-#line 15764 "src/sema.tr"
+#line 15765 "src/sema.tr"
         return true;
     }
-#line 15765 "src/sema.tr"
+#line 15766 "src/sema.tr"
     if ((_tr_str_eqv((name), (_tr_str_lit_len("Chan", 4LL))) || _tr_str_eqv((name), (_tr_str_lit_len("Channel", 7LL))))) {
-#line 15765 "src/sema.tr"
+#line 15766 "src/sema.tr"
         return true;
     }
-#line 15766 "src/sema.tr"
+#line 15767 "src/sema.tr"
     if (((_tr_str_eqv((name), (_tr_str_lit_len("Mutex", 5LL))) || _tr_str_eqv((name), (_tr_str_lit_len("RwLock", 6LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("Atomic", 6LL))))) {
-#line 15766 "src/sema.tr"
+#line 15767 "src/sema.tr"
         return true;
     }
-#line 15767 "src/sema.tr"
+#line 15768 "src/sema.tr"
     if (((_tr_str_eqv((name), (_tr_str_lit_len("Thread", 6LL))) || _tr_str_eqv((name), (_tr_str_lit_len("ThreadPool", 10LL)))) || _tr_str_eqv((name), (_tr_str_lit_len("ThreadLocal", 11LL))))) {
-#line 15767 "src/sema.tr"
+#line 15768 "src/sema.tr"
         return true;
     }
-#line 15768 "src/sema.tr"
+#line 15769 "src/sema.tr"
     if ((_tr_str_eqv((name), (_tr_str_lit_len("AsyncPool", 9LL))) || _tr_str_eqv((name), (_tr_str_lit_len("AsyncTask", 9LL))))) {
-#line 15768 "src/sema.tr"
+#line 15769 "src/sema.tr"
         return true;
     }
-#line 15769 "src/sema.tr"
+#line 15770 "src/sema.tr"
     if (_tr_str_eqv((name), (_tr_str_lit_len("Pointer", 7LL)))) {
-#line 15769 "src/sema.tr"
-        return true;
-    }
-#line 15771 "src/sema.tr"
-    if ((_tr_str_eqv((name), (_tr_str_lit_len("ref", 3LL))) || _tr_str_eqv((name), (_tr_str_lit_len("mut_ref", 7LL))))) {
-#line 15771 "src/sema.tr"
+#line 15770 "src/sema.tr"
         return true;
     }
 #line 15772 "src/sema.tr"
+    if ((_tr_str_eqv((name), (_tr_str_lit_len("ref", 3LL))) || _tr_str_eqv((name), (_tr_str_lit_len("mut_ref", 7LL))))) {
+#line 15772 "src/sema.tr"
+        return true;
+    }
+#line 15773 "src/sema.tr"
     return false;
 }
 
@@ -36847,40 +36849,40 @@ __attribute__((hot)) TrStr _ast_place_root(Expr* e) {
 }
 
 __attribute__((hot)) Expr* box_astexpr(Expr e) {
-#line 15784 "src/sema.tr"
-    /* unsafe block */
 #line 15785 "src/sema.tr"
-    Expr* p = ((Expr*)_tr_c_calloc((size_t)(1LL), sizeof(Expr)));
+    /* unsafe block */
 #line 15786 "src/sema.tr"
-    (*p = e);
+    Expr* p = ((Expr*)_tr_c_calloc((size_t)(1LL), sizeof(Expr)));
 #line 15787 "src/sema.tr"
+    (*p = e);
+#line 15788 "src/sema.tr"
     return p;
 }
 
 __attribute__((hot)) Stmt* box_astestmt(Stmt t) {
-#line 15790 "src/sema.tr"
-    /* unsafe block */
 #line 15791 "src/sema.tr"
-    Stmt* p = ((Stmt*)_tr_c_calloc((size_t)(1LL), sizeof(Stmt)));
+    /* unsafe block */
 #line 15792 "src/sema.tr"
-    (*p = t);
+    Stmt* p = ((Stmt*)_tr_c_calloc((size_t)(1LL), sizeof(Stmt)));
 #line 15793 "src/sema.tr"
+    (*p = t);
+#line 15794 "src/sema.tr"
     return p;
 }
 
 __attribute__((hot)) Symbol** box_symbol(Symbol* s) {
-#line 15802 "src/sema.tr"
-    /* unsafe block */
 #line 15803 "src/sema.tr"
-    Symbol** p = ((Symbol**)_tr_c_calloc((size_t)(1LL), sizeof(Symbol*)));
+    /* unsafe block */
 #line 15804 "src/sema.tr"
-    (*p = s);
+    Symbol** p = ((Symbol**)_tr_c_calloc((size_t)(1LL), sizeof(Symbol*)));
 #line 15805 "src/sema.tr"
+    (*p = s);
+#line 15806 "src/sema.tr"
     return p;
 }
 
 __attribute__((hot)) bool _str_method_known(TrStr m) {
-#line 15810 "src/sema.tr"
+#line 15811 "src/sema.tr"
     return _tr_str_containsv((_tr_str_lit_len(" as_ptr as_str capitalize ceil center char_at chars contains contains_char count ends_with eq find floor format free get_index index_of is_alnum is_alpha is_digit is_empty is_lower is_space is_upper join last_index_of rfind __len__ len length lines lower lpad offset pad_left pad_right parse_bool parse_float parse_int pow read remove_char repeat replace replace_first reverse rpad slice split split_exact split_once split_to_vec starts_with strip strip_prefix strip_suffix title to_float to_int to_lower to_str to_string to_upper trim trim_left trim_right upper words write zfill clone hash bytes ", 598LL)), (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len(" ", 1LL)), (m))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" ", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })));
 }
 
