@@ -2937,6 +2937,13 @@ extend Sema:
         if cls == "Pointer":
             if not (method == "read" or method == "write" or method == "offset" or method == "is_null" or method == "free" or method == "cast" or method == "add" or method == "sub" or method == "to_int" or method == "addr" or self.is_universal_method(method) or self.class_method_exists("Pointer", method)):
                 self.error("[E-1] No method '" + method + "' found on type 'Pointer'.\n      FIX: check the spelling; pointers support .read(), .write(v) and .offset(n) (inside unsafe:).")
+                return
+            # arity of the core raw-pointer operations (a missing argument crashed the code generator)
+            mut _pw = -1
+            if method == "read" or method == "is_null" or method == "to_int" or method == "addr": _pw = 0
+            elif method == "write" or method == "offset" or method == "add" or method == "sub": _pw = 1
+            if _pw >= 0 and hl.len != _pw and not self.class_method_exists("Pointer", method):
+                self.error("[E-4] 'Pointer." + method + "()' takes " + _pw.to_str() + " argument(s) but " + hl.len.to_str() + " given.\n      FIX: " + (if _pw == 0: "call it as p." + method + "()" else: "pass exactly one value, e.g. p." + method + "(n)") + ".")
             return
         if cls != "Chan" and cls != "Mutex" and cls != "RwLock" and cls != "ThreadLocal" and cls != "Weak" and cls != "Atomic" and cls != "Thread": return
         if self.classes.contains(cls) and self.class_method_exists(cls, method): return
@@ -11551,6 +11558,12 @@ extend Sema:
     # [E-7] A `case E.V(...)` pattern must name an existing variant, and cannot bind more values
     # than the variant carries.
     pub def check_variant_pattern(self, type_name: str, variant: str, nbinds: int):
+        if (type_name == "Option" or type_name == "Result") and not self.classes.contains(type_name):
+            mut _bc = 1
+            if variant == "None" or variant == "none": _bc = 0
+            if nbinds > _bc:
+                self.error("[E-7] Pattern '" + type_name + "." + variant + "' binds " + nbinds.to_str() + " value(s) but the variant carries " + _bc.to_str() + ".\n      FIX: bind at most " + _bc.to_str() + " name(s), or use `_`.")
+            return
         if not self.enums.contains(type_name) or type_name == "Option" or type_name == "Result" or self.ambiguous_classes.contains(type_name): return
         mut ed = self.enums.get(type_name)
         mut vi = 0
@@ -13101,6 +13114,10 @@ extend Sema:
                 if true:
                     mut _bo_lf = self.firm_family(hleft)
                     mut _bo_rf = self.firm_family(hright)
+                    # `s + 42` where `s` is typed str (a guard / call result) and the other side is a numeric
+                    # literal: the str side is certain enough for the str-vs-number mismatch below
+                    if _bo_lf == "" and (_bo_rf == "int" or _bo_rf == "float") and hir_expr_type(hleft).name == "str" and (op == "+" or op == "-"): _bo_lf = "str"
+                    if _bo_rf == "" and (_bo_lf == "int" or _bo_lf == "float") and hir_expr_type(hright).name == "str" and (op == "+" or op == "-"): _bo_rf = "str"
                     mut _bo_bad = _bo_rf
                     if _bo_lf == "str" or _bo_lf == "List" or _bo_lf == "Dict" or _bo_lf == "float": _bo_bad = _bo_lf
                     if (op == "|" or op == "&" or op == "^" or op == "<<" or op == ">>") and (_bo_lf == "float" or _bo_rf == "float" or _bo_lf == "str" or _bo_rf == "str" or _bo_lf == "List" or _bo_rf == "List" or _bo_lf == "Dict" or _bo_rf == "Dict"):
@@ -13201,6 +13218,12 @@ extend Sema:
                         self.error("[E-5] Type mismatch: 'not' cannot be applied to " + self.family_word(_nf) + ".\n      FIX: negate a bool; for emptiness / absence write an explicit test, e.g. `len(x) == 0` or `x.is_none()`.")
                 if op == "*":
                     mut _df = self.firm_family(hexpr_inner)
+                    if _df == "":
+                        # a loop variable / call result whose type is a plain number is not a pointer either
+                        mut _dt = hir_expr_type(hexpr_inner).name
+                        if _dt == "int" or _dt == "float" or _dt == "bool" or _dt == "i64" or _dt == "f64": _df = _dt
+                        if _df == "i64": _df = "int"
+                        if _df == "f64": _df = "float"
                     if _df == "int" or _df == "float" or _df == "bool":
                         self.error("[E-5] Type mismatch: unary '*' dereferences a pointer, but this operand is " + self.family_word(_df) + ".\n      FIX: dereference a Pointer[T] (p.read()), or write a binary '*' with a left operand if you meant to multiply.")
                 if op == "~":

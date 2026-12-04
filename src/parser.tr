@@ -1546,6 +1546,8 @@ extend Parser:
                                     mut sp_start = self.pos
                                     mut sp = self.parse_sub_pattern()
                                     if self.pos == sp_start:
+                                        # not a binder / nested pattern / literal (e.g. `case E.V(lambda m)`)
+                                        self.emit_diag("unexpected token in a variant pattern", "a payload position takes a name to bind, `_`, a literal or a nested variant pattern, e.g. `case Result.Err(m):`.")
                                         self.pos = self.pos + 1
                                     else:
                                         match sp:
