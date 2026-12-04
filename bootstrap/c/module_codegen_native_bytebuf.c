@@ -4,44 +4,47 @@ void ByteBuf_grow(ByteBuf* self);
 
 __attribute__((malloc,returns_nonnull,hot)) ByteBuf* ByteBuf_init() {
 #line 20 "src/codegen/native/bytebuf.tr"
-    /* unsafe block */
+    { /* unsafe block */
 #line 21 "src/codegen/native/bytebuf.tr"
-    ByteBuf* b = ((ByteBuf*)_tr_obj_alloc(sizeof(ByteBuf)));
+        ByteBuf* b = ((ByteBuf*)_tr_obj_alloc(sizeof(ByteBuf)));
 #line 22 "src/codegen/native/bytebuf.tr"
-    b->cap = 65536LL;
+        b->cap = 65536LL;
 #line 23 "src/codegen/native/bytebuf.tr"
-    b->data = ((unsigned char*)_tr_c_calloc((size_t)(b->cap), sizeof(unsigned char)));
+        b->data = ((unsigned char*)_tr_c_calloc((size_t)(b->cap), sizeof(unsigned char)));
 #line 24 "src/codegen/native/bytebuf.tr"
-    b->len = 0LL;
+        b->len = 0LL;
 #line 25 "src/codegen/native/bytebuf.tr"
-    return b;
+        return b;
+    }
 }
 
 __attribute__((hot)) void ByteBuf_grow(ByteBuf* self) {
 #line 29 "src/codegen/native/bytebuf.tr"
-    /* unsafe block */
+    { /* unsafe block */
 #line 30 "src/codegen/native/bytebuf.tr"
-    long long ncap = (self->cap * 2LL);
+        long long ncap = (self->cap * 2LL);
 #line 31 "src/codegen/native/bytebuf.tr"
-    self->data = ((unsigned char*)(raw_realloc(((char*)(self->data)), ncap)));
+        self->data = ((unsigned char*)(raw_realloc(((char*)(self->data)), ncap)));
 #line 32 "src/codegen/native/bytebuf.tr"
-    raw_zero(((char*)(_TR_PTR_OFF(self->data, self->cap))), (ncap - self->cap));
+        raw_zero(((char*)(_TR_PTR_OFF(self->data, self->cap))), (ncap - self->cap));
 #line 33 "src/codegen/native/bytebuf.tr"
-    self->cap = ncap;
+        self->cap = ncap;
+    }
 }
 
 __attribute__((hot)) void ByteBuf_u8(ByteBuf* self, long long v) {
 #line 36 "src/codegen/native/bytebuf.tr"
-    /* unsafe block */
+    { /* unsafe block */
 #line 37 "src/codegen/native/bytebuf.tr"
-    if ((self->len >= self->cap)) {
+        if ((self->len >= self->cap)) {
 #line 38 "src/codegen/native/bytebuf.tr"
-        ByteBuf_grow(self);
-    }
+            ByteBuf_grow(self);
+        }
 #line 39 "src/codegen/native/bytebuf.tr"
-    (*_TR_PTR_OFF(self->data, self->len) = ((unsigned char)((v & 255LL))));
+        (*_TR_PTR_OFF(self->data, self->len) = ((unsigned char)((v & 255LL))));
 #line 40 "src/codegen/native/bytebuf.tr"
-    self->len = (self->len + 1LL);
+        self->len = (self->len + 1LL);
+    }
 }
 
 __attribute__((hot)) void ByteBuf_u16(ByteBuf* self, long long v) {
@@ -71,17 +74,18 @@ __attribute__((hot)) void ByteBuf_u64(ByteBuf* self, long long v) {
 
 __attribute__((hot)) void ByteBuf_cstr(ByteBuf* self, TrStr s) {
 #line 58 "src/codegen/native/bytebuf.tr"
-    /* unsafe block */
+    { /* unsafe block */
 #line 59 "src/codegen/native/bytebuf.tr"
-    char* p = ((char*)(_tr_strz(s)));
+        char* p = ((char*)(_tr_strz(s)));
 #line 60 "src/codegen/native/bytebuf.tr"
-    long long i = 0LL;
+        long long i = 0LL;
 #line 61 "src/codegen/native/bytebuf.tr"
-    while ((((long long)((*_TR_PTR_OFF(p, i)))) != 0LL)) {
+        while ((((long long)((*_TR_PTR_OFF(p, i)))) != 0LL)) {
 #line 62 "src/codegen/native/bytebuf.tr"
-        ByteBuf_u8(self, ((long long)((*_TR_PTR_OFF(p, i)))));
+            ByteBuf_u8(self, ((long long)((*_TR_PTR_OFF(p, i)))));
 #line 63 "src/codegen/native/bytebuf.tr"
-        i = (i + 1LL);
+            i = (i + 1LL);
+        }
     }
 #line 64 "src/codegen/native/bytebuf.tr"
     ByteBuf_u8(self, 0LL);
@@ -89,17 +93,18 @@ __attribute__((hot)) void ByteBuf_cstr(ByteBuf* self, TrStr s) {
 
 __attribute__((hot)) void ByteBuf_cstr_len(ByteBuf* self, TrStr s, long long blen) {
 #line 75 "src/codegen/native/bytebuf.tr"
-    /* unsafe block */
+    { /* unsafe block */
 #line 76 "src/codegen/native/bytebuf.tr"
-    char* p = ((char*)(_tr_strz(s)));
+        char* p = ((char*)(_tr_strz(s)));
 #line 77 "src/codegen/native/bytebuf.tr"
-    long long i = 0LL;
+        long long i = 0LL;
 #line 78 "src/codegen/native/bytebuf.tr"
-    while ((i < blen)) {
+        while ((i < blen)) {
 #line 79 "src/codegen/native/bytebuf.tr"
-        ByteBuf_u8(self, ((long long)((*_TR_PTR_OFF(p, i)))));
+            ByteBuf_u8(self, ((long long)((*_TR_PTR_OFF(p, i)))));
 #line 80 "src/codegen/native/bytebuf.tr"
-        i = (i + 1LL);
+            i = (i + 1LL);
+        }
     }
 #line 81 "src/codegen/native/bytebuf.tr"
     ByteBuf_u8(self, 0LL);
@@ -119,29 +124,31 @@ __attribute__((hot)) void ByteBuf_zeros(ByteBuf* self, long long n) {
 
 __attribute__((hot)) void ByteBuf_append_buf(ByteBuf* self, ByteBuf* o) {
 #line 91 "src/codegen/native/bytebuf.tr"
-    /* unsafe block */
+    { /* unsafe block */
 #line 92 "src/codegen/native/bytebuf.tr"
-    long long i = 0LL;
+        long long i = 0LL;
 #line 93 "src/codegen/native/bytebuf.tr"
-    while ((i < o->len)) {
+        while ((i < o->len)) {
 #line 94 "src/codegen/native/bytebuf.tr"
-        ByteBuf_u8(self, ((long long)((*_TR_PTR_OFF(o->data, i)))));
+            ByteBuf_u8(self, ((long long)((*_TR_PTR_OFF(o->data, i)))));
 #line 95 "src/codegen/native/bytebuf.tr"
-        i = (i + 1LL);
+            i = (i + 1LL);
+        }
     }
 }
 
 __attribute__((hot)) void ByteBuf_patch_u32(ByteBuf* self, long long off, long long v) {
 #line 99 "src/codegen/native/bytebuf.tr"
-    /* unsafe block */
+    { /* unsafe block */
 #line 100 "src/codegen/native/bytebuf.tr"
-    (*_TR_PTR_OFF(self->data, off) = ((unsigned char)((v & 255LL))));
+        (*_TR_PTR_OFF(self->data, off) = ((unsigned char)((v & 255LL))));
 #line 101 "src/codegen/native/bytebuf.tr"
-    (*_TR_PTR_OFF(self->data, (off + 1LL)) = ((unsigned char)(((v >> ((8LL) & 63)) & 255LL))));
+        (*_TR_PTR_OFF(self->data, (off + 1LL)) = ((unsigned char)(((v >> ((8LL) & 63)) & 255LL))));
 #line 102 "src/codegen/native/bytebuf.tr"
-    (*_TR_PTR_OFF(self->data, (off + 2LL)) = ((unsigned char)(((v >> ((16LL) & 63)) & 255LL))));
+        (*_TR_PTR_OFF(self->data, (off + 2LL)) = ((unsigned char)(((v >> ((16LL) & 63)) & 255LL))));
 #line 103 "src/codegen/native/bytebuf.tr"
-    (*_TR_PTR_OFF(self->data, (off + 3LL)) = ((unsigned char)(((v >> ((24LL) & 63)) & 255LL))));
+        (*_TR_PTR_OFF(self->data, (off + 3LL)) = ((unsigned char)(((v >> ((24LL) & 63)) & 255LL))));
+    }
 }
 
 __attribute__((hot)) void ByteBuf_align_to(ByteBuf* self, long long align) {

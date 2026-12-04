@@ -4715,6 +4715,7 @@ __attribute__((hot)) bool borrower_live_after(MirBlock* blk, long long after_idx
 __attribute__((hot)) bool borrower_live_after_k(MirBlock* blk, long long after_idx, TrStr name, LiveSet* lo);
 __attribute__((hot)) bool _borrow_live_at_creation(MirFunction* mf, List_ptr* live, BorrowEdge* a, BorrowEdge* c);
 __attribute__((hot)) TrStr mir_unchecked_kind(HirFunction* hf);
+__attribute__((hot)) void _add_ref_store_edges(MirFunction* mf, TrMap* mm);
 __attribute__((hot)) void _add_reborrow_edges(MirFunction* mf);
 __attribute__((hot)) List_TrStr* mir_borrow_conflicts(HirFunction* hf, TrMap* mutating_methods);
 __attribute__((hot)) List_TrStr* mir_shared_ref_param_violations(HirFunction* hf, TrMap* mutating_methods);
@@ -4842,6 +4843,8 @@ __attribute__((hot)) bool _is_c_top_collision(TrStr n);
 __attribute__((malloc,returns_nonnull,hot)) Symbol* Symbol_init(TrStr name, SymbolKind kind, AstType** ty);
 __attribute__((malloc,returns_nonnull,hot)) Scope* Scope_init();
 __attribute__((hot)) bool _expr_is_self_field(Expr* e);
+__attribute__((hot)) void _self_field_stores(Block* b, List_TrStr* out);
+__attribute__((hot)) void _self_field_stores_stmt(Stmt* s, List_TrStr* out);
 __attribute__((hot)) bool _binop_is_float_name(TrStr n);
 __attribute__((hot)) bool _hl_has_float(List_ptr* hl);
 __attribute__((hot)) bool _block_mutates_self(Block* b);
@@ -4976,7 +4979,9 @@ __attribute__((hot)) List_TrStr* Sema__extra_call_borrow_sources(Sema* self, Exp
 __attribute__((hot)) void Sema__push_extra_chk_borrows(Sema* self, TrStr name, Expr* val);
 __attribute__((hot)) List_TrStr* Sema__region_ctor_sources(Sema* self, Expr* val);
 __attribute__((hot)) void Sema__ctor_arg_sources(Sema* self, AstType* ret, List_ptr* args, List_TrStr* out);
+__attribute__((hot)) void Sema__record_ref_stores(Sema* self, TrStr cls, FunctionDef* m);
 __attribute__((hot)) bool Sema__is_region_class(Sema* self, TrStr n);
+__attribute__((hot)) bool Sema__is_self_ident(Sema* self, Expr* e);
 __attribute__((hot)) TrStr Sema__value_region(Sema* self, Expr* e);
 __attribute__((hot)) bool Sema__region_declared(Sema* self, TrStr reg);
 __attribute__((hot)) void Sema__check_ret_region_any(Sema* self, Expr* e);

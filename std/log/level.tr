@@ -46,7 +46,7 @@ extend LogLevel:
 pub def level_from_str(s: str) -> LogLevel:
     mut p = s as Pointer[char]
     mut n = 0
-    while p.offset(n).read() as int != 0: n = n + 1
+    while n < s.len() and s.char_at(n) != 0: n = n + 1
     # Lowercase the first char is enough to disambiguate trace/debug/info/warn/error.
     mut c0: int = 0
     unsafe:

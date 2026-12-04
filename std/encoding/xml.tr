@@ -366,7 +366,7 @@ extend XmlParser:
 
 # ─── Serializer ─────────────────────────────────────────────────────────────
 
-pub def _xml_escape_text(s: str, sb: StringBuilder):
+pub def _xml_escape_text(s: str, sb: mut ref StringBuilder):
     mut p = s as Pointer[char]
     mut i = 0
     mut n = _tr_strlen(s)
@@ -381,7 +381,7 @@ pub def _xml_escape_text(s: str, sb: StringBuilder):
         else: sb.append_char(c)
         i = i + 1
 
-pub def _xml_escape_attr(s: str, sb: StringBuilder):
+pub def _xml_escape_attr(s: str, sb: mut ref StringBuilder):
     mut p = s as Pointer[char]
     mut i = 0
     mut n = _tr_strlen(s)

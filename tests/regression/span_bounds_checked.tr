@@ -4,6 +4,7 @@ from std.collections.span import Span
 
 def main():
     mut t = TestRunner.init("span_bounds_checked")
+    mut p = 0 as Pointer[int]
     unsafe:
         p = alloc[int](8)
     mut s = Span[int].init(p, 8)

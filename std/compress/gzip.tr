@@ -227,7 +227,7 @@ extend Gzip:
 # Gzip.compress()'s OUTPUT always a valid, real-gunzip-decodable gzip
 # stream, and keeps Gzip.decompress() (which always goes through the real
 # _tr_inflate) able to round-trip it on any build where inflate works.
-def _deflate_stored_blocks(buf: ByteBuf, data: str, len_: int):
+def _deflate_stored_blocks(buf: mut ref ByteBuf, data: str, len_: int):
     # DEFLATE stored blocks are limited to 65535 bytes each; split as needed.
     mut max_block = 65535
     mut remaining = len_

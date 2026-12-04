@@ -43,7 +43,7 @@ pub class PluginHost:
     pub plugins: List[Plugin]
     pub errors:  List[str]       # "path: reason" for libraries discover() skipped
 
-def _plugin_str(lib: DynLib, fn_name: str) throws str -> str:
+def _plugin_str(lib: ref DynLib, fn_name: str) throws str -> str:
     mut noargs: List[str] = []
     return lib.call_str(fn_name, noargs)?
 

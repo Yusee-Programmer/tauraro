@@ -31,7 +31,7 @@ extend Hmac:
     pub def sha256_str(key: str, msg: str) -> str:
         mut i   = 0
         mut kp  = key as Pointer[char]
-        while kp.offset(i).read() as int != 0: i = i + 1
+        while i < key.len() and key.char_at(i) != 0: i = i + 1
         return _tr_hmac_sha256(key, i, msg)
 
     # ── binary-safe API ──────────────────────────────────────────────────

@@ -142,7 +142,7 @@ pub def _tr_sha512_rotr(x: u64, n: int) -> u64:
 # `as u64`/`as int` at each access (List[u64] hits the compiler bug noted
 # above; List[int] is proven to work).
 
-pub def _w_get(w: List[int], i: int) -> u64:
+pub def _w_get(w: ref List[int], i: int) -> u64:
     return w[i] as u64
 
 pub def _w_set(w: mut ref List[int], i: int, v: u64):
@@ -318,7 +318,7 @@ extend Sha512:
         if n < 10: return n + 48
         return n + 87
 
-    pub def _append_word_hex(sb: StringBuilder, wrd: u64):
+    pub def _append_word_hex(sb: ref StringBuilder, wrd: u64):
         mut bi = 7
         while bi >= 0:
             mut shift = bi * 8

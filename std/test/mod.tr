@@ -115,8 +115,8 @@ extend TestRunner:
         mut subp = sub as Pointer[char]
         mut slen = 0
         mut subl = 0
-        while sp.offset(slen).read() as int != 0: slen = slen + 1
-        while subp.offset(subl).read() as int != 0: subl = subl + 1
+        while slen < s.len() and s.char_at(slen) != 0: slen = slen + 1
+        while subl < sub.len() and sub.char_at(subl) != 0: subl = subl + 1
         mut found = false
         mut i = 0
         while i <= slen - subl and not found:
@@ -158,8 +158,8 @@ extend TestRunner:
         mut ep   = suffix as Pointer[char]
         mut sl   = 0
         mut el   = 0
-        while sp.offset(sl).read() as int != 0: sl = sl + 1
-        while ep.offset(el).read() as int != 0: el = el + 1
+        while sl < s.len() and s.char_at(sl) != 0: sl = sl + 1
+        while el < suffix.len() and suffix.char_at(el) != 0: el = el + 1
         if el > sl:
             self._fail(f'{msg} — "{s}" does not end with "{suffix}"')
             return

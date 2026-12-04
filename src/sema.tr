@@ -142,6 +142,38 @@ def _expr_is_self_field(e: Pointer[Expr]) -> bool:
                 case _: return false
         case _: return false
 
+# Roadmap 2.2: `self.<field> = <name>` statements of a method body (any nesting): pushes
+# "<field>|<name>" pairs.
+def _self_field_stores(b: Block, out: Vec[str]):
+    mut i = 0
+    while i < b.stmts.len:
+        _self_field_stores_stmt(b.stmts.get(i), out)
+        i = i + 1
+
+def _self_field_stores_stmt(s: Pointer[Stmt], out: Vec[str]):
+    if s as usize == 0 as usize: return
+    match s.read():
+        case Stmt.SAssign(tgt, val):
+            if _expr_is_self_field(tgt) and val as usize != 0 as usize:
+                match tgt.read():
+                    case Expr.EPropAccess(_, fld):
+                        match val.read():
+                            case Expr.EIdent(vn): out.push(fld + "|" + vn)
+                            case _: pass
+                    case _: pass
+        case Stmt.SIf(_, then_b, elifs, else_b):
+            _self_field_stores(then_b, out)
+            mut i = 0
+            while i < elifs.len:
+                mut eb = elifs.get(i).body
+                if eb as usize != 0 as usize: _self_field_stores(eb.read(), out)
+                i = i + 1
+            _self_field_stores(else_b, out)
+        case Stmt.SWhile(_, body, _): _self_field_stores(body, out)
+        case Stmt.SFor(_, _, body, _, _): _self_field_stores(body, out)
+        case Stmt.SUnsafe(body): _self_field_stores(body, out)
+        case _: pass
+
 def _binop_is_float_name(n: str) -> bool:
     return n == "float" or n == "f64" or n == "f32"
 
@@ -3399,10 +3431,40 @@ extend Sema:
                 case _: pass
             ai = ai + 1
 
+    # Roadmap 2.2 helper: record "@rs:C.m:k" for each parameter k that method m of region class C
+    # stores into a `ref` field of self.
+    pub def _record_ref_stores(self, cls: str, m: FunctionDef):
+        if not self._is_region_class(cls) or m.is_lib: return
+        mut st = Vec[str].init(0)
+        _self_field_stores(m.body, st)
+        mut si = 0
+        while si < st.len:
+            mut pr = st.get(si)
+            mut bar = pr.index_of("|")
+            mut fld = pr.slice(0, bar)
+            mut vn = pr.slice(bar + 1, pr.len())
+            mut ft = self.find_field_type(cls, fld)
+            if ft.name != "" and ft.is_borrow:
+                mut k = 0
+                mut pi = 0
+                while pi < m.params.len:
+                    mut pn = m.params.get(pi).name
+                    if pn != "self":
+                        if pn == vn: self.mutating_methods.insert("@rs:" + cls + "." + m.name + ":" + k.to_str(), true)
+                        k = k + 1
+                    pi = pi + 1
+            si = si + 1
+
     # Roadmap 2.2: true for a class declared with region parameters (`class C from r:`).
     pub def _is_region_class(self, n: str) -> bool:
         if not self.classes.contains(n): return false
         return self.classes.get(n).region_params.len > 0
+
+    pub def _is_self_ident(self, e: Pointer[Expr]) -> bool:
+        if e as usize == 0 as usize: return false
+        match e.read():
+            case Expr.EIdent(sn): return sn == "self"
+            case _: return false
 
     # Roadmap 2.2: the PARAMETER region a value borrows from: a parameter itself, a local that
     # derives from one, or a field / element of such a value (`b.items`, `b[0]`). "" when unknown
@@ -6174,6 +6236,24 @@ extend Sema:
                     case _: pass
                 i = i + 1
             self.close_mutating_methods(prog)
+            # Roadmap 2.2: a method of a region class (`class C from r`) that stores parameter k
+            # into a `ref` field of self binds the receiver's region to that argument: the MIR
+            # check makes `obj.m(.., x, ..)` a borrow of x by obj ("@rs:C.m:k").
+            i = 0
+            while i < prog.decls.len:
+                match prog.decls.get(i).read():
+                    case Decl.DClass(rc):
+                        mut rmi = 0
+                        while rmi < rc.methods.len:
+                            self._record_ref_stores(rc.name, rc.methods.get(rmi))
+                            rmi = rmi + 1
+                    case Decl.DExtend(rtarget, rmethods):
+                        mut rei = 0
+                        while rei < rmethods.len:
+                            self._record_ref_stores(rtarget, rmethods.get(rei))
+                            rei = rei + 1
+                    case _: pass
+                i = i + 1
 
         # Module-level globals whose type is NOT a plain literal (`mut h = Holder()`,
         # `mut n = make()`, `mut t = [1, 2]`) cannot be pre-registered by NAME+TYPE above:
@@ -10590,6 +10670,13 @@ extend Sema:
                         case Expr.EPropAccess(l5_obj, l5_field):
                             if self.compute_region(val) == "@owned" and self.field_is_borrow(l5_obj, l5_field):
                                 self.error("[L-5] storing a freshly-built (owned) value into the borrow field '" + l5_field + "' (declared 'ref').\n      FIX: store a borrow of the field's region, or drop `ref` and make the field a plain owned field.")
+                            elif self.closure_depth == 0 and not self.cur_fn_is_lib and self.field_is_borrow(l5_obj, l5_field) and self._is_self_ident(l5_obj):
+                                # Roadmap 2.2: a method storing a parameter's borrow into a `ref` field of
+                                # self: self outlives the call, so the class must carry a region that
+                                # ties the argument to the object (`class C from r`; callers then borrow it).
+                                mut l5_sreg = self._value_region(val)
+                                if l5_sreg != "" and l5_sreg != "self" and not self._is_region_class(self.current_class_name):
+                                    self.error("[L-4] method '" + self.current_func_name + "' stores parameter '" + l5_sreg + "' into the `ref` field '" + l5_field + "' of self, but '" + self.current_class_name + "' has no region, so nothing ties the argument to the object, which outlives the call.\n      FIX: declare the class with a region (`class " + self.current_class_name + " from r:` and `" + l5_field + ": ref T from r`) so callers' arguments stay borrowed while the object lives, or store an owned value.")
                             elif self.closure_depth == 0 and not self.cur_fn_is_lib and self.field_is_borrow(l5_obj, l5_field):
                                 # Roadmap 2.2: `h.f = s` with `f` a `ref` field: the local object h now
                                 # holds a borrow of s's region (checked when h is returned).
@@ -11369,7 +11456,15 @@ extend Sema:
                 mut saved_unsafe = self.in_unsafe
                 self.in_unsafe = true
                 if not self.cur_fn_is_lib: self.pf_trigger = true
+                # An `unsafe:` body is a block like an `if`/`while` body: names declared in it
+                # end with it (a later use is [N-3]) and its owned locals are dropped at its end.
+                self.block_depth = self.block_depth + 1
+                self.open_block()
+                mut us_block_id = self.block_stack.get(self.block_stack.len - 1)
                 mut unsafe_hir = self.lower_block(body)
+                self.append_block_local_drops(unsafe_hir, us_block_id)
+                self.block_depth = self.block_depth - 1
+                self.close_block()
                 self.in_unsafe = saved_unsafe
                 return box_hirstmt(HirStmt.SUnsafe(unsafe_hir))
             case Stmt.SMultiLet(names, is_mut, val_ptr):

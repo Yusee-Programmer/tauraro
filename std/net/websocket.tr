@@ -186,12 +186,12 @@ pub class WsConn:
 extend WsConn:
     pub def init(stream: TcpStream, is_client: bool) -> WsConn:
         mut c = WsConn()
-        c.stream    = stream
+        c._rng      = _WsRng.new(stream.fd)
         c.is_client = is_client
         c.ok        = true
         c.closed    = false
         c.err       = ""
-        c._rng      = _WsRng.new(stream.fd)
+        c.stream    = stream
         return c
 
     def _fail(self, msg: str) -> WsConn:
@@ -610,9 +610,9 @@ extend WebSocketServer:
     # a WsConn; check .ok before using it.
     pub def accept_upgrade(stream: TcpStream) -> WsConn:
         mut conn = WsConn.init(stream, false)
-        if not stream.is_connected():
+        if not conn.stream.is_connected():
             return conn._fail("stream not connected")
-        mut raw = stream.recv(8192)
+        mut raw = conn.stream.recv(8192)
         if Str.len(raw) == 0:
             return conn._fail("empty request")
         if Str.index_of(raw, "GET ") != 0:
@@ -640,7 +640,7 @@ extend WebSocketServer:
         unsafe: _tr_c_free(accept_val as Pointer[char])
         mut wire = sb.to_owned()
         sb.free()
-        mut sent = stream.send(wire)
+        mut sent = conn.stream.send(wire)
         unsafe: _tr_c_free(wire as Pointer[char])
         if sent <= 0:
             return conn._fail("failed to send handshake response")

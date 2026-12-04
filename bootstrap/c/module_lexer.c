@@ -6,19 +6,21 @@ __attribute__((malloc,returns_nonnull,hot)) Lexer* Lexer_init(TrStr source) {
 #line 159 "src/lexer.tr"
     Lexer* lx = ((Lexer*)_tr_obj_alloc(sizeof(Lexer)));
 #line 160 "src/lexer.tr"
-    /* unsafe block */
+    { /* unsafe block */
 #line 161 "src/lexer.tr"
-    lx->src = ((char*)(_tr_strz(source)));
+        lx->src = ((char*)(_tr_strz(source)));
+    }
 #line 162 "src/lexer.tr"
     long long src_len = 0LL;
 #line 163 "src/lexer.tr"
-    /* unsafe block */
+    { /* unsafe block */
 #line 164 "src/lexer.tr"
-    char* p = lx->src;
+        char* p = lx->src;
 #line 165 "src/lexer.tr"
-    while ((((long long)((*_TR_PTR_OFF(p, src_len)))) != 0LL)) {
+        while ((((long long)((*_TR_PTR_OFF(p, src_len)))) != 0LL)) {
 #line 166 "src/lexer.tr"
-        src_len = (src_len + 1LL);
+            src_len = (src_len + 1LL);
+        }
     }
 #line 167 "src/lexer.tr"
     lx->len = src_len;
@@ -66,9 +68,10 @@ __attribute__((hot)) long long Lexer_peek(Lexer* self) {
         return 0LL;
     }
 #line 197 "src/lexer.tr"
-    /* unsafe block */
+    { /* unsafe block */
 #line 198 "src/lexer.tr"
-    return ((long long)((*_TR_PTR_OFF(self->src, self->pos))));
+        return ((long long)((*_TR_PTR_OFF(self->src, self->pos))));
+    }
 }
 
 __attribute__((hot)) long long Lexer_peek_at(Lexer* self, long long offset) {
@@ -80,9 +83,10 @@ __attribute__((hot)) long long Lexer_peek_at(Lexer* self, long long offset) {
         return 0LL;
     }
 #line 204 "src/lexer.tr"
-    /* unsafe block */
+    { /* unsafe block */
 #line 205 "src/lexer.tr"
-    return ((long long)((*_TR_PTR_OFF(self->src, p))));
+        return ((long long)((*_TR_PTR_OFF(self->src, p))));
+    }
 }
 
 __attribute__((hot)) bool Lexer__at_eol_after_ws(Lexer* self) {

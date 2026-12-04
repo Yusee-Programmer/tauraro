@@ -468,7 +468,7 @@ extend Socks4:
             raise(sr.err)
         return s
 
-    def _exchange(s: TcpStream, msg: str, deadline: int) throws str -> bool:
+    def _exchange(s: mut ref TcpStream, msg: str, deadline: int) throws str -> bool:
         _px_send(s, msg)?
         mut rep = _px_read_exact(s, 8, deadline, "SOCKS4")?
         mut code = _px_byte(rep, 1)
@@ -506,7 +506,7 @@ extend HttpTunnel:
             raise(r.err)
         return s
 
-    def _exchange(s: TcpStream, req: str, deadline: int) throws str -> bool:
+    def _exchange(s: mut ref TcpStream, req: str, deadline: int) throws str -> bool:
         _px_send(s, req)?
         mut head = _px_read_head(s, deadline)?
         mut nl = head.find("\r\n")
@@ -657,7 +657,7 @@ pub class ProxyEnv:
     pub no_proxy:    NoProxy
     pub no_proxy_text: str
 
-def _px_env2(e: Env, lower: str, upper: str) -> str:
+def _px_env2(e: ref Env, lower: str, upper: str) -> str:
     mut v = e.get_var(lower)
     if v.len() > 0: return v
     return e.get_var(upper)

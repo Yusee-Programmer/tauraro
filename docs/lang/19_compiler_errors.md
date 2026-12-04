@@ -89,7 +89,7 @@ category, with its cause, a triggering example, and the fix.
 | [B-3] | Borrow | Mutation through a shared `ref` parameter (`--strict`) |
 | [L-2] | Lifetime | A region named in `from` / `where … outlives …` is not a parameter |
 | [L-3] | Lifetime | A borrow-returning function returns an owned (fresh or local) value, or a function returns a value that borrows one of its own locals (`--strict`) |
-| [L-4] | Lifetime | A function returns a borrow (of any type), or an object holding one in a `ref` field, from a region its signature does not declare (`--strict`) |
+| [L-4] | Lifetime | A function returns a borrow (of any type), or an object holding one in a `ref` field, from a region its signature does not declare; a method stores a parameter into a `ref` field of a class without a region (`--strict`) |
 | [L-5] | Lifetime | A fresh owned string stored in a `ref` field; an escaping closure captures a reassigned local |
 | [L-6] | Lifetime | Use of a borrow whose source has gone out of scope |
 | [P-5] | Unsafe | Calling an `extern` with a raw `Pointer` parameter outside `unsafe:` (`--strict`) |
@@ -1552,6 +1552,10 @@ def mk(s: ref str) -> Holder:      # L-4: the result holds a borrow of s
     h.r = s
     return h
 ```
+
+A method that stores a parameter into a `ref` field of `self` is `[L-4]` unless the class has a
+region (`class Cursor from src:`): the object outlives the call, and only the region ties the
+argument to it. With the region, `c.attach(s)` makes `c` borrow `s` from that call on.
 
 A function that returns a region-parameterised class (`class Parser from src:`) binds the
 instance's region to the arguments it stores, so it needs no `from`; its callers'

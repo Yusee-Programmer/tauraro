@@ -212,7 +212,7 @@ pub def rfftfreq(n: int, d: float) -> List[float]:
         i = i + 1
     return out
 
-def _roll(x: List[float], shift: int, width: int) -> List[float]:
+def _roll(x: ref List[float], shift: int, width: int) -> List[float]:
     # rotate elements (each `width` floats) right by shift
     mut n = len(x) / width
     mut out = fft_zeros(len(x))

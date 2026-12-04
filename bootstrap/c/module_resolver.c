@@ -170,11 +170,12 @@ __attribute__((hot)) Program* ModuleResolver_resolve_main(ModuleResolver* self, 
 #line 169 "src/resolver.tr"
         TrStr dir_str = _tr_str_lit_len("", 0LL);
 #line 170 "src/resolver.tr"
-        /* unsafe block */
+        { /* unsafe block */
 #line 171 "src/resolver.tr"
-        TrStr _strtmp_t1348 = _tr_str_slicev((main_path), 0LL, dir_end);
-        _tr_str_release(dir_str);
-        dir_str = _strtmp_t1348;
+            TrStr _strtmp_t1348 = _tr_str_slicev((main_path), 0LL, dir_end);
+            _tr_str_release(dir_str);
+            dir_str = _strtmp_t1348;
+        }
 #line 172 "src/resolver.tr"
         List_TrStr_append(self->search_paths, dir_str);
 #line 176 "src/resolver.tr"
@@ -200,11 +201,12 @@ __attribute__((hot)) Program* ModuleResolver_resolve_main(ModuleResolver* self, 
 #line 189 "src/resolver.tr"
         if ((par_end > 0LL)) {
 #line 190 "src/resolver.tr"
-            /* unsafe block */
+            { /* unsafe block */
 #line 191 "src/resolver.tr"
-            TrStr _strtmp_t1349 = _tr_str_slicev((dir_str), 0LL, par_end);
-            _tr_str_release(parent_dir);
-            parent_dir = _strtmp_t1349;
+                TrStr _strtmp_t1349 = _tr_str_slicev((dir_str), 0LL, par_end);
+                _tr_str_release(parent_dir);
+                parent_dir = _strtmp_t1349;
+            }
 #line 192 "src/resolver.tr"
             List_TrStr_append(self->search_paths, parent_dir);
 #line 193 "src/resolver.tr"
@@ -230,11 +232,12 @@ __attribute__((hot)) Program* ModuleResolver_resolve_main(ModuleResolver* self, 
 #line 201 "src/resolver.tr"
                 TrStr gp_dir = _tr_str_lit_len("", 0LL);
 #line 202 "src/resolver.tr"
-                /* unsafe block */
+                { /* unsafe block */
 #line 203 "src/resolver.tr"
-                TrStr _strtmp_t1350 = _tr_str_slicev((parent_dir), 0LL, gp_end);
-                _tr_str_release(gp_dir);
-                gp_dir = _strtmp_t1350;
+                    TrStr _strtmp_t1350 = _tr_str_slicev((parent_dir), 0LL, gp_end);
+                    _tr_str_release(gp_dir);
+                    gp_dir = _strtmp_t1350;
+                }
 #line 204 "src/resolver.tr"
                 List_TrStr_append(self->search_paths, gp_dir);
                 _tr_str_release(gp_dir);
@@ -1330,9 +1333,10 @@ __attribute__((hot)) void ModuleResolver_resolve_module_path(ModuleResolver* sel
 #line 685 "src/resolver.tr"
         if ((((long long)((*_TR_PTR_OFF(bp, j)))) == 46LL)) {
 #line 686 "src/resolver.tr"
-            /* unsafe block */
+            { /* unsafe block */
 #line 686 "src/resolver.tr"
-            (*_TR_PTR_OFF(bp, j) = ((char)(47LL)));
+                (*_TR_PTR_OFF(bp, j) = ((char)(47LL)));
+            }
         }
 #line 687 "src/resolver.tr"
         j = (j + 1LL);

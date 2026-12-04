@@ -12011,8 +12011,23 @@ pub class CGenerator:
                     mut _as_msg = self.gen_expr(msg)
                     self.w(pad + self.flush_wraps("_TR_ASSERT_MSG(" + _as_cond2 + ", " + _as_msg + ")", true) + ";\n")
             case HirStmt.SUnsafe(b):
-                self.w(pad + "/* unsafe block */\n")
-                self.gen_block(b, indent)
+                # A C block: its locals end with it, as in sema (and a later same-named
+                # declaration does not collide). A `defer` directly in the body runs at function
+                # exit and may name the body's locals, so such a body stays unbraced.
+                mut us_defer = false
+                mut usi = 0
+                while usi < b.stmts.len:
+                    match b.stmts.get(usi).read():
+                        case HirStmt.SDefer(_): us_defer = true
+                        case _: pass
+                    usi = usi + 1
+                if us_defer:
+                    self.w(pad + "/* unsafe block */\n")
+                    self.gen_block(b, indent)
+                else:
+                    self.w(pad + "{ /* unsafe block */\n")
+                    self.gen_block(b, indent + 1)
+                    self.w(pad + "}\n")
             case HirStmt.SWith(items, aliases, body):
                 mut with_base = self.next_temp()
                 mut wi = 0

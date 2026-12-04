@@ -146,7 +146,7 @@ extend ByteBuf:
 
     # Append every byte currently in `other` (used to splice the central
     # directory after the entry payloads).
-    pub def push_buf(self, other: ByteBuf):
+    pub def push_buf(self, other: ref ByteBuf):
         self.push_raw(other.data, other.len)
 
     pub def push_raw(self, p: Pointer[char], n: int):
@@ -363,7 +363,7 @@ extend ZipWriter:
 def _archive_str_len(s: str) -> int:
     mut p = s as Pointer[char]
     mut n = 0
-    while p.offset(n).read() as int != 0: n = n + 1
+    while n < s.len() and s.char_at(n) != 0: n = n + 1
     return n
 
 # ── ZipReader ───────────────────────────────────────────────────────────────────

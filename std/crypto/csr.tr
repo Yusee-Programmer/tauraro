@@ -380,7 +380,7 @@ pub def name_der(common_name: str) -> str:
     return Der.seq(Der.set_of(Der.seq(Der.oid(OID_COMMON_NAME) + Der.utf8(common_name))))
 
 # GeneralNames for a list of DNS names / IP literals.
-pub def general_names_der(names: List[str]) -> str:
+pub def general_names_der(names: ref List[str]) -> str:
     mut sb = StringBuilder.init(64)
     mut i = 0
     while i < len(names):

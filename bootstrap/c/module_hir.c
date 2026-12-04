@@ -85,24 +85,26 @@ __attribute__((malloc,returns_nonnull,hot)) HirProgram* HirProgram_init() {
 
 __attribute__((hot)) HirExpr* box_hirexpr(HirExpr e) {
 #line 271 "src/hir.tr"
-    /* unsafe block */
+    { /* unsafe block */
 #line 272 "src/hir.tr"
-    HirExpr* p = ((HirExpr*)_tr_c_calloc((size_t)(1LL), sizeof(HirExpr)));
+        HirExpr* p = ((HirExpr*)_tr_c_calloc((size_t)(1LL), sizeof(HirExpr)));
 #line 273 "src/hir.tr"
-    (*p = e);
+        (*p = e);
 #line 274 "src/hir.tr"
-    return p;
+        return p;
+    }
 }
 
 __attribute__((hot)) HirStmt* box_hirstmt(HirStmt s) {
 #line 277 "src/hir.tr"
-    /* unsafe block */
+    { /* unsafe block */
 #line 278 "src/hir.tr"
-    HirStmt* p = ((HirStmt*)_tr_c_calloc((size_t)(1LL), sizeof(HirStmt)));
+        HirStmt* p = ((HirStmt*)_tr_c_calloc((size_t)(1LL), sizeof(HirStmt)));
 #line 279 "src/hir.tr"
-    (*p = s);
+        (*p = s);
 #line 280 "src/hir.tr"
-    return p;
+        return p;
+    }
 }
 
 __attribute__((hot)) AstType* hir_expr_type(HirExpr* e) {
@@ -183,24 +185,26 @@ __auto_type _cl_ret = _t1486.data.EClosure.ret_ty;
 #line 314 "src/hir.tr"
         while ((_cli < _cl_ps->len)) {
 #line 315 "src/hir.tr"
-            /* unsafe block */
+            { /* unsafe block */
 #line 316 "src/hir.tr"
-            AstType** _clp = ((AstType**)_tr_c_calloc((size_t)(1LL), sizeof(AstType*)));
+                AstType** _clp = ((AstType**)_tr_c_calloc((size_t)(1LL), sizeof(AstType*)));
 #line 317 "src/hir.tr"
-            (*_clp = ((HirParam*)List_ptr_get(_cl_ps, _cli))->ty);
+                (*_clp = ((HirParam*)List_ptr_get(_cl_ps, _cli))->ty);
 #line 318 "src/hir.tr"
-            List_ptr_append(_clt->args, _clp);
+                List_ptr_append(_clt->args, _clp);
+            }
 #line 319 "src/hir.tr"
             _cli = (_cli + 1LL);
         }
 #line 320 "src/hir.tr"
-        /* unsafe block */
+        { /* unsafe block */
 #line 321 "src/hir.tr"
-        AstType** _clrp = ((AstType**)_tr_c_calloc((size_t)(1LL), sizeof(AstType*)));
+            AstType** _clrp = ((AstType**)_tr_c_calloc((size_t)(1LL), sizeof(AstType*)));
 #line 322 "src/hir.tr"
-        (*_clrp = _cl_ret);
+            (*_clrp = _cl_ret);
 #line 323 "src/hir.tr"
-        List_ptr_append(_clt->args, _clrp);
+            List_ptr_append(_clt->args, _clrp);
+        }
 #line 324 "src/hir.tr"
         return _clt;
     } else if (_t1486.tag == HirExpr_ESuperMethodCall) {
@@ -274,17 +278,18 @@ __auto_type _cl_ret = _t1486.data.EClosure.ret_ty;
 
 __attribute__((hot)) long long _tr_str_len(TrStr s) {
 #line 350 "src/hir.tr"
-    /* unsafe block */
+    { /* unsafe block */
 #line 351 "src/hir.tr"
-    char* p = ((char*)(_tr_strz(s)));
+        char* p = ((char*)(_tr_strz(s)));
 #line 352 "src/hir.tr"
-    long long i = 0LL;
+        long long i = 0LL;
 #line 353 "src/hir.tr"
-    while ((((long long)((*_TR_PTR_OFF(p, i)))) != 0LL)) {
+        while ((((long long)((*_TR_PTR_OFF(p, i)))) != 0LL)) {
 #line 354 "src/hir.tr"
-        i = (i + 1LL);
-    }
+            i = (i + 1LL);
+        }
 #line 355 "src/hir.tr"
-    return i;
+        return i;
+    }
 }
 

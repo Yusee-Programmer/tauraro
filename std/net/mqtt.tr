@@ -220,23 +220,23 @@ def _mq_b(s: str, i: int) -> int:
     unsafe:
         return (p.offset(i).read() as int) & 255
 
-def _mq_put16(sb: StringBuilder, v: int):
+def _mq_put16(sb: ref StringBuilder, v: int):
     sb.append_char((v >> 8) & 255)
     sb.append_char(v & 255)
 
-def _mq_put32(sb: StringBuilder, v: int):
+def _mq_put32(sb: ref StringBuilder, v: int):
     sb.append_char((v >> 24) & 255)
     sb.append_char((v >> 16) & 255)
     sb.append_char((v >> 8) & 255)
     sb.append_char(v & 255)
 
 # Length-prefixed string / binary data.
-def _mq_put_str(sb: StringBuilder, s: str):
+def _mq_put_str(sb: mut ref StringBuilder, s: str):
     _mq_put16(sb, s.len())
     sb.append(s)
 
 # Variable Byte Integer (1-4 bytes, 7 bits each, low group first).
-pub def _mq_put_varint(sb: StringBuilder, v: int):
+pub def _mq_put_varint(sb: ref StringBuilder, v: int):
     mut x = v
     while true:
         mut b = x & 127
@@ -1510,7 +1510,7 @@ extend MqttClient:
             tries = tries + 1
         raise("MQTT: no free packet identifier")
 
-    def _deliver(self, p: MqttPacket):
+    def _deliver(self, p: ref MqttPacket):
         mut m = MqttMessage.from_packet(p)
         self._delivered = self._delivered + 1
         if self._has_cb:
@@ -2139,7 +2139,7 @@ extend MqttBroker:
         c.alias_in = {}
         self._peers.append(c)
 
-    def _out(self, c: _MqPeer, p: MqttPacket):
+    def _out(self, c: ref _MqPeer, p: ref MqttPacket):
         if c.dead: return
         mut w = p.encode(c.version)
         mut r: Result[bool, str] = _mq_conn_write(c.conn, w)
@@ -2156,7 +2156,7 @@ extend MqttBroker:
             c.has_will = false
             self._route(c, c.will)
 
-    def _save_session(self, c: _MqPeer):
+    def _save_session(self, c: ref _MqPeer):
         self._forget_session(c.id)
         mut s = _MqSession()
         s.id = c.id
@@ -2193,13 +2193,13 @@ extend MqttBroker:
             self._on_packet(c, pr.ok)
 
     # Protocol violation: v5 DISCONNECT with a reason, then drop (will published).
-    def _kill(self, c: _MqPeer, reason: int):
+    def _kill(self, c: ref _MqPeer, reason: int):
         if c.ready and c.version == MQTT_V5:
             mut d = MqttPacket.ack(MQTT_DISCONNECT, 0, reason)
             self._out(c, d)
         self._drop(c, true)
 
-    def _connack(self, c: _MqPeer, code: int, present: bool, props: MqttProps):
+    def _connack(self, c: ref _MqPeer, code: int, present: bool, props: MqttProps):
         mut a = MqttPacket.new(MQTT_CONNACK)
         a.reason_code = code
         a.session_present = present
@@ -2411,7 +2411,7 @@ extend MqttBroker:
                         k = k + 1
             i = i + 1
 
-    def _pid(self, c: _MqPeer) -> int:
+    def _pid(self, c: mut ref _MqPeer) -> int:
         mut pid = c.next_pid
         c.next_pid = c.next_pid + 1
         if c.next_pid > 65535: c.next_pid = 1

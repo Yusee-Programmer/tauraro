@@ -457,7 +457,7 @@ def _chr(c: int) -> str:
     if c == 44: return ","
     return "?"
 
-def _wkt_coord(lx: _WktLexer, g: mut ref Geometry, dims: int) throws str:
+def _wkt_coord(lx: mut ref _WktLexer, g: mut ref Geometry, dims: int) throws str:
     mut x = lx.number()?
     mut y = lx.number()?
     if dims >= 3:
@@ -475,7 +475,7 @@ def _wkt_coord(lx: _WktLexer, g: mut ref Geometry, dims: int) throws str:
             g.add(x, y)
 
 # "(x y, x y, ...)" as one ring
-def _wkt_ring(lx: _WktLexer, g: mut ref Geometry, dims: int) throws str:
+def _wkt_ring(lx: mut ref _WktLexer, g: mut ref Geometry, dims: int) throws str:
     lx.expect(40)?
     _wkt_coord(lx, g, dims)?
     while lx.peek() == 44:
@@ -675,7 +675,7 @@ extend FeatureCollection:
         sb.free()
         return out
 
-def _gj_coord(g: Geometry, i: int, sb: StringBuilder):
+def _gj_coord(g: ref Geometry, i: int, sb: mut ref StringBuilder):
     sb.append("[")
     sb.append(geo_fmt(g.xs[i]))
     sb.append(",")

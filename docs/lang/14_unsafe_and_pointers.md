@@ -77,6 +77,10 @@ unsafe:
 print(f"y = {y}, x = {x}")     # y = 42, x = 100
 ```
 
+An `unsafe:` body is a block, like the body of an `if`: a name declared inside it (`p` above)
+ends with the block, and using it afterwards is `[N-3]`. Declare a variable before the block
+and assign it inside when the value is needed later (`mut n = 0` then `unsafe: n = c_call(buf)`).
+
 **Operations that require `unsafe:`** (an error outside it in every build):
 
 | Operation | Why unsafe |

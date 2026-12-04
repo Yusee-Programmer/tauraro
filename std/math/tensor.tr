@@ -59,7 +59,7 @@ def _prod(shape: ref List[int]) -> int:
         i = i + 1
     return n
 
-def _row_major(shape: List[int]) -> List[int]:
+def _row_major(shape: ref List[int]) -> List[int]:
     mut st: List[int] = []
     mut i = 0
     while i < len(shape):
@@ -73,7 +73,7 @@ def _row_major(shape: List[int]) -> List[int]:
         d = d - 1
     return st
 
-def _copy_ints(xs: List[int]) -> List[int]:
+def _copy_ints(xs: ref List[int]) -> List[int]:
     mut out: List[int] = []
     mut i = 0
     while i < len(xs):
@@ -118,9 +118,11 @@ extend Tensor:
         t.offset = offset
         return t
 
-    def _fresh(shape: List[int]) -> Tensor:
+    def _fresh(shape: ref List[int]) -> Tensor:
         mut sh = _copy_ints(shape)
-        return Tensor._view(_ts_new(_prod(sh)), sh, _row_major(sh), 0)
+        mut st = _ts_new(_prod(sh))
+        mut strides = _row_major(sh)
+        return Tensor._view(st, sh, strides, 0)
 
     pub def zeros(shape: List[int]) -> Tensor: return Tensor._fresh(shape)
 
@@ -339,7 +341,8 @@ extend Tensor:
             sh[neg] = self.size() / known
         if _prod(sh) != self.size(): raise(f"Tensor.reshape: {_shape_str(self.shape)} has {self.size()} elements, not {_prod(sh)}")
         mut base = self.contiguous()
-        return Tensor._view(base.store, sh, _row_major(sh), base.offset)
+        mut strides = _row_major(sh)
+        return Tensor._view(base.store, sh, strides, base.offset)
 
     pub def flatten(self) -> Tensor:
         mut r: Result[Tensor, str] = self.reshape([-1])
@@ -811,7 +814,7 @@ extend Tensor:
         return Tensor.concat(ex, axis)?
 
     # ── formatting ───────────────────────────────────────────────────────
-    def _fmt_into(self, sb: StringBuilder, dim: int, off: int):
+    def _fmt_into(self, sb: mut ref StringBuilder, dim: int, off: int):
         if dim == len(self.shape):
             mut s = _fmt_num(self.store.buf[off])
             sb.append(s)

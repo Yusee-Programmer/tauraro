@@ -1630,23 +1630,25 @@ __attribute__((hot)) Stmt* Parser_parse_try_stmt(Parser* self) {
 #line 1040 "src/parser.tr"
         CatchClause* c = CatchClause_init(err_name, (Block**)(0LL));
 #line 1041 "src/parser.tr"
-        /* unsafe block */
+        { /* unsafe block */
 #line 1042 "src/parser.tr"
-        Block** body_ptr = ((Block**)_tr_c_calloc((size_t)(1LL), sizeof(Block*)));
+            Block** body_ptr = ((Block**)_tr_c_calloc((size_t)(1LL), sizeof(Block*)));
 #line 1043 "src/parser.tr"
-        (*body_ptr = body);
+            (*body_ptr = body);
 #line 1044 "src/parser.tr"
-        c->body = body_ptr;
+            c->body = body_ptr;
+        }
 #line 1045 "src/parser.tr"
         c->err_type = err_type;
 #line 1046 "src/parser.tr"
-        /* unsafe block */
+        { /* unsafe block */
 #line 1047 "src/parser.tr"
-        CatchClause** c_ptr = ((CatchClause**)_tr_c_calloc((size_t)(1LL), sizeof(CatchClause*)));
+            CatchClause** c_ptr = ((CatchClause**)_tr_c_calloc((size_t)(1LL), sizeof(CatchClause*)));
 #line 1048 "src/parser.tr"
-        (*c_ptr = c);
+            (*c_ptr = c);
 #line 1049 "src/parser.tr"
-        List_ptr_append(catches, c_ptr);
+            List_ptr_append(catches, c_ptr);
+        }
         _tr_str_release(err_name);
     }
 #line 1051 "src/parser.tr"
@@ -2021,25 +2023,26 @@ __attribute__((hot)) Stmt* Parser_parse_chan_select_stmt(Parser* self) {
 #line 1218 "src/parser.tr"
             Block* arm_body = Parser_parse_block(self);
 #line 1219 "src/parser.tr"
-            /* unsafe block */
+            { /* unsafe block */
 #line 1220 "src/parser.tr"
-            ChanSelectArm** arm_p = ((ChanSelectArm**)_tr_c_calloc((size_t)(1LL), sizeof(ChanSelectArm*)));
+                ChanSelectArm** arm_p = ((ChanSelectArm**)_tr_c_calloc((size_t)(1LL), sizeof(ChanSelectArm*)));
 #line 1221 "src/parser.tr"
-            if ((arm_kind == 0LL)) {
+                if ((arm_kind == 0LL)) {
 #line 1222 "src/parser.tr"
-                (*arm_p = ChanSelectArm_init_recv(chan_e, var_nm, arm_body));
-            } else if ((arm_kind == 1LL)) {
+                    (*arm_p = ChanSelectArm_init_recv(chan_e, var_nm, arm_body));
+                } else if ((arm_kind == 1LL)) {
 #line 1224 "src/parser.tr"
-                (*arm_p = ChanSelectArm_init_send(chan_e, (Expr*)(0LL), arm_body));
-            } else if ((arm_kind == 2LL)) {
+                    (*arm_p = ChanSelectArm_init_send(chan_e, (Expr*)(0LL), arm_body));
+                } else if ((arm_kind == 2LL)) {
 #line 1226 "src/parser.tr"
-                (*arm_p = ChanSelectArm_init_timeout(timeout_e, arm_body));
-            } else {
+                    (*arm_p = ChanSelectArm_init_timeout(timeout_e, arm_body));
+                } else {
 #line 1228 "src/parser.tr"
-                (*arm_p = ChanSelectArm_init_default(arm_body));
-            }
+                    (*arm_p = ChanSelectArm_init_default(arm_body));
+                }
 #line 1229 "src/parser.tr"
-            List_ptr_append(cases, arm_p);
+                List_ptr_append(cases, arm_p);
+            }
             _tr_str_release(var_nm);
         } else if ((_t816.tag == Token_Dedent || _t816.tag == Token_Eof)) {
 #line 1231 "src/parser.tr"
@@ -2343,13 +2346,14 @@ __attribute__((hot)) Stmt* Parser_parse_if_stmt(Parser* self) {
 #line 1371 "src/parser.tr"
             __auto_type eb = Parser_parse_block(self);
 #line 1372 "src/parser.tr"
-            /* unsafe block */
+            { /* unsafe block */
 #line 1373 "src/parser.tr"
-            Block** eb_ptr = ((Block**)_tr_c_calloc((size_t)(1LL), sizeof(Block*)));
+                Block** eb_ptr = ((Block**)_tr_c_calloc((size_t)(1LL), sizeof(Block*)));
 #line 1374 "src/parser.tr"
-            (*eb_ptr = eb);
+                (*eb_ptr = eb);
 #line 1375 "src/parser.tr"
-            List_ptr_append(elifs, ElifClause_init(ec, eb_ptr));
+                List_ptr_append(elifs, ElifClause_init(ec, eb_ptr));
+            }
 #line 1376 "src/parser.tr"
             going = true;
         } else if (_t851.tag == Token_KwElse) {
@@ -2628,11 +2632,12 @@ __attribute__((hot)) List_ptr* Parser_parse_match_arms(Parser* self) {
 #line 1512 "src/parser.tr"
             Block** ab_ptr = (Block**)(0LL);
 #line 1513 "src/parser.tr"
-            /* unsafe block */
+            { /* unsafe block */
 #line 1514 "src/parser.tr"
-            ab_ptr = ((Block**)_tr_c_calloc((size_t)(1LL), sizeof(Block*)));
+                ab_ptr = ((Block**)_tr_c_calloc((size_t)(1LL), sizeof(Block*)));
 #line 1515 "src/parser.tr"
-            (*ab_ptr = arm_block);
+                (*ab_ptr = arm_block);
+            }
 #line 1516 "src/parser.tr"
             MatchArm* new_arm = MatchArm_init(pat, ab_ptr);
 #line 1517 "src/parser.tr"
@@ -3015,13 +3020,14 @@ __attribute__((hot)) List_ptr* Parser_parse_comp_generators(Parser* self) {
 #line 1688 "src/parser.tr"
         { void* _cfn_t904 = (void*)(((List_ptr*)_tr_coll_retain(ifs))); void* _cfo_t904 = (void*)(c->ifs); c->ifs = (List_ptr*)_cfn_t904; _tr_ar_coll(_cfo_t904, ({ static const _TrDropDesc _tdd_t903 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t903; })); }
 #line 1689 "src/parser.tr"
-        /* unsafe block */
+        { /* unsafe block */
 #line 1690 "src/parser.tr"
-        Comprehension** c_ptr = ((Comprehension**)_tr_c_calloc((size_t)(1LL), sizeof(Comprehension*)));
+            Comprehension** c_ptr = ((Comprehension**)_tr_c_calloc((size_t)(1LL), sizeof(Comprehension*)));
 #line 1691 "src/parser.tr"
-        (*c_ptr = c);
+            (*c_ptr = c);
 #line 1692 "src/parser.tr"
-        List_ptr_append(generators, c_ptr);
+            List_ptr_append(generators, c_ptr);
+        }
         _tr_str_release(target);
         List_ptr_free(ifs);
     }
@@ -4493,13 +4499,14 @@ __auto_type blen = _t988.data.FStrLit.blen;
 #line 2431 "src/parser.tr"
                 { void* _cfn_t1014 = (void*)(((List_ptr*)_tr_coll_retain(ifs))); void* _cfo_t1014 = (void*)(c->ifs); c->ifs = (List_ptr*)_cfn_t1014; _tr_ar_coll(_cfo_t1014, ({ static const _TrDropDesc _tdd_t1013 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t1013; })); }
 #line 2432 "src/parser.tr"
-                /* unsafe block */
+                { /* unsafe block */
 #line 2433 "src/parser.tr"
-                Comprehension** c_ptr = ((Comprehension**)_tr_c_calloc((size_t)(1LL), sizeof(Comprehension*)));
+                    Comprehension** c_ptr = ((Comprehension**)_tr_c_calloc((size_t)(1LL), sizeof(Comprehension*)));
 #line 2434 "src/parser.tr"
-                (*c_ptr = c);
+                    (*c_ptr = c);
 #line 2435 "src/parser.tr"
-                List_ptr_append(generators, c_ptr);
+                    List_ptr_append(generators, c_ptr);
+                }
                 _tr_str_release(target);
                 List_ptr_free(ifs);
             }
@@ -5647,9 +5654,10 @@ __attribute__((hot)) Decl* Parser_parse_decl(Parser* self) {
 #line 2975 "src/parser.tr"
             { void* _cfn_t1101 = (void*)(((List_ptr*)_tr_coll_retain(decorators))); void* _cfo_t1101 = (void*)(c->decorators); c->decorators = (List_ptr*)_cfn_t1101; _tr_ar_coll(_cfo_t1101, ({ static const _TrDropDesc _tdd_t1099 = {_TR_DK_OBJ, 0, _trdrop_Decorator}; static const _TrDropDesc _tdd_t1100 = {_TR_DK_LIST_PTR, &_tdd_t1099, 0}; &_tdd_t1100; })); }
 #line 2976 "src/parser.tr"
-            /* unsafe block */
+            { /* unsafe block */
 #line 2976 "src/parser.tr"
-            (*c_ptr = Decl_ctor_DClass(c));
+                (*c_ptr = Decl_ctor_DClass(c));
+            }
         } else if (1) {
             __auto_type _ = _t1098;
 #line 2978 "src/parser.tr"
@@ -5674,9 +5682,10 @@ __attribute__((hot)) Decl* Parser_parse_decl(Parser* self) {
 #line 2987 "src/parser.tr"
             { void* _cfn_t1105 = (void*)(((List_ptr*)_tr_coll_retain(decorators))); void* _cfo_t1105 = (void*)(e->decorators); e->decorators = (List_ptr*)_cfn_t1105; _tr_ar_coll(_cfo_t1105, ({ static const _TrDropDesc _tdd_t1103 = {_TR_DK_OBJ, 0, _trdrop_Decorator}; static const _TrDropDesc _tdd_t1104 = {_TR_DK_LIST_PTR, &_tdd_t1103, 0}; &_tdd_t1104; })); }
 #line 2988 "src/parser.tr"
-            /* unsafe block */
+            { /* unsafe block */
 #line 2988 "src/parser.tr"
-            (*e_ptr = Decl_ctor_DEnum(e));
+                (*e_ptr = Decl_ctor_DEnum(e));
+            }
         } else if (1) {
             __auto_type _ = _t1102;
 #line 2990 "src/parser.tr"
@@ -5701,9 +5710,10 @@ __attribute__((hot)) Decl* Parser_parse_decl(Parser* self) {
 #line 2999 "src/parser.tr"
             { void* _cfn_t1109 = (void*)(((List_ptr*)_tr_coll_retain(decorators))); void* _cfo_t1109 = (void*)(i->decorators); i->decorators = (List_ptr*)_cfn_t1109; _tr_ar_coll(_cfo_t1109, ({ static const _TrDropDesc _tdd_t1107 = {_TR_DK_OBJ, 0, _trdrop_Decorator}; static const _TrDropDesc _tdd_t1108 = {_TR_DK_LIST_PTR, &_tdd_t1107, 0}; &_tdd_t1108; })); }
 #line 3000 "src/parser.tr"
-            /* unsafe block */
+            { /* unsafe block */
 #line 3000 "src/parser.tr"
-            (*i_ptr = Decl_ctor_DInterface(i));
+                (*i_ptr = Decl_ctor_DInterface(i));
+            }
         } else if (1) {
             __auto_type _ = _t1106;
 #line 3002 "src/parser.tr"
@@ -7433,13 +7443,14 @@ __attribute__((hot)) Decl* Parser_parse_extern_decl(Parser* self) {
 
 __attribute__((hot)) Expr* box_expr(Expr e) {
 #line 14 "src/parser.tr"
-    /* unsafe block */
+    { /* unsafe block */
 #line 15 "src/parser.tr"
-    Expr* p = ((Expr*)_tr_c_calloc((size_t)(1LL), sizeof(Expr)));
+        Expr* p = ((Expr*)_tr_c_calloc((size_t)(1LL), sizeof(Expr)));
 #line 16 "src/parser.tr"
-    (*p = e);
+        (*p = e);
 #line 17 "src/parser.tr"
-    return p;
+        return p;
+    }
 }
 
 __attribute__((hot)) AstType* throws_result_type(AstType* ret, AstType** err) {
@@ -7457,35 +7468,38 @@ __attribute__((hot)) AstType* throws_result_type(AstType* ret, AstType** err) {
 
 __attribute__((hot)) Stmt* box_stmt(Stmt s) {
 #line 29 "src/parser.tr"
-    /* unsafe block */
+    { /* unsafe block */
 #line 30 "src/parser.tr"
-    Stmt* p = ((Stmt*)_tr_c_calloc((size_t)(1LL), sizeof(Stmt)));
+        Stmt* p = ((Stmt*)_tr_c_calloc((size_t)(1LL), sizeof(Stmt)));
 #line 31 "src/parser.tr"
-    (*p = s);
+        (*p = s);
 #line 32 "src/parser.tr"
-    return p;
+        return p;
+    }
 }
 
 __attribute__((hot)) Decl* box_decl(Decl d) {
 #line 35 "src/parser.tr"
-    /* unsafe block */
+    { /* unsafe block */
 #line 36 "src/parser.tr"
-    Decl* p = ((Decl*)_tr_c_calloc((size_t)(1LL), sizeof(Decl)));
+        Decl* p = ((Decl*)_tr_c_calloc((size_t)(1LL), sizeof(Decl)));
 #line 37 "src/parser.tr"
-    (*p = d);
+        (*p = d);
 #line 38 "src/parser.tr"
-    return p;
+        return p;
+    }
 }
 
 __attribute__((hot)) AstType** box_asttype(AstType* t) {
 #line 41 "src/parser.tr"
-    /* unsafe block */
+    { /* unsafe block */
 #line 42 "src/parser.tr"
-    AstType** p = ((AstType**)_tr_c_calloc((size_t)(1LL), sizeof(AstType*)));
+        AstType** p = ((AstType**)_tr_c_calloc((size_t)(1LL), sizeof(AstType*)));
 #line 43 "src/parser.tr"
-    (*p = t);
+        (*p = t);
 #line 44 "src/parser.tr"
-    return p;
+        return p;
+    }
 }
 
 __attribute__((hot)) TrStr _nth_source_line(TrStr src, long long n) {
@@ -7507,9 +7521,10 @@ __attribute__((hot)) TrStr _nth_source_line(TrStr src, long long n) {
 #line 55 "src/parser.tr"
         long long c = 0LL;
 #line 56 "src/parser.tr"
-        /* unsafe block */
+        { /* unsafe block */
 #line 57 "src/parser.tr"
-        c = ((long long)((*_TR_PTR_OFF(p, i))));
+            c = ((long long)((*_TR_PTR_OFF(p, i))));
+        }
 #line 58 "src/parser.tr"
         if ((c == 0LL)) {
 #line 58 "src/parser.tr"

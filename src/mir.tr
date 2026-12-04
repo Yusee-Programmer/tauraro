@@ -1567,6 +1567,47 @@ def _borrow_live_at_creation(mf: MirFunction, live: Vec[LiveSet], a: BorrowEdge,
 pub def mir_unchecked_kind(hf: HirFunction) -> str:
     return lower_function(hf).unchecked
 
+# Roadmap 2.2 (check-only): `obj.m(.., x, ..)` where m (of a region class) stores parameter k
+# into a `ref` field of self ("@rs:C.m:k" in `mm`) makes obj borrow x from that statement on.
+def _add_ref_store_edges(mf: MirFunction, mm: Map[str, bool]):
+    mut bn = 0
+    while bn < mf.blocks.len:
+        mut blk = mf.blocks.get(bn)
+        mut si = 0
+        while si < blk.stmts.len:
+            match blk.stmts.get(si).read():
+                case MirStmt.MEval(v):
+                    if v as usize != 0 as usize:
+                        match v.read():
+                            case HirExpr.EMethodCall(o, m, args, _):
+                                if o as usize != 0 as usize:
+                                    match o.read():
+                                        case HirExpr.EIdent(on, oty, _):
+                                            mut k = 0
+                                            while k < args.len:
+                                                if mm.contains("@rs:" + oty.name + "." + m + ":" + k.to_str()):
+                                                    match args.get(k).read():
+                                                        case HirExpr.EIdent(an, _, _):
+                                                            if an != on:
+                                                                mut re = BorrowEdge()
+                                                                re.borrower = on
+                                                                re.source = an
+                                                                re.decl_block = bn
+                                                                re.decl_idx = si
+                                                                re.is_exclusive = false
+                                                                re.path = ""
+                                                                re.chk_path = ""
+                                                                re.check_only = true
+                                                                re.via_collection = false
+                                                                mf.borrows.push(re)
+                                                        case _: pass
+                                                k = k + 1
+                                        case _: pass
+                            case _: pass
+                case _: pass
+            si = si + 1
+        bn = bn + 1
+
 # Roadmap 2.3 reborrows (check-only): `r2 = r` where r borrows `xs` makes r2 a borrow of xs
 # too (with r's place), so mutating xs while r2 is live is a conflict even after r's last use.
 # Followed transitively; the list is bounded so a cycle of aliases cannot loop.
@@ -1608,6 +1649,7 @@ pub def mir_borrow_conflicts(hf: HirFunction, mutating_methods: Map[str, bool]) 
     # Checks need a faithful CFG, not drop-completeness (see MirFunction.unchecked);
     # an unchecked function is rejected by sema under --strict (mir_unchecked_kind).
     if mf.unchecked != "": return out
+    _add_ref_store_edges(mf, mutating_methods)
     if mf.borrows.len == 0: return out
     _add_reborrow_edges(mf)
     mut live = compute_liveness(mf)

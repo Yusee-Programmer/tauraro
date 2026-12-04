@@ -106,7 +106,7 @@ extend FloatTransform:
             i = i + 1
         return total
 
-    pub def max(v: Vec[float]) -> float:
+    pub def max(v: ref Vec[float]) -> float:
         if v.len == 0: return 0.0
         mut best = v.get(0)
         mut i    = 1

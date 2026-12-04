@@ -41,7 +41,7 @@ extend BigFloat:
     pub def from_decimal(d: Decimal, prec: int) -> BigFloat:
         return BigFloat.make(d, prec)
 
-    def _p(self, o: BigFloat) -> int:
+    def _p(self, o: ref BigFloat) -> int:
         if o.prec > self.prec: return o.prec
         return self.prec
 

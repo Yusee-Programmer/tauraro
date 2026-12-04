@@ -445,7 +445,7 @@ extend Match:
 
 # Expand `$1`/`$name`/`$$` tokens in a replacement string against one
 # Captures result. Unknown/unmatched groups expand to "".
-def _expand_replacement(repl: str, caps: Captures) -> str:
+def _expand_replacement(repl: str, caps: ref Captures) -> str:
     mut sb = StringBuilder.init(Str.len(repl) + 8)
     mut i  = 0
     mut n  = Str.len(repl)

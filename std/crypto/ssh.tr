@@ -68,13 +68,13 @@ def _s_md5(data: str) -> str:
     return _cn_take(out, 16)
 
 # ─── wire format ─────────────────────────────────────────────────────────────
-def _w_u32(sb: ref StringBuilder, v: int):
+def _w_u32(sb: mut ref StringBuilder, v: int):
     sb.append_char((v >> 24) & 255)
     sb.append_char((v >> 16) & 255)
     sb.append_char((v >> 8) & 255)
     sb.append_char(v & 255)
 
-def _w_str(sb: StringBuilder, s: str):
+def _w_str(sb: mut ref StringBuilder, s: str):
     _w_u32(sb, s.len())
     sb.append(s)
 
@@ -93,7 +93,7 @@ def _s_mpint_body(b: str) -> str:
         return z + m
     return m
 
-def _w_mpint(sb: ref StringBuilder, b: str):
+def _w_mpint(sb: mut ref StringBuilder, b: str):
     mut body = _s_mpint_body(b)
     _w_str(sb, body)
 
@@ -163,7 +163,7 @@ def _s_supported(kind: str) -> bool:
     return kind == "ssh-ed25519" or kind == "ssh-rsa" or kind == "ecdsa-sha2-nistp256" or kind == "ecdsa-sha2-nistp384"
 
 # ─── DER for RSA private keys ────────────────────────────────────────────────
-def _der_len(sb: ref StringBuilder, n: int):
+def _der_len(sb: mut ref StringBuilder, n: int):
     if n < 128:
         sb.append_char(n)
     elif n < 256:

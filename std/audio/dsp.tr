@@ -19,7 +19,7 @@ from std.math.dsp import hann, spectrogram, welch_window, Spectrogram, Psd, Biqu
 extern "C":
     def sqrt(x: float) -> float
 
-def _channel(buf: AudioBuffer, c: int) -> List[float]:
+def _channel(buf: ref AudioBuffer, c: int) -> List[float]:
     mut n = buf.frames()
     mut out = fft_zeros(n)
     mut i = 0

@@ -533,7 +533,7 @@ extend ChunkDecoder:
 
     # Feed raw body bytes; decoded payload goes to `sink`. Returns false on a
     # malformed stream or when the sink asked to stop.
-    pub def feed(self, p: Pointer[char], n: int, sink: BodySink) -> bool:
+    pub def feed(self, p: Pointer[char], n: int, sink: mut ref BodySink) -> bool:
         mut i = 0
         while i < n:
             if self.state == 7: return true

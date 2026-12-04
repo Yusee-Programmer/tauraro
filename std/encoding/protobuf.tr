@@ -299,7 +299,7 @@ extend ProtoWriter:
         self.write_bytes(field, s)
 
     # Embed another writer's bytes as a sub-message.
-    pub def write_message(self, field: int, sub: ProtoWriter):
+    pub def write_message(self, field: int, sub: ref ProtoWriter):
         mut n = sub.buf.len()
         self.write_tag(field, 2)
         self.put_varint(n)
