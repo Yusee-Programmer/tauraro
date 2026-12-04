@@ -19,7 +19,7 @@ jobs:
           - os: windows-latest
             platform: windows-x64
             ext: ".exe"
-          - os: macos-latest
+          - os: macos-15   # pinned arm64 image: macos-latest jobs were repeatedly not acquired by a hosted runner
             platform: macos-arm64
             ext: ""
 
