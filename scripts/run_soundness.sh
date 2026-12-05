@@ -6,6 +6,8 @@
 #              `# EXPECT: [CODE]` header naming the diagnostic that must fire. The
 #              runner asserts the compile fails AND that exact code is emitted, so
 #              a safety check silently regressing to non-fatal is caught.
+#              A syntax error has no rule code: write `# EXPECT: parse-error` instead
+#              (the compile must fail with an `error` that is not a late [C-1]/[ICE]).
 #   accept/  - safe programs that MUST compile under --strict, build, and run
 #              (exit 0). Guards the "safe patterns keep working" half of the claim.
 #
@@ -66,6 +68,17 @@ for src in tests/soundness/reject/*.tr; do
     [ -f "$src" ] || continue
     name="$(basename "$src" .tr)"
     want="$(grep -oE '\[[A-Z]+-[0-9]+\]' "$src" | head -1)"
+    # `# EXPECT: parse-error`: a syntax error (they carry no rule code) - must fail with an
+    # `error:` diagnostic that is not a late [C-1]/[ICE]
+    if [ -z "$want" ] && grep -q '^# EXPECT: parse-error' "$src"; then
+        out="$("$TAURAROC" "$src" --strict --check 2>&1)"; rc=$?
+        if [ "$rc" -ne 0 ] && echo "$out" | grep -q '^error' && ! echo "$out" | grep -qE '\[C-1\]|\[ICE\]'; then
+            echo "PASS  $name (parse error)"; rej_pass=$((rej_pass+1))
+        else
+            echo "FAIL  $name (expected a parse error)"; rej_fail=$((rej_fail+1))
+        fi
+        continue
+    fi
     if [ -z "$want" ]; then echo "FAIL  $name (missing '# EXPECT: [CODE]' header)"; rej_fail=$((rej_fail+1)); continue; fi
     out="$("$TAURAROC" "$src" --strict --check 2>&1)"; rc=$?
     if [ "$rc" -eq 0 ]; then echo "FAIL  $name (compiled clean; expected $want)"; rej_fail=$((rej_fail+1)); continue; fi

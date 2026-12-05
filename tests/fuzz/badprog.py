@@ -11,7 +11,8 @@ return type, unknown method/field, deleted declaration ...), compiles it, and cl
   CRASH  tauraroc itself crashed or hung                                            <- compiler bug
 
 Each ICE / CRASH is kept under <out>/<class>/<n>/ (mutated source + output).
-Env: TAURAROC (compiler path, default ./tauraroc), BAD_OUT (default ./bad_out).
+Env: TAURAROC (compiler path, default ./tauraroc), BAD_OUT (default ./bad_out), BAD_FLAGS (extra
+compiler flags, e.g. --strict), FUZZ_CORPUS (pinned list of programs).
 """
 import os, re, sys, random, subprocess, shutil, tempfile, concurrent.futures as cf
 
@@ -288,7 +289,7 @@ def one(task):
         open(target, "w").write("\n".join(ls))
         env = dict(os.environ, TAURARO_SHOW_C_ERRORS="0")
         try:
-            p = subprocess.run([TAURAROC, name, "-o", "out"], cwd=d, capture_output=True, text=True, timeout=240, env=env, errors="replace")
+            p = subprocess.run([TAURAROC, name, "-o", "out"] + os.environ.get("BAD_FLAGS", "").split(), cwd=d, capture_output=True, text=True, timeout=240, env=env, errors="replace")
             rc, text = p.returncode, p.stdout + p.stderr
         except subprocess.TimeoutExpired:
             rc, text = 124, "TIMEOUT"

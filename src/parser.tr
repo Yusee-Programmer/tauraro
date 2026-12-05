@@ -3070,7 +3070,8 @@ extend Parser:
             case Token.KwImport:
                 self.pos = self.pos + 1
             case _:
-                pass
+                # `from std.test TestRunner` (no `import`) used to be accepted silently
+                self.emit_diag("expected 'import' after the module path in a 'from' import", "write `from " + path + " import Name`.")
         mut il     = Vec[ImportItem].init(4)
         mut multi  = false
         match self.peek():
@@ -3488,6 +3489,11 @@ extend Parser:
                     mut fld = FieldDef.init(fname, ty_ptr)
                     fld.is_public = is_p
                     c.fields.push(fld)
+                    match self.peek():
+                        case Token.RParen | Token.RBracket | Token.RBrace:
+                            # `items: Vec)int]`: a closing bracket cannot end a field declaration
+                            self.emit_diag("unexpected closing bracket in a field type", "write the field as `name: Type[Arg]` on its own line.")
+                        case _: pass
                     self.expect_newline()
                 case Token.KwPass:
                     self.pos = self.pos + 1

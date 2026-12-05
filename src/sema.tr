@@ -2396,10 +2396,17 @@ extend Sema:
             if args.len == 1: verb = "was"
             self.error("[E-4] " + what + " takes " + want.to_str() + " argument" + plural + " but " + args.len.to_str() + " " + verb + " given.\n      FIX: call it with exactly " + want.to_str() + " argument" + plural + " (see its definition).")
             return
-        if fd.generics.len > 0: return
         mut ai = 0
         while ai < args.len:
             mut pty = fd.params.get(sk + ai).ty
+            if fd.generics.len > 0:
+                # generic function: only parameters of a concrete scalar type (`key: str`) are checked here
+                if pty as usize != 0 as usize and pty.read().args.len == 0 and not fd.generics.contains(pty.read().name):
+                    mut _gpf = self.decl_family(pty.read())
+                    if _gpf == "int" or _gpf == "float" or _gpf == "bool" or _gpf == "str":
+                        self.check_expr_assignable(pty.read(), args.get(ai), "argument " + (ai + 1).to_str() + " of " + what)
+                ai = ai + 1
+                continue
             if pty as usize != 0 as usize:
                 self.check_expr_assignable(pty.read(), args.get(ai), "argument " + (ai + 1).to_str() + " of " + what)
             ai = ai + 1
@@ -10416,6 +10423,9 @@ extend Sema:
                                     if ret_sym.ty.read().name == "Pointer":
                                         self.error("[L-1] '" + ret_name + "' is a local Pointer that may not outlive this function call. Returning it is unsafe.\n      FIX: Annotate the return type with 'from <param>' if the pointer borrows from a parameter, or wrap the allocation in 'unsafe:' if it is heap-allocated.")
                         case _: pass
+                if e as usize == 0 as usize and self.current_func_ret_family == "" and self.closure_depth == 0 and self.cur_fn_ret as usize != 0 as usize and self.classes.contains(self.cur_fn_ret.read().name):
+                    # `return` with no value in a function declared to return a (generic) class
+                    self.error("[E-5] Type mismatch: '" + self.current_func_name + "' is declared to return a " + self.cur_fn_ret.read().name + " but this 'return' has no value.\n      FIX: return the object (e.g. `return b`).")
                 if e as usize == 0 as usize and self.current_func_ret_family != "" and self.current_func_ret_family != "void" and self.current_func_ret_family != "Result":
                     mut _br_who = "'" + self.current_func_name + "'"
                     if self.closure_depth > 0: _br_who = "this closure"
@@ -10438,6 +10448,14 @@ extend Sema:
                     self.error("[E-5] Type mismatch: '" + self.current_func_name + "' has no return type but this returns " + self.family_word(self.firm_family(_ret_h)) + ".\n      FIX: declare the return type (`def " + self.current_func_name + "(...) -> <type>:`) or remove the value.")
                 if e as usize != 0 as usize and self.cur_fn_ret as usize != 0 as usize and self.closure_depth == 0:
                     self.check_none_into_class(self.cur_fn_ret.read(), _ret_h, "the return value of '" + self.current_func_name + "'")
+                if e as usize != 0 as usize and self.cur_fn_ret as usize != 0 as usize and self.closure_depth == 0:
+                    mut _rc_n = self.cur_fn_ret.read().name
+                    if _rc_n == "List" or _rc_n == "Vec" or _rc_n == "Dict" or _rc_n == "Map" or _rc_n == "Set":
+                        mut _rc_h = hir_expr_type(_ret_h).name
+                        if self.firm_family(_ret_h) == "" and (_rc_h == "int" or _rc_h == "float" or _rc_h == "bool" or _rc_h == "str"):
+                            self.error("[E-5] Type mismatch: '" + self.current_func_name + "' is declared to return a " + _rc_n + " but this returns " + self.family_word(_rc_h) + ".\n      FIX: return a value of the declared type, or change the function's return type.")
+                        else:
+                            self.check_expr_assignable(self.cur_fn_ret.read(), _ret_h, "the return value of '" + self.current_func_name + "'")
                 if e as usize != 0 as usize and self.current_func_ret_family != "":
                     mut _rf = self.firm_family(_ret_h)
                     if self.family_mismatch(self.current_func_ret_family, _rf):
@@ -10843,6 +10861,10 @@ extend Sema:
                 self._esc_assign(target, val)
                 self.check_not_void_call(hv, "the value assigned here")
                 self._open_assign(htgt, hv)
+                if hir_expr_type(hv).name == "Pointer":
+                    mut _pa_f = self.firm_family(htgt)
+                    if _pa_f == "str" or _pa_f == "int" or _pa_f == "float" or _pa_f == "bool" or _pa_f == "List" or _pa_f == "Dict":
+                        self.error("[E-5] Type mismatch: this variable holds " + self.family_word(_pa_f) + " but is assigned a raw Pointer.\n      FIX: declare a separate pointer variable (mut p: Pointer[T] = ...), or assign a value of the variable's type.")
                 if target as usize != 0 as usize:
                     match htgt.read():
                         case HirExpr.EPropAccess(_fo, _fname, _):
@@ -13395,6 +13417,8 @@ extend Sema:
                         self.error("[E-5] Type mismatch: the right-hand side of 'is' must be an enum variant or a type, not " + self.family_word(_bo_rf) + ".\n      FIX: compare values with '==' (e.g. `x == 3`); use `is` only as `shape is Shape.Circle`.")
                     if (op == "in" or op == "not in") and (_bo_rf == "int" or _bo_rf == "float" or _bo_rf == "bool") and not (_bo_lf == "int" or _bo_lf == "float" or _bo_lf == "bool" or _bo_lf == "str"):
                         self.error("[E-5] Type mismatch: the right-hand side of '" + op + "' must be a list, dict, set or string, but it is " + self.family_word(_bo_rf) + ".\n      FIX: put the collection (or the string to search in) on the right: `item in collection`.")
+                    if (op == "+" or op == "-" or op == "/" or op == "//" or op == "%" or op == "**") and (((_bo_lf == "List" or _bo_lf == "Dict") and (_bo_rf == "int" or _bo_rf == "float")) or ((_bo_rf == "List" or _bo_rf == "Dict") and (_bo_lf == "int" or _bo_lf == "float"))):
+                        self.error("[E-5] Type mismatch: cannot apply '" + op + "' to " + self.family_word(_bo_lf) + " and " + self.family_word(_bo_rf) + ".\n      FIX: apply the operator to an element (xs[i] + n), or use a list operation (append, extend).")
                     mut _bo_ls = _bo_lf == "int" or _bo_lf == "float" or _bo_lf == "bool" or _bo_lf == "str"
                     mut _bo_rs = _bo_rf == "int" or _bo_rf == "float" or _bo_rf == "bool" or _bo_rf == "str"
                     if _bo_ls and _bo_rs:
@@ -15161,6 +15185,13 @@ extend Sema:
                 mut hobj_ty_full = hir_expr_type(hobj)
                 mut ret_ty = AstType.init("void")
                 if true:
+                    # `t.check(...)` continued on the next line by `.field...`: a call that returns nothing has no fields
+                    match hobj.read():
+                        case HirExpr.ECall(_, _, _):
+                            if hobj_ty_n == "void": self.check_not_void_call(hobj, "the receiver of '." + prop + "'")
+                        case HirExpr.EMethodCall(_, _, _, _):
+                            if hobj_ty_n == "void": self.check_not_void_call(hobj, "the receiver of '." + prop + "'")
+                        case _: pass
                     mut _pa_ff = self.firm_family(hobj)
                     if _pa_ff == "int" or _pa_ff == "float" or _pa_ff == "bool":
                         self.error("[E-6] Cannot read '." + prop + "' of " + self.family_word(_pa_ff) + ": a " + _pa_ff + " has no fields.\n      FIX: check that the receiver is the object you meant; numbers and booleans only have methods such as abs() or to_str().")

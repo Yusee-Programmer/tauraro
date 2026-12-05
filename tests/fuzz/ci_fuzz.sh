@@ -59,6 +59,24 @@ if [ "$NT" -gt 0 ]; then
     [ "$n" -eq 0 ] || { echo "tokfuzz: $n compiler bug(s)"; fail=1; }
 fi
 
+# nightly: the same two fuzzers again under --strict, so the strict checker is fuzzed too
+if [ "$budget" = nightly ]; then
+    sb=$((BASE + 300000))
+    echo "== badprog --strict: seeds $sb..$((sb + NB / 3 - 1))"
+    out=$(BAD_FLAGS=--strict BAD_OUT="$OUTD/badprog_strict" "$PY" "$HERE/badprog.py" "$sb" "$((NB / 3))" "$JOBS" 2>&1); echo "$out"
+    res=$(echo "$out" | grep '^== results:' | tail -1)
+    [ -n "$res" ] || { echo "badprog --strict: driver failed"; fail=1; }
+    n=$(( $(count "$res" ICE) + $(count "$res" CRASH) ))
+    [ "$n" -eq 0 ] || { echo "badprog --strict: $n compiler bug(s)"; fail=1; }
+    st=$((BASE + 600000))
+    echo "== tokfuzz --strict: seeds $st..$((st + NT / 3 - 1))"
+    out=$(TOK_FLAGSETS=--strict TOK_OUT="$OUTD/tokfuzz_strict" "$PY" "$HERE/tokfuzz.py" "$st" "$((NT / 3))" "$JOBS" 2>&1); echo "$out"
+    res=$(echo "$out" | grep '^== results:' | tail -1)
+    [ -n "$res" ] || { echo "tokfuzz --strict: driver failed"; fail=1; }
+    n=$(( $(count "$res" ICE) + $(count "$res" CRASH) + $(count "$res" NODIAG) ))
+    [ "$n" -eq 0 ] || { echo "tokfuzz --strict: $n compiler bug(s)"; fail=1; }
+fi
+
 if [ "$NR" -gt 0 ]; then
     rb=$((BASE + 700000))
     echo "== run2 (differential vs Python): seeds $rb..$((rb + NR - 1))"
