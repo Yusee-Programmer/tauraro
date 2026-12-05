@@ -8115,6 +8115,10 @@ extend Sema:
         match sp.read():
             case HirStmt.SReturn(e):
                 if self.pc_ret_ok_name != "" and self._pc_is_ident(e, self.pc_ret_ok_name): return false
+                # `return xs` of a collection: the caller gets its own reference (a parameter / alias is
+                # retained by apply_coll_return_retain; an owned local transfers and is not dropped on
+                # that path), so the value is not consumed.
+                if self.pc_coll_mode and self._pc_is_ident(e, pname) and self._is_builtin_coll_ty(hir_expr_type(e)): return false
                 # A PURE-SCALAR return value (int/float/bool/…) cannot own or alias a
                 # heap param, so the param was only BORROWED to compute it (e.g.
                 # `return x.score()` returns an int — x is not transferred). Only a
