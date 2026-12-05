@@ -843,22 +843,6 @@ static inline void _tr_init_lock(void) {
 }
 static inline void _tr_init_unlock(void) { atomic_store_explicit(&_tr_init_lock_flag, 0, memory_order_release); }
 
-/* A detached spawn whose argument was MOVED into the thread: run the worker, then release it. */
-typedef struct { void* (*fn)(void*); void* arg; void (*drop)(void*); } _TrOwnedSpawn;
-static void* _tr_owned_spawn_pack(void* (*fn)(void*), void* arg, void (*drop)(void*)) {
-    _TrOwnedSpawn* s = (_TrOwnedSpawn*)_tr_checked_alloc(sizeof(_TrOwnedSpawn));
-    s->fn = fn; s->arg = arg; s->drop = drop;
-    return s;
-}
-static void _tr_obj_release(void* p, void (*drop)(void*));
-static void* _tr_owned_spawn_tramp(void* p) {
-    _TrOwnedSpawn* s = (_TrOwnedSpawn*)p;
-    void* r = s->fn(s->arg);
-    _tr_obj_release(s->arg, s->drop);
-    _tr_free(s);
-    return r;
-}
-
 /* ── Collection ARC (List/Set/Dict headers) ─────────────────────────────────
  * Every collection header ends in `size_t __rc` at offset 3*sizeof(void*) (lists/sets:
  * {data,len,capacity,__rc}; hash maps/sets: {buckets,cap,len,__rc}). It counts the EXTRA
@@ -1224,6 +1208,25 @@ static inline void* _tr_str_box(TrStr s) {
     *p = s;
     return (void*)p;
 }
+
+/* A detached spawn whose argument was MOVED into the thread: run the worker, then release it. */
+typedef struct { void* (*fn)(void*); void* arg; void (*drop)(void*); } _TrOwnedSpawn;
+static void* _tr_owned_spawn_pack(void* (*fn)(void*), void* arg, void (*drop)(void*)) {
+    _TrOwnedSpawn* s = (_TrOwnedSpawn*)_tr_checked_alloc(sizeof(_TrOwnedSpawn));
+    s->fn = fn; s->arg = arg; s->drop = drop;
+    return s;
+}
+/* marker drop for a boxed `str` argument: release the string, free the box */
+static void _tr_owned_strbox_drop(void* p) { (void)p; }
+static void* _tr_owned_spawn_tramp(void* p) {
+    _TrOwnedSpawn* s = (_TrOwnedSpawn*)p;
+    void* r = s->fn(s->arg);
+    if (s->drop == _tr_owned_strbox_drop) { if (s->arg) { _tr_str_release(*(TrStr*)s->arg); _tr_free(s->arg); } }
+    else _tr_obj_release(s->arg, s->drop);
+    _tr_free(s);
+    return r;
+}
+
 static inline TrStr _tr_str_unbox(void* p) {
     if (!p) return _tr_str_lit("");
     /* Non-destructive: callers (e.g. f-string codegen) may evaluate the

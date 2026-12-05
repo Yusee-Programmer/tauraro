@@ -5953,6 +5953,10 @@ pub class CGenerator:
     # then releases it (it used to leak, so the object's `__del__` never ran).
     pub def _spawn_owned(self, fnref: str, arg_s: str, a: Pointer[HirExpr]) -> str:
         if _is_invalid_ptr(a as usize): return fnref + ", " + arg_s
+        # A `str` argument travels in a heap box the thread owns ([T-12]: it was moved into the
+        # thread or is a literal): release the string and free the box after the worker.
+        if arg_s.starts_with("_tr_str_box(") and _is_str_type(self.resolve_generic_prim(hir_expr_type(a).name)):
+            return "_tr_owned_spawn_tramp, _tr_owned_spawn_pack(" + fnref + ", " + arg_s + ", _tr_owned_strbox_drop)"
         match a.read():
             case HirExpr.ECall(cal, cargs, cty):
                 match cal.read():
