@@ -35,7 +35,10 @@ def _rc_spawned(ck: RcCk, name: str) -> bool:
         mut f = ck.fns.get(i)
         mut j = 0
         while j < f.sites.len:
-            if f.sites.get(j).target == name: return true
+            mut st = f.sites.get(j)
+            if st.target == name: return true
+            # `spawn obj.m()` runs the method `<class of obj>.m`
+            if st.recv != "" and ck.lclass(f, st.recv) + "." + st.meth == name: return true
             j = j + 1
         i = i + 1
     return false
@@ -158,6 +161,7 @@ pub class RcCk:
     pub gfiles:   Vec[str]
     pub gsync:    Vec[bool]
     pub gtn:      Vec[str]
+    pub gtarg:    Vec[str]       # first type argument of a module-level variable's declared type
     pub cur:      RcFn
     pub cur_line: int
     pub loop_depth: int
@@ -174,6 +178,7 @@ pub class RcCk:
     pub fvs_key:  Vec[str]       # function values stored: "g:<global>", "f:<field>", "c:" (a collection) ...
     pub fvs_val:  Vec[str]       # ... the value: a name, "@P:<fn>#<i>" (that function's parameter i), or "?"
     pub fv_unknown: bool         # the last fv_targets() met a value it cannot resolve
+    pub lk_kind:  str            # set by lock_ref: the lock's type (Mutex / RwLock) or ""
 
 def _rc_sync_ty(n: str) -> bool:
     return n == "Atomic" or n == "Mutex" or n == "RwLock" or n == "Chan" or n == "ThreadLocal" or n == "Thread" or n == "ThreadPool" or n == "AsyncPool" or n == "Shared" or n == "Weak" or n == "WaitGroup" or n == "Semaphore" or n == "Once" or n == "Barrier" or n == "Condvar" or n == "Channel"
@@ -441,6 +446,78 @@ extend RcCk:
         self.cur.pairs_a.push(lk_a)
         self.cur.pairs_b.push(lk_b)
 
+    # Lock-order key of a lock reached through a FIELD or a COLLECTION element: "<Class>.<field>" for
+    # `self.f` / `obj.f` (any object of that class: two such fields taken in opposite orders by two
+    # threads can deadlock), "<global>[<index>]" for an element of a module-level collection of locks
+    # with a literal or named index. "" when it is not a Mutex/RwLock or cannot be named.
+    pub def lock_ref(self, o: Pointer[Expr]) -> str:
+        self.lk_kind = ""
+        if _rc_nul(o): return ""
+        match o.read():
+            case Expr.EPropAccess(b, fld):
+                mut bn = _rc_ident_of(b)
+                if bn == "": return ""
+                mut cls = ""
+                if bn == "self":
+                    mut d = _rc_dot(self.cur.name)
+                    if d > 0: cls = self.cur.name.slice(0, d)
+                else:
+                    cls = self.lclass(self.cur, bn)
+                    if cls == "" and not _rc_has(self.cur.locals, bn) and not _rc_has(self.cur.params, bn):
+                        mut gq = 0
+                        while gq < self.gnames.len:
+                            if self.gnames.get(gq) == bn: cls = self.gtn.get(gq)
+                            gq = gq + 1
+                mut ci = self.find_class(cls)
+                if ci < 0: return ""
+                mut c = self.classes.get(ci)
+                mut fi = 0
+                while fi < c.fields.len:
+                    mut fd = c.fields.get(fi)
+                    if fd.name == fld and fd.ty as usize != 0 as usize:
+                        mut tn = fd.ty.read().name
+                        if (tn == "Shared" or tn == "Weak") and fd.ty.read().args.len > 0: tn = fd.ty.read().args.get(0).read().name
+                        if tn == "Mutex" or tn == "RwLock":
+                            self.lk_kind = tn
+                            return cls + "." + fld
+                    fi = fi + 1
+            case Expr.EIndex(b2, ix):
+                mut bn2 = _rc_ident_of(b2)
+                if bn2 == "" or _rc_has(self.cur.locals, bn2) or _rc_has(self.cur.params, bn2): return ""
+                mut gi = 0 - 1
+                mut gq2 = 0
+                while gq2 < self.gnames.len:
+                    if self.gnames.get(gq2) == bn2: gi = gq2
+                    gq2 = gq2 + 1
+                if gi < 0: return ""
+                mut ixs = ""
+                if not _rc_nul(ix):
+                    match ix.read():
+                        case Expr.ELitInt(v): ixs = v.to_str()
+                        case Expr.EIdent(ixn): ixs = ixn
+                        case _: pass
+                if ixs == "": return ""
+                mut et = self.gtarg.get(gi)
+                if et != "Mutex" and et != "RwLock": return ""
+                self.lk_kind = et
+                return bn2 + "[" + ixs + "]"
+            case _: pass
+        return ""
+
+    # `locks[i]` of a module-level collection of Mutex/RwLock/Atomic: `.set()` on it changes the lock's
+    # payload under the lock, not the collection
+    pub def elem_is_lock(self, o: Pointer[Expr]) -> bool:
+        if _rc_nul(o): return false
+        match o.read():
+            case Expr.EIndex(b, _):
+                mut bn = _rc_ident_of(b)
+                mut gq = 0
+                while gq < self.gnames.len:
+                    if self.gnames.get(gq) == bn and gq < self.gtarg.len: return _rc_sync_ty(self.gtarg.get(gq))
+                    gq = gq + 1
+            case _: pass
+        return false
+
     pub def add_acq(self, k: str):
         if k != "" and not _rc_has(self.cur.acq, k): self.cur.acq.push(k)
 
@@ -590,6 +667,12 @@ extend RcCk:
                             match wl_items.get(0).read():
                                 case Expr.EMethodCall(wl_o, wl_m, _):
                                     mut wl_r = _rc_root(wl_o)
+                                    if not _rc_nul(wl_o):
+                                        match wl_o.read():
+                                            case Expr.EIdent(_): pass
+                                            case _:
+                                                mut wl_fr = self.lock_ref(wl_o)
+                                                if wl_fr != "": wl_r = wl_fr
                                     if wl_m == "lock" and wl_r != "":
                                         if self.stmt_awaits(sp):
                                             mut wl_pre = "W|"
@@ -662,12 +745,17 @@ extend RcCk:
                     continue
                 case Expr.EMethodCall(o, m, margs):
                     mut r = ""
+                    mut fk = ""
                     if not _rc_nul(o):
                         match o.read():
                             case Expr.EIdent(rn): r = rn
-                            case _: pass
+                            case _:
+                                # a lock reached through a field (`self.a_lock`) or a collection (`locks[0]`)
+                                r = self.lock_ref(o)
+                                fk = self.lk_kind
                     if r == "": continue
                     mut k = self.ltype(self.cur, r)
+                    if fk != "": k = fk
                     # a `Shared[Mutex[T]]` handle locks the shared mutex
                     if (k == "Shared" or k == "Weak") and (self.ltarg_of(self.cur, r) == "Mutex" or self.ltarg_of(self.cur, r) == "RwLock"): k = self.ltarg_of(self.cur, r)
                     if k == "" and not _rc_has(self.cur.locals, r) and not _rc_has(self.cur.params, r):
@@ -1051,7 +1139,7 @@ extend RcCk:
                                 ck = ck + 1
                         case _: pass
                     if t != "": self.record_site(t, args, 1)
-                if recv != "" and _rc_mut_method(m):
+                if recv != "" and _rc_mut_method(m) and not self.elem_is_lock(o):
                     self.cur.wroot.push(recv)
                     self.cur.wprop.push(_rc_first_prop(o))
                     self.cur.wafter.push(self.seen_spawn)
@@ -1199,6 +1287,9 @@ extend RcCk:
             if not content_mut: sync = true
         self.gsync.push(sync)
         self.gtn.push(tn)
+        mut targ = ""
+        if ty as usize != 0 as usize and ty.read().args.len > 0: targ = ty.read().args.get(0).read().name
+        self.gtarg.push(targ)
 
     pub def find_fn(self, name: str) -> int:
         mut i = 0
@@ -1976,6 +2067,7 @@ pub def check_data_races(prog: Program, decl_files: Vec[str], input_path: str, s
     ck.gfiles = Vec[str].init(4)
     ck.gsync = Vec[bool].init(4)
     ck.gtn = Vec[str].init(4)
+    ck.gtarg = Vec[str].init(4)
     ck.msgs = Vec[str].init(2)
     ck.rnote = Vec[str].init(1)
     ck.vtaken = Vec[int].init(1)
@@ -1987,6 +2079,7 @@ pub def check_data_races(prog: Program, decl_files: Vec[str], input_path: str, s
     ck.fvs_key = Vec[str].init(4)
     ck.fvs_val = Vec[str].init(4)
     ck.fv_unknown = false
+    ck.lk_kind = ""
     ck.cur = _rc_new_fn("", input_path, 0, true)
     ck.cur = _rc_new_fn("", input_path, 0, true)
     mut i = 0
