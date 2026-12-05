@@ -18,9 +18,10 @@ __attribute__((malloc,returns_nonnull,hot)) StringObj* StringObj_init(TrStr s) {
         _tr_c_memcpy(obj->data, ((char*)(_tr_strz(s))), slen);
     }
 #line 37 "std/core/string.tr"
-    /* unsafe block */
+    { /* unsafe block */
 #line 37 "std/core/string.tr"
-    (*_TR_PTR_OFF(obj->data, slen) = '\0');
+        (*_TR_PTR_OFF(obj->data, slen) = '\0');
+    }
 #line 38 "std/core/string.tr"
     return obj;
 }
@@ -50,9 +51,10 @@ __attribute__((hot)) void StringObj_append(StringObj* self, TrStr other) {
 #line 50 "std/core/string.tr"
     self->len = (self->len + slen);
 #line 51 "std/core/string.tr"
-    /* unsafe block */
+    { /* unsafe block */
 #line 51 "std/core/string.tr"
-    (*_TR_PTR_OFF(self->data, self->len) = '\0');
+        (*_TR_PTR_OFF(self->data, self->len) = '\0');
+    }
 }
 
 __attribute__((hot)) void StringObj_destroy(StringObj* self) {
@@ -85,9 +87,10 @@ __attribute__((malloc,returns_nonnull,hot)) StringBuilder* StringBuilder_init(lo
 #line 70 "std/core/string.tr"
     sb->buf->data = _tr_checked_alloc(sb->buf->capacity);
 #line 71 "std/core/string.tr"
-    /* unsafe block */
+    { /* unsafe block */
 #line 71 "std/core/string.tr"
-    (*_TR_PTR_OFF(sb->buf->data, 0LL) = '\0');
+        (*_TR_PTR_OFF(sb->buf->data, 0LL) = '\0');
+    }
 #line 72 "std/core/string.tr"
     return sb;
 }
@@ -106,15 +109,17 @@ __attribute__((hot)) void StringBuilder_append_char(StringBuilder* self, long lo
         self->buf->data = _tr_c_realloc(self->buf->data, self->buf->capacity);
     }
 #line 81 "std/core/string.tr"
-    /* unsafe block */
+    { /* unsafe block */
 #line 81 "std/core/string.tr"
-    (*_TR_PTR_OFF(self->buf->data, self->buf->len) = ((char)(c)));
+        (*_TR_PTR_OFF(self->buf->data, self->buf->len) = ((char)(c)));
+    }
 #line 82 "std/core/string.tr"
     self->buf->len = (self->buf->len + 1LL);
 #line 83 "std/core/string.tr"
-    /* unsafe block */
+    { /* unsafe block */
 #line 83 "std/core/string.tr"
-    (*_TR_PTR_OFF(self->buf->data, self->buf->len) = '\0');
+        (*_TR_PTR_OFF(self->buf->data, self->buf->len) = '\0');
+    }
 }
 
 __attribute__((hot)) void StringBuilder_append_int(StringBuilder* self, long long n) {
@@ -167,15 +172,16 @@ __attribute__((hot)) void StringBuilder_append_int(StringBuilder* self, long lon
 #line 109 "std/core/string.tr"
     while ((lo < hi)) {
 #line 110 "std/core/string.tr"
-        /* unsafe block */
+        { /* unsafe block */
 #line 111 "std/core/string.tr"
-        long long a = (*_TR_PTR_OFF(self->buf->data, lo));
+            long long a = (*_TR_PTR_OFF(self->buf->data, lo));
 #line 112 "std/core/string.tr"
-        long long b = (*_TR_PTR_OFF(self->buf->data, hi));
+            long long b = (*_TR_PTR_OFF(self->buf->data, hi));
 #line 113 "std/core/string.tr"
-        (*_TR_PTR_OFF(self->buf->data, lo) = b);
+            (*_TR_PTR_OFF(self->buf->data, lo) = b);
 #line 114 "std/core/string.tr"
-        (*_TR_PTR_OFF(self->buf->data, hi) = a);
+            (*_TR_PTR_OFF(self->buf->data, hi) = a);
+        }
 #line 115 "std/core/string.tr"
         lo = (lo + 1LL);
 #line 116 "std/core/string.tr"
@@ -198,7 +204,7 @@ __attribute__((hot)) long long StringBuilder_len(StringBuilder* self) {
 
 __attribute__((hot)) StringObj* StringBuilder_to_string(StringBuilder* self) {
 #line 126 "std/core/string.tr"
-    return ({ TrStr _at_t550 = (StringObj_as_str(self->buf)); __auto_type _wr = (StringObj_init(_at_t550)); _tr_str_release(_at_t550); _wr; });
+    return ({ TrStr _at_t562 = (StringObj_as_str(self->buf)); __auto_type _wr = (StringObj_init(_at_t562)); _tr_str_release(_at_t562); _wr; });
 }
 
 __attribute__((hot)) TrStr StringBuilder_to_owned(StringBuilder* self) {
@@ -221,19 +227,21 @@ __attribute__((hot)) void StringBuilder_clear(StringBuilder* self) {
 #line 138 "std/core/string.tr"
     self->buf->len = 0LL;
 #line 139 "std/core/string.tr"
-    /* unsafe block */
+    { /* unsafe block */
 #line 139 "std/core/string.tr"
-    (*_TR_PTR_OFF(self->buf->data, 0LL) = '\0');
+        (*_TR_PTR_OFF(self->buf->data, 0LL) = '\0');
+    }
 }
 
 __attribute__((hot)) void StringBuilder__tr_fn_free(StringBuilder* self) {
 #line 146 "std/core/string.tr"
     StringObj_destroy(self->buf);
 #line 147 "std/core/string.tr"
-    /* unsafe block */
+    { /* unsafe block */
 #line 148 "std/core/string.tr"
-    _tr_c_free(((char*)(self->buf)));
+        _tr_c_free(((char*)(self->buf)));
 #line 149 "std/core/string.tr"
-    _tr_c_free(((char*)(self)));
+        _tr_c_free(((char*)(self)));
+    }
 }
 
