@@ -594,6 +594,33 @@ def _ast_place_root(e: Pointer[Expr]) -> str:
         guard = guard + 1
     return ""
 
+# The field path below `_ast_place_root(e)`: `c.a.b` -> "a.b", an index step is "[]".
+def _ast_place_path(e: Pointer[Expr]) -> str:
+    mut out = ""
+    mut cur = e
+    mut guard = 0
+    while cur as usize != 0 as usize and guard < 32:
+        match cur.read():
+            case Expr.EPropAccess(o, f):
+                if out == "": out = f
+                else: out = f + "." + out
+                cur = o
+            case Expr.EIndex(o, _):
+                if out == "": out = "[]"
+                else: out = "[]." + out
+                cur = o
+            case _: return out
+        guard = guard + 1
+    return out
+
+# Two paths of one root may name overlapping places: one is a prefix of the other (the whole
+# object, or a field and its sub-field). Distinct fields `a` / `b` never overlap.
+def _ast_paths_overlap(a: str, b: str) -> bool:
+    if a == "" or b == "" or a == b: return true
+    if a.starts_with(b + "."): return true
+    if b.starts_with(a + "."): return true
+    return false
+
 pub class Sema:
     pub pn_ctr:             int             # fresh-name counter for desugared nested patterns (`_tr_pn<n>`)
     pub pn_lits:            Vec[str]        # str-literal table of the [E-1] pattern-matrix check
@@ -14122,7 +14149,7 @@ extend Sema:
                                                     case Expr.EIdent(_): m3_ident_pair = true
                                                     case _: pass
                                             case _: pass
-                                        if m3_ri != "" and not m3_ident_pair and m3_ri == _ast_place_root(args.get(m3_j)) and m3_pi as usize != 0 as usize and m3_pj as usize != 0 as usize:
+                                        if m3_ri != "" and not m3_ident_pair and m3_ri == _ast_place_root(args.get(m3_j)) and _ast_paths_overlap(_ast_place_path(args.get(m3_i)), _ast_place_path(args.get(m3_j))) and m3_pi as usize != 0 as usize and m3_pj as usize != 0 as usize:
                                             if m3_pi.read().is_mut_borrow or m3_pj.read().is_mut_borrow:
                                                 self.error("[M-3] '" + m3_ri + "' is passed twice (as '" + m3_ri + "' and as a part of it) to one call while a parameter is `mut ref`: the exclusive borrow overlaps the other argument.\n      FIX: pass the element by value / clone it first, or split the call.")
                                         m3_j = m3_j + 1
@@ -16401,7 +16428,8 @@ extend Sema:
         if name == "type": return "built-in type function"
         if name == "abs" or name == "max" or name == "min" or name == "sum": return "built-in math function"
         if name == "str" or name == "int" or name == "float" or name == "bool": return "built-in primitive type"
-        if name == "List" or name == "Dict": return "built-in container type"
+        if name == "List" or name == "Dict" or name == "Set": return "built-in container type"
+        if name == "Weak" or name == "Chan": return "built-in type"
         if name == "Option" or name == "Result": return "built-in enum type"
         if name == "Exception" or name == "Error": return "built-in exception type"
         # Top-level names are emitted as plain C identifiers, so these collide with C

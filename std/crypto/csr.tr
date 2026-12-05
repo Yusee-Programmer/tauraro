@@ -421,7 +421,7 @@ pub def name_common_name(name_der_bytes: str) throws str -> str:
     return ""
 
 # Parse GeneralNames content into DNS names and IP texts.
-def _parse_general_names(seq_der: str, dns: List[str], ips: List[str]) throws str:
+def _parse_general_names(seq_der: str, dns: mut ref List[str], ips: mut ref List[str]) throws str:
     mut n = Der.parse(seq_der)?
     mut kids = Der.children(n)?
     mut i = 0
