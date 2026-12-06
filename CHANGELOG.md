@@ -91,6 +91,7 @@ there is no deprecation period.
 
 ### Fixed
 
+- A user method named `alloc` (static `Foo.alloc(n)` or instance `a.alloc(n)`) returns its declared type; it was typed as the receiver class (`[E-1] No method write found on type Foo`, or a C pointer-type error). Bug log C1-1/D1-3.
 - Parse errors that used to be accepted silently: `from std.test TestRunner` without `import`, `List[]` with no type argument, a stray token in a variant pattern, and a closing bracket inside a class field type. Reject tests may now say `# EXPECT: parse-error` (sh and ps1 soundness runners).
 - Nightly-fuzz-found (run 47518742736) late `[C-1]`/`[ICE]` errors are now `[E-5]` diagnostics: a str/int local assigned a raw pointer, a return value that does not match a declared `List`/`Dict` return type (scalar, or a different key/element type), a list or dict combined with a number by `+ - / // % **`, a wrong-typed argument to a generic function's concrete scalar parameter, a bare `return` in a method declared to return a (generic) class, and a field read on the result of a call that returns nothing (a line starting with `.`).
 - The nightly fuzz run also fuzzes `badprog` and `tokfuzz` under `--strict` (`BAD_FLAGS`, `TOK_FLAGSETS`).

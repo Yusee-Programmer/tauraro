@@ -14708,7 +14708,7 @@ extend Sema:
                             ret_ty = hobj_ty.args.get(0).read()
                     elif hobj_ty.args.len > 0:
                         ret_ty = hobj_ty.args.get(0).read()
-                elif method == "alloc": ret_ty = hobj_ty
+                elif method == "alloc" and not self.class_method_exists(hobj_ty.name, "alloc"): ret_ty = hobj_ty
                 elif method == "contains": ret_ty = AstType.init("bool")
                 # Fixed-size array [T; N] built-in method return types
                 elif hobj_ty.name == "Array":
