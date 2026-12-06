@@ -521,8 +521,9 @@ The compiler enforces exhaustive matching: a `match` over an enum that misses a 
 no `case _:`) is a compile error. Guarded arms (`case X if cond:`) never count as covering. The
 built-in `Option` (`Some`/`None`) and `Result` (`Ok`/`Err`) are checked the same way, and a `match`
 *expression* over an `int`/`str`/`bool` value needs a `case _:` (or, for `bool`, both `true` and
-`false`), because otherwise it has no value. Only top-level variants are checked: a nested
-pattern's payload is not.
+`false`), because otherwise it has no value. Nested patterns are checked too: with
+`case W.One(Sh.Circle(r)):` and `case W.Two:` only, the error names the missing value
+`W.One(Sh.Sq(_))` (the same holds inside `Option.Some(...)` / `Result.Ok(...)`).
 
 ```python
 # ERROR [E-1] — East and West are not covered (if Direction later gains a variant, every

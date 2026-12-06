@@ -23,10 +23,14 @@ there is no deprecation period.
 
 ### Changed
 
+- `ClassName(args)` calls the class's static `init(args)` (as the checker already assumed); it used to build a zero-initialized value and silently drop the arguments. On a class without an `init`, constructor arguments are `[E-4]`. Breaking (pre-1.0).
 - An `unsafe:` body is a block scope: a name declared inside it ends with the block, and using it afterwards is `[N-3]` (it used to compile, and when the name matched a function it compiled to the wrong C). Declare the variable before the block and assign it inside. Breaking (pre-1.0).
 - `--strict`: a method that stores a parameter into a `ref` field of `self` needs a class region (`class C from r`, `[L-4]` otherwise); with one, `obj.m(x)` makes `obj` borrow `x` from that call on.
 
 ### Added
+
+- **Newtypes** (roadmap 4.5): `newtype Name = T` declares a zero-cost distinct named type: a one-field `@value_type` (`value`), built with `Name(x)`, with `==`/`!=`/`<`/`<=`/`>`/`>=` derived over a number or `char` (`==`/`!=` over `bool`) and nothing else (add operators with `extend`). Mixing two newtypes, or a newtype and its wrapped type, is `[E-5]`; a newtype over a heap type (`str`, a collection, a reference class) is `[E-5]`. `tauraroc fmt` keeps the one-line form. See `docs/lang/08_classes.md`.
+- An arithmetic or ordering operator on a user class with no matching dunder, and `==`/`!=` on a `@value_type` with no `__eq__`, are `[E-5]` (they used to surface as a late `[C-1]`).
 
 - **Error-handling typing** (roadmap 4.4): a discarded `@must_use` function/method result is `[F-8]` (a warning by default, an error under `--strict`), and under `--strict` so is a discarded method `Result` (in default mode that is the `unused_result` lint); `_ = expr` discards on purpose (any number of times per scope). Under `--strict` a `raise` that can leave a function needs `throws E` in its signature (`[F-7]`; `panic(msg)` is the unrecoverable abort and never reaches a `try`). `?` checks the propagated error type (`[F-6]`) and converts a layered error through the target type's `from_error` hook (`E2.from_error(e: E1) -> E2`, or a single `from_*` taking `E1`), on the C, LLVM and native backends. `StructuredGroup.rethrow()` is now `throws str`.
 - **Newtypes** (roadmap 4.5): two `@value_type` classes are distinct types even when their fields agree, so passing a `Secs` where a `Meters` is expected is `[E-5]` (it used to reach the C compiler).

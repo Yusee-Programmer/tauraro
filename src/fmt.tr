@@ -698,6 +698,22 @@ extend Formatter:
 
     pub def emit_class(self, c: ClassDef, kw: str):
         self.flush_standalone_before(c.line)
+        # `newtype Name = T` (parser desugars it into a class; print it back as written)
+        mut nti = 0
+        while nti < c.decorators.len:
+            if c.decorators.get(nti).name == "newtype" and c.fields.len == 1:
+                mut ntd = 0
+                while ntd < c.decorators.len:
+                    mut ntdn = c.decorators.get(ntd).name
+                    if ntdn != "newtype" and ntdn != "value_type":
+                        if c.decorators.get(ntd).args.len > 0: self.line("@" + ntdn + "(" + self.args_str(c.decorators.get(ntd).args) + ")")
+                        else: self.line("@" + ntdn)
+                    ntd = ntd + 1
+                mut nth = ""
+                if c.is_public: nth = "pub "
+                self.line(nth + "newtype " + c.name + " = " + self.type_str(c.fields.get(0).ty))
+                return
+            nti = nti + 1
         self.emit_decorators(c.decorators)
         mut head = ""
         if c.is_public: head = "pub "
@@ -860,7 +876,13 @@ extend Formatter:
         match dp.read():
             case Decl.DFunction(_): return true
             case Decl.DDecoratorDef(_): return true
-            case Decl.DClass(_): return true
+            case Decl.DClass(bc):
+                # a one-line `newtype Name = T` stays tight, like a `type` alias
+                mut bci = 0
+                while bci < bc.decorators.len:
+                    if bc.decorators.get(bci).name == "newtype": return false
+                    bci = bci + 1
+                return true
             case Decl.DActor(_): return true
             case Decl.DEnum(_): return true
             case Decl.DInterface(_): return true

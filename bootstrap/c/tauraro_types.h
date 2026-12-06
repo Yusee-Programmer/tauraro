@@ -4740,6 +4740,7 @@ __attribute__((hot)) Decl* Parser_parse_from_import(Parser* self);
 __attribute__((hot)) Decl* Parser_parse_import(Parser* self);
 __attribute__((hot)) void Parser_parse_generic_bound(Parser* self, TrStr gname, List_ptr* constraints);
 __attribute__((hot)) FunctionDef* Parser_parse_function_def(Parser* self, bool is_method);
+__attribute__((hot)) Decl* Parser_parse_newtype_decl(Parser* self, bool is_public, List_ptr* decorators);
 __attribute__((hot)) Decl* Parser_parse_class_decl(Parser* self);
 __attribute__((hot)) Decl* Parser_parse_enum_decl(Parser* self);
 __attribute__((hot)) Decl* Parser_parse_interface_decl(Parser* self);
@@ -5157,6 +5158,9 @@ __attribute__((hot)) void Sema_check_builtin_class_method(Sema* self, TrStr cls,
 __attribute__((hot)) void Sema_check_user_method_call(Sema* self, TrStr cls, Expr* obj, TrStr method, List_ptr* hl);
 __attribute__((hot)) bool Sema_known_number_method(Sema* self, TrStr m);
 __attribute__((hot)) void Sema_check_collection_arg_types(Sema* self, AstType* ty, TrStr method, List_ptr* hl);
+__attribute__((hot)) bool Sema__class_has_dec(Sema* self, TrStr cn, TrStr dn);
+__attribute__((hot)) bool Sema__has_static_init(Sema* self, TrStr cn);
+__attribute__((hot)) bool Sema__ctor_args_must_error(Sema* self, TrStr cn);
 __attribute__((hot)) bool Sema_class_method_exists(Sema* self, TrStr cls_name, TrStr method);
 __attribute__((hot)) bool Sema_class_method_exists_d(Sema* self, TrStr cls_name, TrStr method, long long depth);
 __attribute__((hot)) bool Sema__user_class_lacks(Sema* self, TrStr cn, TrStr method);

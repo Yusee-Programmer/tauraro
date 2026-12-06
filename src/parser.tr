@@ -2929,6 +2929,15 @@ extend Parser:
             case Token.KwImport:
                 return self.parse_import()
             case Token.Ident(type_kw):
+                # `newtype Name = T` - a zero-cost DISTINCT named type (roadmap 4.5): a
+                # single-field `@value_type` class with a `value` field, a constructor
+                # `Name(x)` and, over a builtin scalar, ==/!= (and <, <=, >, >= when ordered).
+                if type_kw == "newtype" and self.pos + 2 < self.tokens.len:
+                    match self.tokens.get(self.pos + 1):
+                        case Token.Ident(_ntpk):
+                            if self.tokens.get(self.pos + 2) == Token.Eq:
+                                return self.parse_newtype_decl(is_public, decorators)
+                        case _: pass
                 # `type Name = ExistingType` - type alias declaration
                 if type_kw == "type":
                     self.pos = self.pos + 1
@@ -3288,6 +3297,71 @@ extend Parser:
             self.expect_newline()
             f.body = Block.init()
         return f
+
+    # `newtype Name = T`: desugared here into `@value_type @newtype class Name: pub value: T`
+    # plus synthesized methods (fmt prints it back as the one-line `newtype`; see fmt.emit_class).
+    pub def parse_newtype_decl(self, is_public: bool, decorators: Vec[Decorator]) -> Pointer[Decl]:
+        mut ntl = self.cur_line()
+        self.pos = self.pos + 1   # 'newtype'
+        mut nn = self.consume_ident()
+        self.pos = self.pos + 1   # '='
+        mut nty = self.parse_type()
+        self.expect_newline()
+        mut c = ClassDef.init(nn)
+        c.line = ntl
+        c.is_public = is_public
+        c.is_class = false
+        mut ndi = 0
+        while ndi < decorators.len:
+            c.decorators.push(decorators.get(ndi))
+            ndi = ndi + 1
+        c.decorators.push(Decorator.init("value_type"))
+        c.decorators.push(Decorator.init("newtype"))
+        mut fld = FieldDef.init("value", box_asttype(nty))
+        fld.is_public = true
+        c.fields.push(fld)
+        # init(value: T) -> Name   (`Name(x)` is `Name.init(x)`)
+        mut fi = FunctionDef.init("init")
+        fi.line = ntl
+        fi.is_public = is_public
+        fi.params.push(Param.init("value", box_asttype(nty)))
+        fi.ret_ty = box_asttype(AstType.init(nn))
+        fi.body.stmts.push(box_stmt(Stmt.SLet("_nt", Ownership.Own, true, false, false, Pointer[AstType](0), box_expr(Expr.ECall(box_expr(Expr.EIdent(nn)), Vec[Pointer[Expr]].init(0))))))
+        fi.body.stmts.push(box_stmt(Stmt.SAssign(box_expr(Expr.EPropAccess(box_expr(Expr.EIdent("_nt")), "value")), box_expr(Expr.EIdent("value")))))
+        fi.body.stmts.push(box_stmt(Stmt.SReturn(box_expr(Expr.EIdent("_nt")))))
+        c.methods.push(fi)
+        mut tn = nty.name
+        mut is_num = nty.args.len == 0 and (tn == "int" or tn == "i8" or tn == "i16" or tn == "i32" or tn == "i64" or tn == "u8" or tn == "u16" or tn == "u32" or tn == "u64" or tn == "usize" or tn == "isize" or tn == "float" or tn == "f32" or tn == "f64" or tn == "char")
+        mut ops = Vec[str].init(6)
+        if is_num or (nty.args.len == 0 and tn == "bool"):
+            ops.push("==")
+            ops.push("!=")
+        if is_num:
+            ops.push("<")
+            ops.push("<=")
+            ops.push(">")
+            ops.push(">=")
+        mut oi = 0
+        while oi < ops.len:
+            mut op = ops.get(oi)
+            mut dn = "__eq__"
+            if op == "!=": dn = "__ne__"
+            if op == "<": dn = "__lt__"
+            if op == "<=": dn = "__le__"
+            if op == ">": dn = "__gt__"
+            if op == ">=": dn = "__ge__"
+            mut fm = FunctionDef.init(dn)
+            fm.line = ntl
+            fm.is_public = is_public
+            fm.params.push(Param.init("self", Pointer[AstType](0)))
+            fm.params.push(Param.init("other", box_asttype(AstType.init(nn))))
+            fm.ret_ty = box_asttype(AstType.init("bool"))
+            mut lhs = box_expr(Expr.EPropAccess(box_expr(Expr.EIdent("self")), "value"))
+            mut rhs = box_expr(Expr.EPropAccess(box_expr(Expr.EIdent("other")), "value"))
+            fm.body.stmts.push(box_stmt(Stmt.SReturn(box_expr(Expr.EBinOp(op, lhs, rhs)))))
+            c.methods.push(fm)
+            oi = oi + 1
+        return box_decl(Decl.DClass(c))
 
     pub def parse_class_decl(self) -> Pointer[Decl]:
         self.pos = self.pos + 1

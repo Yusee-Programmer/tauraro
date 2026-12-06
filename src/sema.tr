@@ -3262,6 +3262,36 @@ extend Sema:
                     self.error("[E-5] Type mismatch: the value of " + ty.name + "[" + ty.args.get(0).read().name + ", " + ty.args.get(1).read().name + "]." + method + "() is " + self.family_word(self.firm_family(hl.get(1))) + ".\n      FIX: use a '" + ty.args.get(1).read().name + "' value.")
 
     # Recursively checks cls_name and its base classes for a method named `method`.
+    pub def _class_has_dec(self, cn: str, dn: str) -> bool:
+        if not self.classes.contains(cn): return false
+        mut cls = self.classes.get(cn)
+        mut di = 0
+        while di < cls.decorators.len:
+            if cls.decorators.get(di).name == dn: return true
+            di = di + 1
+        return false
+
+    # A static `init` (no `self`) declared on class `cn` itself.
+    pub def _has_static_init(self, cn: str) -> bool:
+        if not self.classes.contains(cn): return false
+        mut cls = self.classes.get(cn)
+        mut mi = 0
+        while mi < cls.methods.len:
+            mut m = cls.methods.get(mi)
+            if m.name == "init" and not (m.params.len > 0 and m.params.get(0).name == "self"): return true
+            mi = mi + 1
+        return false
+
+    # `C(args)` on a user class with no `init` would silently drop the arguments: an error for a
+    # plain user class (not a built-in/runtime-dispatched one, not one with bases that may supply init).
+    pub def _ctor_args_must_error(self, cn: str) -> bool:
+        if not self.classes.contains(cn): return false
+        if self.is_builtin_dispatch_class(cn) or self.ambiguous_classes.contains(cn): return false
+        mut cls = self.classes.get(cn)
+        if cls.base_classes.len > 0: return false
+        if self.class_method_exists(cn, "init"): return false
+        return true
+
     pub def class_method_exists(self, cls_name: str, method: str) -> bool:
         return self.class_method_exists_d(cls_name, method, 0)
 
@@ -10296,8 +10326,22 @@ extend Sema:
         mut _cdi = 0
         while _cdi < c.decorators.len:
             mut _cdn = c.decorators.get(_cdi).name
-            if not self.decorator_names.contains(_cdn) and not self.is_builtin_decorator(_cdn):
+            if _cdn != "newtype" and not self.decorator_names.contains(_cdn) and not self.is_builtin_decorator(_cdn):
                 self.error("[N-9] Unknown decorator '@" + _cdn + "' on class '" + c.name + "'.\n      FIX: check the spelling, or define it with `decorator " + _cdn + "(...)`. Class decorators: @value_type, @packed, @aligned, @union, @derive_eq, @derive_clone, @copy, @must_use.")
+            _cdi = _cdi + 1
+        # `newtype Name = T` (roadmap 4.5): zero-cost means a stack value, so T must be a plain
+        # value - a number, bool, char, Pointer[T] or another @value_type/newtype. A heap T
+        # (str, a collection, a reference class) would need drop glue a value type does not have.
+        _cdi = 0
+        while _cdi < c.decorators.len:
+            if c.decorators.get(_cdi).name == "newtype" and c.fields.len == 1 and c.fields.get(0).ty as usize != 0 as usize:
+                mut _ntt = c.fields.get(0).ty.read()
+                mut _ntn = _ntt.name
+                mut _ntf = self.decl_family(_ntt)
+                mut _nt_ok = _ntf == "int" or _ntf == "float" or _ntf == "bool" or _ntn == "char" or _ntn == "Pointer"
+                if self.classes.contains(_ntn) and not self.classes.get(_ntn).is_class: _nt_ok = true
+                if not _nt_ok:
+                    self.error("[E-5] Type mismatch: 'newtype " + c.name + " = " + self.io_ty_str(_ntt) + "' wraps a type that is not a plain value; a newtype is a zero-cost stack value, so it can wrap only a number, bool, char, Pointer[T] or another value type / newtype.\n      FIX: wrap a value type, or for a str / collection / class use a one-field class (`class " + c.name + ":` with `pub value: " + self.io_ty_str(_ntt) + "` and an `init`).")
             _cdi = _cdi + 1
         mut hfields = Vec[HirField].init(4)
         mut i = 0
@@ -13702,6 +13746,18 @@ extend Sema:
                 mut hright = self.lower_expr(right)
                 if op == "+" or op == "-" or op == "*" or op == "/" or op == "//" or op == "%" or op == "**" or op == "<" or op == "<=" or op == ">" or op == ">=":
                     self.gen_req_add(hir_expr_type(hleft).name, "o", op)
+                    # A concrete user class on the left with no dunder for the operator (a newtype
+                    # inherits no arithmetic): a Tauraro diagnostic, not a late C struct error.
+                    mut _uo_c = self.firm_type(hleft).name
+                    if _uo_c != "" and self.classes.contains(_uo_c) and not self.enums.contains(_uo_c):
+                        mut _uo_miss = self.gen_use_missing(_uo_c, "o", op)
+                        if _uo_miss != "":
+                            self.error("[E-5] Type mismatch: '" + _uo_c + "' " + _uo_miss + ".\n      FIX: define the operator in an `extend " + _uo_c + ":` block (e.g. `def __add__(self, other: " + _uo_c + ") -> " + _uo_c + "`), or operate on a field (for a newtype, `x.value`).")
+                if op == "==" or op == "!=":
+                    # `==` on a @value_type compares structs, which needs an `__eq__` (a newtype over a number has one)
+                    mut _ue_c = self.firm_type(hleft).name
+                    if _ue_c != "" and self.classes.contains(_ue_c) and not self.classes.get(_ue_c).is_class and self.classes.get(_ue_c).generics.len == 0 and not self.ambiguous_classes.contains(_ue_c) and not self.class_method_exists(_ue_c, "__eq__") and not self.class_method_exists(_ue_c, "__ne__") and not self._class_has_dec(_ue_c, "derive_eq"):
+                        self.error("[E-5] Type mismatch: '" + op + "' on the value type '" + _ue_c + "' needs an `__eq__` method: two structs are not compared field by field implicitly.\n      FIX: define `def __eq__(self, other: " + _ue_c + ") -> bool` in an `extend " + _ue_c + ":` block, or compare the fields.")
                 if op == "+" or op == "-" or op == "*" or op == "/" or op == "//" or op == "%" or op == "**":
                     self.check_not_type_value(left)
                     self.check_not_type_value(right)
@@ -13861,6 +13917,18 @@ extend Sema:
                         un_ty = inner_ty.args.get(0).read()
                 return box_hirexpr(HirExpr.EUnaryOp(op, hexpr_inner, un_ty))
             case Expr.ECall(callee, args):
+                # `C(args)` IS `C.init(args)` (check_static_call already checks it that way): lower it
+                # as that call, so the arguments reach `init` instead of being dropped by the
+                # zero-initialising `C()` (which printed 0 / an empty string, silently).
+                if callee as usize != 0 as usize and args.len > 0:
+                    match callee.read():
+                        case Expr.EIdent(cc_n):
+                            if self.classes.contains(cc_n) and not self.enums.contains(cc_n) and not self.fn_defs.contains(cc_n) and not self.is_local_var(cc_n) and self.resolve(cc_n).kind != SymbolKind.SVariable and self.classes.get(cc_n).generics.len == 0:
+                                if self._has_static_init(cc_n):
+                                    return self.lower_expr(box_astexpr(Expr.EMethodCall(box_astexpr(Expr.EIdent(cc_n)), "init", args)))
+                                if self._ctor_args_must_error(cc_n):
+                                    self.error("[E-4] '" + cc_n + "(...)' is given " + args.len.to_str() + " argument(s), but '" + cc_n + "' has no `init` to take them: `" + cc_n + "()` builds a zeroed value, so the arguments would be lost.\n      FIX: define `pub def init(...) -> " + cc_n + "` in an `extend " + cc_n + ":` block (then `" + cc_n + "(...)` calls it), or write `" + cc_n + "()` and assign the fields; for a one-field distinct type use `newtype " + cc_n + " = T`.")
+                        case _: pass
                 # Special built-in: await_timeout(async_expr, ms) -> EAwaitTimeout
                 if callee as usize != 0 as usize:
                     match callee.read():
