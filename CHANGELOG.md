@@ -91,6 +91,7 @@ there is no deprecation period.
 
 ### Fixed
 
+- `tauraroc --run` after `--emit c` of a changed file ran the previous program: the C was written without compiling and the next build reused the stale cached object for the identical C text. A changed C file now drops its cached object. Driver checks cover this and the failed-build case. Bug log S1-4/D1-6.
 - A module-level `const`/`mut` global is usable inside the methods of a generic class: the monomorphized bodies in tauraro_types.h preceded its declaration (`undeclared` C error), and an assignment to a global from one declared a shadowing local. Bug log D1-2.
 - An `extend E:` instance method of a user enum has its declared return type: `a.text() != b.text()` compared enum tags (a C error) and `mut d = tok.text()` typed `d` as the enum. Bug log T1-2.
 - A plain user function named `resize`, `copy`, `alloc` or `dealloc` is called as itself; `resize(img, 4, 3, 1)` used to be lowered to `_tr_c_realloc` (heap corruption). Only the std.core.alloc generics are intrinsics. Bug log M1-3.

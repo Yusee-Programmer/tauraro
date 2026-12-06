@@ -3098,7 +3098,12 @@ pub def main(args: Vec[str]):
         if not force_all:
             if file_exists(c_path):
                 if read_file(c_path) == mod_c: mod_changed = false
-        if mod_changed: write_file(c_path, mod_c)
+        if mod_changed:
+            write_file(c_path, mod_c)
+            # The cached object no longer matches this C: drop it now, so a build that
+            # stops before compiling (`--emit c`, a failed compile) can never leave a
+            # stale .o that a later build would reuse for the identical C text.
+            delete_file(obj_path_for(c_path))
         all_c_files.push(c_path)
         needs_recompile.push(mod_changed)
         mi = mi + 1
@@ -3157,7 +3162,9 @@ pub def main(args: Vec[str]):
     if not force_all:
         if file_exists(main_c_path):
             if read_file(main_c_path) == main_c: main_changed = false
-    if main_changed: write_file(main_c_path, main_c)
+    if main_changed:
+        write_file(main_c_path, main_c)
+        delete_file(obj_path_for(main_c_path))   # see the per-module note above
     all_c_files.push(main_c_path)
     needs_recompile.push(main_changed)
 
