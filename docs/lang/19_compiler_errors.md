@@ -54,6 +54,7 @@ category, with its cause, a triggering example, and the fix.
 | [N-7] | Name | Missing module or imported symbol |
 | [V-1] | Visibility | A non-`pub` function, class/enum/interface, module-level variable or method used (or imported) from another module |
 | [V-2] | Visibility | A non-`pub` field read or written from another module, or `C()` building a class with non-`pub` fields outside its module |
+| [V-3] | Visibility | A class outside its module implements a `@sealed` interface |
 | [N-8] | Name | `break`/`continue` outside a loop, `return` outside a function |
 | [N-9] | Name | An interface instantiated like a class (`I()`) |
 | [N-10] | Name | An executable program without a `main` function |
@@ -1193,6 +1194,14 @@ that the type does not declare.
 **Cause:** A field declared without `pub` can only be read or written by code in the class's own file. Building such a class with the bare `Acct()` constructor from outside would leave its private fields to the caller, bypassing the module's own initialisation, so that is rejected as well. This is what lets a module keep invariants (a length, a capacity, a raw pointer guarded by them) that its `unsafe:` code relies on.
 
 **FIX:** Use the class's public methods and constructor (`Acct.init(...)`), or declare the field `pub` if callers may legitimately set it.
+
+### [V-3] Sealed Interface Implemented Outside Its Module
+
+**Message:** `class 'Hex' implements the sealed interface 'Shape', which only classes in shapes.tr may implement.`
+
+**Cause:** `@sealed interface Shape:` closes the set of implementations: only classes declared in the interface's own file may `implements` it, so that module can rely on knowing every implementation (the Rust sealed-trait pattern, Kotlin's `sealed interface`). Code elsewhere can still use the interface and call its methods; it just cannot add implementations.
+
+**FIX:** Use one of the module's own implementations, or remove `@sealed` if outside implementations should be allowed.
 
 ### [N-8] Statement Outside Its Context
 

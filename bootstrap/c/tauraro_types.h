@@ -5078,6 +5078,7 @@ __attribute__((hot)) void Sema_priv_set_pub(Sema* self, TrStr key);
 __attribute__((hot)) void Sema_priv_class(Sema* self, ClassDef* c, TrStr df);
 __attribute__((hot)) void Sema_priv_method(Sema* self, TrStr cn, FunctionDef* m, TrStr df);
 __attribute__((hot)) void Sema_build_privacy(Sema* self, Program* prog);
+__attribute__((hot)) void Sema_check_sealed(Sema* self, Program* prog);
 __attribute__((hot)) TrStr Sema_priv_violation(Sema* self, TrStr key);
 __attribute__((hot)) void Sema_priv_use_name(Sema* self, TrStr n, bool is_call);
 __attribute__((hot)) TrStr Sema_priv_field_list(Sema* self, TrStr cn);

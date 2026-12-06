@@ -29,6 +29,7 @@ there is no deprecation period.
 
 ### Added
 
+- **Sealed interfaces** (roadmap 4.5): `@sealed interface I:` may only be implemented by classes in its own module; an outside `implements I` is the new `[V-3]`. Private constructors (a non-`pub` `init`, or private fields that make `C()` `[V-2]` outside the module) are now documented as such. See `docs/lang/10_interfaces.md` and `docs/lang/15_modules.md`.
 - **Newtypes** (roadmap 4.5): `newtype Name = T` declares a zero-cost distinct named type: a one-field `@value_type` (`value`), built with `Name(x)`, with `==`/`!=`/`<`/`<=`/`>`/`>=` derived over a number or `char` (`==`/`!=` over `bool`) and nothing else (add operators with `extend`). Mixing two newtypes, or a newtype and its wrapped type, is `[E-5]`; a newtype over a heap type (`str`, a collection, a reference class) is `[E-5]`. `tauraroc fmt` keeps the one-line form. See `docs/lang/08_classes.md`.
 - An arithmetic or ordering operator on a user class with no matching dunder, and `==`/`!=` on a `@value_type` with no `__eq__`, are `[E-5]` (they used to surface as a late `[C-1]`).
 

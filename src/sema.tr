@@ -1300,6 +1300,43 @@ extend Sema:
                 case _: pass
             i = i + 1
         self.priv_on = true
+        self.check_sealed(prog)
+
+    # [V-3] `@sealed interface I`: only classes declared in I's own module may implement it
+    # (roadmap 4.5 - a closed set of implementations the module can rely on, like a Rust sealed
+    # trait or Kotlin's `sealed interface`).
+    pub def check_sealed(self, prog: Program):
+        mut sealed_in = Map[str, str].init(8)
+        mut i = 0
+        while i < prog.decls.len:
+            match prog.decls.get(i).read():
+                case Decl.DInterface(it):
+                    mut di = 0
+                    while di < it.decorators.len:
+                        if it.decorators.get(di).name == "sealed": sealed_in.insert(it.name, self.decl_files.get(i))
+                        di = di + 1
+                case _: pass
+            i = i + 1
+        if sealed_in.len() == 0: return
+        mut saved_file = self.current_file
+        mut saved_line = self.current_line
+        i = 0
+        while i < prog.decls.len:
+            mut df = self.decl_files.get(i)
+            match prog.decls.get(i).read():
+                case Decl.DClass(c):
+                    mut ii = 0
+                    while ii < c.iface_names.len:
+                        mut inm = c.iface_names.get(ii)
+                        if sealed_in.contains(inm) and sealed_in.get(inm) != df:
+                            self.current_file = df
+                            self.current_line = c.line
+                            self.error("[V-3] class '" + c.name + "' implements the sealed interface '" + inm + "', which only classes in " + sealed_in.get(inm) + " may implement.\n      FIX: use one of that module's implementations, or ask for the interface to be unsealed (remove `@sealed`) if outside implementations are meant to be allowed.")
+                        ii = ii + 1
+                case _: pass
+            i = i + 1
+        self.current_file = saved_file
+        self.current_line = saved_line
 
     # Owner file when using `key` from the current file is a privacy violation, else "".
     pub def priv_violation(self, key: str) -> str:
@@ -14700,6 +14737,10 @@ extend Sema:
                             _sc_done = true
                         elif self.enums.contains(_sc_t) and not self.classes.contains(_sc_t) and self.resolve(_sc_t).kind != SymbolKind.SVariable and not self.is_local_var(_sc_t) and not self.ambiguous_classes.contains(_sc_t):
                             self.check_static_call(_sc_t, method, hl)
+                        # `Type.init(...)` / `Type.helper(...)` from another module: a non-`pub` static
+                        # method is private there too (a private `init` is a private constructor).
+                        if self.priv_on and self.classes.contains(_sc_t) and self.resolve(_sc_t).kind != SymbolKind.SVariable and not self.is_local_var(_sc_t):
+                            self.priv_use_method(_sc_t, method)
                     case _: pass
                 # Auto-drop: an explicit manual `.free()` call marks the variable as
                 # freed so the compiler doesn't also auto-drop it (would double-free).
