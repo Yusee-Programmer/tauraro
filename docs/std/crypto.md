@@ -774,6 +774,7 @@ The std crypto modules are checked against published vectors on every CI run (ro
 | `tests/lang/331_kat_wycheproof_mac_kdf.tr` | [Project Wycheproof](https://github.com/C2SP/wycheproof) (Apache-2.0) `hmac_sha{1,256,384,512}`, `hkdf_sha{1,256,384,512}`, `pbkdf2_hmacsha256` | HMAC (including truncated and wrong tags), HKDF (over-long output refused), PBKDF2 |
 | `tests/lang/332_kat_wycheproof_aead.tr` | Wycheproof `aes_gcm`, `chacha20_poly1305`, `aes_cbc_pkcs5` | AES-128/256-GCM, ChaCha20-Poly1305 (96-bit nonce, 128-bit tag), AES-128/256-CBC with PKCS#7; modified tags/ciphertexts/padding must be rejected |
 | `tests/lang/333_kat_wycheproof_curves.tr` | Wycheproof `x25519`, `ed25519`, `ecdsa_secp256r1_sha256`, `ecdh_secp256r1_ecpoint`; RFC 8032 section 7.1; RFC 7748 section 5.2 (1 and 1000 iterations) | X25519 (low-order points), Ed25519 sign and verify (malleable S, trailing garbage), ECDSA P-256 verify (DER edge cases), ECDH P-256 |
+| `tests/lang/335_kat_wycheproof_pk.tr` | Wycheproof `rsa_signature_2048_sha256` (PKCS#1 v1.5), `rsa_pss_2048_sha256_mgf1_32`, `ecdsa_secp384r1_sha384`, `ecdh_secp384r1_ecpoint` (first 200 valid vectors plus all invalid/acceptable ones) | RSA PKCS#1 / PSS verification, ECDSA P-384, ECDH P-384 |
 | `tests/lang/334_kat_nist_rfc_ciphers.tr` | FIPS 197 C.3, NIST SP 800-38A ECB/CBC for AES-128/256, RFC 8439 appendix A.5, Openwall bcrypt vectors | AES, ChaCha20-Poly1305, bcrypt |
 | `105`, `138`, `42`, `44` | RFC / FIPS vectors inline, scrypt RFC 7914, Argon2 RFC 9106, age testkit, OpenSSH interop | as before |
 

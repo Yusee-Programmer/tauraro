@@ -32,6 +32,8 @@ jobs:
         run: bash scripts/check_doc_claims.sh
       - name: --explain table in sync with docs/lang/19_compiler_errors.md
         run: python3 scripts/gen_explain.py --check
+      - name: Project metrics (std strict-clean share, leak allowlist size, corpus sizes; a report)
+        run: bash scripts/project_metrics.sh
 
   bootstrap-fixpoint:
     if: github.event_name != 'schedule'
