@@ -6065,6 +6065,13 @@ pub class CGenerator:
         # check further down, misrouting it into the raw-extern-call path meant for
         # runtime `_tr_*` helpers (since the mangled name also starts with `_tr_`).
         mut orig_callee_name = base_callee
+        # A plain (non-generic, non-extern) user function named like an allocator
+        # intrinsic (`resize`, `alloc`, `dealloc`, `copy`) is just that function: the
+        # intrinsic lowering below only applies to the std.core.alloc generics.
+        mut _user_shadows_intr = false
+        if not has_generic and self.functions.contains(orig_callee_name):
+            mut _usi_f = self.functions.get(orig_callee_name)
+            if _usi_f.class_name == "" and not _usi_f.is_extern and _usi_f.generics.len == 0: _user_shadows_intr = true
 
         # Mangle C reserved keywords used as call targets
         if self.functions.contains(base_callee) and self.functions.get(base_callee).class_name == "" and not self.functions.get(base_callee).is_extern:
@@ -6368,7 +6375,7 @@ pub class CGenerator:
             return "((Result){.tag=Result_Err, .data.Err.err=" + err_cv2 + "})"
 
         # Intercept alloc
-        if base_callee == "alloc" or base_callee == "core_alloc_alloc":
+        if (base_callee == "alloc" or base_callee == "core_alloc_alloc") and not _user_shadows_intr:
             mut count_s = "1LL"
             if args.len > 0: count_s = self.gen_expr(args.get(0))
             mut alloc_ty = "void"
@@ -6389,13 +6396,13 @@ pub class CGenerator:
             return "((" + alloc_ty + "*)_tr_c_calloc((size_t)(" + count_s + "), sizeof(" + alloc_ty + ")))"
 
         # Intercept dealloc
-        if base_callee == "dealloc":
+        if base_callee == "dealloc" and not _user_shadows_intr:
             if args.len > 0:
                 return "_tr_free((void*)(" + self.gen_expr(args.get(0)) + "))"
             return ""
 
         # Intercept resize[T](ptr, n) -> _tr_c_realloc
-        if base_callee == "resize" or base_callee == "core_alloc_resize":
+        if (base_callee == "resize" or base_callee == "core_alloc_resize") and not _user_shadows_intr:
             if args.len >= 2:
                 mut rptr_s = self.gen_expr(args.get(0))
                 mut rcnt_s = self.gen_expr(args.get(1))
@@ -6408,7 +6415,7 @@ pub class CGenerator:
             return "NULL"
 
         # Intercept copy[T](dst, src, n) -> _tr_c_memcpy
-        if base_callee == "copy" or base_callee == "core_alloc_copy":
+        if (base_callee == "copy" or base_callee == "core_alloc_copy") and not _user_shadows_intr:
             if args.len >= 3:
                 mut cdst_s = self.gen_expr(args.get(0))
                 mut csrc_s = self.gen_expr(args.get(1))
