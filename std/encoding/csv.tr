@@ -216,7 +216,7 @@ pub def _csv_needs_quotes(field: str, delim: int) -> bool:
         i = i + 1
     return false
 
-pub def _csv_write_field(field: str, delim: int, sb: StringBuilder):
+pub def _csv_write_field(field: str, delim: int, sb: mut ref StringBuilder):
     if not _csv_needs_quotes(field, delim):
         sb.append(field)
         return

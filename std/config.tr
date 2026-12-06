@@ -1326,7 +1326,7 @@ extend Config:
         if r.is_ok: v = r.ok
         self._json_value(v, e.kind, self._declared_kind(key), sb)
 
-    def _json_value(self, v: str, kind: int, declared: str, sb: StringBuilder):
+    def _json_value(self, v: str, kind: int, declared: str, sb: mut ref StringBuilder):
         if kind == CFG_NULL:
             sb.append("null")
             return

@@ -257,7 +257,7 @@ pub class AgeHeader:
     pub mac_input: str       # the header bytes covered by the MAC
     pub length: int          # bytes up to and including the MAC line's newline
 
-def _age_body_lines(sb: StringBuilder, body: str):
+def _age_body_lines(sb: mut ref StringBuilder, body: str):
     mut b64 = _cn_b64(0, false, body)
     mut i = 0
     while i + 64 <= b64.len():

@@ -36,7 +36,7 @@ def _hexval(c: int) -> int:
     return -1
 
 # Append code point cp to sb as UTF-8.
-pub def html_put_utf8(sb: StringBuilder, cp: int):
+pub def html_put_utf8(sb: mut ref StringBuilder, cp: int):
     if cp < 128:
         sb.append_char(cp)
     elif cp < 2048:
@@ -223,7 +223,7 @@ pub def html_entity_count() -> int:
 # Serializer escaping (HTML fragment serialization algorithm): text escapes
 # & U+00A0 < >, attribute values escape & U+00A0 " and also < > (as current browsers
 # do, so serialized markup cannot be re-tokenized differently).
-pub def html_escape_text_to(sb: StringBuilder, s: str):
+pub def html_escape_text_to(sb: mut ref StringBuilder, s: str):
     mut n = s.len()
     mut i = 0
     while i < n:
@@ -237,7 +237,7 @@ pub def html_escape_text_to(sb: StringBuilder, s: str):
         else: sb.append_char(c)
         i = i + 1
 
-pub def html_escape_attr_to(sb: StringBuilder, s: str):
+pub def html_escape_attr_to(sb: mut ref StringBuilder, s: str):
     mut n = s.len()
     mut i = 0
     while i < n:

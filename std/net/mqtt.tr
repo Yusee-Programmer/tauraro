@@ -526,7 +526,7 @@ extend MqttProps:
         return res
 
     # Decode a property block (length prefix + properties) at the cursor.
-    pub def decode(r: _MqRd) throws str -> MqttProps:
+    pub def decode(r: mut ref _MqRd) throws str -> MqttProps:
         mut p = MqttProps.new()
         mut plen = r.varint()?
         if plen > r.left(): raise("MQTT: malformed properties (length)")
@@ -938,14 +938,14 @@ extend _MqConn:
     # An accepted server-side connection.
     pub def accepted_tcp(s: TcpStream) -> _MqConn:
         mut c = _MqConn._blank(MQTT_TCP)
-        c.tcp = s
         c.open = s.connected
+        c.tcp = s
         return c
 
     pub def accepted_ws(w: WsConn) -> _MqConn:
         mut c = _MqConn._blank(MQTT_WS)
-        c.ws = w
         c.open = w.ok
+        c.ws = w
         return c
 
     pub def fd(self) -> int:
@@ -1301,13 +1301,13 @@ extend MqttClient:
         mut c = MqttClient()
         c.opts = opts
         c.connected = false
-        c.client_id = opts.client_id
+        c.client_id = c.opts.client_id
         c.session_present = false
         c.connack_props = MqttProps.new()
         c.reconnects = 0
         c.disconnect_reason = -1
         c.last_ack_reason = -1
-        c._version = opts.version
+        c._version = c.opts.version
         c._next_pid = 1
         c._inflight = []
         c._waiting = []
@@ -1324,7 +1324,7 @@ extend MqttClient:
         c._has_cb = false
         c._closing = false
         c._delivered = 0
-        if c.client_id.len() == 0 and opts.version != MQTT_V5:
+        if c.client_id.len() == 0 and c.opts.version != MQTT_V5:
             mut rng = _WsRng.new(_tr_next_seed_counter() + trc_mqtt_now_ms())
             mut id = "tauraro-"
             mut i = 0
@@ -1680,7 +1680,7 @@ extend MqttClient:
         # Outgoing topic alias (v5), only for this transmission.
         mut use_alias = false
         mut alias = 0
-        if self._version == MQTT_V5 and self.opts.topic_aliases and self.server_topic_alias_max > 0 and props.topic_alias < 0:
+        if self._version == MQTT_V5 and self.opts.topic_aliases and self.server_topic_alias_max > 0 and p.props.topic_alias < 0:
             if self._alias_out.contains(topic):
                 alias = self._alias_out[topic]
                 use_alias = true
@@ -1692,6 +1692,7 @@ extend MqttClient:
                 use_alias = true
         if use_alias: p.props.topic_alias = alias
         mut wire = p.encode(self._version)
+        mut pid = p.packet_id
         if use_alias:
             p.props.topic_alias = -1
             p.topic = topic
@@ -1706,9 +1707,9 @@ extend MqttClient:
             self._inflight.append(f)
         if not self.connected:
             self._recover("MQTT: not connected")?
-            return p.packet_id
+            return pid
         self._send_or_recover(wire)?
-        return p.packet_id
+        return pid
 
     # Wait until the QoS 1/2 message `pid` is fully acknowledged.
     pub def wait_published(self, pid: int, timeout_ms: int) throws str -> bool:
@@ -2146,7 +2147,7 @@ extend MqttBroker:
         if r.is_err: self._drop(c, true)
 
     # abnormal: publish the will.
-    def _drop(self, c: _MqPeer, abnormal: bool):
+    def _drop(self, c: mut ref _MqPeer, abnormal: bool):
         if c.dead: return
         c.dead = true
         c.conn.close(false)
@@ -2276,7 +2277,7 @@ extend MqttBroker:
         c.ready = true
         self._connack(c, 0, present, props)
 
-    def _on_packet(self, c: _MqPeer, p: MqttPacket):
+    def _on_packet(self, c: mut ref _MqPeer, p: MqttPacket):
         mut t = p.ptype
         if not c.ready:
             if t != MQTT_CONNECT:
@@ -2417,7 +2418,7 @@ extend MqttBroker:
         if c.next_pid > 65535: c.next_pid = 1
         return pid
 
-    def _route(self, src: ref _MqPeer, p: MqttPacket):
+    def _route(self, src: ref _MqPeer, p: ref MqttPacket):
         if p.retain:
             mut idx = self._ret_topics.index_of(p.topic)
             if p.payload.len() == 0:

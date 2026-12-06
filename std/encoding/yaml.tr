@@ -824,7 +824,7 @@ pub def _yaml_scalar_needs_quotes(s: str) -> bool:
         return true
     return false
 
-pub def _yaml_escape_dquote(s: str, sb: StringBuilder):
+pub def _yaml_escape_dquote(s: str, sb: mut ref StringBuilder):
     mut p = s as Pointer[char]
     mut i = 0
     mut n = _tr_strlen(s)
@@ -841,7 +841,7 @@ pub def _yaml_escape_dquote(s: str, sb: StringBuilder):
         else: sb.append_char(c)
         i = i + 1
 
-pub def _yaml_write_scalar(node: YamlValue, sb: StringBuilder):
+pub def _yaml_write_scalar(node: YamlValue, sb: mut ref StringBuilder):
     if node.tag == 0:
         sb.append("null")
     elif node.tag == 1:
@@ -859,7 +859,7 @@ pub def _yaml_write_scalar(node: YamlValue, sb: StringBuilder):
         else:
             sb.append(node.s_val)
 
-pub def _yaml_write_flow(node: YamlValue, sb: StringBuilder):
+pub def _yaml_write_flow(node: YamlValue, sb: mut ref StringBuilder):
     if node.tag == 5:
         sb.append("[")
         mut i = 0
@@ -881,14 +881,14 @@ pub def _yaml_write_flow(node: YamlValue, sb: StringBuilder):
     else:
         _yaml_write_scalar(node, sb)
 
-def _yaml_indent(sb: StringBuilder, depth: int):
+def _yaml_indent(sb: mut ref StringBuilder, depth: int):
     mut i = 0
     while i < depth:
         sb.append("  ")
         i = i + 1
 
 # Write a block node (table or array) at the given indent depth.
-pub def _yaml_write_block(node: YamlValue, depth: int, sb: StringBuilder):
+pub def _yaml_write_block(node: YamlValue, depth: int, sb: mut ref StringBuilder):
     if node.tag == 6:
         if node.keys.len == 0:
             sb.append("{}\n")
@@ -951,7 +951,7 @@ pub def _yaml_write_block(node: YamlValue, depth: int, sb: StringBuilder):
 # Write a mapping as the inline continuation right after a "- " sequence
 # marker: the first key stays on the dash's line, subsequent keys are
 # indented to align under it.
-def _yaml_write_block_inline_map(node: YamlValue, depth: int, sb: StringBuilder):
+def _yaml_write_block_inline_map(node: YamlValue, depth: int, sb: mut ref StringBuilder):
     mut i = 0
     while i < node.keys.len:
         if i > 0: _yaml_indent(sb, depth)

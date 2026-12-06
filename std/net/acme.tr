@@ -193,7 +193,7 @@ extend AcmeJws:
 
     # The protected header: `kid` when non-empty, else the account `jwk`.
     # `nonce` "" leaves the nonce out (inner key-change JWS).
-    pub def protected_header(key: KeyPair, nonce: str, url: str, kid: str) -> str:
+    pub def protected_header(key: ref KeyPair, nonce: str, url: str, kid: str) -> str:
         mut sb = StringBuilder.init(256)
         sb.append("{\"alg\":\"")
         sb.append(AcmeJws.alg(key))
@@ -215,7 +215,7 @@ extend AcmeJws:
         return out
 
     # Flattened JSON serialization of a JWS over `payload` ("" = POST-as-GET).
-    pub def sign(key: KeyPair, protected_json: str, payload: str) throws str -> str:
+    pub def sign(key: ref KeyPair, protected_json: str, payload: str) throws str -> str:
         mut p64 = AcmeJws.b64url(protected_json)
         mut y64 = AcmeJws.b64url(payload)
         mut sig = key.sign_jose(p64 + "." + y64)?
@@ -751,7 +751,7 @@ extend AcmeClient:
             raise("acme: the directory lacks newNonce / newAccount / newOrder")
         self.dir = d
         self.dir_loaded = true
-        return d
+        return self.dir
 
     def _keep_nonce(self, r: ref HttpReply):
         mut n = r.header("Replay-Nonce")
@@ -880,7 +880,7 @@ extend AcmeClient:
     # ── orders ──
 
     # A new order for DNS names (e.g. "*.example.com") and IP literals.
-    pub def new_order(self, names: List[str]) throws str -> AcmeOrder:
+    pub def new_order(self, names: ref List[str]) throws str -> AcmeOrder:
         if len(names) == 0: raise("acme: no identifiers")
         if self.kid.len() == 0: self.register()?
         mut d = self.directory()?
@@ -1074,8 +1074,8 @@ extend AcmeClient:
                     raise("acme: *." + a.id_value + " can only be validated with dns-01")
                 mut ch = a.challenge(challenge_type)?
                 auths.append(a)
-                chals.append(ch)
                 kas.append(self.key_authorization(ch.token)?)
+                chals.append(ch)
             elif a.status != "valid":
                 raise("acme: authorization for " + a.id_value + " is " + a.status)
             i = i + 1
@@ -1176,7 +1176,7 @@ extend AcmeClient:
         sb.free()
         st.stop.store(0)
         st.state.store(0)
-        mut th = Thread.spawn(_http_responder_main, st)
+        mut th = Thread.spawn(_http_responder_main, st.clone())
         th.detach()
         _await_start(st)
         if st.state.load() != 1:
@@ -1198,13 +1198,13 @@ extend AcmeClient:
         sb.free()
         st.stop.store(0)
         st.state.store(0)
-        mut th = Thread.spawn(_tls_responder_main, st)
+        mut th = Thread.spawn(_tls_responder_main, st.clone())
         th.detach()
         _await_start(st)
         if st.state.load() != 1:
             raise(f"acme: cannot listen on port {self.tls_port} for tls-alpn-01 (use set_tls_alpn01_hook or tls_port)")
 
-def _await_start(st: Shared[_Responder]):
+def _await_start(st: ref Shared[_Responder]):
     mut waited = 0
     while st.state.load() == 0 and waited < 10000:
         Clock.sleep_ms(10)

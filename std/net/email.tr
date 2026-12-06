@@ -1277,9 +1277,10 @@ extend MimePart:
 
 def _walk_into(p: MimePart, out: mut ref List[MimePart]):
     out.append(p)
+    mut me = out[len(out) - 1]
     mut i = 0
-    while i < len(p.parts):
-        _walk_into(p.parts[i], out)
+    while i < len(me.parts):
+        _walk_into(me.parts[i], out)
         i = i + 1
 
 # First non-attachment leaf of `essence`, depth first (skips attachments and
@@ -1867,7 +1868,7 @@ extend EmailMessage:
 
 # Write a part's headers and body. Boundaries that collide with content are
 # replaced before writing.
-def _write_part(sb: StringBuilder, p: MimePart, top: bool):
+def _write_part(sb: mut ref StringBuilder, p: MimePart, top: bool):
     mut i = 0
     while i < len(p.names):
         mut ln = p.names[i].lower()

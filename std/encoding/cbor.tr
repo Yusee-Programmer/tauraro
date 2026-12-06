@@ -354,7 +354,7 @@ def _cb_rd_slice(data: str, off: int, n: int) -> str:
         # SAFETY: FFI call; every Pointer argument is a live buffer / str of at least the length passed with it.
         return _tr_str_wrap_len(out, n)
 
-def _cb_put_be(sb: StringBuilder, v: int, nbytes: int):
+def _cb_put_be(sb: mut ref StringBuilder, v: int, nbytes: int):
     mut i = nbytes - 1
     while i >= 0:
         sb.append_char((v >> (i * 8)) & 0xFF)
@@ -435,7 +435,7 @@ def _cb_half_to_float(h: int) -> float:
 
 # Write an initial byte + argument in the shortest form. A NEGATIVE `arg` is
 # a raw u64 >= 2^63 and always takes the 8-byte form.
-def _cb_put_head(sb: StringBuilder, major: int, arg: int):
+def _cb_put_head(sb: mut ref StringBuilder, major: int, arg: int):
     mut mt = major << 5
     if arg < 0:
         sb.append_char(mt | 27)
@@ -455,7 +455,7 @@ def _cb_put_head(sb: StringBuilder, major: int, arg: int):
         sb.append_char(mt | 27)
         _cb_put_be(sb, arg, 8)
 
-def _cb_encode_float(sb: StringBuilder, f: float, width: int):
+def _cb_encode_float(sb: mut ref StringBuilder, f: float, width: int):
     if f != f:
         if width == 0 or width == 16:
             sb.append_char(0xF9)
@@ -542,7 +542,7 @@ def _cb_encode_into(v: CBVal, sb: mut ref StringBuilder):
 # (same convention as msgpack.tr / pickle.tr).
 
 # Read the argument selected by additional-info `ai` (0..27).
-def _cb_read_arg(data: str, n: int, off: List[int], ai: int) throws str -> int:
+def _cb_read_arg(data: str, n: int, off: mut ref List[int], ai: int) throws str -> int:
     if ai < 24: return ai
     if ai > 27:
         raise(f"cbor: reserved additional information {ai} at offset {off[0] - 1}")
@@ -557,11 +557,11 @@ def _cb_read_arg(data: str, n: int, off: List[int], ai: int) throws str -> int:
     return v
 
 # Definite-length payload size check: `len_` is a raw u64 so negative = huge.
-def _cb_check_len(len_: int, n: int, off: List[int], what: str) throws str:
+def _cb_check_len(len_: int, n: int, off: mut ref List[int], what: str) throws str:
     if len_ < 0 or len_ > n - off[0]:
         raise(f"cbor: {what} length exceeds the remaining input")
 
-def _cb_decode_at(data: str, n: int, off: List[int], depth: int) throws str -> CBVal:
+def _cb_decode_at(data: str, n: int, off: mut ref List[int], depth: int) throws str -> CBVal:
     if depth > CB_MAX_DEPTH():
         raise("cbor: nesting too deep")
     if off[0] >= n:
@@ -650,7 +650,7 @@ def _cb_decode_at(data: str, n: int, off: List[int], depth: int) throws str -> C
     return CBVal.init_tag(arg, content)
 
 # Indefinite-length (ai == 31) items: byte/text strings, arrays and maps.
-def _cb_decode_indefinite(data: str, n: int, off: List[int], depth: int, major: int) throws str -> CBVal:
+def _cb_decode_indefinite(data: str, n: int, off: mut ref List[int], depth: int, major: int) throws str -> CBVal:
     if major == 2 or major == 3:
         mut sb = StringBuilder.init(32)
         while true:
@@ -711,7 +711,7 @@ def _cb_u64_str(raw: int) -> str:
     mut r: int = (u - q * (10 as u64)) as int
     return f"{q as int}{r}"
 
-def _cb_diag_text(s: str, sb: StringBuilder):
+def _cb_diag_text(s: str, sb: mut ref StringBuilder):
     sb.append_char(34)
     mut i = 0
     mut n = s.len()

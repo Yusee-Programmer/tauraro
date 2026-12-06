@@ -837,7 +837,7 @@ extend PdfDocument:
     def _add_font(self, f: Font) -> int:
         mut t = PdfTtfFont()
         t.font = f
-        t.subset = FontSubset.init(f)
+        t.subset = FontSubset.init(t.font)
         t.uni = [""]
         self._fs.fonts.append(t)
         return PDF_TTF_BASE + len(self._fs.fonts) - 1
@@ -865,7 +865,7 @@ extend PdfDocument:
         p._fs = self._fs
         p._ttf_used = []
         self.pages.append(p)
-        return p
+        return self.pages[len(self.pages) - 1]
 
     pub def add_page_a4(self) -> PdfPage: return self.add_page(595.28, 841.89)
     pub def add_page_letter(self) -> PdfPage: return self.add_page(612.0, 792.0)

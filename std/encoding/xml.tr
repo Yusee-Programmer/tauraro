@@ -398,7 +398,7 @@ pub def _xml_escape_attr(s: str, sb: mut ref StringBuilder):
         else: sb.append_char(c)
         i = i + 1
 
-pub def _xml_write_element(el: XmlElement, sb: StringBuilder):
+pub def _xml_write_element(el: XmlElement, sb: mut ref StringBuilder):
     sb.append("<")
     sb.append(el.tag)
     mut i = 0

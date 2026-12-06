@@ -24,6 +24,7 @@ std/audio/native.tr
 std/audio/ogg.tr
 std/audio/ogg_native.tr
 std/audio/opus_native.tr
+std/cli/argparse.tr
 std/cli/mod.tr
 std/cli/parser.tr
 std/collections/arena.tr
@@ -99,13 +100,17 @@ std/crypto/x509.tr
 std/encoding/base32.tr
 std/encoding/base64.tr
 std/encoding/bech32.tr
+std/encoding/cbor.tr
 std/encoding/csv.tr
 std/encoding/hex.tr
 std/encoding/ini.tr
 std/encoding/json.tr
 std/encoding/mod.tr
+std/encoding/pdf.tr
 std/encoding/protobuf.tr
+std/encoding/toml.tr
 std/encoding/xlsx_xml.tr
+std/encoding/xml.tr
 std/font/layout.tr
 std/font/mod.tr
 std/font/native.tr
@@ -183,9 +188,13 @@ std/math/random.tr
 std/math/rational.tr
 std/math/stats.tr
 std/math/tensor.tr
+std/net/acme.tr
+std/net/client.tr
 std/net/cookie.tr
 std/net/dns.tr
 std/net/dnsmsg.tr
+std/net/email.tr
+std/net/grpc.tr
 std/net/http.tr
 std/net/http2.tr
 std/net/http2_server.tr
@@ -196,8 +205,10 @@ std/net/linestream.tr
 std/net/mdns.tr
 std/net/mime.tr
 std/net/mod.tr
+std/net/mqtt.tr
 std/net/multipart.tr
 std/net/ntp.tr
+std/net/oauth.tr
 std/net/pop3.tr
 std/net/proxy.tr
 std/net/smtp.tr
@@ -212,6 +223,7 @@ std/otel/context.tr
 std/otel/exporter.tr
 std/otel/instrument.tr
 std/otel/logs.tr
+std/otel/metrics.tr
 std/otel/mod.tr
 std/otel/native.tr
 std/otel/propagate.tr
@@ -220,10 +232,12 @@ std/otel/sampler.tr
 std/otel/trace.tr
 std/prof/cpu.tr
 std/prof/memory.tr
+std/prof/metrics.tr
 std/prof/mod.tr
 std/regex/mod.tr
 std/serialize/mod.tr
 std/serialize/msgpack.tr
+std/serialize/pickle.tr
 std/string/fmt.tr
 std/string/mod.tr
 std/string/str.tr
@@ -239,6 +253,7 @@ std/sys/mod.tr
 std/sys/os.tr
 std/sys/pipe.tr
 std/sys/platform.tr
+std/sys/plugin.tr
 std/sys/process.tr
 std/sys/sandbox.tr
 std/sys/shm.tr
@@ -258,6 +273,7 @@ std/test/mock.tr
 std/test/mod.tr
 std/text/diff.tr
 std/text/distance.tr
+std/text/markdown.tr
 std/text/mod.tr
 std/text/shlex.tr
 std/text/wrap.tr

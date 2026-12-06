@@ -89,7 +89,7 @@ extend PluginHost:
         p.path = path
         p.lib = lib
         self.plugins.append(p)
-        return p
+        return self.plugins[len(self.plugins) - 1]
 
     # Load every shared library in `dir` (by this platform's extension).
     # Libraries that fail to load are listed in `errors`. Returns how many loaded.

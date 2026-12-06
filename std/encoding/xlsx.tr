@@ -1927,7 +1927,7 @@ def _esc_text(s: str, sb: mut ref StringBuilder):
         else: sb.append_char(c)
         i = i + 1
 
-def _esc_attr(s: str, sb: StringBuilder):
+def _esc_attr(s: str, sb: mut ref StringBuilder):
     mut n = s.len()
     mut i = 0
     while i < n:

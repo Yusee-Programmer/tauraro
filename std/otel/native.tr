@@ -163,7 +163,7 @@ def _hex_digit(v: int) -> int:
 # Append `s` as a JSON string literal (with quotes). Escapes '"', '\\' and
 # every control character below 0x20 (\n \r \t \b \f or \u00XX), as RFC 8259
 # requires; bytes >= 0x80 pass through (UTF-8).
-pub def json_str(sb: StringBuilder, s: str):
+pub def json_str(sb: mut ref StringBuilder, s: str):
     sb.append_char(34)
     mut p = s as Pointer[char]
     mut n = s.len()
@@ -225,12 +225,12 @@ pub def double_text(v: float) -> str:
 
 # int64 fields (timestamps, counts, intValue) are JSON strings in the proto3
 # JSON mapping: "1700000000000000000".
-pub def json_i64(sb: StringBuilder, v: int):
+pub def json_i64(sb: mut ref StringBuilder, v: int):
     sb.append_char(34)
     sb.append_int(v)
     sb.append_char(34)
 
-pub def json_key(sb: StringBuilder, k: str):
+pub def json_key(sb: mut ref StringBuilder, k: str):
     sb.append_char(34)
     sb.append(k)
     sb.append_char(34)

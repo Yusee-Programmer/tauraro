@@ -666,7 +666,7 @@ extend ClientConn:
         c.tls    = 0 as Pointer[char]
         c.tcp    = tcp
         if not use_tls:
-            c.open = tcp.is_connected()
+            c.open = c.tcp.is_connected()
             return c
         mut store = TrustStore.system()
         mut own = false
@@ -681,7 +681,7 @@ extend ClientConn:
         if verify: v = 1
         unsafe:
             # SAFETY: FFI call; every Pointer argument is a live buffer / str of at least the length passed with it.
-            c.tls = trc_tls_client_fd(tcp.fd, hp, host.len(), store._handle(), v, ap, timeout_ms, 1)
+            c.tls = trc_tls_client_fd(c.tcp.fd, hp, host.len(), store._handle(), v, ap, timeout_ms, 1)
         unsafe:
             # SAFETY: FFI call; every Pointer argument is a live buffer / str of at least the length passed with it.
             if (c.tls as usize) != 0 and trc_tls_ok(c.tls) == 1:
@@ -696,7 +696,7 @@ extend ClientConn:
                     c.tls = 0 as Pointer[char]
                 else:
                     c.error = "TLS: out of memory"
-                    tcp.close()
+                    c.tcp.close()
         if own: store.dispose()
         return c
 
@@ -1364,7 +1364,7 @@ extend HttpSession:
             if self.use_cookies and rep.error == "":
                 mut cookie_vals = rep.set_cookies()
                 if cookie_vals.len > 0: self.jar.store_response(cur, cookie_vals)
-            rep.history   = hist
+            rep.history   = hist.copy()
             rep.redirects = hops
             final_reply   = rep
             if rep.error != "" or not follow or not self._is_redirect_status(rep.status) or not rep.headers.has("Location"):
@@ -1396,6 +1396,7 @@ extend HttpSession:
                         cur_str = next_str
                         hops = hops + 1
                         hist.push(cur_str)
+        final_reply.history = hist
         final_reply.url = cur_str
         final_reply.redirects = hops
         return final_reply

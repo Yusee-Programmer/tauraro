@@ -541,7 +541,7 @@ extend ArgParser:
         c.response = self.response
         c.path = self.path + " " + name
         self.commands.append(c)
-        return c
+        return self.commands[len(self.commands) - 1]
 
     # Extra name for a subcommand (call on the subcommand's parser).
     pub def also(self, alias: str) -> ArgParser:
@@ -652,7 +652,7 @@ extend ArgParser:
         return f"{self.path}: error: {msg}\n\n{u}\nFor more information, try '--help'."
 
     # ── value storage with validation ──
-    def _store(self, ns: Namespace, a: Arg, v: str) throws str:
+    def _store(self, ns: mut ref Namespace, a: ref Arg, v: str) throws str:
         if a.vtype == TYPE_INT and not _ap_is_int(v):
             mut m = self._err(f"invalid integer '{v}' for {a._spec().trim()}")
             raise(m)
@@ -845,10 +845,12 @@ extend ArgParser:
                     mut subp = self.commands[ci3]
                     mut subns = subp._parse_from(toks, i)?
                     ns.command = subp.prog
+                    mut sub_exit = subns.exit_now
+                    mut sub_text = subns.exit_text
                     ns.sub = subns
-                    if subns.exit_now:
+                    if sub_exit:
                         ns.exit_now = true
-                        ns.exit_text = subns.exit_text
+                        ns.exit_text = sub_text
                         return ns
                     self._finish(ns, positionals, true)?
                     return ns
@@ -1051,7 +1053,7 @@ extend ArgParser:
         sb.free()
         return out
 
-    def _section(self, sb: StringBuilder, title: str, specs: List[str], helps: List[str]):
+    def _section(self, sb: mut ref StringBuilder, title: str, specs: List[str], helps: List[str]):
         if len(specs) == 0: return
         sb.append("\n")
         sb.append(title)

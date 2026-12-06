@@ -426,7 +426,7 @@ def _pk_encode_into(v: PVal, buf: mut ref _PBuf):
 # offset through a 1-element List[int] out-parameter (same pattern used by
 # std/crypto/aes.tr's decrypt_cbc_checked `ok: List[bool]`).
 
-def _pk_decode_at(data: str, off: List[int]) -> PVal:
+def _pk_decode_at(data: str, off: mut ref List[int]) -> PVal:
     mut tag = _pk_rd_u8(data, off[0])
     off[0] = off[0] + 1
     if tag == 0x00:

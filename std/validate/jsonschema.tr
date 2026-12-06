@@ -23,7 +23,7 @@ def _kind_type_name(kind: int) -> str:
     if kind == KIND_ARRAY():  return "array"
     return ""
 
-def _json_escape_into(s: str, sb: StringBuilder):
+def _json_escape_into(s: str, sb: mut ref StringBuilder):
     mut p = s as Pointer[char]
     mut i = 0
     mut n = s.len()
@@ -40,7 +40,7 @@ def _json_escape_into(s: str, sb: StringBuilder):
         else: sb.append_char(c)
         i = i + 1
 
-def _jstr(s: str, sb: ref StringBuilder):
+def _jstr(s: str, sb: mut ref StringBuilder):
     sb.append_char(34)
     _json_escape_into(s, sb)
     sb.append_char(34)
