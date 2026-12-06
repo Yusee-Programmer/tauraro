@@ -4225,6 +4225,16 @@ def lower_expr_stmt(m: LModule, lf: LFunc, e: Pointer[HirExpr]) -> bool:
             mut fname = _ident_name(callee)
             if fname == "print":
                 return _lower_print(m, lf, args)
+            if fname == "panic" and args.len == 1:
+                # panic(msg): uncatchable abort, never a lexical try's catch (roadmap 4.4).
+                mut pnv = lower_expr(m, lf, args.get(0))
+                if pnv < 0 or lf.vreg_type(pnv) != 1: return false
+                m.add_extern("_tr_rt_panic")
+                mut pna = Vec[int].init(1)
+                pna.push(pnv)
+                lf.emit(LInst.ICall(-1, "_tr_rt_panic", pna))
+                _flush_fresh_strs(m, lf)
+                return true
             if fname == "assert_eq" or fname == "assert_ne" or fname == "assert_lt" or fname == "assert_le" or fname == "assert_gt" or fname == "assert_ge":
                 return _lower_assert_cmp(m, lf, fname, args)
             mut r = lower_expr(m, lf, e)
@@ -5145,7 +5155,21 @@ def _lower_expr_impl(m: LModule, lf: LFunc, e: Pointer[HirExpr]) -> int:
             # `expr?`: expr yields Result[T,E]. If Err, propagate (return the Result from
             # the current `throws` fn); else the expression value is the unwrapped Ok payload.
             if not lf.is_throws: return -1
-            mut trv = lower_expr(m, lf, texpr)
+            # sema's error conversion (roadmap 4.4): `__tr_err_conv(x, E2.from_error(q), q)`.
+            mut tconv = Pointer[HirExpr](0)
+            mut te1 = AstType.init("str")
+            mut tsrc = texpr
+            mut tqn = ""
+            match texpr.read():
+                case HirExpr.ECall(tcc, tca, _):
+                    if _ident_name(tcc) == "__tr_err_conv" and tca.len == 3:
+                        tsrc = tca.get(0)
+                        tconv = tca.get(1)
+                        tqn = _ident_name(tca.get(2))
+                        mut tcrt = hir_expr_type(tsrc)
+                        if tcrt.args.len > 1: te1 = tcrt.args.get(1).read()
+                case _: pass
+            mut trv = lower_expr(m, lf, tsrc)
             if trv < 0 or lf.vreg_type(trv) != 11: return -1
             mut tuid = lf.fresh_id()
             mut tnm = "__try" + _lir_itoa(tuid)
@@ -5164,6 +5188,32 @@ def _lower_expr_impl(m: LModule, lf: LFunc, e: Pointer[HirExpr]) -> int:
             mut trl2 = lf.new_vreg()
             lf.emit(LInst.ILoadVar(trl2, tnm))
             lf.set_vreg_type(trl2, 11)
+            if tconv as usize != 0 as usize:
+                # Err(e1) -> Err(E2.from_error(e1)): bind the payload as `__tr_qe`.
+                mut te1tag = _tag_of(m, te1)
+                if te1tag < 0: return -1
+                mut tqraw = _emit_field_get(m, lf, trl2, 8, te1tag)
+                if te1tag == 5:
+                    mut tqf = lf.new_vreg()
+                    lf.emit(LInst.IBitsF(tqf, tqraw))
+                    lf.set_vreg_type(tqf, 5)
+                    tqraw = tqf
+                lf.add_var(tqn)
+                lf.set_var_type(tqn, te1tag)
+                # Not a tracked owning local: it is bound only on this Err path, so a scope-exit
+                # release would read it uninitialised on the Ok path. The payload is released
+                # right after the conversion instead (from_error borrows it).
+                lf.emit(LInst.IStoreVar(tqn, tqraw))
+                mut tcv = lower_expr(m, lf, tconv)
+                if tcv < 0: return -1
+                if (te1tag == 10 or te1tag == 11) and not _is_null_str(te1.name): _release_obj(m, lf, tqraw)
+                elif te1tag == 1: _release_str(m, lf, tqraw)
+                # The old Err shell (no drop fn: its payload was released above) is freed here; the
+                # new Err Result is returned, so it is not a fresh temp of the continuation (the
+                # Ok path would otherwise release a value only this block defines).
+                _release_obj(m, lf, trl2)
+                trl2 = _wrap_result(m, lf, 1, tcv, _tag_of(m, hir_expr_type(tconv)))
+                _fresh_take_obj(lf, trl2)
             if not _run_defers(m, lf): return -1
             lf.set_term(LTerm.TRetVal(trl2))               # propagate the Err Result
             lf.set_cur(tcont)

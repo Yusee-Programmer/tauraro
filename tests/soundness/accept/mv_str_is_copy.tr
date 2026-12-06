@@ -21,9 +21,9 @@ def main():
     for v in ch:
         got.append(v)
     if len(got) != 2 or got.get(0) != "hello" or got.get(1) != "hello!":
-        raise("bad chan")
+        panic("bad chan")
     print(s)
     print(t)
     print(f"{s} {n}")
     if len(names) != 1 or n != 5:
-        raise("bad")
+        panic("bad")

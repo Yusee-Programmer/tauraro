@@ -40,6 +40,9 @@ category, with its cause, a triggering example, and the fix.
 | [F-3] | Function | Missing `return` on a code path |
 | [F-4] | Function | A `throws` function value was passed where a plain `def(...) -> R` is expected, or the reverse |
 | [F-5] | Function | A closure/function that returns a non-`int` value was passed to a bare `lambda`-typed slot (which is called as returning `int`) |
+| [F-6] | Function | `?` propagates an error type that differs from the function's own and the target type has no `from_error` conversion hook (or more than one) |
+| [F-7] | Function (`--strict`) | `raise` can leave a function whose signature has no `throws E` (use `throws`, a local `try:`, or `panic(msg)`) |
+| [F-8] | Function (warning; error under `--strict`) | The result of a `@must_use` function/method or of a `@must_use` class (guard, builder) is discarded; under `--strict` also a `Result` from a method call |
 | [E-1] | Existence | (1) Non-exhaustive `match`; (2) explicit `main()` call; (3) no such method on type |
 | [E-2] | Existence | Nested declaration used outside `main()` |
 | [E-4] | Existence | Wrong number of arguments in a call |
@@ -852,6 +855,86 @@ through it is always typed `int`; passing a closure with another result type wou
 the wrong C type, so it is rejected instead.
 
 **FIX:** give the parameter a full function type, `f: def(int) -> float`.
+
+### [F-6] `?` Error Type Mismatch Without a Conversion
+
+**Message:** `'?' propagates a 'str' error out of 'load', whose error type is 'AppErr'. ...`
+
+```python
+class AppErr:
+    pub msg: str
+
+def parse(s: str) throws str -> int: ...
+
+def load(s: str) throws AppErr -> int:
+    return parse(s)?    # F-6: a str error cannot leave a function that throws AppErr
+```
+
+`?` returns the callee's error from the current function, so the two error types must agree.
+Before this check the payload was passed through unchanged and read as the wrong type.
+
+**FIX:** give the target error type a conversion hook. `?` looks for a static method of the
+target type that takes the source error and returns the target, like Rust's `From`:
+`from_error(e: E1) -> E2` first, otherwise one `from_<name>(e: E1) -> E2` (so one error type can
+convert from several sources: `from_io(e: IoErr)`, `from_parse(e: str)`). With such a hook,
+`parse(s)?` converts the error and propagates it. Two `from_*` hooks that take the same source
+type are also `[F-6]`; name the one you want `from_error`.
+
+```python
+extend AppErr:
+    pub def from_error(e: str) -> AppErr:
+        mut a = AppErr()
+        a.msg = e
+        return a
+
+def load(s: str) throws AppErr -> int:
+    return parse(s)?    # OK: Err(e) becomes Err(AppErr.from_error(e))
+```
+
+### [F-7] `raise` Without `throws` (`--strict`)
+
+**Message:** `` `raise` in 'half', whose signature does not say it can fail (--strict). ``
+
+```python
+def half(n: int) -> int:
+    if n % 2 != 0:
+        raise("odd")    # F-7 under --strict
+    return n / 2
+```
+
+In default mode `raise` is Python's exception: any function may raise, and the nearest
+`try:`/`except` on the call stack catches it. A caller cannot tell from a signature whether a
+function can fail. Under `--strict` failure must be visible in the signature, as in Rust: a
+`raise` that can leave the function needs `throws E`, where it returns `Err` and callers must
+handle the `Result` (`[T-4]`) or propagate it with `?`. A `raise` inside a `try:` body of the
+same function (caught by its `except`) is accepted, and so is a `raise` in a `throws` function.
+
+**FIX:** declare the function `throws str` (or a custom error type), catch the error in the same
+function, or call `panic(msg)` for an unrecoverable error. `panic` prints `panic: msg` and aborts;
+no `except` can catch it (inside a spawned thread it ends that thread, as a runtime panic does).
+
+### [F-8] Discarded `@must_use` Value (warning; error under `--strict`)
+
+**Message:** `the result of this call is discarded: it returns a 'Guard', which is marked @must_use.`
+
+```python
+@must_use
+class Guard:
+    pub held: bool
+
+def acquire() -> Guard: ...
+
+acquire()          # F-8: the guard is dropped at once and protects nothing
+```
+
+`@must_use` on a class marks every value of it (lock guards, transactions, builders whose
+methods return a new value); on a `def` or method it marks that call's result. This is a
+warning in default mode and an error under `--strict`. Under `--strict` a method call that
+returns a `Result` is also `[F-8]` when its result is dropped (in default mode that is the
+`unused_result` lint; `[T-4]` already makes a dropped `Result` from a plain function call an error).
+
+**FIX:** bind the value and use it (`g = acquire()`), or write `_ = acquire()` to discard it on
+purpose.
 
 > `[F-1]` and `[F-2]` are reserved for future function-call checks
 > (argument-count and parameter-shadowing) — see "Reserved / Not Yet

@@ -1089,10 +1089,10 @@ extend AcmeClient:
         rs.served = Atomic.new(0)
         mut r: Result[bool, str] = self._present(auths, chals, kas, challenge_type, true, rs)
         if r.is_err:
-            self._present(auths, chals, kas, challenge_type, false, rs)
+            _ = self._present(auths, chals, kas, challenge_type, false, rs)
             raise(r.err)
         mut r2: Result[bool, str] = self._validate(auths, chals)
-        self._present(auths, chals, kas, challenge_type, false, rs)
+        _ = self._present(auths, chals, kas, challenge_type, false, rs)
         if r2.is_err: raise(r2.err)
 
     def _validate(self, auths: ref List[AcmeAuthorization], chals: ref List[AcmeChallenge]) throws str -> bool:

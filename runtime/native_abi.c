@@ -911,6 +911,11 @@ char* _tr_rt_str_concat(const char* a, const char* b) {
     return r;
 }
 
+/* -- panic(msg): the uncatchable abort (a lexical try never sees it). */
+void _tr_rt_panic(char* msg) {
+    _tr_panic(msg);
+}
+
 /* -- assert: on failure report to stderr and abort (passing asserts are free). */
 void _tr_rt_assert_fail(void) {
     fprintf(stderr, "assertion failed\n");

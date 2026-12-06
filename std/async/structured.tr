@@ -76,8 +76,9 @@ extend StructuredGroup:
     pub def first_panic(self) -> str:
         return self._panic_msg
 
-    # Raise the collected panic in the current thread (call after wait_all).
-    pub def rethrow(self):
+    # The collected panic as an error of the current thread (call after wait_all):
+    # `g.rethrow()?` propagates it, `match g.rethrow():` inspects it.
+    pub def rethrow(self) throws str:
         if self._did_panic:
             raise self._panic_msg
 

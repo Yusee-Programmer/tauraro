@@ -5970,12 +5970,39 @@ pub class CGenerator:
             case _: pass
         return fnref + ", " + arg_s
 
+    pub def gen_err_conv(self, inner: Pointer[HirExpr], conv: Pointer[HirExpr], qn: str) -> str:
+        mut rty = hir_expr_type(inner)
+        mut e1 = AstType.init("str")
+        if rty.args.len > 1: e1 = rty.args.get(1).read()
+        mut e1n = self.resolve_generic_prim(e1.name)
+        mut qc = "_qc" + self.next_temp()
+        mut slot = qc + ".data.Err.err"
+        mut inner_s = self.gen_expr(inner)
+        mut e1c = self.type_to_c(e1)
+        mut take = ""
+        mut rel = ""
+        if _is_str_type(e1n):
+            e1c = "TrStr"
+            take = self.take_payload(slot, "str")
+            rel = " _tr_str_release(" + qn + ");"
+        elif self.value_types.contains(e1n) or e1n == "Option" or e1n == "Result" or (self.enums.contains(e1n) and not self.classes.contains(e1n)):
+            e1c = e1n
+            take = self.take_payload(slot, e1n)
+        else:
+            take = self.unwrap_voidp_as(slot, e1)
+            if self.classes.contains(e1n) and not self.value_types.contains(e1n): rel = " _tr_obj_release(" + qn + ", " + self.obj_drop_fn(e1n) + ");"
+        mut conv_s = self.wrap_voidp_arg(conv)
+        return "({ Result " + qc + " = (" + inner_s + "); if (" + qc + ".tag == Result_Err) { " + e1c + " " + qn + " = " + take + "; void* _qv" + qc + " = " + conv_s + ";" + rel + " " + qc + " = (Result){.tag=Result_Err, .data.Err.err=_qv" + qc + "}; } " + qc + "; })"
+
     pub def gen_call(self, callee: Pointer[HirExpr], args: Vec[Pointer[HirExpr]], call_ty: AstType) -> str:
         # kernel_launch("name", grid, block, args...): rewrite into a cached kernel
         # load + per-arg bind (typed by the @kernel's signature) + launch.
         match callee.read():
             case HirExpr.EIdent(_kl_n, _, _):
                 if _kl_n == "kernel_launch": return self.gen_kernel_launch(args)
+                # sema's `?` error conversion (roadmap 4.4): an Err payload E1 is replaced by
+                # `E2.from_error(e1)` (args[1], which reads the payload as the local named by args[2]).
+                if _kl_n == "__tr_err_conv" and args.len == 3: return self.gen_err_conv(args.get(0), args.get(1), _hir_ident_name(args.get(2)))
                 # sema's collection-ARC intrinsic (apply_borrow_drops): the local bound to an alias
                 # takes its own reference.
                 if _kl_n == "_tr_spawn_moved" and args.len == 1: return self.gen_expr(args.get(0))
@@ -6428,6 +6455,10 @@ pub class CGenerator:
                     return "_tr_c_memcpy((void*)(" + cdst_s + "), (void*)(" + csrc_s + "), (size_t)(" + ccnt_s + "))"
                 return "_tr_c_memcpy((void*)(" + cdst_s + "), (void*)(" + csrc_s + "), (size_t)(" + ccnt_s + ") * sizeof(" + copy_ty + "))"
             return ""
+
+        # panic(msg) - uncatchable abort (sema only lowers the builtin to this call).
+        if base_callee == "panic" and args.len == 1:
+            return "_tr_panic(" + self.strz(self.gen_expr(args.get(0))) + ")"
 
         # input() - read a line from stdin
         if base_callee == "input":
@@ -15213,3 +15244,9 @@ pub class CGenerator:
         self.w("    return 0;\n}\n")
         self.flush_closures()
         return self.buf.to_string().as_str()
+
+def _hir_ident_name(e: Pointer[HirExpr]) -> str:
+    if e as usize == 0 as usize: return ""
+    match e.read():
+        case HirExpr.EIdent(n, _, _): return n
+        case _: return ""

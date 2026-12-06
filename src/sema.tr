@@ -498,6 +498,18 @@ def _stmt_ends_iteration(s: Pointer[Stmt]) -> bool:
         case Stmt.SBreak(_): return true
         case Stmt.SReturn(_): return true
         case Stmt.SRaise(_): return true
+        case Stmt.SExpr(pe): return _is_panic_call(pe)
+        case _: return false
+
+# `panic(msg)` as a statement (the builtin: an uncatchable abort, roadmap 4.4).
+def _is_panic_call(e: Pointer[Expr]) -> bool:
+    if e as usize == 0 as usize: return false
+    match e.read():
+        case Expr.ECall(pc, pa):
+            if pc as usize == 0 as usize: return false
+            match pc.read():
+                case Expr.EIdent(pn): return pn == "panic" and pa.len == 1
+                case _: return false
         case _: return false
 
 def _block_invalidates_iter(b: Block, name: str, sg: Map[str, AstType]) -> bool:
@@ -636,6 +648,10 @@ pub class Sema:
     pub ambiguous_classes: Map[str, bool]   # class names declared more than once (different modules); member checks skip them
     pub current_scope_depth: int
     pub in_async_fn:        bool
+    pub cur_fn_err_ty:      Pointer[AstType]   # error type `?` propagates into: the `throws E` / `-> Result[_, E]` of the function being lowered (0: none)
+    pub warn_seen:          Map[str, bool]   # warn_here dedup
+    pub cur_fn_throws:      bool   # the function being lowered is declared `throws E` (raise returns Err)
+    pub try_catch_depth:    int    # lexical `try:` bodies with an `except` around the statement being lowered
     pub fn_try_ok:          bool   # `?` allowed: the enclosing fn throws / returns Result|Option (or we are in a closure)
     pub closure_depth:      int
     pub infer_mode:      bool                    # return-type inference dry run (see src/infer.tr)
@@ -809,6 +825,10 @@ extend Sema:
         s.current_scope_depth = 0
         s.in_async_fn        = false
         s.fn_try_ok          = true
+        s.cur_fn_err_ty      = Pointer[AstType](0)
+        s.try_catch_depth    = 0
+        s.cur_fn_throws      = false
+        s.warn_seen          = Map[str, bool].init(8)
         s.closure_depth      = 0
         s.infer_mode         = false
         s.unk_events         = 0
@@ -975,6 +995,8 @@ extend Sema:
         s.globals.insert("any",      Symbol.init("any",      SymbolKind.SFunction, box_asttype(AstType.init("bool"))))
         s.globals.insert("assert",    Symbol.init("assert",    SymbolKind.SFunction, box_asttype(AstType.init("void"))))
         s.globals.insert("assert_eq", Symbol.init("assert_eq", SymbolKind.SFunction, box_asttype(AstType.init("void"))))
+        # panic(msg): an uncatchable abort (try/except does not see it) - roadmap 4.4.
+        s.globals.insert("panic",     Symbol.init("panic",     SymbolKind.SFunction, box_asttype(AstType.init("void"))))
         s.globals.insert("assert_ne", Symbol.init("assert_ne", SymbolKind.SFunction, box_asttype(AstType.init("void"))))
         s.globals.insert("assert_lt", Symbol.init("assert_lt", SymbolKind.SFunction, box_asttype(AstType.init("void"))))
         s.globals.insert("assert_le", Symbol.init("assert_le", SymbolKind.SFunction, box_asttype(AstType.init("void"))))
@@ -1544,6 +1566,149 @@ extend Sema:
             bi = bi + 1
         blk.push(box_astestmt(Stmt.SExpr(box_astexpr(Expr.EMethodCall(obj, "unlock", Vec[Pointer[Expr]].init(0))))))
         return self.lower_stmt(box_astestmt(Stmt.SIf(box_astexpr(Expr.ELitBool(true)), blk, Vec[ElifClause].init(0), Block.init())))
+
+    # True when the error type name is concrete enough to compare (not inferred/generic).
+    pub def _err_ty_concrete(self, t: AstType) -> bool:
+        mut n = t.name
+        if n == "" or n == "auto" or n == "void" or n == "?" or n == "None" or n == "NoneType": return false
+        mut gi = 0
+        while gi < self.current_func_generics.len:
+            if self.current_func_generics.get(gi) == n: return false
+            gi = gi + 1
+        if _tr_strlen(n) == 1 and not self.classes.contains(n) and not self.enums.contains(n): return false
+        if self.type_aliases.contains(n): return false
+        return true
+
+    # Static methods of `tn` (a class or enum) usable as a `?` conversion from `e1`:
+    # `from_error(e: E1) -> TN` first, else any `from_<x>(e: E1) -> TN`.
+    pub def _from_error_hooks(self, tn: str, e1s: str) -> Vec[str]:
+        mut out = Vec[str].init(1)
+        mut ms = Vec[FunctionDef].init(0)
+        if self.classes.contains(tn): ms = self.classes.get(tn).methods
+        elif self.enums.contains(tn): ms = self.enums.get(tn).methods
+        mut pass_i = 0
+        while pass_i < 2:
+            mut mi = 0
+            while mi < ms.len:
+                mut md = ms.get(mi)
+                mut nm_ok = md.name == "from_error"
+                if pass_i == 1: nm_ok = md.name != "from_error" and md.name.starts_with("from_")
+                if nm_ok and md.params.len == 1 and md.params.get(0).name != "self" and md.params.get(0).ty as usize != 0 as usize:
+                    if self.io_ty_str(md.params.get(0).ty.read()) == e1s:
+                        mut ret_ok = md.ret_ty as usize == 0 as usize
+                        if not ret_ok: ret_ok = md.ret_ty.read().name == tn
+                        if ret_ok: out.push(md.name)
+                mi = mi + 1
+            if out.len > 0: return out
+            pass_i = pass_i + 1
+        return out
+
+    # `inner?` where inner: Result[T, E1] and the function's error type is E2 != E1.
+    pub def _try_err_convert(self, hinner: Pointer[HirExpr], inner_ty: AstType) -> Pointer[HirExpr]:
+        mut e1 = inner_ty.args.get(1).read()
+        mut e2 = self.cur_fn_err_ty.read()
+        if not self._err_ty_concrete(e1) or not self._err_ty_concrete(e2): return hinner
+        mut e1s = self.io_ty_str(e1)
+        mut e2s = self.io_ty_str(e2)
+        if e1s == e2s: return hinner
+        mut hooks = self._from_error_hooks(e2.name, e1s)
+        if hooks.len == 0:
+            self.error("[F-6] '?' propagates a '" + e1s + "' error out of '" + self.current_func_name + "', whose error type is '" + e2s + "'.\n      FIX: give '" + e2s + "' a conversion hook `pub def from_error(e: " + e1s + ") -> " + e2s + "` (in the class or an `extend " + e2s + ":` block), or convert by hand: `match r: case Result.Err(e): raise(...)`.")
+            return hinner
+        if hooks.len > 1:
+            self.error("[F-6] '?' could convert '" + e1s + "' into '" + e2s + "' through more than one hook (" + hooks.get(0) + ", " + hooks.get(1) + ").\n      FIX: name the conversion you want `from_error`, or keep only one `from_*` method taking '" + e1s + "'.")
+            return hinner
+        # Lower `E2.<hook>(__tr_qeN)` with `__tr_qeN: E1` bound to the Err payload by codegen
+        # (args: the Result, the conversion call, the payload binding's name).
+        self.do_temp_ctr = self.do_temp_ctr + 1
+        mut qn = "__tr_qe" + self.do_temp_ctr.to_str()
+        self.enter_scope()
+        self.declare(qn, SymbolKind.SVariable, box_asttype(e1), false)
+        mut cargs = Vec[Pointer[Expr]].init(1)
+        cargs.push(box_astexpr(Expr.EIdent(qn)))
+        mut hconv = self.lower_expr(box_astexpr(Expr.EMethodCall(box_astexpr(Expr.EIdent(e2.name)), hooks.get(0), cargs)))
+        self.exit_scope()
+        mut rty = AstType.init("Result")
+        rty.args.push(inner_ty.args.get(0))
+        rty.args.push(box_asttype(e2))
+        mut xargs = Vec[Pointer[HirExpr]].init(2)
+        xargs.push(hinner)
+        xargs.push(hconv)
+        xargs.push(box_hirexpr(HirExpr.EIdent(qn, e1, false)))
+        return box_hirexpr(HirExpr.ECall(box_hirexpr(HirExpr.EIdent("__tr_err_conv", rty, false)), xargs, rty))
+
+    # A warning at the current location (deduplicated: functions can be lowered twice).
+    pub def warn_here(self, msg: str):
+        mut loc = ""
+        if self.current_file.len() > 0: loc = self.current_file + ":"
+        if self.current_line > 0: loc = loc + str(self.current_line) + ": "
+        mut key = loc + msg
+        if self.warn_seen.contains(key): return
+        self.warn_seen.insert(key, true)
+        self.warnings.push(key)
+
+    pub def _has_must_use(self, ds: Vec[Decorator]) -> bool:
+        if _is_invalid_ptr(ds as usize): return false
+        mut i = 0
+        while i < ds.len:
+            if ds.get(i).name == "must_use": return true
+            i = i + 1
+        return false
+
+    # The method `mn` of class `cn` or of one of its bases (0-depth-limited).
+    pub def _class_method_def(self, cn: str, mn: str, depth: int) -> Pointer[FunctionDef]:
+        if depth > 40 or not self.classes.contains(cn): return Pointer[FunctionDef](0)
+        mut cls = self.classes.get(cn)
+        mut mi = 0
+        while mi < cls.methods.len:
+            if cls.methods.get(mi).name == mn:
+                unsafe:
+                    mut fp = alloc[FunctionDef](1)
+                    fp.write(cls.methods.get(mi))
+                    return fp
+            mi = mi + 1
+        mut bi = 0
+        while bi < cls.base_classes.len:
+            mut r = self._class_method_def(cls.base_classes.get(bi), mn, depth + 1)
+            if r as usize != 0 as usize: return r
+            bi = bi + 1
+        return Pointer[FunctionDef](0)
+
+    # [F-8] (roadmap 4.4): a discarded call result that must be used — a `@must_use`
+    # function/method, a value of a `@must_use` class (guards, builders), or a
+    # Result from a method call ([T-4] covers plain function calls). A warning in
+    # default mode, an error under --strict.
+    pub def check_must_use(self, he: Pointer[HirExpr]):
+        if he as usize == 0 as usize or self.cur_fn_is_lib or self.infer_mode: return
+        mut what = ""
+        mut rty = hir_expr_type(he)
+        match he.read():
+            case HirExpr.ECall(mc, _, _):
+                match mc.read():
+                    case HirExpr.EIdent(mfn, _, _):
+                        if self.fn_defs.contains(mfn) and self._has_must_use(self.fn_defs.get(mfn).decorators):
+                            what = "'" + mfn + "()' is marked @must_use"
+                    case _: pass
+            case HirExpr.EMethodCall(mo, mmn, _, _):
+                mut mot = hir_expr_type(mo).name
+                mut mdp = self._class_method_def(mot, mmn, 0)
+                if mdp as usize == 0 as usize:
+                    match mo.read():
+                        case HirExpr.EIdent(mon, _, _): mdp = self._class_method_def(mon, mmn, 0)
+                        case _: pass
+                if mdp as usize != 0 as usize and self._has_must_use(mdp.read().decorators):
+                    what = "'." + mmn + "()' is marked @must_use"
+                elif mdp as usize != 0 as usize and rty.name == "Result" and self.strict_mode:
+                    # Default mode leaves a dropped method Result to the `unused_result` lint
+                    # (`tauraroc lint`), so a plain build/--check prints no lint-like output.
+                    what = "'." + mmn + "()' returns a Result whose error is dropped"
+            case _: pass
+        if what == "" and rty.name != "" and self.classes.contains(rty.name) and self._has_must_use(self.classes.get(rty.name).decorators):
+            what = "it returns a '" + rty.name + "', which is marked @must_use"
+        if what == "": return
+        mut msg = "[F-8] the result of this call is discarded: " + what + ".\n      FIX: bind it (`g = ...`) and use it, or write `_ = ...` to discard it on purpose."
+        if self.strict_mode: self.error(msg)
+        else: self.warn_here(msg)
 
     pub def error(self, msg: str):
         mut loc = ""
@@ -2273,6 +2438,12 @@ extend Sema:
 
     pub def check_expr_assignable(self, exp_ty: AstType, e: Pointer[HirExpr], what: str):
         if not what.starts_with("the initializer of "): self.check_none_into_class(exp_ty, e, what)
+        # Roadmap 4.5 newtypes: two @value_type classes are distinct types even when their
+        # fields agree (`Meters` vs `Secs`); mixing them was only caught by the C compiler.
+        if not _is_invalid_ptr(e as usize) and self.classes.contains(exp_ty.name) and not self.classes.get(exp_ty.name).is_class:
+            mut nt_got = hir_expr_type(e).name
+            if nt_got != exp_ty.name and nt_got != "" and self.classes.contains(nt_got) and not self.classes.get(nt_got).is_class and exp_ty.args.len == 0:
+                self.error("[E-5] Type mismatch: " + what + " expects '" + exp_ty.name + "' but is given a '" + nt_got + "' (distinct @value_type types do not convert into each other).\n      FIX: pass a '" + exp_ty.name + "', or convert explicitly, e.g. `" + exp_ty.name + "(x.field)`.")
         # `m: Mutex[int] = Mutex.init("s")` / ThreadLocal / RwLock / Atomic: the initial value must be a T
         if (exp_ty.name == "Mutex" or exp_ty.name == "RwLock" or exp_ty.name == "ThreadLocal" or exp_ty.name == "Atomic") and exp_ty.args.len == 1 and not self.classes.contains(exp_ty.name) and not _is_invalid_ptr(e as usize):
             match e.read():
@@ -2516,7 +2687,7 @@ extend Sema:
             ti = ti + 1
 
     pub def is_builtin_decorator(self, n: str) -> bool:
-        return n == "inline" or n == "noinline" or n == "hot" or n == "cold" or n == "staticmethod" or n == "property" or n == "kernel" or n == "device" or n == "entry" or n == "section" or n == "naked" or n == "interrupt" or n == "aligned" or n == "packed" or n == "union" or n == "value_type" or n == "allocator" or n == "calloc" or n == "realloc" or n == "free" or n == "copy" or n == "derive_eq" or n == "derive_clone" or n == "fast" or n == "unsafe_sendable" or n == "weak" or n == "used" or n == "noreturn" or n == "deprecated" or n == "test" or n == "export" or n == "output"
+        return n == "inline" or n == "noinline" or n == "hot" or n == "cold" or n == "staticmethod" or n == "property" or n == "kernel" or n == "device" or n == "entry" or n == "section" or n == "naked" or n == "interrupt" or n == "aligned" or n == "packed" or n == "union" or n == "value_type" or n == "allocator" or n == "calloc" or n == "realloc" or n == "free" or n == "copy" or n == "derive_eq" or n == "derive_clone" or n == "fast" or n == "unsafe_sendable" or n == "weak" or n == "used" or n == "noreturn" or n == "deprecated" or n == "test" or n == "export" or n == "output" or n == "must_use"
 
     # `Name[A, B](...)`: the number of explicit type arguments must match the generic parameters
     # declared by the class / function `Name`.
@@ -9772,11 +9943,20 @@ extend Sema:
         mut saved_async = self.in_async_fn
         self.in_async_fn = f.is_async
         mut saved_try_ok = self.fn_try_ok
+        mut saved_err_ty = self.cur_fn_err_ty
+        mut saved_tc_depth = self.try_catch_depth
+        mut saved_fn_throws = self.cur_fn_throws
+        self.cur_fn_throws = f.throws_ty as usize != 0 as usize and f.throws_ty.read().name != ""
+        self.try_catch_depth = 0
+        self.cur_fn_err_ty = Pointer[AstType](0)
         self.fn_try_ok = false
-        if f.throws_ty as usize != 0 as usize and f.throws_ty.read().name != "": self.fn_try_ok = true
+        if f.throws_ty as usize != 0 as usize and f.throws_ty.read().name != "":
+            self.fn_try_ok = true
+            self.cur_fn_err_ty = f.throws_ty
         if f.ret_ty as usize != 0 as usize:
             mut _rtn = f.ret_ty.read().name
             if _rtn == "Result" or _rtn == "Option": self.fn_try_ok = true
+            if _rtn == "Result" and f.ret_ty.read().args.len > 1 and self.cur_fn_err_ty as usize == 0 as usize: self.cur_fn_err_ty = f.ret_ty.read().args.get(1)
         self.current_func_name = f.name
         if f.name == "__del__" and self.current_class_name != "" and not f.is_extern: self.check_dtor(f)
         mut saved_func_generics = self.current_func_generics
@@ -10044,6 +10224,9 @@ extend Sema:
         # Restore async context and lifetime context
         self.in_async_fn = saved_async
         self.fn_try_ok = saved_try_ok
+        self.cur_fn_err_ty = saved_err_ty
+        self.try_catch_depth = saved_tc_depth
+        self.cur_fn_throws = saved_fn_throws
         self.current_func_name = ""
         self.current_func_generics = saved_func_generics
         self.current_func_constraints = saved_func_constraints
@@ -10114,7 +10297,7 @@ extend Sema:
         while _cdi < c.decorators.len:
             mut _cdn = c.decorators.get(_cdi).name
             if not self.decorator_names.contains(_cdn) and not self.is_builtin_decorator(_cdn):
-                self.error("[N-9] Unknown decorator '@" + _cdn + "' on class '" + c.name + "'.\n      FIX: check the spelling, or define it with `decorator " + _cdn + "(...)`. Class decorators: @value_type, @packed, @aligned, @union, @derive_eq, @derive_clone, @copy.")
+                self.error("[N-9] Unknown decorator '@" + _cdn + "' on class '" + c.name + "'.\n      FIX: check the spelling, or define it with `decorator " + _cdn + "(...)`. Class decorators: @value_type, @packed, @aligned, @union, @derive_eq, @derive_clone, @copy, @must_use.")
             _cdi = _cdi + 1
         mut hfields = Vec[HirField].init(4)
         mut i = 0
@@ -10489,8 +10672,10 @@ extend Sema:
                             if _tr_strlen(bare_n) == 1 and self.resolve(bare_n).name == "" and not self.is_known_type_name_strict(bare_n):
                                 self._dup_err(self._second_decl_line(self.current_line, bare_n, self.current_func_name == "", 1), "[N-3] name '" + bare_n + "' is not defined.\n      FIX: check the spelling, declare it with 'mut " + bare_n + " = ...', or remove this line.")
                         case _: pass
-                mut h_s_expr = box_hirstmt(HirStmt.SExpr(self.lower_expr(e)))
+                mut h_s_val = self.lower_expr(e)
+                mut h_s_expr = box_hirstmt(HirStmt.SExpr(h_s_val))
                 self.check_bare_method_stmt(h_s_expr)
+                self.check_must_use(h_s_val)
                 # Rule T-4: Result returned by throws-function must be handled
                 if e as usize != 0 as usize:
                     match e.read():
@@ -10914,6 +11099,16 @@ extend Sema:
                             _shi = _shi - 1
                 return box_hirstmt(HirStmt.SLet(name, ownership, is_mut, is_const, is_shared, ty, hval))
             case Stmt.SAssign(target, val):
+                # `_ = expr` (roadmap 4.4 discard idiom for a [F-8] must-use result): each one binds a
+                # fresh hidden immutable local (released at scope exit like any owned local), so
+                # several discards in one scope are not a [M-8] reassignment of `_`.
+                if target as usize != 0 as usize:
+                    match target.read():
+                        case Expr.EIdent(_ds_n):
+                            if _ds_n == "_" and self.resolve("_").name == "":
+                                self.pn_ctr = self.pn_ctr + 1
+                                return self.lower_stmt(box_stmt(Stmt.SAssign(box_expr(Expr.EIdent("_tr_discard" + self.pn_ctr.to_str())), val)))
+                        case _: pass
                 self.check_not_type_value(val)
                 # `(a, b) = f()` assigns into EXISTING names: an undeclared target would reach the C compiler
                 if target as usize != 0 as usize:
@@ -11667,7 +11862,9 @@ extend Sema:
             case Stmt.STry(try_body, catches, finally_b):
                 self.block_depth = self.block_depth + 1
                 self.open_block()
+                if catches.len > 0: self.try_catch_depth = self.try_catch_depth + 1
                 mut h_try_body = self.lower_block(try_body)
+                if catches.len > 0: self.try_catch_depth = self.try_catch_depth - 1
                 mut h_catches = Vec[Pointer[HirCatchClause]].init(catches.len)
                 mut k = 0
                 while k < catches.len:
@@ -11690,7 +11887,16 @@ extend Sema:
                 self.block_depth = self.block_depth - 1
                 self.close_block()
                 return box_hirstmt(HirStmt.STry(h_try_body, h_catches, h_finally_b))
-            case Stmt.SRaise(e): return box_hirstmt(HirStmt.SRaise(self.lower_expr(e)))
+            case Stmt.SRaise(e):
+                # [F-7] (--strict, roadmap 4.4): failure must be visible in the signature. A
+                # `raise` that can leave the function (no enclosing `try:`/`except`) needs
+                # `throws E`; an unrecoverable error is `panic(msg)` instead.
+                if self.strict_mode and not self.cur_fn_is_lib and self.closure_depth == 0 and self.try_catch_depth == 0 and self.current_func_name != "" and self.current_func_name != "__del__":
+                    mut f7_key = "F-7|" + self.current_file + ":" + str(self.current_line)
+                    if not self.cur_fn_throws and not self.warn_seen.contains(f7_key):
+                        self.warn_seen.insert(f7_key, true)
+                        self.error("[F-7] `raise` in '" + self.current_func_name + "', whose signature does not say it can fail (--strict).\n      FIX: declare it `def " + self.current_func_name + "(...) throws str -> T` (callers then handle the Result or use `?`), catch it in a `try:`/`except` here, or call `panic(msg)` for an unrecoverable error (an abort no `except` can catch).")
+                return box_hirstmt(HirStmt.SRaise(self.lower_expr(e)))
             case Stmt.SAssert(cond, msg):
                 mut _as_c = self.lower_expr(cond)
                 self.check_bool_ctx(_as_c, "an assert condition")
@@ -13706,6 +13912,17 @@ extend Sema:
                             # [H-1] `ClassName(...)` on a refcounted heap class allocates + ARC-tracks it.
                             if self.no_heap and self._is_rc_class(ato_n):
                                 self.check_no_heap("constructing heap class '" + ato_n + "'", "mark the class '@value_type' (stack; all-scalar fields), or place the instance in caller-owned memory via a Pointer[T]")
+                            if ato_n == "panic" and not self.fn_defs.contains("panic") and not self.extern_defs.contains("panic") and not self.is_local_var("panic"):
+                                if args.len != 1:
+                                    self.error("[E-4] 'panic()' takes exactly 1 argument (the message) but " + args.len.to_str() + " were given.\n      FIX: write `panic(\"what went wrong\")`.")
+                                else:
+                                    mut pn_arg = self.lower_expr(args.get(0))
+                                    mut pn_ty = hir_expr_type(pn_arg).name
+                                    if pn_ty != "str" and pn_ty != "" and pn_ty != "auto":
+                                        self.error("[E-5] Type mismatch: 'panic()' takes a str message, got '" + pn_ty + "'.\n      FIX: pass a message, e.g. `panic(f\"bad value {x}\")`.")
+                                    mut pn_args = Vec[Pointer[HirExpr]].init(1)
+                                    pn_args.push(pn_arg)
+                                    return box_hirexpr(HirExpr.ECall(box_hirexpr(HirExpr.EIdent("panic", AstType.init("void"), false)), pn_args, AstType.init("void")))
                             if ato_n == "await_timeout":
                                 if not self.in_async_fn:
                                     self.error("[C-4] 'await_timeout' used outside an async function.")
@@ -15898,6 +16115,12 @@ extend Sema:
                     self.error("[F-4] '?' used in '" + self.current_func_name + "', which neither throws nor returns a Result/Option. FIX: declare it 'def " + self.current_func_name + "(...) throws str -> T' (or return Result[T, E]), or handle the error with 'if r.is_err:' instead of '?'.")
                 mut hinner = self.lower_expr(inner)
                 mut inner_ty = hir_expr_type(hinner)
+                # Roadmap 4.4: `?` on a Result whose error type differs from the enclosing
+                # function's converts it through the target type's structural `from_error`
+                # hook (Rust's From); with no hook the mismatch is [F-6] (the Err payload
+                # would otherwise be reinterpreted as the wrong type).
+                if inner_ty.name == "Result" and inner_ty.args.len > 1 and self.closure_depth == 0 and self.cur_fn_err_ty as usize != 0 as usize:
+                    hinner = self._try_err_convert(hinner, inner_ty)
                 # ? extracts the Ok type from a Result[T,E]
                 mut ok_ty = AstType.init("void")
                 if inner_ty.name == "Result" and inner_ty.args.len > 0:
@@ -16063,7 +16286,7 @@ extend Sema:
     # class and does not shadow the global built-in.  Vec is intentionally absent:
     # it is the OOP class imported from core.vec, not a built-in.
     pub def is_reserved_keyword(self, name: str) -> str:
-        if name == "print" or name == "input": return "built-in I/O function"
+        if name == "print" or name == "input" or name == "panic": return "built-in I/O function"
         if name == "range": return "built-in range function"
         if name == "len": return "built-in len function"
         if name == "type": return "built-in type function"
@@ -16107,6 +16330,7 @@ extend Sema:
         match last_s.read():
             case Stmt.SReturn(_): return true
             case Stmt.SRaise(_): return true
+            case Stmt.SExpr(bpe): return _is_panic_call(bpe) and not self.fn_defs.contains("panic")
             case Stmt.SUnsafe(body): return self.block_returns(body)
             case Stmt.SIf(cond, then_b, elifs, else_b):
                 if else_b.stmts.len == 0: return false
