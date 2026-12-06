@@ -75,7 +75,7 @@ pub class MdNode:
     pub level:    int
     pub ordered:  bool
     pub start_n:  int           # ordered-list starting number
-    pub children: List[MdNode]
+    pub children: List[Box[MdNode]]
 
 extend MdNode:
     pub def _new(kind: int) -> MdNode:

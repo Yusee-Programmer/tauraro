@@ -100,7 +100,7 @@ pub class CliArgs:
     pub positional_names: Vec[str]
     pub positional_values: Vec[str]
     pub subcommand_name:  str        # "" when no subcommand matched
-    pub sub_holder:       Vec[CliArgs]   # 0 or 1 elements: nested parsed result for the matched subcommand
+    pub sub_holder:       Vec[Box[CliArgs]]   # 0 or 1 elements: the nested parsed result it owns (Box: a unique owner)
     pub help_requested:   bool
     pub version_requested: bool
 
@@ -253,7 +253,7 @@ pub class Cli:
     pub options:      Vec[CliOptionSpec]
     pub positionals:  Vec[CliPositionalSpec]
     pub sub_names:    Vec[str]
-    pub sub_apps:     Vec[Cli]
+    pub sub_apps:     Vec[Box[Cli]]   # subcommand apps this one owns (Box: unique owners)
 
 extend Cli:
     # Create a new CLI app. name is used in --help/usage text and error messages.

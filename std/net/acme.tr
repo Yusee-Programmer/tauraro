@@ -583,7 +583,9 @@ def _tls_responder_run(st: ref Shared[_Responder]) throws str -> bool:
     while j < len(entries):
         mut parts2 = entries[j].split_exact("\x01")
         if len(parts2) == 3:
-            base.add_route(parts2[0], "", cfgs[k])?
+            # cfgs[0] is the base config and already answers its own name; a config may not
+            # route to itself (TlsServerConfig routes are unique owners).
+            if k > 0: base.add_route(parts2[0], "", cfgs[k])?
             k = k + 1
         j = j + 1
     mut l = TlsListener.listen(st.host, st.port.load(), base)?

@@ -24,6 +24,7 @@ pub class AstType:
                           # (region) view. Erased to the inner type T for codegen;
                           # the flag + from_param drive borrow checking (L-1/M-2).
     pub is_mut_borrow: bool   # true specifically for `mut_ref T` (exclusive borrow)
+    pub is_unique: bool   # written `Box[T]` (roadmap 2.5): erased to T; a uniquely owned value ([S-2] skips it)
     pub array_size: int   # fixed-size array `[T; N]` -> N (element type in args[0]); 0 = not a fixed array
     pub is_throws: bool   # a `Result[R, E]` that spells `throws E -> R` in a function-value type or a
                           # closure literal's return type (so the closure body wraps `return`/`raise`
@@ -39,6 +40,7 @@ extend AstType:
         t.from_index = -1
         t.is_borrow = false
         t.is_mut_borrow = false
+        t.is_unique = false
         t.array_size = 0
         t.is_throws = false
         return t
@@ -53,6 +55,7 @@ extend AstType:
         t.from_index = -1
         t.is_borrow = false
         t.is_mut_borrow = false
+        t.is_unique = false
         return t
 
 pub class GenericConstraint:

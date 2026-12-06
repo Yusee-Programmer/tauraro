@@ -121,6 +121,7 @@ pub class Parser:
     # every identifier reference) so a local variable/parameter that happens
     # to share a name with some OTHER file's alias is never rewritten.
     pub import_aliases: Map[str, str]
+    pub user_box: bool          # this file declares its own `class/enum/type Box` (then Box[T] is not the builtin unique owner)
     pub pending_unsafe: bool    # an `unsafe` modifier was consumed before the next `def` (see take_unsafe_def)
     pub pub_globals: Vec[str]   # module-level `pub mut x = ...` / `pub x = ...` names (visible to other modules)
 
@@ -138,6 +139,23 @@ extend Parser:
         p.import_aliases = Map[str, str].init(8)
         p.pub_globals = Vec[str].init(0)
         p.pending_unsafe = false
+        p.user_box = false
+        mut ubi = 0
+        while ubi + 1 < tokens.len:
+            match tokens.get(ubi):
+                case Token.KwClass | Token.KwEnum:
+                    match tokens.get(ubi + 1):
+                        case Token.Ident(ubn):
+                            if ubn == "Box": p.user_box = true
+                        case _: pass
+                case Token.Ident(ubt):
+                    if ubt == "type":
+                        match tokens.get(ubi + 1):
+                            case Token.Ident(ubn2):
+                                if ubn2 == "Box": p.user_box = true
+                            case _: pass
+                case _: pass
+            ubi = ubi + 1
         p.decl_lines = Vec[int].init(16)
         return p
 
@@ -697,6 +715,14 @@ extend Parser:
                         self.pos = self.pos + 1
                     case _:
                         self.emit_diag("unclosed '[' in the type '" + name + "[...]'", "add the matching ']' after the type arguments.")
+                # Roadmap 2.5: the builtin unique owner `Box[T]` erases to T (same representation
+                # and ARC drop) with is_unique set; --strict checks that a Box is fed only fresh or
+                # moved values and lets [S-2] skip its edges. A file that declares its own
+                # `class Box` keeps it.
+                if name == "Box" and t.args.len == 1 and not self.user_box:
+                    mut ub = t.args.get(0).read()
+                    ub.is_unique = true
+                    return ub
                 return t
             case _:
                 pass

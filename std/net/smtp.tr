@@ -135,11 +135,11 @@ extend SmtpClient:
         c.port      = port
         c.use_tls   = true
         c._plain    = false
-        c.tls_opts  = opts
         c.connected = false
         c.last_code = 0
         c.last_text = ""
         mut r: Result[TlsStream, str] = TlsStream.connect_with(host, port, opts)
+        c.tls_opts  = opts
         if r.is_ok:
             c._tls = r.ok
             c.connected = true

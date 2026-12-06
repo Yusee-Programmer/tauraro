@@ -67,7 +67,7 @@ pub class TlsServerConfig:
     pub alpn: str
     _chain: str
     _key: str
-    _routes: List[TlsServerConfig]
+    _routes: List[Box[TlsServerConfig]]   # route configs this one owns (Box: unique owners; add_route refuses a route to itself)
 
 extend TlsServerConfig:
     # `cert_pem`: the certificate chain, leaf first (any number of
@@ -158,6 +158,7 @@ extend TlsServerConfig:
     # Calling set_alpn() afterwards drops the routes.
     pub def add_route(self, server_name: str, alpn: str, other: TlsServerConfig) throws str:
         if server_name.len() > 255 or alpn.len() > 63: raise("TLS server: route name too long")
+        if other._h as usize == self._h as usize: raise("TLS server: a configuration cannot route to itself")
         unsafe:
             # SAFETY: FFI call; every Pointer argument is a live buffer / str of at least the length passed with it.
             if trc_tls_server_config_route(self._h, server_name as Pointer[char], server_name.len(), alpn as Pointer[char], alpn.len(), other.handle()) != 0:

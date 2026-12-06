@@ -96,8 +96,8 @@ pub class CBVal:
     pub f_val:   float
     pub f_width: int     # preferred float width: 0 = shortest exact, 16, 32, 64
     pub s_val:   str     # BYTES / TEXT payload
-    pub items:   Vec[CBVal]   # ARRAY elements | MAP values | TAG content (1 element)
-    pub keys:    Vec[CBVal]   # MAP keys (parallel to items)
+    pub items:   Vec[Box[CBVal]]   # ARRAY elements | MAP values | TAG content (1 element)
+    pub keys:    Vec[Box[CBVal]]   # MAP keys (parallel to items)
 
 extend CBVal:
     pub def _new() -> CBVal:

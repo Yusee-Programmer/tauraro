@@ -42,13 +42,14 @@ extend LineStream:
         c.host = host
         c.use_tls = false
         c.timeout_ms = opts.timeout_ms
-        c.tls_opts = opts
         c._buf = ""
         c._has_tcp = false
         if tls:
             c.tls = TlsStream.connect_with(host, port, opts)?
             c.use_tls = true
+            c.tls_opts = opts
             return c
+        c.tls_opts = opts
         c.tcp = TcpStream.connect(host, port)
         c._has_tcp = true
         if not c.tcp.is_connected(): raise(f"connect to {host}:{port} failed")

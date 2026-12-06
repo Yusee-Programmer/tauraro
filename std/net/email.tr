@@ -1041,7 +1041,7 @@ pub class MimePart:
     pub ctype:    MediaType
     pub body:     str            # leaf: payload with the transfer encoding removed
     pub raw_body: str            # body as it appeared on the wire
-    pub parts:    List[MimePart]
+    pub parts:    List[Box[MimePart]]   # a tree: each part owns its sub-parts (unique owners, roadmap 2.5)
     pub preamble: str
     pub epilogue: str
 

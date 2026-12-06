@@ -133,7 +133,7 @@ pub class PVal:
     pub s_val: str
     pub s_len: int          # explicit byte length of s_val (embedded-NUL-safe;
                              # NEVER re-derive this via strlen — see init_str_n)
-    pub items: Vec[PVal]   # list elements, OR map values (parallel to keys)
+    pub items: Vec[Box[PVal]]   # list elements, OR map values (parallel to keys)
     pub keys:  Vec[str]    # map keys (parallel to items); empty for a list
 
 extend PVal:

@@ -2535,17 +2535,17 @@ class _SelSimple:
     pub ci: bool
     pub a: int
     pub b: int
-    pub sub: List[_SelComplex]
+    pub sub: List[Box[_SelComplex]]
 
 class _SelCompound:
-    pub simples: List[_SelSimple]
+    pub simples: List[Box[_SelSimple]]
     pub comb: int          # combinator to the previous compound: 0 none, 1 descendant, 2 '>', 3 '+', 4 '~'
 
 class _SelComplex:
-    pub parts: List[_SelCompound]
+    pub parts: List[Box[_SelCompound]]
 
 pub class HtmlSelector:
-    pub items: List[_SelComplex]
+    pub items: List[Box[_SelComplex]]
     pub ok: bool
     pub error: str
     pub source: str

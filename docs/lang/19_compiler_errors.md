@@ -65,7 +65,8 @@ category, with its cause, a triggering example, and the fix.
 | [N-4] | Name | Unknown type in an annotation |
 | [G-2] | Generics | A type parameter cannot be inferred from the arguments |
 | [S-1] | Shared | `Shared[Self]` field creates a reference cycle |
-| [S-2] | Shared | A strong-ownership **cycle** among reference-counted classes (would leak). Break it with `Pointer[T]` or `Weak[T]` (non-owning edges). `--strict` only |
+| [S-2] | Shared | A strong-ownership **cycle** among reference-counted classes (would leak). Break it with `Pointer[T]` or `Weak[T]` (non-owning edges), or make tree edges `Box[T]` (unique owners). `--strict` only |
+| [S-3] | Shared | A `Box[T]` (unique owner) is given a value that is still owned elsewhere: a field / element read, a `ref` borrow or a `.clone()`. `--strict` only |
 | [I-1] | Interface / Init | (1) `implements` an undefined interface; (2) variable used before assignment |
 | [I-2] | Interface / Init | (1) Class missing an interface method; (2) variable not initialized on all paths; (3) collection / class-typed field used before it is set |
 | [I-3] | Interface | Method signature doesn't match the interface |
@@ -1379,12 +1380,37 @@ class B:
 ```
 
 **FIX:** Turn one edge of the cycle into a `Weak[T]` (safe, upgradable) or a
-`Pointer[T]` (raw, non-owning) field.
+`Pointer[T]` (raw, non-owning) field. For a tree (a node owning its children:
+`kids: List[Node]`, `left: Option[Node]`), write the child edges as `Box[Node]`:
+a `Box` is a unique owner, so its edges cannot close a cycle and `[S-2]` skips them
+(`[S-3]` checks that each Box is fed a uniquely owned value).
+
+```python
+class Tree:
+    pub v: int
+    pub left: Option[Box[Tree]]
+    pub kids: List[Box[Tree]]
+
+root.kids.append(Box(node(4)))       # a fresh value moves in
+root.left = Option.Some(Box(a))      # a local moves in; using `a` afterwards is [M-1]
+```
 
 > **Leaks under `--strict`.** `[S-2]` + `[U-1]` (no unmanaged allocation) remove
 > the cycle and manual-allocation leak sources. Collections are not refcounted yet,
 > so a `--strict` program can still leak a collection whose ownership the compiler
 > cannot track (see [Known Soundness Gaps](advanced/10_known_soundness_gaps.md), G-04).
+
+### [S-3] A `Box` Given a Shared Value (`--strict`)
+
+**Message:** `Box(...) takes a uniquely owned value, but this is a field read (the object still owns it), so two owners would share the object.`
+
+**Cause:** `Box[T]` is the unique owner that lets `[S-2]` treat tree edges as acyclic. That
+holds only if nothing else owns the boxed object, so a Box (`Box(x)`, a `Box[T]` field, an
+`Option[Box[T]]` field) must be given a fresh value or a local that the store moves in — not
+a field or element read, a `ref` borrow, or a `.clone()` (each leaves another owner).
+
+**FIX:** move a local in and stop using it, build a fresh value, or use `Shared[T]` when the
+object really has several owners.
 
 ---
 

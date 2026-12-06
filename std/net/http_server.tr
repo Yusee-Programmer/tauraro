@@ -970,7 +970,7 @@ extend HttpServer:
     # multiple TCP segments (a single recv() is not guaranteed to be complete).
     # Note: text-protocol oriented (JSON/forms/HTML); a body containing NUL
     # bytes is truncated by the string representation.
-    def _read_full(self, stream: TcpStream) -> str:
+    def _read_full(self, stream: mut ref TcpStream) -> str:
         # Fast path: a single recv() that already holds the whole request -- the
         # common case for small keep-alive requests. The recv buffer IS the raw
         # request, so return it directly: no StringBuilder, no to_owned() copies.
@@ -1032,7 +1032,7 @@ extend HttpServer:
     # Returns an HttpRequest with an empty `method` if the client closed the
     # connection (or sent garbage with no header terminator) - callers should
     # treat that as "no more requests on this connection".
-    pub def read_next(self, stream: TcpStream) -> HttpRequest:
+    pub def read_next(self, stream: mut ref TcpStream) -> HttpRequest:
         mut raw = HttpServer._read_full(self, stream)
         if Str.len(raw) == 0:
             # _read_full's only empty-length return is TcpStream.recv()'s
@@ -1065,7 +1065,7 @@ extend HttpServer:
     # Like read_next(), but parses into an EXISTING request object (keep-alive
     # reuse) instead of allocating a new one. Returns false when the connection
     # closed or sent garbage (caller should stop serving it), true otherwise.
-    pub def read_next_into(self, stream: TcpStream, req: HttpRequest) -> bool:
+    pub def read_next_into(self, stream: mut ref TcpStream, req: HttpRequest) -> bool:
         mut raw = HttpServer._read_full(self, stream)
         if Str.len(raw) == 0:
             # See the identical comment in read_next() above: this is the

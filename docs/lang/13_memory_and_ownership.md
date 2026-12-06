@@ -638,6 +638,33 @@ shared s = Counter.init(0)
 
 ---
 
+## Unique Owners: `Box[T]`
+
+`Box[T]` says "this field owns its value, and nothing else does". It has the same
+representation as `T` (an ARC reference, dropped the same way) and reads like a `T`: fields
+and methods are used directly, and `Box(x)` builds one from `x`.
+
+```python
+class Tree:
+    pub v: int
+    pub left: Option[Box[Tree]]
+    pub kids: List[Box[Tree]]
+
+mut a = node(2)
+root.left = Option.Some(Box(a))       # `a` moves into the box
+root.kids.append(Box(node(4)))        # a fresh value
+```
+
+Under `--strict` this is what lets a tree pass the cycle check `[S-2]`: a strong edge
+`Tree -> Tree` is normally a possible leak, but a `Box` edge is a unique owner, so Box
+edges form a tree. To keep that true, `[S-3]` rejects giving a Box a value that is still
+owned elsewhere (a field or element read, a `ref` borrow, a `.clone()`), and `[M-1]`
+rejects using a local after it was moved into a Box. In default mode `Box[T]` is checked
+like `T` (the ARC floor keeps it safe either way). A module that declares its own
+`class Box` keeps its class.
+
+---
+
 ## Destructors: `__del__`
 
 ### When to Use

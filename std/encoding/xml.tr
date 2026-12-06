@@ -47,7 +47,7 @@ pub class XmlElement:
     pub text_val:  str          # direct text content (concatenated)
     pub attr_keys: Vec[str]
     pub attr_vals: Vec[str]
-    pub kids:      Vec[XmlElement]
+    pub kids:      Vec[Box[XmlElement]]
 
 extend XmlElement:
     pub def _new(tag: str) -> XmlElement:

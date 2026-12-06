@@ -3753,6 +3753,26 @@ extend Sema:
                     pi = pi + 1
             si = si + 1
 
+    # Roadmap 2.5 [S-3] (--strict): a value put into a unique owner (`Box(x)`, a `Box[T]` field)
+    # must not still be owned elsewhere: a fresh value (a call / constructor / literal) or a
+    # local / by-value parameter that the store moves ([M-1] then forbids reusing it). A field or
+    # element read, a `.clone()` (another reference to the same object) or a `ref` parameter
+    # would let two owners share it, so the Box edges could close a cycle.
+    pub def _check_unique_source(self, e: Pointer[Expr], what: str):
+        if e as usize == 0 as usize: return
+        mut bad = ""
+        match e.read():
+            case Expr.EPropAccess(_, _): bad = "a field read (the object still owns it)"
+            case Expr.EIndex(_, _): bad = "an element read (the collection still owns it)"
+            case Expr.EMethodCall(_, um, _):
+                if um == "clone": bad = "a `.clone()` (another reference to the same object)"
+            case Expr.EIdent(un):
+                mut us = self.resolve(un)
+                if us.name != "" and us.ty as usize != 0 as usize and us.ty.read().is_borrow: bad = "a `ref` borrow"
+            case _: pass
+        if bad != "":
+            self.error("[S-3] " + what + " takes a uniquely owned value, but this is " + bad + ", so two owners would share the object.\n      FIX: move a local in (`Box(x)` and stop using x), build a fresh value, or use Shared[T] when the object really has several owners.")
+
     # Roadmap 2.2: true for a class declared with region parameters (`class C from r:`).
     pub def _is_region_class(self, n: str) -> bool:
         if not self.classes.contains(n): return false
@@ -4800,6 +4820,9 @@ extend Sema:
         # A parent-pointer / back-reference via `ref` (e.g. templa's `Context.parent:
         # ref Context`) is the canonical safe way to break an ownership cycle.
         if ft.is_borrow: return
+        # Roadmap 2.5: a `Box[T]` edge is a unique owner. --strict feeds a Box only fresh or
+        # moved values ([S-3]) and moves are checked ([M-1]), so the Box edges form a tree.
+        if ft.is_unique: return
         if n == "Pointer" or n == "Weak": return
         # Option / Result / Tuple and the builtin wrappers hold their payload(s) STRONGLY:
         # a cycle routed through them (`next: Option[Node]`, `(int, Node)`, `Box[Node]`,
@@ -4882,7 +4905,7 @@ extend Sema:
                 # cycle closes back to start.
                 if not reported.contains(start):
                     reported.insert(start, true)
-                    self.error("[S-2] class '" + start + "' is part of a strong reference CYCLE (via '" + cur + "' -> '" + nxt + "'), which reference counting cannot reclaim — it would leak.\n      FIX: make one back-edge non-owning with 'Weak[" + start + "]' (a weak reference) or 'Pointer[" + start + "]' (raw, manual).")
+                    self.error("[S-2] class '" + start + "' is part of a strong reference CYCLE (via '" + cur + "' -> '" + nxt + "'), which reference counting cannot reclaim — it would leak.\n      FIX: make one back-edge non-owning with 'Weak[" + start + "]' (a weak reference) or 'Pointer[" + start + "]' (raw, manual); for a tree (a node owning its children), write the child edges as 'Box[" + nxt + "]' (a unique owner).")
             elif not on_path.contains(nxt):
                 on_path.insert(nxt, true)
                 self._cycle_dfs(nxt, start, on_path, reported, depth + 1)
@@ -5615,6 +5638,22 @@ extend Sema:
                     mb_pi = mb_pi + 1
             case _: pass
         return ""
+
+    # The declared type of `obj.field` for a local / self of a known user class ("" name otherwise).
+    pub def _field_decl_type(self, obj: Pointer[Expr], field: str) -> AstType:
+        mut nothing = AstType.init("")
+        if obj as usize == 0 as usize: return nothing
+        mut cls_name = ""
+        match obj.read():
+            case Expr.EIdent(fo):
+                if fo == "self":
+                    cls_name = self.current_class_name
+                else:
+                    mut fs = self.resolve(fo)
+                    if fs.name != "" and fs.ty as usize != 0 as usize: cls_name = fs.ty.read().name
+            case _: pass
+        if cls_name == "": return nothing
+        return self.find_field_type(cls_name, field)
 
     pub def field_is_borrow(self, obj: Pointer[Expr], field: str) -> bool:
         if obj as usize == 0 as usize: return false
@@ -11374,6 +11413,20 @@ extend Sema:
                                 if self.family_mismatch(_as_sym.firm, _as_af):
                                     self.error("[E-5] Type mismatch: '" + _as_n + "' holds " + self.family_word(_as_sym.firm) + " but is assigned " + self.family_word(_as_af) + ".\n      FIX: assign a value of the same type, or declare a new variable.")
                         case _: pass
+                # Roadmap 2.5 [S-3] (--strict): a `Box[T]` field takes only a uniquely owned value.
+                if self.strict_mode and target as usize != 0 as usize and not self.cur_fn_is_lib:
+                    match target.read():
+                        case Expr.EPropAccess(u_obj, u_field):
+                            mut u_ft = self._field_decl_type(u_obj, u_field)
+                            if u_ft.is_unique: self._check_unique_source(val, "the `Box` field '" + u_field + "'")
+                            elif u_ft.name == "Option" and u_ft.args.len == 1 and u_ft.args.get(0).read().is_unique and val as usize != 0 as usize:
+                                match val.read():
+                                    case Expr.EMethodCall(_, u_m, u_a):
+                                        if u_m == "Some" and u_a.len == 1: self._check_unique_source(u_a.get(0), "the `Option[Box]` field '" + u_field + "'")
+                                    case Expr.ECall(_, u_a2):
+                                        if u_a2.len == 1: self._check_unique_source(u_a2.get(0), "the `Option[Box]` field '" + u_field + "'")
+                                    case _: pass
+                        case _: pass
                 # [L-5] (--strict): storing freshly-built (owned) data into a `ref`
                 # (borrow) field — the field is meant to hold a borrow, not own.
                 if self.strict_mode and target as usize != 0 as usize:
@@ -13981,6 +14034,18 @@ extend Sema:
                         un_ty = inner_ty.args.get(0).read()
                 return box_hirexpr(HirExpr.EUnaryOp(op, hexpr_inner, un_ty))
             case Expr.ECall(callee, args):
+                # Roadmap 2.5: `Box(x)` builds the builtin unique owner; Box[T] erases to T, so it
+                # is x itself (ownership moves in). --strict: x must be fresh or moved ([S-3]).
+                if callee as usize != 0 as usize and not self.classes.contains("Box"):
+                    match callee.read():
+                        case Expr.EIdent(bx_n):
+                            if bx_n == "Box" and self.resolve("Box").kind != SymbolKind.SVariable and self.resolve("Box").kind != SymbolKind.SFunction:
+                                if args.len != 1:
+                                    self.error("[E-4] 'Box()' takes exactly 1 argument (the value it owns) but " + str(args.len) + " were given.\n      FIX: write Box(value).")
+                                    return box_hirexpr(HirExpr.ELitInt(0, AstType.init("int")))
+                                if self.strict_mode and not self.cur_fn_is_lib: self._check_unique_source(args.get(0), "Box(...)")
+                                return self.lower_expr(args.get(0))
+                        case _: pass
                 # `C(args)` IS `C.init(args)` (check_static_call already checks it that way): lower it
                 # as that call, so the arguments reach `init` instead of being dropped by the
                 # zero-initialising `C()` (which printed 0 / an empty string, silently).

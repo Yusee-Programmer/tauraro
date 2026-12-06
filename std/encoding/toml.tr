@@ -37,7 +37,7 @@ pub class TomlValue:
     pub i_val: int
     pub f_val: float
     pub s_val: str
-    pub items: Vec[TomlValue]   # array items OR table values (owned children)
+    pub items: Vec[Box[TomlValue]]   # array items OR table values (owned children)
     pub keys:  Vec[str]         # table keys (parallel to items)
 
 extend TomlValue:

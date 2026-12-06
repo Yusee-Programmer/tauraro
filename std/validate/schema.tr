@@ -183,9 +183,9 @@ pub class Schema:
     pub kind:        int
     pub rules:       List[Rule]
     pub field_names:  List[str]      # object composition: parallel to field_schemas
-    pub field_schemas: List[Schema]
+    pub field_schemas: List[Box[Schema]]
     pub has_items:    bool            # array composition
-    pub item_schema:  Schema
+    pub item_schema:  Box[Schema]
 
 extend Schema:
     def _new(kind: int) -> Schema:
