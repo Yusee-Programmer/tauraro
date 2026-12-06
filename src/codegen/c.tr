@@ -2610,7 +2610,8 @@ pub class CGenerator:
         if not self.classes.contains(cn): return false
         if self.value_types.contains(cn): return false
         if self.enums.contains(cn): return false
-        if self.classes.get(cn).generics.len > 0: return false
+        # A generic class (`Box2[T]`) is no different: its monomorphized instances are
+        # allocated with the same refcount header (bug log D1-4).
         if not self.has_method(cn, "free"): return false
         return not self.class_free_frees_self(cn)
 
@@ -8578,6 +8579,10 @@ pub class CGenerator:
                         return mono_name + "_" + gmethod_c + "(" + self.gen_args(args) + ")"
                     if obj_s == class_name:
                         return mono_name + "_" + gmethod_c + "(" + self.gen_args(args) + ")"
+                    # explicit `x.free()` on a generic user-free() class: run it, then release
+                    # the struct too, exactly like a non-generic class (bug log #16 / D1-4).
+                    if method == "free" and args.len == 0 and self.user_free_releases_struct(class_name):
+                        return "({ __auto_type _fo = " + obj_s + "; " + mono_name + "_" + gmethod_c + "(_fo); _tr_obj_release(_fo, NULL); })"
                     mut ms = mono_name + "_" + gmethod_c + "(" + obj_s
                     if args.len > 0: ms = ms + ", " + self.gen_args(args)
                     return ms + ")"
@@ -8711,7 +8716,9 @@ pub class CGenerator:
                 # field alias when an early `return` follows it (fixed in sema's alias pre-scan,
                 # tests/lang/104_alias_assign_no_free.tr); fold this into early returns once the
                 # seed is regenerated.
-                mc_out = "({ " + class_name + "* _fo = " + obj_s + "; " + dispatch_name + "(_fo); _tr_obj_release(_fo, NULL); })"
+                mut _fo_cty = class_name + "*"
+                if self.classes.contains(class_name) and self.classes.get(class_name).generics.len > 0: _fo_cty = "__auto_type"
+                mc_out = "({ " + _fo_cty + " _fo = " + obj_s + "; " + dispatch_name + "(_fo); _tr_obj_release(_fo, NULL); })"
             return mc_out
 
         if self.enums.contains(class_name):

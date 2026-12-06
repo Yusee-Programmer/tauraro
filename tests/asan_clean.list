@@ -57,3 +57,7 @@ tests/lang/158_destructors.tr
 tests/lang/159_raii_file.tr
 tests/regression/dict_coll_value_borrow.tr
 tests/regression/coll_rc_nested.tr
+tests/lang/171_alloc_method_ret.tr
+tests/lang/172_user_fn_intrinsic_names.tr
+tests/lang/173_enum_method_ret.tr
+tests/lang/176_generic_user_free.tr

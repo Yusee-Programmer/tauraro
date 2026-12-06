@@ -91,6 +91,7 @@ there is no deprecation period.
 
 ### Fixed
 
+- A generic class with a user `free()` has its struct released after free() runs (scope exit and explicit `x.free()`), like a non-generic class; it leaked. Full drop glue for generic classes without `free()` is still open (roadmap Phase 1). Bug log D1-4 (partial).
 - User-`free()` class locals: `return a.get_n()` skipped the local's free() and release (leak; now released after the value is computed, outside loops), and a local bound to a method returning a borrow of a container element (`return self.items.get(i)`) was freed through the alias (use-after-free). Bug log D1-5/N1-3.
 - `tauraroc --run` after `--emit c` of a changed file ran the previous program: the C was written without compiling and the next build reused the stale cached object for the identical C text. A changed C file now drops its cached object. Driver checks cover this and the failed-build case. Bug log S1-4/D1-6.
 - A module-level `const`/`mut` global is usable inside the methods of a generic class: the monomorphized bodies in tauraro_types.h preceded its declaration (`undeclared` C error), and an assignment to a global from one declared a shadowing local. Bug log D1-2.
