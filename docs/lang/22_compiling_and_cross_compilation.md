@@ -244,7 +244,8 @@ backends — see the note above — so array-heavy firmware stays heap-free ever
 | Command | Meaning |
 |---|---|
 | `tauraroc fmt [-w] <file>` | Format source (to stdout, or in place with `-w`). |
-| `tauraroc lint <file>` | Analyze and report warnings/errors (like `--check`). |
+| `tauraroc lint <file> [-A/-W/-D <lint>]` | `--check`, then the named lints ([26 — Lints](26_lints.md)). |
+| `tauraroc audit <file\|dir> [--json] [--forbid]` | Unsafe-surface report per module, dependencies included ([25 — audit](25_audit.md)). |
 | `tauraroc doc <file-or-dir>... [-o DIR] [--html]` | API documentation from source: every `pub const` / `def` / `class` (fields and `extend` methods) / `enum` / `interface` with the comment block above it and the module's leading comment. Markdown on stdout, or one page per module plus an index in `DIR` (`--html` writes HTML, default `docs/api`). |
 | `tauraroc cov <file> [--lcov FILE] [--include-std] [options]` | Build with coverage instrumentation, run, and print per-file line coverage with the missed lines; `--lcov` also writes an LCOV tracefile (for genhtml, Codecov, editors). `std/` modules are left out unless `--include-std`. |
 | `tauraroc --version` | Print the compiler version. |

@@ -11,6 +11,11 @@ there is no deprecation period.
 
 ## [Unreleased]
 
+### Tooling
+
+- **`tauraroc audit`** (roadmap 5.4): a cargo-geiger-style report of the unsafe surface of a program and everything it imports, per module (root, user modules, `packages/`, std): `unsafe:` blocks, `unsafe def`, `UnsafeSendable`, honoured `# @trusted` pragmas, `extern "C"` functions, C shims, raw `Pointer` sites and `asm`. Table output, `--json` (documented schema), `--sites`, `--std`, a directory mode (`tauraroc audit std/`) and `--forbid` (exit 1 when code outside std uses unsafe code). Gated by `scripts/audit_check.sh`. See `docs/lang/25_audit.md`.
+- **Lint framework** (roadmap 5.4): `tauraroc lint` is no longer an alias for `--check`. After the normal checks it runs named lints — `unused_variable`, `unused_import`, `shadowing`, `unreachable_code`, `needless_clone`, `mutable_global`, `unused_result` — each allow/warn/deny via `-A/-W/-D <lint>` (or `--allow=/--warn=/--deny=`, `all`) and per-file `# lint: allow(...)` pragmas (a trailing pragma silences one line). Denied lints exit 1. Default builds and `--check` print exactly what they did before. Gated by `scripts/lint_check.sh`. See `docs/lang/26_lints.md`.
+
 ### Changed
 
 - An `unsafe:` body is a block scope: a name declared inside it ends with the block, and using it afterwards is `[N-3]` (it used to compile, and when the name matched a function it compiled to the wrong C). Declare the variable before the block and assign it inside. Breaking (pre-1.0).

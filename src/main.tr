@@ -11,6 +11,8 @@ from pjobs import pjobs_run, pjobs_workers, PendingShims
 from lexer import Lexer
 from parser import Parser, _nth_source_line, _clip_line
 from explain import explain_code, explain_all_codes
+from lint import lint_config_new, lint_set, lint_list_text, run_lints, LINT_ALLOW, LINT_WARN, LINT_DENY
+from audit import AuditRow, audit_new_row, audit_scan_source, audit_json, audit_table, audit_collect_dir, audit_row_unsafe
 from diag import c_red, c_yellow, c_green, c_cyan, c_dim, c_bold, spaces, repeat_char, first_quoted, col_of, loc_file, loc_line
 from sema import Sema
 from infer import infer_return_types
@@ -32,6 +34,8 @@ from hir import HirProgram
 extern "C":
     def _tr_is_windows() -> bool
     def _tr_is_macos_arm64() -> bool
+    def _tr_dir_exists(path: str) -> bool
+    def _tr_eprint(s: str)
     def _tr_file_delete(path: str) -> int
     def _tr_getenv(name: str) -> str
     def _tr_setenv(name: str, value: str) -> int   # set an env var for THIS process + its children (used to put bundled zig on PATH)
@@ -82,7 +86,8 @@ pub def print_version():
 pub def print_usage():
     print("Usage: tauraroc <file.tr> [options]")
     print("       tauraroc fmt [-w|--check] <file.tr>   Format source (stdout, -w in place, --check: exit 1 if it would change)")
-    print("       tauraroc lint <file.tr>       Analyze and report warnings/errors")
+    print("       tauraroc lint <file.tr> [-A|-W|-D <lint>]   Check, then run the named lints (tauraroc lint --lints lists them)")
+    print("       tauraroc audit <file.tr|dir>... [--json] [--sites] [--std] [--forbid]   Count unsafe code per module (incl. dependencies)")
     print("       tauraroc doc <file|dir>... [-o DIR] [--html]   API docs (Markdown to stdout, or files in DIR)")
     print("       tauraroc cov <file.tr> [--lcov FILE] [--include-std]   Run with line coverage and report it")
     print("       tauraroc bindgen <hdr.h>      Generate FFI bindings from a C header (-o out.tr)")
@@ -2008,6 +2013,154 @@ pub def run_fmt(path0: str, write_in_place: bool, check: bool):
         # Avoid print()'s extra newline (formatted already ends in one).
         _tr_print_raw(formatted)
 
+# The module search path of a normal build (binary-relative std/packages, CWD packages/, TAURARO_PATH).
+pub def add_default_search_paths(resolver: ModuleResolver):
+    mut bin_dir = strip_trailing_sep_inline(_tr_exe_dir())
+    resolver.add_search_path(bin_dir)
+    resolver.add_search_path(bin_dir + "/std")
+    resolver.add_search_path(bin_dir + "/packages")
+    resolver.add_search_path(bin_dir + "/packages/sites")
+    resolver.add_search_path("packages")
+    resolver.add_search_path("packages/sites")
+    mut tauraro_path_env = _tr_getenv("TAURARO_PATH")
+    if tauraro_path_env != "":
+        mut ep_count = count_path_env_entries(tauraro_path_env)
+        mut epi = 0
+        while epi < ep_count:
+            resolver.add_search_path(get_path_env_entry(tauraro_path_env, epi))
+            epi = epi + 1
+
+# Kind of a loaded module for the audit report.
+pub def audit_kind_of(resolver: ModuleResolver, path: str, is_root: bool) -> str:
+    if is_root: return "root"
+    if resolver._path_is_lib(path): return "std"
+    if path.index_of("packages/") >= 0 or path.index_of("packages\\") >= 0: return "package"
+    if resolver._under_tauraro_dir(path, "src") or resolver._under_tauraro_dir(path, "tools"): return "compiler"
+    return "user"
+
+# `tauraroc audit <file.tr|dir>... [--json] [--sites] [--std] [--forbid] [-o FILE]`
+pub def run_audit_cmd(args: Vec[str]) -> int:
+    mut inputs = Vec[str].init(4)
+    mut as_json = false
+    mut with_sites = false
+    mut show_std = false
+    mut forbid = false
+    mut out_path = ""
+    mut k = 2
+    while k < args.len:
+        mut a = args.get(k)
+        if a == "--json": as_json = true
+        elif a == "--sites": with_sites = true
+        elif a == "--std": show_std = true
+        elif a == "--forbid": forbid = true
+        elif a == "-o" and k + 1 < args.len:
+            out_path = args.get(k + 1)
+            k = k + 1
+        elif not str_starts_with(a, "-"): inputs.push(a)
+        else:
+            print(c_red("error") + ": unknown audit option '" + a + "'")
+            return 2
+        k = k + 1
+    if inputs.len == 0:
+        print("error: audit requires a file or directory: tauraroc audit <file.tr|dir>... [--json] [--sites] [--std] [--forbid] [-o FILE]")
+        return 2
+    mut rows = Vec[AuditRow].init(64)
+    mut seen = Map[str, bool].init(64)
+    mut root_label = ""
+    mut ii = 0
+    while ii < inputs.len:
+        mut inp = inputs.get(ii)
+        if root_label != "": root_label = root_label + " "
+        root_label = root_label + inp
+        mut resolver = ModuleResolver.init()
+        if _tr_dir_exists(inp):
+            # A directory: every .tr file under it, each as its own module (no import resolution).
+            mut files = Vec[str].init(64)
+            audit_collect_dir(strip_trailing_sep_inline(inp), files)
+            mut fi = 0
+            while fi < files.len:
+                mut fp = files.get(fi)
+                if not seen.contains(fp):
+                    seen.insert(fp, true)
+                    mut src = read_file(fp)
+                    mut kind = audit_kind_of(resolver, fp, false)
+                    if kind == "root": kind = "user"
+                    mut trusted = resolver._path_is_lib(fp)
+                    mut rel = fp.slice(inp.len(), fp.len())
+                    while rel.starts_with("/"): rel = rel.slice(1, rel.len())
+                    if rel.ends_with(".tr"): rel = rel.slice(0, rel.len() - 3)
+                    mut row = audit_new_row(rel.replace("/", "."), fp, kind, trusted)
+                    audit_scan_source(row, src)
+                    if row.pragma and (trusted or resolver._under_tauraro_dir(fp, "src") or resolver._under_tauraro_dir(fp, "tools")): row.trusted = true
+                    rows.push(row)
+                fi = fi + 1
+        else:
+            mut path = inp
+            if not file_exists(path) and not str_ends_with_dot_tr(path): path = path + ".tr"
+            if not file_exists(path):
+                print(c_red("error") + ": cannot read " + inp + ": no such file or directory")
+                return 2
+            add_default_search_paths(resolver)
+            resolver.resolve_main(path)
+            mut ie_k = 0
+            while ie_k < resolver.import_errors.len:
+                _tr_eprint("warning: " + resolver.import_errors.get(ie_k))
+                ie_k = ie_k + 1
+            if resolver.parse_errors > 0:
+                print(c_red("error") + ": " + resolver.parse_errors.to_str() + " parse error(s); the audit needs a parsable program.")
+                return 2
+            mut li = 0
+            while li < resolver.loaded_paths.len:
+                mut fp = resolver.loaded_paths.get(li)
+                if not seen.contains(fp):
+                    seen.insert(fp, true)
+                    mut is_root = li == 0
+                    mut name = resolver.loaded_mods.get(li)
+                    if is_root:
+                        name = resolver.base_of_path(fp)
+                        if name.ends_with(".tr"): name = name.slice(0, name.len() - 3)
+                    mut row = audit_new_row(name, fp, audit_kind_of(resolver, fp, is_root), resolver.loaded_trusted.get(li))
+                    audit_scan_source(row, read_file(fp))
+                    rows.push(row)
+                li = li + 1
+        ii = ii + 1
+    mut text = ""
+    if as_json: text = audit_json(root_label, rows, with_sites)
+    else:
+        text = audit_table(root_label, rows, show_std)
+        if with_sites:
+            mut sb = StringBuilder.init(1024)
+            sb.append(text)
+            sb.append("\nSites:\n")
+            mut ri = 0
+            while ri < rows.len:
+                mut r = rows.get(ri)
+                if r.kind != "std" or show_std:
+                    mut si = 0
+                    while si < r.sites.len:
+                        sb.append("  " + r.sites.get(si) + "\n")
+                        si = si + 1
+                ri = ri + 1
+            text = sb.to_owned()
+            sb.free()
+    if out_path != "": write_file(out_path, text)
+    else: _tr_print_raw(text)
+    if forbid:
+        # --forbid: fail when any non-std module uses unsafe code or is trusted (cargo-geiger --forbid-only).
+        mut bad = 0
+        mut fi2 = 0
+        while fi2 < rows.len:
+            mut r = rows.get(fi2)
+            if r.kind != "std" and r.kind != "compiler" and (audit_row_unsafe(r) > 0 or r.trusted):
+                if bad == 0: print(c_red("error") + ": --forbid: unsafe code outside the standard library:")
+                mut tnote = ""
+                if r.trusted: tnote = " (trusted module)"
+                print("  " + r.path + ": " + audit_row_unsafe(r).to_str() + " unsafe site(s)" + tnote)
+                bad = bad + 1
+            fi2 = fi2 + 1
+        if bad > 0: return 1
+    return 0
+
 # --- Main entry point ---------------------------------------------------------
 
 pub def main(args: Vec[str]):
@@ -2048,7 +2201,9 @@ pub def main(args: Vec[str]):
     mut subcmd = ""
     if args.len >= 2:
         mut a1 = args.get(1)
-        if a1 == "fmt" or a1 == "lint" or a1 == "bindgen" or a1 == "doc" or a1 == "cov": subcmd = a1
+        if a1 == "fmt" or a1 == "lint" or a1 == "bindgen" or a1 == "doc" or a1 == "cov" or a1 == "audit": subcmd = a1
+    if subcmd == "audit":
+        _tr_exit(run_audit_cmd(args))
     if subcmd == "bindgen":
         # tauraroc bindgen <header.h> [-o out.tr] [--cc <compiler>] [-h cpp]  -> FFI bindings.
         # Default binds a C header; `-h cpp` binds a C++ header (auto-generates a C++->C shim
@@ -2185,9 +2340,13 @@ pub def main(args: Vec[str]):
     # warnings/errors without producing an executable (like --check, but framed
     # as linting). Skip the leading "lint" token in the arg scan below.
     mut i = 1
+    mut lint_cfg = lint_config_new()
     if subcmd == "lint":
         check_only = true
         i = 2
+        if args.len == 3 and args.get(2) == "--lints":
+            _tr_print_raw(lint_list_text())
+            _tr_exit(0)
     if subcmd == "cov":
         cov_mode = true
         run_after = true
@@ -2201,6 +2360,29 @@ pub def main(args: Vec[str]):
             run_after = true
         elif arg == "--check":
             check_only = true
+        elif subcmd == "lint" and (arg == "-A" or arg == "-W" or arg == "-D" or str_starts_with(arg, "--allow=") or str_starts_with(arg, "--warn=") or str_starts_with(arg, "--deny=")):
+            mut lname = ""
+            mut llvl = LINT_WARN
+            if arg == "-A" or arg == "-W" or arg == "-D":
+                if i + 1 >= args.len:
+                    print(c_red("error") + ": " + arg + " needs a lint name (tauraroc lint --lints lists them)")
+                    _tr_exit(2)
+                i = i + 1
+                lname = args.get(i)
+                if arg == "-A": llvl = LINT_ALLOW
+                elif arg == "-D": llvl = LINT_DENY
+            else:
+                mut eq = arg.index_of("=")
+                lname = arg.slice(eq + 1, arg.len())
+                if str_starts_with(arg, "--allow="): llvl = LINT_ALLOW
+                elif str_starts_with(arg, "--deny="): llvl = LINT_DENY
+            mut lparts = lname.split(",")
+            mut lp = 0
+            while lp < lparts.len:
+                if not lint_set(lint_cfg, lparts.get(lp).trim(), llvl):
+                    print(c_red("error") + ": unknown lint '" + lparts.get(lp).trim() + "' (tauraroc lint --lints lists them)")
+                    _tr_exit(2)
+                lp = lp + 1
         elif arg == "--verbose":
             verbose = true
         elif arg == "--emit" and i + 1 < args.len:
@@ -2463,6 +2645,21 @@ pub def main(args: Vec[str]):
             _print_diag("error", sema.errors.get(k))
             k = k + 1
         _tr_exit(1)
+
+    if subcmd == "lint":
+        mut linter = run_lints(input_path, lint_cfg, prog)
+        mut lo = 0
+        while lo < linter.out.len:
+            mut lm = linter.out.get(lo)
+            mut bar = lm.index_of("|")
+            _print_diag(lm.slice(0, bar), lm.slice(bar + 1, lm.len()))
+            lo = lo + 1
+        if linter.deny_count > 0:
+            print(c_red("error") + ": lint failed: " + linter.deny_count.to_str() + " denied lint finding(s), " + linter.warn_count.to_str() + " warning(s).")
+            _tr_exit(1)
+        if linter.warn_count > 0: print("Lint passed with " + linter.warn_count.to_str() + " warning(s).")
+        else: print("Lint passed: no findings.")
+        return
 
     if check_only:
         print("Check passed: no errors found.")

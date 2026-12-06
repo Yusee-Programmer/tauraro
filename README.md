@@ -116,7 +116,8 @@ tauraroc --run hello.tr
 tauraroc <file.tr> [options]
 tauraroc fmt [-w|--check] <file.tr>  Format source (stdout, -w in place,
                                 --check: exit 1 if it would change)
-tauraroc lint <file.tr>         Analyze and report warnings/errors
+tauraroc lint <file.tr>         Check, then run named lints (-A/-W/-D <lint>, tauraroc lint --lints)
+tauraroc audit <file.tr|dir>   Count unsafe code per module, dependencies included (--json, --forbid)
 tauraroc doc <file|dir>... [-o DIR] [--html]   API docs from pub items + comments
 tauraroc cov <file.tr> [--lcov FILE]           Run with line coverage and report it
 
