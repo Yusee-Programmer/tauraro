@@ -204,7 +204,7 @@ __attribute__((hot)) long long StringBuilder_len(StringBuilder* self) {
 
 __attribute__((hot)) StringObj* StringBuilder_to_string(StringBuilder* self) {
 #line 126 "std/core/string.tr"
-    return ({ TrStr _at_t585 = (StringObj_as_str(self->buf)); __auto_type _wr = (StringObj_init(_at_t585)); _tr_str_release(_at_t585); _wr; });
+    return ({ TrStr _at_t570 = (StringObj_as_str(self->buf)); __auto_type _wr = (StringObj_init(_at_t570)); _tr_str_release(_at_t570); _wr; });
 }
 
 __attribute__((hot)) TrStr StringBuilder_to_owned(StringBuilder* self) {
