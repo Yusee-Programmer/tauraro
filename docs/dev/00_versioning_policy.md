@@ -55,6 +55,10 @@ Tauraro reaches 1.0 once:
 3. Standard library module APIs are reviewed for stability and the ones
    intended to be stable are marked as such.
 
+Platform guarantees are tiered ([11 — Platform Support Tiers](11_platform_support_tiers.md)), and stricter
+defaults after 1.0 will arrive as per-package *editions* ([12 — Language Editions Policy](12_editions_policy.md)),
+not as breaking releases.
+
 After 1.0, standard SemVer applies: `MAJOR.MINOR.PATCH`, breaking changes
 require a `MAJOR` bump, deprecation warnings precede removals by at least one
 `MINOR` release.

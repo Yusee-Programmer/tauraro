@@ -7,6 +7,7 @@ name: Verify (fixpoint, fuzz, docs)
 #   fuzz-and-fmt       formatter gate (scripts/fmt_check.sh), audit + lint gates, then the invalid-program + token + differential fuzzers, fixed seed budget:
 #                      fails on any [C-1] / [ICE] / raw C error / compiler crash
 #   std-strict         std strict-clean % (scripts/std_strict_metric.sh); fails if a listed module regresses
+#   compile-speed      tauraroc on its own source: check/emit seconds, peak MB, lines/s, self-host build time (a metric, not a gate)
 #   fuzz-nightly       the same fuzzers with a much larger, date-seeded budget
 
 on:
@@ -100,6 +101,42 @@ jobs:
         run: |
           bash scripts/std_strict_metric.sh --errors | tee std_strict.txt
           echo "### $(head -1 std_strict.txt)" >> "$GITHUB_STEP_SUMMARY"
+
+  compile-speed:
+    # Roadmap 5.2 / 5.4: track how fast tauraroc processes its own source (check, emit, and the
+    # stage0 -> stage1 self-host build). A METRIC, never a gate: shared runners are noisy, so the
+    # job is continue-on-error and only publishes numbers to the step summary. Opt-in limits
+    # exist in scripts/compile_speed.sh (COMPILE_SPEED_MAX_*_S) for local use.
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Self-host build (stage0 from bootstrap/c, then stage1), timed
+        run: |
+          set -e
+          t0=$(date +%s)
+          CC=gcc bash scripts/stage0.sh ./stage0
+          t1=$(date +%s)
+          ./stage0 src/main.tr -o tauraroc --link runtime/tauraro_llvm.c
+          t2=$(date +%s)
+          rm -rf build stage0
+          echo "stage0 (gcc over bootstrap/c): $((t1 - t0)) s; stage1 (stage0 compiles src/main.tr, gcc included): $((t2 - t1)) s"
+          {
+            echo "### Self-host build time"
+            echo
+            echo "| step | seconds |"
+            echo "|---|---|"
+            echo "| stage0: gcc over bootstrap/c | $((t1 - t0)) |"
+            echo "| stage1: stage0 compiles src/main.tr (front end + gcc) | $((t2 - t1)) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Compile-speed metric (check and emit on src/main.tr, seconds / peak MB / lines per s)
+        run: bash scripts/compile_speed.sh --json compile_speed.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compile-speed
+          path: compile_speed.json
 
   fuzz-nightly:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

@@ -9510,11 +9510,24 @@ static inline char* _tr_ed25519_sign(char* msg, int ilen, char* seed_hex){
     _tr_edsign(sm,&smlen,(const uint8_t*)(msg?msg:""),(uint64_t)ilen,sk);
     char* out=_tr_ed_tohex(sm,64); TAURARO_FREE(sm); return out;
 }
-/* Verify a detached signature. Returns 1 if valid, 0 otherwise. */
+/* True when the first n chars of h are all hex digits (_tr_ed_hexval alone maps garbage to 0). */
+static int _tr_ed_hexok(const char*h,size_t n){ size_t i; for(i=0;i<n;i++){ char c=h[i]; if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')||(c>='A'&&c<='F'))) return 0; } return 1; }
+/* RFC 8032 section 5.1.7: a signature is only valid when its scalar S < L (the group order,
+ * 2^252 + 27742317777372353535851937790883648493), else S and S+L would both verify. */
+static int _tr_ed_s_below_L(const uint8_t s[32]){
+    static const uint8_t L[32]={0xed,0xd3,0xf5,0x5c,0x1a,0x63,0x12,0x58,0xd6,0x9c,0xf7,0xa2,0xde,0xf9,0xde,0x14,
+                                0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0x10};
+    int i; for(i=31;i>=0;i--){ if(s[i]<L[i]) return 1; if(s[i]>L[i]) return 0; } return 0;
+}
+/* Verify a detached signature. Returns 1 if valid, 0 otherwise. The signature must be exactly
+ * 128 hex chars (64 bytes) and the key exactly 64 hex chars, with S < L (no trailing garbage,
+ * no malleable S+kL forms). */
 static inline int _tr_ed25519_verify(char* msg, int ilen, char* sig_hex, char* pk_hex){
     uint8_t sig[64],pk[32];
-    if(!sig_hex||strlen(sig_hex)<128||!pk_hex||strlen(pk_hex)<64) return 0;
+    if(!sig_hex||strlen(sig_hex)!=128||!pk_hex||strlen(pk_hex)!=64) return 0;
+    if(!_tr_ed_hexok(sig_hex,128)||!_tr_ed_hexok(pk_hex,64)) return 0;
     _tr_ed_unhex(sig_hex,sig,64); _tr_ed_unhex(pk_hex,pk,32);
+    if(!_tr_ed_s_below_L(sig+32)) return 0;
     if(ilen<0) ilen=0;
     uint8_t* sm=(uint8_t*)TAURARO_ALLOC((size_t)ilen+64);
     uint8_t* mo=(uint8_t*)TAURARO_ALLOC((size_t)ilen+64);
