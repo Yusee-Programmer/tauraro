@@ -9,7 +9,7 @@ __attribute__((malloc,returns_nonnull,hot)) LBlock* LBlock_init(long long id) {
 #line 84 "src/taumir/ir.tr"
     b->id = id;
 #line 85 "src/taumir/ir.tr"
-    { void* _cfn_t12616 = (void*)((void*)List_ptr_new()); void* _cfo_t12616 = (void*)(b->insts); b->insts = (List_ptr*)_cfn_t12616; _tr_ar_coll(_cfo_t12616, ({ static const _TrDropDesc _tdd_t12615 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t12615; })); }
+    { void* _cfn_t12638 = (void*)((void*)List_ptr_new()); void* _cfo_t12638 = (void*)(b->insts); b->insts = (List_ptr*)_cfn_t12638; _tr_ar_coll(_cfo_t12638, ({ static const _TrDropDesc _tdd_t12637 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t12637; })); }
 #line 86 "src/taumir/ir.tr"
     b->term = LTerm_make_TUnset();
 #line 87 "src/taumir/ir.tr"
@@ -21,55 +21,55 @@ __attribute__((malloc,returns_nonnull,hot)) LFunc* LFunc_init(TrStr name) {
 #line 123 "src/taumir/ir.tr"
     LFunc* f = ((LFunc*)_tr_obj_alloc(sizeof(LFunc)));
 #line 124 "src/taumir/ir.tr"
-    TrStr _sfo_t12617 = f->name;
+    TrStr _sfo_t12639 = f->name;
     f->name = _tr_str_retain(name);
-    _tr_str_release(_sfo_t12617);
+    _tr_str_release(_sfo_t12639);
 #line 125 "src/taumir/ir.tr"
     f->is_main = false;
 #line 126 "src/taumir/ir.tr"
-    { void* _cfn_t12620 = (void*)((void*)List_ptr_new()); void* _cfo_t12620 = (void*)(f->blocks); f->blocks = (List_ptr*)_cfn_t12620; _tr_ar_coll(_cfo_t12620, ({ static const _TrDropDesc _tdd_t12618 = {_TR_DK_OBJ, 0, _trdrop_LBlock}; static const _TrDropDesc _tdd_t12619 = {_TR_DK_LIST_PTR, &_tdd_t12618, 0}; &_tdd_t12619; })); }
+    { void* _cfn_t12642 = (void*)((void*)List_ptr_new()); void* _cfo_t12642 = (void*)(f->blocks); f->blocks = (List_ptr*)_cfn_t12642; _tr_ar_coll(_cfo_t12642, ({ static const _TrDropDesc _tdd_t12640 = {_TR_DK_OBJ, 0, _trdrop_LBlock}; static const _TrDropDesc _tdd_t12641 = {_TR_DK_LIST_PTR, &_tdd_t12640, 0}; &_tdd_t12641; })); }
 #line 127 "src/taumir/ir.tr"
     f->cur = (-1LL);
 #line 128 "src/taumir/ir.tr"
     f->n_vregs = 0LL;
 #line 129 "src/taumir/ir.tr"
-    { void* _cfn_t12622 = (void*)((void*)List_i64_new()); void* _cfo_t12622 = (void*)(f->vreg_types); f->vreg_types = (List_i64*)_cfn_t12622; _tr_ar_coll(_cfo_t12622, ({ static const _TrDropDesc _tdd_t12621 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12621; })); }
+    { void* _cfn_t12644 = (void*)((void*)List_i64_new()); void* _cfo_t12644 = (void*)(f->vreg_types); f->vreg_types = (List_i64*)_cfn_t12644; _tr_ar_coll(_cfo_t12644, ({ static const _TrDropDesc _tdd_t12643 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12643; })); }
 #line 130 "src/taumir/ir.tr"
-    { void* _cfn_t12624 = (void*)((void*)List_TrStr_new()); void* _cfo_t12624 = (void*)(f->vars); f->vars = (List_TrStr*)_cfn_t12624; _tr_ar_coll(_cfo_t12624, ({ static const _TrDropDesc _tdd_t12623 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12623; })); }
+    { void* _cfn_t12646 = (void*)((void*)List_TrStr_new()); void* _cfo_t12646 = (void*)(f->vars); f->vars = (List_TrStr*)_cfn_t12646; _tr_ar_coll(_cfo_t12646, ({ static const _TrDropDesc _tdd_t12645 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12645; })); }
 #line 131 "src/taumir/ir.tr"
-    { void* _cfn_t12626 = (void*)((void*)List_i64_new()); void* _cfo_t12626 = (void*)(f->var_types); f->var_types = (List_i64*)_cfn_t12626; _tr_ar_coll(_cfo_t12626, ({ static const _TrDropDesc _tdd_t12625 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12625; })); }
+    { void* _cfn_t12648 = (void*)((void*)List_i64_new()); void* _cfo_t12648 = (void*)(f->var_types); f->var_types = (List_i64*)_cfn_t12648; _tr_ar_coll(_cfo_t12648, ({ static const _TrDropDesc _tdd_t12647 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12647; })); }
 #line 132 "src/taumir/ir.tr"
-    { void* _cfn_t12628 = (void*)((void*)List_TrStr_new()); void* _cfo_t12628 = (void*)(f->var_cls); f->var_cls = (List_TrStr*)_cfn_t12628; _tr_ar_coll(_cfo_t12628, ({ static const _TrDropDesc _tdd_t12627 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12627; })); }
+    { void* _cfn_t12650 = (void*)((void*)List_TrStr_new()); void* _cfo_t12650 = (void*)(f->var_cls); f->var_cls = (List_TrStr*)_cfn_t12650; _tr_ar_coll(_cfo_t12650, ({ static const _TrDropDesc _tdd_t12649 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12649; })); }
 #line 133 "src/taumir/ir.tr"
-    { void* _cfn_t12630 = (void*)((void*)List_i64_new()); void* _cfo_t12630 = (void*)(f->var_arr); f->var_arr = (List_i64*)_cfn_t12630; _tr_ar_coll(_cfo_t12630, ({ static const _TrDropDesc _tdd_t12629 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12629; })); }
+    { void* _cfn_t12652 = (void*)((void*)List_i64_new()); void* _cfo_t12652 = (void*)(f->var_arr); f->var_arr = (List_i64*)_cfn_t12652; _tr_ar_coll(_cfo_t12652, ({ static const _TrDropDesc _tdd_t12651 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12651; })); }
 #line 134 "src/taumir/ir.tr"
-    { void* _cfn_t12632 = (void*)((void*)List_TrStr_new()); void* _cfo_t12632 = (void*)(f->params); f->params = (List_TrStr*)_cfn_t12632; _tr_ar_coll(_cfo_t12632, ({ static const _TrDropDesc _tdd_t12631 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12631; })); }
+    { void* _cfn_t12654 = (void*)((void*)List_TrStr_new()); void* _cfo_t12654 = (void*)(f->params); f->params = (List_TrStr*)_cfn_t12654; _tr_ar_coll(_cfo_t12654, ({ static const _TrDropDesc _tdd_t12653 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12653; })); }
 #line 135 "src/taumir/ir.tr"
     f->tmp_ctr = 0LL;
 #line 136 "src/taumir/ir.tr"
-    { void* _cfn_t12634 = (void*)((void*)List_i64_new()); void* _cfo_t12634 = (void*)(f->loop_cont); f->loop_cont = (List_i64*)_cfn_t12634; _tr_ar_coll(_cfo_t12634, ({ static const _TrDropDesc _tdd_t12633 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12633; })); }
+    { void* _cfn_t12656 = (void*)((void*)List_i64_new()); void* _cfo_t12656 = (void*)(f->loop_cont); f->loop_cont = (List_i64*)_cfn_t12656; _tr_ar_coll(_cfo_t12656, ({ static const _TrDropDesc _tdd_t12655 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12655; })); }
 #line 137 "src/taumir/ir.tr"
-    { void* _cfn_t12636 = (void*)((void*)List_i64_new()); void* _cfo_t12636 = (void*)(f->loop_brk); f->loop_brk = (List_i64*)_cfn_t12636; _tr_ar_coll(_cfo_t12636, ({ static const _TrDropDesc _tdd_t12635 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12635; })); }
+    { void* _cfn_t12658 = (void*)((void*)List_i64_new()); void* _cfo_t12658 = (void*)(f->loop_brk); f->loop_brk = (List_i64*)_cfn_t12658; _tr_ar_coll(_cfo_t12658, ({ static const _TrDropDesc _tdd_t12657 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12657; })); }
 #line 138 "src/taumir/ir.tr"
-    { void* _cfn_t12638 = (void*)((void*)List_i64_new()); void* _cfo_t12638 = (void*)(f->fresh_strs); f->fresh_strs = (List_i64*)_cfn_t12638; _tr_ar_coll(_cfo_t12638, ({ static const _TrDropDesc _tdd_t12637 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12637; })); }
+    { void* _cfn_t12660 = (void*)((void*)List_i64_new()); void* _cfo_t12660 = (void*)(f->fresh_strs); f->fresh_strs = (List_i64*)_cfn_t12660; _tr_ar_coll(_cfo_t12660, ({ static const _TrDropDesc _tdd_t12659 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12659; })); }
 #line 139 "src/taumir/ir.tr"
-    { void* _cfn_t12640 = (void*)((void*)List_i64_new()); void* _cfo_t12640 = (void*)(f->fresh_objs); f->fresh_objs = (List_i64*)_cfn_t12640; _tr_ar_coll(_cfo_t12640, ({ static const _TrDropDesc _tdd_t12639 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12639; })); }
+    { void* _cfn_t12662 = (void*)((void*)List_i64_new()); void* _cfo_t12662 = (void*)(f->fresh_objs); f->fresh_objs = (List_i64*)_cfn_t12662; _tr_ar_coll(_cfo_t12662, ({ static const _TrDropDesc _tdd_t12661 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12661; })); }
 #line 140 "src/taumir/ir.tr"
-    { void* _cfn_t12642 = (void*)((void*)List_TrStr_new()); void* _cfo_t12642 = (void*)(f->captures); f->captures = (List_TrStr*)_cfn_t12642; _tr_ar_coll(_cfo_t12642, ({ static const _TrDropDesc _tdd_t12641 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12641; })); }
+    { void* _cfn_t12664 = (void*)((void*)List_TrStr_new()); void* _cfo_t12664 = (void*)(f->captures); f->captures = (List_TrStr*)_cfn_t12664; _tr_ar_coll(_cfo_t12664, ({ static const _TrDropDesc _tdd_t12663 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12663; })); }
 #line 141 "src/taumir/ir.tr"
-    { void* _cfn_t12644 = (void*)((void*)List_i64_new()); void* _cfo_t12644 = (void*)(f->cap_tags); f->cap_tags = (List_i64*)_cfn_t12644; _tr_ar_coll(_cfo_t12644, ({ static const _TrDropDesc _tdd_t12643 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12643; })); }
+    { void* _cfn_t12666 = (void*)((void*)List_i64_new()); void* _cfo_t12666 = (void*)(f->cap_tags); f->cap_tags = (List_i64*)_cfn_t12666; _tr_ar_coll(_cfo_t12666, ({ static const _TrDropDesc _tdd_t12665 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12665; })); }
 #line 142 "src/taumir/ir.tr"
-    { void* _cfn_t12646 = (void*)((void*)List_i64_new()); void* _cfo_t12646 = (void*)(f->var_xret); f->var_xret = (List_i64*)_cfn_t12646; _tr_ar_coll(_cfo_t12646, ({ static const _TrDropDesc _tdd_t12645 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12645; })); }
+    { void* _cfn_t12668 = (void*)((void*)List_i64_new()); void* _cfo_t12668 = (void*)(f->var_xret); f->var_xret = (List_i64*)_cfn_t12668; _tr_ar_coll(_cfo_t12668, ({ static const _TrDropDesc _tdd_t12667 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12667; })); }
 #line 143 "src/taumir/ir.tr"
-    { void* _cfn_t12648 = (void*)((void*)List_i64_new()); void* _cfo_t12648 = (void*)(f->vreg_xret); f->vreg_xret = (List_i64*)_cfn_t12648; _tr_ar_coll(_cfo_t12648, ({ static const _TrDropDesc _tdd_t12647 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12647; })); }
+    { void* _cfn_t12670 = (void*)((void*)List_i64_new()); void* _cfo_t12670 = (void*)(f->vreg_xret); f->vreg_xret = (List_i64*)_cfn_t12670; _tr_ar_coll(_cfo_t12670, ({ static const _TrDropDesc _tdd_t12669 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12669; })); }
 #line 144 "src/taumir/ir.tr"
-    { void* _cfn_t12650 = (void*)((void*)List_i64_new()); void* _cfo_t12650 = (void*)(f->try_blks); f->try_blks = (List_i64*)_cfn_t12650; _tr_ar_coll(_cfo_t12650, ({ static const _TrDropDesc _tdd_t12649 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12649; })); }
+    { void* _cfn_t12672 = (void*)((void*)List_i64_new()); void* _cfo_t12672 = (void*)(f->try_blks); f->try_blks = (List_i64*)_cfn_t12672; _tr_ar_coll(_cfo_t12672, ({ static const _TrDropDesc _tdd_t12671 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12671; })); }
 #line 145 "src/taumir/ir.tr"
-    { void* _cfn_t12652 = (void*)((void*)List_TrStr_new()); void* _cfo_t12652 = (void*)(f->try_msgs); f->try_msgs = (List_TrStr*)_cfn_t12652; _tr_ar_coll(_cfo_t12652, ({ static const _TrDropDesc _tdd_t12651 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12651; })); }
+    { void* _cfn_t12674 = (void*)((void*)List_TrStr_new()); void* _cfo_t12674 = (void*)(f->try_msgs); f->try_msgs = (List_TrStr*)_cfn_t12674; _tr_ar_coll(_cfo_t12674, ({ static const _TrDropDesc _tdd_t12673 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12673; })); }
 #line 146 "src/taumir/ir.tr"
-    { void* _cfn_t12654 = (void*)((void*)List_ptr_new()); void* _cfo_t12654 = (void*)(f->defers); f->defers = (List_ptr*)_cfn_t12654; _tr_ar_coll(_cfo_t12654, ({ static const _TrDropDesc _tdd_t12653 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t12653; })); }
+    { void* _cfn_t12676 = (void*)((void*)List_ptr_new()); void* _cfo_t12676 = (void*)(f->defers); f->defers = (List_ptr*)_cfn_t12676; _tr_ar_coll(_cfo_t12676, ({ static const _TrDropDesc _tdd_t12675 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t12675; })); }
 #line 147 "src/taumir/ir.tr"
-    { void* _cfn_t12656 = (void*)((void*)List_TrStr_new()); void* _cfo_t12656 = (void*)(f->mutex_unlocks); f->mutex_unlocks = (List_TrStr*)_cfn_t12656; _tr_ar_coll(_cfo_t12656, ({ static const _TrDropDesc _tdd_t12655 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12655; })); }
+    { void* _cfn_t12678 = (void*)((void*)List_TrStr_new()); void* _cfo_t12678 = (void*)(f->mutex_unlocks); f->mutex_unlocks = (List_TrStr*)_cfn_t12678; _tr_ar_coll(_cfo_t12678, ({ static const _TrDropDesc _tdd_t12677 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12677; })); }
 #line 148 "src/taumir/ir.tr"
     f->blk_depth = 0LL;
 #line 149 "src/taumir/ir.tr"
@@ -99,7 +99,7 @@ __attribute__((hot)) long long LFunc_new_block(LFunc* self) {
 #line 165 "src/taumir/ir.tr"
     long long id = self->blocks->len;
 #line 166 "src/taumir/ir.tr"
-    ({ LBlock* _ord_t12657 = (LBlock_init(id)); List_ptr_append(self->blocks, _tr_obj_retain(_ord_t12657)); _tr_obj_release(_ord_t12657, _trdrop_LBlock); });
+    ({ LBlock* _ord_t12679 = (LBlock_init(id)); List_ptr_append(self->blocks, _tr_obj_retain(_ord_t12679)); _tr_obj_release(_ord_t12679, _trdrop_LBlock); });
 #line 167 "src/taumir/ir.tr"
     return id;
 }
@@ -111,29 +111,29 @@ __attribute__((hot)) void LFunc_set_cur(LFunc* self, long long id) {
 
 __attribute__((hot)) void LFunc_emit(LFunc* self, LInst i) {
 #line 173 "src/taumir/ir.tr"
-    ({ __auto_type _ord_t12658 = (box_linst(i)); List_ptr_append(((LBlock*)List_ptr_get(self->blocks, self->cur))->insts, _ord_t12658); });
+    ({ __auto_type _ord_t12680 = (box_linst(i)); List_ptr_append(((LBlock*)List_ptr_get(self->blocks, self->cur))->insts, _ord_t12680); });
 }
 
 __attribute__((hot)) void LFunc_set_term(LFunc* self, LTerm t) {
 #line 179 "src/taumir/ir.tr"
     LBlock* b = ((LBlock*)List_ptr_get(self->blocks, self->cur));
 #line 180 "src/taumir/ir.tr"
-    __auto_type _t12659 = b->term;
-    if (_t12659.tag == LTerm_TUnset) {
+    __auto_type _t12681 = b->term;
+    if (_t12681.tag == LTerm_TUnset) {
         b->term = t;
     } else if (1) {
-        __auto_type _ = _t12659;
+        __auto_type _ = _t12681;
         /* pass */
     }
 }
 
 __attribute__((hot)) bool LFunc_cur_terminated(LFunc* self) {
 #line 185 "src/taumir/ir.tr"
-    __auto_type _t12660 = ((LBlock*)List_ptr_get(self->blocks, self->cur))->term;
-    if (_t12660.tag == LTerm_TUnset) {
+    __auto_type _t12682 = ((LBlock*)List_ptr_get(self->blocks, self->cur))->term;
+    if (_t12682.tag == LTerm_TUnset) {
         return false;
     } else if (1) {
-        __auto_type _ = _t12660;
+        __auto_type _ = _t12682;
         return true;
     }
 }
@@ -175,7 +175,7 @@ __attribute__((hot)) void LFunc_add_var(LFunc* self, TrStr name) {
 #line 205 "src/taumir/ir.tr"
     while ((i < self->vars->len)) {
 #line 206 "src/taumir/ir.tr"
-        if (({ TrStr _cmpa_t12661 = (List_TrStr_get(self->vars, i)); TrStr _cmpb_t12662 = (name); _Bool _cmpr_t12663 = _tr_str_eqv(_cmpa_t12661, _cmpb_t12662); _tr_str_release(_cmpa_t12661); _cmpr_t12663; })) {
+        if (({ TrStr _cmpa_t12683 = (List_TrStr_get(self->vars, i)); TrStr _cmpb_t12684 = (name); _Bool _cmpr_t12685 = _tr_str_eqv(_cmpa_t12683, _cmpb_t12684); _tr_str_release(_cmpa_t12683); _cmpr_t12685; })) {
 #line 206 "src/taumir/ir.tr"
             return;
         }
@@ -200,7 +200,7 @@ __attribute__((hot)) long long LFunc_var_index(LFunc* self, TrStr name) {
 #line 216 "src/taumir/ir.tr"
     while ((i < self->vars->len)) {
 #line 217 "src/taumir/ir.tr"
-        if (({ TrStr _cmpa_t12664 = (List_TrStr_get(self->vars, i)); TrStr _cmpb_t12665 = (name); _Bool _cmpr_t12666 = _tr_str_eqv(_cmpa_t12664, _cmpb_t12665); _tr_str_release(_cmpa_t12664); _cmpr_t12666; })) {
+        if (({ TrStr _cmpa_t12686 = (List_TrStr_get(self->vars, i)); TrStr _cmpb_t12687 = (name); _Bool _cmpr_t12688 = _tr_str_eqv(_cmpa_t12686, _cmpb_t12687); _tr_str_release(_cmpa_t12686); _cmpr_t12688; })) {
 #line 217 "src/taumir/ir.tr"
             return i;
         }
@@ -323,7 +323,7 @@ __attribute__((hot)) long long LFunc_capture_index(LFunc* self, TrStr name) {
 #line 271 "src/taumir/ir.tr"
     while ((i < self->captures->len)) {
 #line 272 "src/taumir/ir.tr"
-        if (({ TrStr _cmpa_t12667 = (List_TrStr_get(self->captures, i)); TrStr _cmpb_t12668 = (name); _Bool _cmpr_t12669 = _tr_str_eqv(_cmpa_t12667, _cmpb_t12668); _tr_str_release(_cmpa_t12667); _cmpr_t12669; })) {
+        if (({ TrStr _cmpa_t12689 = (List_TrStr_get(self->captures, i)); TrStr _cmpb_t12690 = (name); _Bool _cmpr_t12691 = _tr_str_eqv(_cmpa_t12689, _cmpb_t12690); _tr_str_release(_cmpa_t12689); _cmpr_t12691; })) {
 #line 272 "src/taumir/ir.tr"
             return i;
         }
@@ -339,19 +339,19 @@ __attribute__((malloc,returns_nonnull,hot)) ClassLayout* ClassLayout_init(TrStr 
 #line 289 "src/taumir/ir.tr"
     ClassLayout* c = ((ClassLayout*)_tr_obj_alloc(sizeof(ClassLayout)));
 #line 290 "src/taumir/ir.tr"
-    TrStr _sfo_t12670 = c->name;
+    TrStr _sfo_t12692 = c->name;
     c->name = _tr_str_retain(name);
-    _tr_str_release(_sfo_t12670);
+    _tr_str_release(_sfo_t12692);
 #line 291 "src/taumir/ir.tr"
-    TrStr _sfo_t12671 = c->base;
+    TrStr _sfo_t12693 = c->base;
     c->base = _tr_str_lit_len("", 0LL);
-    _tr_str_release(_sfo_t12671);
+    _tr_str_release(_sfo_t12693);
 #line 292 "src/taumir/ir.tr"
-    { void* _cfn_t12673 = (void*)((void*)List_TrStr_new()); void* _cfo_t12673 = (void*)(c->fields); c->fields = (List_TrStr*)_cfn_t12673; _tr_ar_coll(_cfo_t12673, ({ static const _TrDropDesc _tdd_t12672 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12672; })); }
+    { void* _cfn_t12695 = (void*)((void*)List_TrStr_new()); void* _cfo_t12695 = (void*)(c->fields); c->fields = (List_TrStr*)_cfn_t12695; _tr_ar_coll(_cfo_t12695, ({ static const _TrDropDesc _tdd_t12694 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12694; })); }
 #line 293 "src/taumir/ir.tr"
-    { void* _cfn_t12675 = (void*)((void*)List_i64_new()); void* _cfo_t12675 = (void*)(c->ftags); c->ftags = (List_i64*)_cfn_t12675; _tr_ar_coll(_cfo_t12675, ({ static const _TrDropDesc _tdd_t12674 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12674; })); }
+    { void* _cfn_t12697 = (void*)((void*)List_i64_new()); void* _cfo_t12697 = (void*)(c->ftags); c->ftags = (List_i64*)_cfn_t12697; _tr_ar_coll(_cfo_t12697, ({ static const _TrDropDesc _tdd_t12696 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12696; })); }
 #line 294 "src/taumir/ir.tr"
-    { void* _cfn_t12677 = (void*)((void*)List_TrStr_new()); void* _cfo_t12677 = (void*)(c->fcls); c->fcls = (List_TrStr*)_cfn_t12677; _tr_ar_coll(_cfo_t12677, ({ static const _TrDropDesc _tdd_t12676 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12676; })); }
+    { void* _cfn_t12699 = (void*)((void*)List_TrStr_new()); void* _cfo_t12699 = (void*)(c->fcls); c->fcls = (List_TrStr*)_cfn_t12699; _tr_ar_coll(_cfo_t12699, ({ static const _TrDropDesc _tdd_t12698 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12698; })); }
 #line 295 "src/taumir/ir.tr"
     c->is_value = false;
 #line 296 "src/taumir/ir.tr"
@@ -364,7 +364,7 @@ __attribute__((hot)) long long ClassLayout_field_index(ClassLayout* self, TrStr 
 #line 300 "src/taumir/ir.tr"
     while ((i < self->fields->len)) {
 #line 301 "src/taumir/ir.tr"
-        if (({ TrStr _cmpa_t12678 = (List_TrStr_get(self->fields, i)); TrStr _cmpb_t12679 = (fname); _Bool _cmpr_t12680 = _tr_str_eqv(_cmpa_t12678, _cmpb_t12679); _tr_str_release(_cmpa_t12678); _cmpr_t12680; })) {
+        if (({ TrStr _cmpa_t12700 = (List_TrStr_get(self->fields, i)); TrStr _cmpb_t12701 = (fname); _Bool _cmpr_t12702 = _tr_str_eqv(_cmpa_t12700, _cmpb_t12701); _tr_str_release(_cmpa_t12700); _cmpr_t12702; })) {
 #line 301 "src/taumir/ir.tr"
             return i;
         }
@@ -380,15 +380,15 @@ __attribute__((malloc,returns_nonnull,hot)) VariantLayout* VariantLayout_init(Tr
 #line 315 "src/taumir/ir.tr"
     VariantLayout* v = ((VariantLayout*)_tr_obj_alloc(sizeof(VariantLayout)));
 #line 316 "src/taumir/ir.tr"
-    TrStr _sfo_t12681 = v->name;
+    TrStr _sfo_t12703 = v->name;
     v->name = _tr_str_retain(name);
-    _tr_str_release(_sfo_t12681);
+    _tr_str_release(_sfo_t12703);
 #line 317 "src/taumir/ir.tr"
-    { void* _cfn_t12683 = (void*)((void*)List_TrStr_new()); void* _cfo_t12683 = (void*)(v->fields); v->fields = (List_TrStr*)_cfn_t12683; _tr_ar_coll(_cfo_t12683, ({ static const _TrDropDesc _tdd_t12682 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12682; })); }
+    { void* _cfn_t12705 = (void*)((void*)List_TrStr_new()); void* _cfo_t12705 = (void*)(v->fields); v->fields = (List_TrStr*)_cfn_t12705; _tr_ar_coll(_cfo_t12705, ({ static const _TrDropDesc _tdd_t12704 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12704; })); }
 #line 318 "src/taumir/ir.tr"
-    { void* _cfn_t12685 = (void*)((void*)List_i64_new()); void* _cfo_t12685 = (void*)(v->ftags); v->ftags = (List_i64*)_cfn_t12685; _tr_ar_coll(_cfo_t12685, ({ static const _TrDropDesc _tdd_t12684 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12684; })); }
+    { void* _cfn_t12707 = (void*)((void*)List_i64_new()); void* _cfo_t12707 = (void*)(v->ftags); v->ftags = (List_i64*)_cfn_t12707; _tr_ar_coll(_cfo_t12707, ({ static const _TrDropDesc _tdd_t12706 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12706; })); }
 #line 319 "src/taumir/ir.tr"
-    { void* _cfn_t12687 = (void*)((void*)List_TrStr_new()); void* _cfo_t12687 = (void*)(v->fcls); v->fcls = (List_TrStr*)_cfn_t12687; _tr_ar_coll(_cfo_t12687, ({ static const _TrDropDesc _tdd_t12686 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12686; })); }
+    { void* _cfn_t12709 = (void*)((void*)List_TrStr_new()); void* _cfo_t12709 = (void*)(v->fcls); v->fcls = (List_TrStr*)_cfn_t12709; _tr_ar_coll(_cfo_t12709, ({ static const _TrDropDesc _tdd_t12708 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12708; })); }
 #line 320 "src/taumir/ir.tr"
     return v;
 }
@@ -398,11 +398,11 @@ __attribute__((malloc,returns_nonnull,hot)) EnumLayout* EnumLayout_init(TrStr na
 #line 329 "src/taumir/ir.tr"
     EnumLayout* e = ((EnumLayout*)_tr_obj_alloc(sizeof(EnumLayout)));
 #line 330 "src/taumir/ir.tr"
-    TrStr _sfo_t12688 = e->name;
+    TrStr _sfo_t12710 = e->name;
     e->name = _tr_str_retain(name);
-    _tr_str_release(_sfo_t12688);
+    _tr_str_release(_sfo_t12710);
 #line 331 "src/taumir/ir.tr"
-    { void* _cfn_t12691 = (void*)((void*)List_ptr_new()); void* _cfo_t12691 = (void*)(e->variants); e->variants = (List_ptr*)_cfn_t12691; _tr_ar_coll(_cfo_t12691, ({ static const _TrDropDesc _tdd_t12689 = {_TR_DK_OBJ, 0, _trdrop_VariantLayout}; static const _TrDropDesc _tdd_t12690 = {_TR_DK_LIST_PTR, &_tdd_t12689, 0}; &_tdd_t12690; })); }
+    { void* _cfn_t12713 = (void*)((void*)List_ptr_new()); void* _cfo_t12713 = (void*)(e->variants); e->variants = (List_ptr*)_cfn_t12713; _tr_ar_coll(_cfo_t12713, ({ static const _TrDropDesc _tdd_t12711 = {_TR_DK_OBJ, 0, _trdrop_VariantLayout}; static const _TrDropDesc _tdd_t12712 = {_TR_DK_LIST_PTR, &_tdd_t12711, 0}; &_tdd_t12712; })); }
 #line 332 "src/taumir/ir.tr"
     return e;
 }
@@ -429,53 +429,53 @@ __attribute__((malloc,returns_nonnull,hot)) LModule* LModule_init() {
 #line 379 "src/taumir/ir.tr"
     LModule* m = ((LModule*)_tr_obj_alloc(sizeof(LModule)));
 #line 380 "src/taumir/ir.tr"
-    { void* _cfn_t12694 = (void*)((void*)List_ptr_new()); void* _cfo_t12694 = (void*)(m->funcs); m->funcs = (List_ptr*)_cfn_t12694; _tr_ar_coll(_cfo_t12694, ({ static const _TrDropDesc _tdd_t12692 = {_TR_DK_OBJ, 0, _trdrop_LFunc}; static const _TrDropDesc _tdd_t12693 = {_TR_DK_LIST_PTR, &_tdd_t12692, 0}; &_tdd_t12693; })); }
+    { void* _cfn_t12716 = (void*)((void*)List_ptr_new()); void* _cfo_t12716 = (void*)(m->funcs); m->funcs = (List_ptr*)_cfn_t12716; _tr_ar_coll(_cfo_t12716, ({ static const _TrDropDesc _tdd_t12714 = {_TR_DK_OBJ, 0, _trdrop_LFunc}; static const _TrDropDesc _tdd_t12715 = {_TR_DK_LIST_PTR, &_tdd_t12714, 0}; &_tdd_t12715; })); }
 #line 381 "src/taumir/ir.tr"
-    { void* _cfn_t12697 = (void*)((void*)List_ptr_new()); void* _cfo_t12697 = (void*)(m->classes); m->classes = (List_ptr*)_cfn_t12697; _tr_ar_coll(_cfo_t12697, ({ static const _TrDropDesc _tdd_t12695 = {_TR_DK_OBJ, 0, _trdrop_ClassLayout}; static const _TrDropDesc _tdd_t12696 = {_TR_DK_LIST_PTR, &_tdd_t12695, 0}; &_tdd_t12696; })); }
+    { void* _cfn_t12719 = (void*)((void*)List_ptr_new()); void* _cfo_t12719 = (void*)(m->classes); m->classes = (List_ptr*)_cfn_t12719; _tr_ar_coll(_cfo_t12719, ({ static const _TrDropDesc _tdd_t12717 = {_TR_DK_OBJ, 0, _trdrop_ClassLayout}; static const _TrDropDesc _tdd_t12718 = {_TR_DK_LIST_PTR, &_tdd_t12717, 0}; &_tdd_t12718; })); }
 #line 382 "src/taumir/ir.tr"
-    { void* _cfn_t12700 = (void*)((void*)List_ptr_new()); void* _cfo_t12700 = (void*)(m->enums); m->enums = (List_ptr*)_cfn_t12700; _tr_ar_coll(_cfo_t12700, ({ static const _TrDropDesc _tdd_t12698 = {_TR_DK_OBJ, 0, _trdrop_EnumLayout}; static const _TrDropDesc _tdd_t12699 = {_TR_DK_LIST_PTR, &_tdd_t12698, 0}; &_tdd_t12699; })); }
+    { void* _cfn_t12722 = (void*)((void*)List_ptr_new()); void* _cfo_t12722 = (void*)(m->enums); m->enums = (List_ptr*)_cfn_t12722; _tr_ar_coll(_cfo_t12722, ({ static const _TrDropDesc _tdd_t12720 = {_TR_DK_OBJ, 0, _trdrop_EnumLayout}; static const _TrDropDesc _tdd_t12721 = {_TR_DK_LIST_PTR, &_tdd_t12720, 0}; &_tdd_t12721; })); }
 #line 383 "src/taumir/ir.tr"
-    { void* _cfn_t12702 = (void*)((void*)List_TrStr_new()); void* _cfo_t12702 = (void*)(m->ifaces); m->ifaces = (List_TrStr*)_cfn_t12702; _tr_ar_coll(_cfo_t12702, ({ static const _TrDropDesc _tdd_t12701 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12701; })); }
+    { void* _cfn_t12724 = (void*)((void*)List_TrStr_new()); void* _cfo_t12724 = (void*)(m->ifaces); m->ifaces = (List_TrStr*)_cfn_t12724; _tr_ar_coll(_cfo_t12724, ({ static const _TrDropDesc _tdd_t12723 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12723; })); }
 #line 384 "src/taumir/ir.tr"
-    { void* _cfn_t12704 = (void*)((void*)List_TrStr_new()); void* _cfo_t12704 = (void*)(m->externs); m->externs = (List_TrStr*)_cfn_t12704; _tr_ar_coll(_cfo_t12704, ({ static const _TrDropDesc _tdd_t12703 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12703; })); }
+    { void* _cfn_t12726 = (void*)((void*)List_TrStr_new()); void* _cfo_t12726 = (void*)(m->externs); m->externs = (List_TrStr*)_cfn_t12726; _tr_ar_coll(_cfo_t12726, ({ static const _TrDropDesc _tdd_t12725 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12725; })); }
 #line 385 "src/taumir/ir.tr"
-    { void* _cfn_t12706 = (void*)((void*)List_TrStr_new()); void* _cfo_t12706 = (void*)(m->fn_names); m->fn_names = (List_TrStr*)_cfn_t12706; _tr_ar_coll(_cfo_t12706, ({ static const _TrDropDesc _tdd_t12705 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12705; })); }
+    { void* _cfn_t12728 = (void*)((void*)List_TrStr_new()); void* _cfo_t12728 = (void*)(m->fn_names); m->fn_names = (List_TrStr*)_cfn_t12728; _tr_ar_coll(_cfo_t12728, ({ static const _TrDropDesc _tdd_t12727 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12727; })); }
 #line 386 "src/taumir/ir.tr"
-    { void* _cfn_t12708 = (void*)((void*)List_i64_new()); void* _cfo_t12708 = (void*)(m->fn_ret); m->fn_ret = (List_i64*)_cfn_t12708; _tr_ar_coll(_cfo_t12708, ({ static const _TrDropDesc _tdd_t12707 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12707; })); }
+    { void* _cfn_t12730 = (void*)((void*)List_i64_new()); void* _cfo_t12730 = (void*)(m->fn_ret); m->fn_ret = (List_i64*)_cfn_t12730; _tr_ar_coll(_cfo_t12730, ({ static const _TrDropDesc _tdd_t12729 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12729; })); }
 #line 387 "src/taumir/ir.tr"
-    { void* _cfn_t12710 = (void*)((void*)List_TrStr_new()); void* _cfo_t12710 = (void*)(m->strings); m->strings = (List_TrStr*)_cfn_t12710; _tr_ar_coll(_cfo_t12710, ({ static const _TrDropDesc _tdd_t12709 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12709; })); }
+    { void* _cfn_t12732 = (void*)((void*)List_TrStr_new()); void* _cfo_t12732 = (void*)(m->strings); m->strings = (List_TrStr*)_cfn_t12732; _tr_ar_coll(_cfo_t12732, ({ static const _TrDropDesc _tdd_t12731 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12731; })); }
 #line 388 "src/taumir/ir.tr"
-    { void* _cfn_t12712 = (void*)((void*)List_i64_new()); void* _cfo_t12712 = (void*)(m->string_lens); m->string_lens = (List_i64*)_cfn_t12712; _tr_ar_coll(_cfo_t12712, ({ static const _TrDropDesc _tdd_t12711 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12711; })); }
+    { void* _cfn_t12734 = (void*)((void*)List_i64_new()); void* _cfo_t12734 = (void*)(m->string_lens); m->string_lens = (List_i64*)_cfn_t12734; _tr_ar_coll(_cfo_t12734, ({ static const _TrDropDesc _tdd_t12733 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12733; })); }
 #line 389 "src/taumir/ir.tr"
-    { void* _cfn_t12714 = (void*)((void*)List_TrStr_new()); void* _cfo_t12714 = (void*)(m->globals); m->globals = (List_TrStr*)_cfn_t12714; _tr_ar_coll(_cfo_t12714, ({ static const _TrDropDesc _tdd_t12713 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12713; })); }
+    { void* _cfn_t12736 = (void*)((void*)List_TrStr_new()); void* _cfo_t12736 = (void*)(m->globals); m->globals = (List_TrStr*)_cfn_t12736; _tr_ar_coll(_cfo_t12736, ({ static const _TrDropDesc _tdd_t12735 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12735; })); }
 #line 390 "src/taumir/ir.tr"
-    { void* _cfn_t12716 = (void*)((void*)List_i64_new()); void* _cfo_t12716 = (void*)(m->global_types); m->global_types = (List_i64*)_cfn_t12716; _tr_ar_coll(_cfo_t12716, ({ static const _TrDropDesc _tdd_t12715 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12715; })); }
+    { void* _cfn_t12738 = (void*)((void*)List_i64_new()); void* _cfo_t12738 = (void*)(m->global_types); m->global_types = (List_i64*)_cfn_t12738; _tr_ar_coll(_cfo_t12738, ({ static const _TrDropDesc _tdd_t12737 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12737; })); }
 #line 391 "src/taumir/ir.tr"
-    { void* _cfn_t12718 = (void*)((void*)List_i64_new()); void* _cfo_t12718 = (void*)(m->global_arr); m->global_arr = (List_i64*)_cfn_t12718; _tr_ar_coll(_cfo_t12718, ({ static const _TrDropDesc _tdd_t12717 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12717; })); }
+    { void* _cfn_t12740 = (void*)((void*)List_i64_new()); void* _cfo_t12740 = (void*)(m->global_arr); m->global_arr = (List_i64*)_cfn_t12740; _tr_ar_coll(_cfo_t12740, ({ static const _TrDropDesc _tdd_t12739 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12739; })); }
 #line 392 "src/taumir/ir.tr"
-    { void* _cfn_t12720 = (void*)((void*)List_ptr_new()); void* _cfo_t12720 = (void*)(m->global_inits); m->global_inits = (List_ptr*)_cfn_t12720; _tr_ar_coll(_cfo_t12720, ({ static const _TrDropDesc _tdd_t12719 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t12719; })); }
+    { void* _cfn_t12742 = (void*)((void*)List_ptr_new()); void* _cfo_t12742 = (void*)(m->global_inits); m->global_inits = (List_ptr*)_cfn_t12742; _tr_ar_coll(_cfo_t12742, ({ static const _TrDropDesc _tdd_t12741 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t12741; })); }
 #line 393 "src/taumir/ir.tr"
     m->ok = true;
 #line 394 "src/taumir/ir.tr"
-    TrStr _sfo_t12721 = m->fail_note;
+    TrStr _sfo_t12743 = m->fail_note;
     m->fail_note = _tr_str_lit_len("", 0LL);
-    _tr_str_release(_sfo_t12721);
+    _tr_str_release(_sfo_t12743);
 #line 395 "src/taumir/ir.tr"
-    { void* _cfn_t12723 = (void*)((void*)List_TrStr_new()); void* _cfo_t12723 = (void*)(m->unavail_names); m->unavail_names = (List_TrStr*)_cfn_t12723; _tr_ar_coll(_cfo_t12723, ({ static const _TrDropDesc _tdd_t12722 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12722; })); }
+    { void* _cfn_t12745 = (void*)((void*)List_TrStr_new()); void* _cfo_t12745 = (void*)(m->unavail_names); m->unavail_names = (List_TrStr*)_cfn_t12745; _tr_ar_coll(_cfo_t12745, ({ static const _TrDropDesc _tdd_t12744 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12744; })); }
 #line 396 "src/taumir/ir.tr"
-    { void* _cfn_t12725 = (void*)((void*)List_TrStr_new()); void* _cfo_t12725 = (void*)(m->unavail_notes); m->unavail_notes = (List_TrStr*)_cfn_t12725; _tr_ar_coll(_cfo_t12725, ({ static const _TrDropDesc _tdd_t12724 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12724; })); }
+    { void* _cfn_t12747 = (void*)((void*)List_TrStr_new()); void* _cfo_t12747 = (void*)(m->unavail_notes); m->unavail_notes = (List_TrStr*)_cfn_t12747; _tr_ar_coll(_cfo_t12747, ({ static const _TrDropDesc _tdd_t12746 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12746; })); }
 #line 397 "src/taumir/ir.tr"
-    { void* _cfn_t12727 = (void*)((void*)List_TrStr_new()); void* _cfo_t12727 = (void*)(m->subst_names); m->subst_names = (List_TrStr*)_cfn_t12727; _tr_ar_coll(_cfo_t12727, ({ static const _TrDropDesc _tdd_t12726 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12726; })); }
+    { void* _cfn_t12749 = (void*)((void*)List_TrStr_new()); void* _cfo_t12749 = (void*)(m->subst_names); m->subst_names = (List_TrStr*)_cfn_t12749; _tr_ar_coll(_cfo_t12749, ({ static const _TrDropDesc _tdd_t12748 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12748; })); }
 #line 398 "src/taumir/ir.tr"
-    { void* _cfn_t12729 = (void*)((void*)List_ptr_new()); void* _cfo_t12729 = (void*)(m->subst_tys); m->subst_tys = (List_ptr*)_cfn_t12729; _tr_ar_coll(_cfo_t12729, ({ static const _TrDropDesc _tdd_t12728 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t12728; })); }
+    { void* _cfn_t12751 = (void*)((void*)List_ptr_new()); void* _cfo_t12751 = (void*)(m->subst_tys); m->subst_tys = (List_ptr*)_cfn_t12751; _tr_ar_coll(_cfo_t12751, ({ static const _TrDropDesc _tdd_t12750 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t12750; })); }
 #line 399 "src/taumir/ir.tr"
-    { void* _cfn_t12731 = (void*)((void*)List_TrStr_new()); void* _cfo_t12731 = (void*)(m->extfn_names); m->extfn_names = (List_TrStr*)_cfn_t12731; _tr_ar_coll(_cfo_t12731, ({ static const _TrDropDesc _tdd_t12730 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12730; })); }
+    { void* _cfn_t12753 = (void*)((void*)List_TrStr_new()); void* _cfo_t12753 = (void*)(m->extfn_names); m->extfn_names = (List_TrStr*)_cfn_t12753; _tr_ar_coll(_cfo_t12753, ({ static const _TrDropDesc _tdd_t12752 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12752; })); }
 #line 400 "src/taumir/ir.tr"
-    { void* _cfn_t12733 = (void*)((void*)List_i64_new()); void* _cfo_t12733 = (void*)(m->extfn_ret); m->extfn_ret = (List_i64*)_cfn_t12733; _tr_ar_coll(_cfo_t12733, ({ static const _TrDropDesc _tdd_t12732 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12732; })); }
+    { void* _cfn_t12755 = (void*)((void*)List_i64_new()); void* _cfo_t12755 = (void*)(m->extfn_ret); m->extfn_ret = (List_i64*)_cfn_t12755; _tr_ar_coll(_cfo_t12755, ({ static const _TrDropDesc _tdd_t12754 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t12754; })); }
 #line 401 "src/taumir/ir.tr"
-    { void* _cfn_t12735 = (void*)((void*)List_TrStr_new()); void* _cfo_t12735 = (void*)(m->fn_owned_names); m->fn_owned_names = (List_TrStr*)_cfn_t12735; _tr_ar_coll(_cfo_t12735, ({ static const _TrDropDesc _tdd_t12734 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12734; })); }
+    { void* _cfn_t12757 = (void*)((void*)List_TrStr_new()); void* _cfo_t12757 = (void*)(m->fn_owned_names); m->fn_owned_names = (List_TrStr*)_cfn_t12757; _tr_ar_coll(_cfo_t12757, ({ static const _TrDropDesc _tdd_t12756 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12756; })); }
 #line 402 "src/taumir/ir.tr"
-    { void* _cfn_t12737 = (void*)((void*)List_TrStr_new()); void* _cfo_t12737 = (void*)(m->overloaded_sigs); m->overloaded_sigs = (List_TrStr*)_cfn_t12737; _tr_ar_coll(_cfo_t12737, ({ static const _TrDropDesc _tdd_t12736 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12736; })); }
+    { void* _cfn_t12759 = (void*)((void*)List_TrStr_new()); void* _cfo_t12759 = (void*)(m->overloaded_sigs); m->overloaded_sigs = (List_TrStr*)_cfn_t12759; _tr_ar_coll(_cfo_t12759, ({ static const _TrDropDesc _tdd_t12758 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t12758; })); }
 #line 403 "src/taumir/ir.tr"
     m->target_llvm = false;
 #line 404 "src/taumir/ir.tr"
@@ -506,7 +506,7 @@ __attribute__((hot)) bool LModule_is_overloaded(LModule* self, TrStr cls, TrStr 
 #line 418 "src/taumir/ir.tr"
     while ((i < self->overloaded_sigs->len)) {
 #line 419 "src/taumir/ir.tr"
-        if (({ TrStr _cmpa_t12738 = (List_TrStr_get(self->overloaded_sigs, i)); TrStr _cmpb_t12739 = (key); _Bool _cmpr_t12740 = _tr_str_eqv(_cmpa_t12738, _cmpb_t12739); _tr_str_release(_cmpa_t12738); _cmpr_t12740; })) {
+        if (({ TrStr _cmpa_t12760 = (List_TrStr_get(self->overloaded_sigs, i)); TrStr _cmpb_t12761 = (key); _Bool _cmpr_t12762 = _tr_str_eqv(_cmpa_t12760, _cmpb_t12761); _tr_str_release(_cmpa_t12760); _cmpr_t12762; })) {
 #line 419 "src/taumir/ir.tr"
             _tr_str_release(key);
             return true;
@@ -559,9 +559,9 @@ __attribute__((hot)) TrStr LModule_resolve_method_ov(LModule* self, TrStr cls, T
             return _trret2057;
         }
 #line 436 "src/taumir/ir.tr"
-        TrStr _strtmp_t12741 = _tr_str_retain(((ClassLayout*)List_ptr_get(self->classes, ci))->base);
+        TrStr _strtmp_t12763 = _tr_str_retain(((ClassLayout*)List_ptr_get(self->classes, ci))->base);
         _tr_str_release(cur);
-        cur = _strtmp_t12741;
+        cur = _strtmp_t12763;
 #line 437 "src/taumir/ir.tr"
         if (((((unsigned long long)(((char*)(_tr_strz(cur))))) == ((unsigned long long)(0LL))) || _tr_str_eqv((cur), (_tr_str_lit_len("", 0LL))))) {
 #line 437 "src/taumir/ir.tr"
@@ -584,7 +584,7 @@ __attribute__((hot)) long long LModule_add_global(LModule* self, TrStr name, lon
 #line 444 "src/taumir/ir.tr"
     while ((i < self->globals->len)) {
 #line 445 "src/taumir/ir.tr"
-        if (({ TrStr _cmpa_t12742 = (List_TrStr_get(self->globals, i)); TrStr _cmpb_t12743 = (name); _Bool _cmpr_t12744 = _tr_str_eqv(_cmpa_t12742, _cmpb_t12743); _tr_str_release(_cmpa_t12742); _cmpr_t12744; })) {
+        if (({ TrStr _cmpa_t12764 = (List_TrStr_get(self->globals, i)); TrStr _cmpb_t12765 = (name); _Bool _cmpr_t12766 = _tr_str_eqv(_cmpa_t12764, _cmpb_t12765); _tr_str_release(_cmpa_t12764); _cmpr_t12766; })) {
 #line 445 "src/taumir/ir.tr"
             return i;
         }
@@ -627,7 +627,7 @@ __attribute__((hot)) long long LModule_global_index(LModule* self, TrStr name) {
 #line 464 "src/taumir/ir.tr"
     while ((i < self->globals->len)) {
 #line 465 "src/taumir/ir.tr"
-        if (({ TrStr _cmpa_t12745 = (List_TrStr_get(self->globals, i)); TrStr _cmpb_t12746 = (name); _Bool _cmpr_t12747 = _tr_str_eqv(_cmpa_t12745, _cmpb_t12746); _tr_str_release(_cmpa_t12745); _cmpr_t12747; })) {
+        if (({ TrStr _cmpa_t12767 = (List_TrStr_get(self->globals, i)); TrStr _cmpb_t12768 = (name); _Bool _cmpr_t12769 = _tr_str_eqv(_cmpa_t12767, _cmpb_t12768); _tr_str_release(_cmpa_t12767); _cmpr_t12769; })) {
 #line 465 "src/taumir/ir.tr"
             return i;
         }
@@ -661,7 +661,7 @@ __attribute__((hot)) long long LModule_fn_ret_tag(LModule* self, TrStr name) {
 #line 480 "src/taumir/ir.tr"
     while ((i < self->fn_names->len)) {
 #line 481 "src/taumir/ir.tr"
-        if (({ TrStr _cmpa_t12748 = (List_TrStr_get(self->fn_names, i)); TrStr _cmpb_t12749 = (name); _Bool _cmpr_t12750 = _tr_str_eqv(_cmpa_t12748, _cmpb_t12749); _tr_str_release(_cmpa_t12748); _cmpr_t12750; })) {
+        if (({ TrStr _cmpa_t12770 = (List_TrStr_get(self->fn_names, i)); TrStr _cmpb_t12771 = (name); _Bool _cmpr_t12772 = _tr_str_eqv(_cmpa_t12770, _cmpb_t12771); _tr_str_release(_cmpa_t12770); _cmpr_t12772; })) {
 #line 481 "src/taumir/ir.tr"
             return List_i64_get(self->fn_ret, i);
         }
@@ -678,7 +678,7 @@ __attribute__((hot)) long long LModule_add_string(LModule* self, TrStr s, long l
 #line 494 "src/taumir/ir.tr"
     while ((i < self->strings->len)) {
 #line 495 "src/taumir/ir.tr"
-        if (((List_i64_get(self->string_lens, i) == blen) && ({ TrStr _at_t12751 = (List_TrStr_get(self->strings, i)); __auto_type _wr = (_ir_bytes_eq(_at_t12751, s, blen)); _tr_str_release(_at_t12751); _wr; }))) {
+        if (((List_i64_get(self->string_lens, i) == blen) && ({ TrStr _at_t12773 = (List_TrStr_get(self->strings, i)); __auto_type _wr = (_ir_bytes_eq(_at_t12773, s, blen)); _tr_str_release(_at_t12773); _wr; }))) {
 #line 496 "src/taumir/ir.tr"
             return i;
         }
@@ -699,7 +699,7 @@ __attribute__((hot)) void LModule_add_extern(LModule* self, TrStr name) {
 #line 504 "src/taumir/ir.tr"
     while ((i < self->externs->len)) {
 #line 505 "src/taumir/ir.tr"
-        if (({ TrStr _cmpa_t12752 = (List_TrStr_get(self->externs, i)); TrStr _cmpb_t12753 = (name); _Bool _cmpr_t12754 = _tr_str_eqv(_cmpa_t12752, _cmpb_t12753); _tr_str_release(_cmpa_t12752); _cmpr_t12754; })) {
+        if (({ TrStr _cmpa_t12774 = (List_TrStr_get(self->externs, i)); TrStr _cmpb_t12775 = (name); _Bool _cmpr_t12776 = _tr_str_eqv(_cmpa_t12774, _cmpb_t12775); _tr_str_release(_cmpa_t12774); _cmpr_t12776; })) {
 #line 505 "src/taumir/ir.tr"
             return;
         }
@@ -716,7 +716,7 @@ __attribute__((hot)) bool LModule_is_user_fn(LModule* self, TrStr name) {
 #line 511 "src/taumir/ir.tr"
     while ((i < self->fn_names->len)) {
 #line 512 "src/taumir/ir.tr"
-        if (({ TrStr _cmpa_t12755 = (List_TrStr_get(self->fn_names, i)); TrStr _cmpb_t12756 = (name); _Bool _cmpr_t12757 = _tr_str_eqv(_cmpa_t12755, _cmpb_t12756); _tr_str_release(_cmpa_t12755); _cmpr_t12757; })) {
+        if (({ TrStr _cmpa_t12777 = (List_TrStr_get(self->fn_names, i)); TrStr _cmpb_t12778 = (name); _Bool _cmpr_t12779 = _tr_str_eqv(_cmpa_t12777, _cmpb_t12778); _tr_str_release(_cmpa_t12777); _cmpr_t12779; })) {
 #line 512 "src/taumir/ir.tr"
             return true;
         }
@@ -733,7 +733,7 @@ __attribute__((hot)) bool LModule_is_extern_fn(LModule* self, TrStr name) {
 #line 518 "src/taumir/ir.tr"
     while ((i < self->extfn_names->len)) {
 #line 519 "src/taumir/ir.tr"
-        if (({ TrStr _cmpa_t12758 = (List_TrStr_get(self->extfn_names, i)); TrStr _cmpb_t12759 = (name); _Bool _cmpr_t12760 = _tr_str_eqv(_cmpa_t12758, _cmpb_t12759); _tr_str_release(_cmpa_t12758); _cmpr_t12760; })) {
+        if (({ TrStr _cmpa_t12780 = (List_TrStr_get(self->extfn_names, i)); TrStr _cmpb_t12781 = (name); _Bool _cmpr_t12782 = _tr_str_eqv(_cmpa_t12780, _cmpb_t12781); _tr_str_release(_cmpa_t12780); _cmpr_t12782; })) {
 #line 519 "src/taumir/ir.tr"
             return true;
         }
@@ -750,7 +750,7 @@ __attribute__((hot)) long long LModule_extern_ret_tag(LModule* self, TrStr name)
 #line 525 "src/taumir/ir.tr"
     while ((i < self->extfn_names->len)) {
 #line 526 "src/taumir/ir.tr"
-        if (({ TrStr _cmpa_t12761 = (List_TrStr_get(self->extfn_names, i)); TrStr _cmpb_t12762 = (name); _Bool _cmpr_t12763 = _tr_str_eqv(_cmpa_t12761, _cmpb_t12762); _tr_str_release(_cmpa_t12761); _cmpr_t12763; })) {
+        if (({ TrStr _cmpa_t12783 = (List_TrStr_get(self->extfn_names, i)); TrStr _cmpb_t12784 = (name); _Bool _cmpr_t12785 = _tr_str_eqv(_cmpa_t12783, _cmpb_t12784); _tr_str_release(_cmpa_t12783); _cmpr_t12785; })) {
 #line 526 "src/taumir/ir.tr"
             return List_i64_get(self->extfn_ret, i);
         }
@@ -767,7 +767,7 @@ __attribute__((hot)) void LModule_mark_fn_owned(LModule* self, TrStr name) {
 #line 533 "src/taumir/ir.tr"
     while ((i < self->fn_owned_names->len)) {
 #line 534 "src/taumir/ir.tr"
-        if (({ TrStr _cmpa_t12764 = (List_TrStr_get(self->fn_owned_names, i)); TrStr _cmpb_t12765 = (name); _Bool _cmpr_t12766 = _tr_str_eqv(_cmpa_t12764, _cmpb_t12765); _tr_str_release(_cmpa_t12764); _cmpr_t12766; })) {
+        if (({ TrStr _cmpa_t12786 = (List_TrStr_get(self->fn_owned_names, i)); TrStr _cmpb_t12787 = (name); _Bool _cmpr_t12788 = _tr_str_eqv(_cmpa_t12786, _cmpb_t12787); _tr_str_release(_cmpa_t12786); _cmpr_t12788; })) {
 #line 534 "src/taumir/ir.tr"
             return;
         }
@@ -784,7 +784,7 @@ __attribute__((hot)) bool LModule_fn_ret_owned(LModule* self, TrStr name) {
 #line 542 "src/taumir/ir.tr"
     while ((i < self->fn_owned_names->len)) {
 #line 543 "src/taumir/ir.tr"
-        if (({ TrStr _cmpa_t12767 = (List_TrStr_get(self->fn_owned_names, i)); TrStr _cmpb_t12768 = (name); _Bool _cmpr_t12769 = _tr_str_eqv(_cmpa_t12767, _cmpb_t12768); _tr_str_release(_cmpa_t12767); _cmpr_t12769; })) {
+        if (({ TrStr _cmpa_t12789 = (List_TrStr_get(self->fn_owned_names, i)); TrStr _cmpb_t12790 = (name); _Bool _cmpr_t12791 = _tr_str_eqv(_cmpa_t12789, _cmpb_t12790); _tr_str_release(_cmpa_t12789); _cmpr_t12791; })) {
 #line 543 "src/taumir/ir.tr"
             return true;
         }
@@ -806,7 +806,7 @@ __attribute__((hot)) long long LModule_unavail_index(LModule* self, TrStr name) 
 #line 551 "src/taumir/ir.tr"
     while ((i < self->unavail_names->len)) {
 #line 552 "src/taumir/ir.tr"
-        if (({ TrStr _cmpa_t12770 = (List_TrStr_get(self->unavail_names, i)); TrStr _cmpb_t12771 = (name); _Bool _cmpr_t12772 = _tr_str_eqv(_cmpa_t12770, _cmpb_t12771); _tr_str_release(_cmpa_t12770); _cmpr_t12772; })) {
+        if (({ TrStr _cmpa_t12792 = (List_TrStr_get(self->unavail_names, i)); TrStr _cmpb_t12793 = (name); _Bool _cmpr_t12794 = _tr_str_eqv(_cmpa_t12792, _cmpb_t12793); _tr_str_release(_cmpa_t12792); _cmpr_t12794; })) {
 #line 552 "src/taumir/ir.tr"
             return i;
         }
@@ -944,9 +944,9 @@ __attribute__((hot)) TrStr LModule_resolve_method(LModule* self, TrStr cls, TrSt
             return _trret2058;
         }
 #line 612 "src/taumir/ir.tr"
-        TrStr _strtmp_t12773 = _tr_str_retain(((ClassLayout*)List_ptr_get(self->classes, ci))->base);
+        TrStr _strtmp_t12795 = _tr_str_retain(((ClassLayout*)List_ptr_get(self->classes, ci))->base);
         _tr_str_release(cur);
-        cur = _strtmp_t12773;
+        cur = _strtmp_t12795;
 #line 613 "src/taumir/ir.tr"
         if (((((unsigned long long)(((char*)(_tr_strz(cur))))) == ((unsigned long long)(0LL))) || _tr_str_eqv((cur), (_tr_str_lit_len("", 0LL))))) {
 #line 613 "src/taumir/ir.tr"
@@ -1070,7 +1070,7 @@ __attribute__((hot)) bool LModule_is_iface(LModule* self, TrStr name) {
 #line 664 "src/taumir/ir.tr"
     while ((i < self->ifaces->len)) {
 #line 665 "src/taumir/ir.tr"
-        if (({ TrStr _cmpa_t12774 = (List_TrStr_get(self->ifaces, i)); TrStr _cmpb_t12775 = (name); _Bool _cmpr_t12776 = _tr_str_eqv(_cmpa_t12774, _cmpb_t12775); _tr_str_release(_cmpa_t12774); _cmpr_t12776; })) {
+        if (({ TrStr _cmpa_t12796 = (List_TrStr_get(self->ifaces, i)); TrStr _cmpb_t12797 = (name); _Bool _cmpr_t12798 = _tr_str_eqv(_cmpa_t12796, _cmpb_t12797); _tr_str_release(_cmpa_t12796); _cmpr_t12798; })) {
 #line 665 "src/taumir/ir.tr"
             return true;
         }
@@ -1103,7 +1103,7 @@ __attribute__((hot)) bool _ir_bytes_eq(TrStr a, TrStr b, long long n) {
 #line 71 "src/taumir/ir.tr"
     while ((i < n)) {
 #line 72 "src/taumir/ir.tr"
-        if (({ __auto_type _ord_t12777 = ((*_TR_PTR_OFF(pa, i))); __auto_type _wr = ((_ord_t12777 != (*_TR_PTR_OFF(pb, i)))); _wr; })) {
+        if (({ __auto_type _ord_t12799 = ((*_TR_PTR_OFF(pa, i))); __auto_type _wr = ((_ord_t12799 != (*_TR_PTR_OFF(pb, i)))); _wr; })) {
 #line 72 "src/taumir/ir.tr"
             return false;
         }
