@@ -13289,7 +13289,11 @@ pub class CGenerator:
     pub def gen_match(self, expr: Pointer[HirExpr], arms: Vec[HirMatchArm], indent: int):
         pad = _indent_str(indent)
         mut subj = self.next_temp()
-        self.w(pad + "__auto_type " + subj + " = " + self.gen_expr(expr) + ";\n")
+        # Temporaries hoisted while generating the scrutinee (a fresh str argument `look(x, mk("a"))`)
+        # belong to this declaration: flush them here, not into the first statement of an arm.
+        mut subj_s = self.gen_expr(expr)
+        subj_s = self.flush_wraps(subj_s, false)
+        self.w(pad + "__auto_type " + subj + " = " + subj_s + ";\n")
 
         # If any arm has a guard, use sequential do{...}while(0) with break so
         # that a failing guard falls through to the next arm instead of exiting
