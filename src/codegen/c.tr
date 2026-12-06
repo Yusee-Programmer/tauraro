@@ -7593,6 +7593,10 @@ pub class CGenerator:
             mut _ar_idx_r = self.gen_expr(args.get(0))
             return obj_s + ".data[(_tr_bounds_check(" + _ar_idx_r + ", " + _ar_ty_r.array_size.to_str() + "), " + _ar_idx_r + ")]"
 
+        # a.len() on a fixed-size array: the compile-time N (like the `.len` property)
+        if t_n == "Array" and (method == "len" or method == "length") and args.len == 0:
+            return "((long long)" + hir_expr_type(obj).array_size.to_str() + ")"
+
         # Fixed-size array base pointer a.as_ptr() -> Pointer[T]: the inline `T data[N]`
         # aggregate decays to `T*` at element 0 — usable for buffer/DMA/bump-alloc interop.
         if t_n == "Array" and method == "as_ptr":
@@ -11461,7 +11465,19 @@ pub class CGenerator:
                             match v.read():
                                 case HirExpr.EList(items, list_ty):
                                     # Avoid variable reassignment - ownership model would free list_ty early
-                                    if list_ty.args.len == 0 and ty.name == "List" and ty.args.len > 0:
+                                    if ty.name == "Array" and ty.array_size > 0 and ty.args.len > 0:
+                                        # `a: [T; N] = [e1, ..., eN]`: an aggregate initializer of the inline
+                                        # buffer (sema checked there are exactly N elements of type T)
+                                        self.ensure_array_type(ty)
+                                        mut ail_ety = self.type_to_c(ty.args.get(0).read())
+                                        mut ail = "(" + self.type_to_c(ty) + "){ .data = { "
+                                        mut aii = 0
+                                        while aii < items.len:
+                                            if aii > 0: ail = ail + ", "
+                                            ail = ail + "(" + ail_ety + ")(" + self.gen_expr(items.get(aii)) + ")"
+                                            aii = aii + 1
+                                        init_s = ail + " } }"
+                                    elif list_ty.args.len == 0 and ty.name == "List" and ty.args.len > 0:
                                         init_s = self.gen_list_literal(items, ty)
                                     else:
                                         init_s = self.gen_list_literal(items, list_ty)
@@ -12760,6 +12776,29 @@ pub class CGenerator:
                             return
                     case _: pass
             case _: pass
+
+        # `for x in arr` over a fixed-size array `[T; N]` (`_TrArr_<T>_<N> { T data[N]; }`):
+        # walk the inline buffer; N is a compile-time constant. A variable is iterated in place
+        # (through a pointer); any other expression is evaluated once into a temporary copy.
+        mut fa_ty = hir_expr_type(iter)
+        if fa_ty.name == "Array" and fa_ty.array_size > 0 and fa_ty.args.len > 0:
+            mut fa_t = self.next_temp()
+            mut fa_ety = self.type_to_c(fa_ty.args.get(0).read())
+            mut fa_is_var = false
+            match iter.read():
+                case HirExpr.EIdent(_fan, _, _): fa_is_var = true
+                case _: pass
+            mut fa_s = self.flush_wraps(self.gen_expr(iter), false)
+            if fa_is_var:
+                self.w(pad + "{ " + fa_ety + "* " + fa_t + "p = (" + fa_s + ").data;\n")
+            else:
+                self.w(pad + "{ " + self.type_to_c(fa_ty) + " " + fa_t + "a = " + fa_s + "; " + fa_ety + "* " + fa_t + "p = " + fa_t + "a.data;\n")
+            self.w(pad + "for (long long " + fa_t + "i = 0; " + fa_t + "i < " + fa_ty.array_size.to_str() + "; " + fa_t + "i++) {\n")
+            self.w(pad + "    " + fa_ety + " " + cvar + " = " + fa_t + "p[" + fa_t + "i];\n")
+            self.gen_block(body, indent + 1)
+            self.w(pad + "}\n")
+            self.w(pad + "}\n")
+            return
 
         # Fast path: `for k in <dict>.keys()` over a str-keyed Dict/Map walks the
         # hash buckets DIRECTLY — no intermediate List allocation. `keys()`

@@ -30,6 +30,7 @@ there is no deprecation period.
 - `--strict`: a method that stores a parameter into a `ref` field of `self` needs a class region (`class C from r`, `[L-4]` otherwise); with one, `obj.m(x)` makes `obj` borrow `x` from that call on.
 
 ### Added
+- Fixed-size arrays `[T; N]`: `for x in a` iterates them (the loop variable has the element type), `a.len()` is the compile-time N, and `a: [T; N] = [e1, ..., eN]` initializes one from a list literal (it used to fail as a C compiler error); a literal with the wrong element count or type is `[E-5]`.
 
 - **Sealed interfaces** (roadmap 4.5): `@sealed interface I:` may only be implemented by classes in its own module; an outside `implements I` is the new `[V-3]`. Private constructors (a non-`pub` `init`, or private fields that make `C()` `[V-2]` outside the module) are now documented as such. See `docs/lang/10_interfaces.md` and `docs/lang/15_modules.md`.
 - **Newtypes** (roadmap 4.5): `newtype Name = T` declares a zero-cost distinct named type: a one-field `@value_type` (`value`), built with `Name(x)`, with `==`/`!=`/`<`/`<=`/`>`/`>=` derived over a number or `char` (`==`/`!=` over `bool`) and nothing else (add operators with `extend`). Mixing two newtypes, or a newtype and its wrapped type, is `[E-5]`; a newtype over a heap type (`str`, a collection, a reference class) is `[E-5]`. `tauraroc fmt` keeps the one-line form. See `docs/lang/08_classes.md`.

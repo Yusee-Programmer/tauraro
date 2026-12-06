@@ -2508,6 +2508,20 @@ extend Sema:
             mut nt_got = hir_expr_type(e).name
             if nt_got != exp_ty.name and nt_got != "" and self.classes.contains(nt_got) and not self.classes.get(nt_got).is_class and exp_ty.args.len == 0:
                 self.error("[E-5] Type mismatch: " + what + " expects '" + exp_ty.name + "' but is given a '" + nt_got + "' (distinct @value_type types do not convert into each other).\n      FIX: pass a '" + exp_ty.name + "', or convert explicitly, e.g. `" + exp_ty.name + "(x.field)`.")
+        # `a: [T; N] = [e1, ...]`: a fixed array literal has exactly N elements of type T
+        if exp_ty.name == "Array" and exp_ty.array_size > 0 and exp_ty.args.len > 0 and not _is_invalid_ptr(e as usize):
+            match e.read():
+                case HirExpr.EList(fa_items, _):
+                    if fa_items.len != exp_ty.array_size:
+                        self.error("[E-5] Type mismatch: " + what + " is a [" + exp_ty.args.get(0).read().name + "; " + exp_ty.array_size.to_str() + "] but this list literal has " + fa_items.len.to_str() + " element(s); a fixed-size array literal must give exactly " + exp_ty.array_size.to_str() + ".\n      FIX: list all " + exp_ty.array_size.to_str() + " elements, or declare it without a value (`mut a: [T; N]` starts zeroed) and assign a[i].")
+                    else:
+                        mut fai = 0
+                        while fai < fa_items.len:
+                            if self.family_mismatch(self.decl_family(exp_ty.args.get(0).read()), self.firm_family(fa_items.get(fai))):
+                                self.error("[E-5] Type mismatch: element " + (fai + 1).to_str() + " of " + what + " should be '" + exp_ty.args.get(0).read().name + "' but is " + self.family_word(self.firm_family(fa_items.get(fai))) + ".\n      FIX: make every element a '" + exp_ty.args.get(0).read().name + "'.")
+                                break
+                            fai = fai + 1
+                case _: pass
         # `m: Mutex[int] = Mutex.init("s")` / ThreadLocal / RwLock / Atomic: the initial value must be a T
         if (exp_ty.name == "Mutex" or exp_ty.name == "RwLock" or exp_ty.name == "ThreadLocal" or exp_ty.name == "Atomic") and exp_ty.args.len == 1 and not self.classes.contains(exp_ty.name) and not _is_invalid_ptr(e as usize):
             match e.read():
@@ -11770,6 +11784,8 @@ extend Sema:
                     var_ty_for = hir_expr_type(h_iter_for).args.get(0).read()
                 elif iter_hn == "Chan" and iter_hal > 0:
                     var_ty_for = hir_expr_type(h_iter_for).args.get(0).read()
+                elif iter_hn == "Array" and iter_hal > 0:
+                    var_ty_for = hir_expr_type(h_iter_for).args.get(0).read()   # `for x in a` over [T; N]
                 elif iter_hn == "str":
                     var_ty_for = AstType.init("char")
                 self.declare(var, SymbolKind.SVariable, box_asttype(var_ty_for), false)
