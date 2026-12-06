@@ -62,3 +62,4 @@ tests/lang/172_user_fn_intrinsic_names.tr
 tests/lang/173_enum_method_ret.tr
 tests/lang/176_generic_user_free.tr
 tests/lang/190_box_unique.tr
+tests/regression/payload_coll_release.tr

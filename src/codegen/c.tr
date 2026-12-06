@@ -3016,6 +3016,12 @@ pub class CGenerator:
                     # caller's argument local, which can auto-drop at scope exit.
                     if _is_str_type(self.resolve_generic_prim(_ef.ty.name)):
                         self.ws("_r.data." + v.name + "." + _efn + " = _tr_str_retain(" + _efn + "); ")
+                    elif e.generics.len == 0 and self._is_builtin_coll_tn(_ef.ty.name):
+                        # Collection payload: the enum value co-owns it (released by E_drop when the
+                        # type has a drop descriptor, else that reference leaks -- never dangles). A
+                        # FRESH argument is released after the constructing statement (borrow_param).
+                        self.ws("_r.data." + v.name + "." + _efn + " = (" + self.type_to_c(_ef.ty) + ")_tr_coll_retain(" + _efn + "); ")
+                        self.borrow_param.insert("@enum:" + e.name + "." + v.name + "#" + j.to_str(), true)
                     elif self.is_heap_class_tn(_ef.ty.name):
                         # Heap-class payload (e.g. HirStmt.SIf holding a HirBlock): the
                         # enum stores the instance BY REFERENCE and becomes a co-owner.
@@ -3044,6 +3050,8 @@ pub class CGenerator:
                         dvs = dvs + "_tr_str_release(" + dfn + "); "
                     elif self.is_heap_class_tn(df.ty.name):
                         dvs = dvs + "_tr_obj_release(" + dfn + ", " + self.obj_drop_fn(df.ty.name) + "); "
+                    elif self._is_builtin_coll_tn(df.ty.name) and self.coll_desc(df.ty) != "":
+                        dvs = dvs + self.coll_release_stmt(dfn, df.ty) + " "
                     dj = dj + 1
                 if dvs != "":
                     dg = dg + "case " + e.name + "_" + dv.name + ": " + dvs + "break; "
@@ -3549,6 +3557,18 @@ pub class CGenerator:
             # a boxed value-struct payload (nested Option / Result / user enum, see wrap_voidp_arg)
             if pay_n == "Option" or pay_n == "Result" or (self.enums.contains(pay_n) and not self.classes.contains(pay_n)):
                 return pay_n + " " + bind_c + " = *(" + pay_n + "*)(" + slot + ");\n"
+            # A collection payload (`Option[List[int]]`, `Result[Dict[str, int], E]`) or a generic
+            # class instance is a (borrowed) pointer too: give the binding its C pointer type, else
+            # `len(l)` / `l.get(0)` on the void* slot does not compile.
+            mut _pb_i = 0
+            if tn == "Result" and vn == "Err": _pb_i = 1
+            if subj_hty.args.len > _pb_i:
+                mut _pb_ty = subj_hty.args.get(_pb_i).read()
+                mut _pb_generic_cls = self.classes.contains(_pb_ty.name) and self.classes.get(_pb_ty.name).generics.len > 0 and _pb_ty.args.len > 0 and not self.value_types.contains(_pb_ty.name)
+                if self._is_builtin_coll_tn(_pb_ty.name) or _pb_generic_cls:
+                    mut _pb_c = self.type_to_c(_pb_ty)
+                    if _pb_c.ends_with("*"):
+                        return _pb_c + " " + bind_c + " = (" + _pb_c + ")(" + slot + ");\n"
         return "__auto_type " + bind_c + " = " + slot + ";\n"
 
     pub def gen_match_expr(self, subj: Pointer[HirExpr], arms: Vec[HirMatchArm], ty: AstType) -> str:
@@ -6681,6 +6701,7 @@ pub class CGenerator:
                         return "((Option){.tag=Option_None})"
                 if self.enums.contains(oi_type_n):
                     if args.len > 0:
+                        self.call_fn_args = "@enum:" + oi_type_n + "." + variant
                         return oi_type_n + "_ctor_" + variant + "(" + self.gen_args(args) + ")"
                     else:
                         return oi_type_n + "_make_" + variant + "()"
@@ -8822,6 +8843,7 @@ pub class CGenerator:
                 _vi2 = _vi2 + 1
             if _is_var:
                 if args.len > 0:
+                    self.call_fn_args = "@enum:" + class_name + "." + method
                     return class_name + "_ctor_" + method + "(" + self.gen_args(args) + ")"
                 else:
                     return class_name + "_make_" + method + "()"
@@ -10092,7 +10114,12 @@ pub class CGenerator:
                 if self._obj_store_needs_retain(items.get(i)): item_s = "_tr_obj_retain(" + item_s + ")"
             elif lsfx == "ptr" and self._expr_is_coll_val(items.get(i)):
                 item_s = self._coll_elem_val(items.get(i), item_s)
-            s = s + "List_" + lsfx + "_append(" + l + ", " + item_s + "); "
+            if lsfx == "TrStr" and _is_str_type(hir_expr_type(items.get(i)).name) and self._is_fresh_str_expr(items.get(i)):
+                # A fresh str element (`["a" + s]`, `[f(x)]`) is already rc=1: the list takes that
+                # reference over (List_TrStr_append retains, so the temporary leaked).
+                s = s + "List_TrStr_append_owned(" + l + ", " + item_s + "); "
+            else:
+                s = s + "List_" + lsfx + "_append(" + l + ", " + item_s + "); "
             i = i + 1
         return s + l + "; })"
 

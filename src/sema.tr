@@ -7175,6 +7175,54 @@ extend Sema:
             mut hf2 = fns.get(pi)
             hf2.returns_fresh_coll = self.fn_coll_fresh.get(keys.get(pi))
             pi = pi + 1
+        # `-> Option[List[..]]` (any builtin collection payload): when every return is `None` or
+        # `Option.Some(<fresh collection>)`, a call hands the caller the payload's only reference,
+        # so a local bound to the call owns it like `mut o = Option.Some([..])` (key "@opt:<fn>").
+        mut oi = 0
+        while oi < hp.functions.len:
+            mut of = hp.functions.get(oi)
+            if of.class_name == "" and of.generics.len == 0 and not of.is_extern and not of.is_async and of.ret_ty.name == "Option" and of.ret_ty.args.len > 0:
+                if self._is_builtin_coll_ty(of.ret_ty.args.get(0).read()):
+                    mut orets = Vec[Pointer[HirExpr]].init(4)
+                    self._collect_returns(of.body, orets)
+                    mut ook = orets.len > 0
+                    mut ori = 0
+                    while ori < orets.len and ook:
+                        mut orv = orets.get(ori)
+                        if not self._opt_none_val(orv) and not (self._opt_some_ctor(orv) and self._opt_some_fresh_arg(orv)): ook = false
+                        ori = ori + 1
+                    if ook: self.fn_coll_fresh.insert("@opt:" + of.name, true)
+            oi = oi + 1
+
+    # `None` / `Option.None` (an empty Option value).
+    pub def _opt_none_val(self, v: Pointer[HirExpr]) -> bool:
+        if v as usize == 0 as usize: return false
+        if _is_invalid_ptr(v as usize): return false
+        match v.read():
+            case HirExpr.ELitNone(_): return true
+            case HirExpr.EPropAccess(no, np, _):
+                if np != "None" and np != "none" and np != "": return false
+                match no.read():
+                    case HirExpr.EIdent(nn, _, _): return nn == "Option"
+                    case _: return false
+            case HirExpr.EMethodCall(nr, nm, nargs, _):
+                if (nm != "None" and nm != "none") or nargs.len > 0: return false
+                match nr.read():
+                    case HirExpr.EIdent(nn2, _, _): return nn2 == "Option"
+                    case _: return false
+            case _: return false
+
+    # A call of a free function whose every return is `None` / `Option.Some(<fresh collection>)`.
+    pub def _opt_fresh_call(self, v: Pointer[HirExpr]) -> bool:
+        if v as usize == 0 as usize: return false
+        if _is_invalid_ptr(v as usize): return false
+        match v.read():
+            case HirExpr.ECall(oc, _, _):
+                if oc as usize == 0 as usize: return false
+                match oc.read():
+                    case HirExpr.EIdent(ocn, _, _): return self.fn_coll_fresh.contains("@opt:" + ocn) and self.fn_coll_fresh.get("@opt:" + ocn)
+                    case _: return false
+            case _: return false
 
     pub def compute_tuple_fresh(self, hp: HirProgram):
         mut keys = Vec[str].init(32)
@@ -7633,6 +7681,13 @@ extend Sema:
                             if not self._pc_coll_consumed(nm, b):
                                 add_names.push(nm)
                                 add_cls.push(cn)
+                    elif cn == "Option" and _ty.args.len > 0 and self._is_builtin_coll_ty(_ty.args.get(0).read()) and self._opt_fresh_call(val):
+                        # `mut o = find_list(..)` where the callee always returns None / Some(<fresh>): the
+                        # local holds the payload's only reference; release it when it is only borrowed.
+                        if not self._block_has_drop_or_reassign(b, nm):
+                            if not self._pc_coll_consumed(nm, b):
+                                add_names.push(nm)
+                                add_cls.push(cn)
                     elif self._pc_is_coll_tn(cn) and self._coll_alias_val(val) and _ty.args.len > 0:
                         # A collection local bound to an ALIAS (`ys = obj.items`, `ys = xs`, `ys = grid[i]`):
                         # the local takes its own reference (codegen retains through the _tr_coll_retain
@@ -7669,6 +7724,17 @@ extend Sema:
                             if not _fc_consumed:
                                 add_names.push(nm)
                                 add_cls.push(cn + "#rc")   # may be co-owned (a field store retains): refcounted release
+                    elif self.enums.contains(cn) and not self.classes.contains(cn) and self._enum_owns_payload(cn) and self._ret_yields_fresh_enum(val):
+                        # `mut m = Msg.Data([..])` / `mut m = make_msg()`: the same rule as the plain
+                        # `m = ...` binding below -- a fresh enum value with owned payloads (str, class,
+                        # collection) is released at block end unless it is consumed anywhere.
+                        if not self._block_has_drop_or_reassign(b, nm):
+                            self.pc_alias_consumes = true
+                            mut _el_consumed = self._param_consumed_in_block(nm, b)
+                            self.pc_alias_consumes = false
+                            if not _el_consumed:
+                                add_names.push(nm)
+                                add_cls.push(cn)
                     elif self._is_owned_droppable_class(cn) and self._is_fresh_owned_producer(val, cn):
                         if not self._block_has_drop_or_reassign(b, nm):
                             # A user-`free()` class has exactly ONE owner: handing the local to
@@ -8345,6 +8411,26 @@ extend Sema:
             match st.read():
                 case HirStmt.SReturn(rv):
                     want_drop = self._term_expr_ok(rv, nm)
+                    if not want_drop and loop_depth == 0 and rv as usize != 0 as usize:
+                        # `return f(nm) + 1`: a scalar result cannot alias nm, so compute it into a
+                        # temporary first, release nm, then return the temporary (drop elaboration).
+                        mut ert = hir_expr_type(rv)
+                        if self.is_primitive_name(ert.name) and ert.name != "str" and ert.name != "void" and ert.name != "None" and ert.name != "lambda" and ert.name != "":
+                            self.do_temp_ctr = self.do_temp_ctr + 1
+                            mut ert_n = "_trret" + self.do_temp_ctr.to_str()
+                            b.stmts.remove(k)
+                            mut etail = Vec[Pointer[HirStmt]].init(2)
+                            while b.stmts.len > k:
+                                etail.push(b.stmts.get(k))
+                                b.stmts.remove(k)
+                            b.stmts.push(box_hirstmt(HirStmt.SLet(ert_n, Ownership.Own, false, false, false, ert, rv)))
+                            b.stmts.push(box_hirstmt(HirStmt.SReturn(box_hirexpr(HirExpr.EIdent(ert_n, ert, false)))))
+                            mut eti = 0
+                            while eti < etail.len:
+                                b.stmts.push(etail.get(eti))
+                                eti = eti + 1
+                            k = k + 1
+                            want_drop = true
                 case HirStmt.SBreak(bv):
                     if loop_depth == 0: want_drop = self._term_expr_ok(bv, nm)
                 case HirStmt.SContinue:
@@ -8355,10 +8441,31 @@ extend Sema:
                 case HirStmt.SWhile(_, wb): self._insert_early_exit_drops(wb, 0, nm, cn, loop_depth + 1)
                 case HirStmt.SFor(_, _, fb): self._insert_early_exit_drops(fb, 0, nm, cn, loop_depth + 1)
                 case HirStmt.SForUnpack(_, _, fub): self._insert_early_exit_drops(fub, 0, nm, cn, loop_depth + 1)
-                case HirStmt.SMatch(_, arms):
+                case HirStmt.SMatch(msubj, arms):
+                    # An arm of `match nm:` binds names that ALIAS nm's payload (`case Some(l):`):
+                    # a return that reads one of them must not run after nm's drop, so such an
+                    # arm keeps nm alive on its exits (a leak on that path, never a dangling read).
+                    mut ms_refs = Vec[str].init(2)
+                    self.collect_idents(msubj, ms_refs)
+                    mut ms_on_nm = self.vec_str_contains(ms_refs, nm)
                     mut mi = 0
                     while mi < arms.len:
-                        self._insert_early_exit_drops(arms.get(mi).body, 0, nm, cn, loop_depth)
+                        mut ma_skip = false
+                        if ms_on_nm:
+                            mut ma_names = Map[str, bool].init(4)
+                            self._coll_pat_names(arms.get(mi).pat, ma_names)
+                            mut ma_rets = Vec[Pointer[HirExpr]].init(2)
+                            self._collect_returns(arms.get(mi).body, ma_rets)
+                            mut mri = 0
+                            while mri < ma_rets.len and not ma_skip:
+                                mut mr_refs = Vec[str].init(2)
+                                self.collect_idents(ma_rets.get(mri), mr_refs)
+                                mut mrj = 0
+                                while mrj < mr_refs.len:
+                                    if ma_names.contains(mr_refs.get(mrj)): ma_skip = true
+                                    mrj = mrj + 1
+                                mri = mri + 1
+                        if not ma_skip: self._insert_early_exit_drops(arms.get(mi).body, 0, nm, cn, loop_depth)
                         mi = mi + 1
                 case HirStmt.SUnsafe(ub): self._insert_early_exit_drops(ub, 0, nm, cn, loop_depth)
                 case HirStmt.SWith(_, _, wb2): self._insert_early_exit_drops(wb2, 0, nm, cn, loop_depth)
@@ -8737,9 +8844,16 @@ extend Sema:
                 mut _ins_ok = false
                 if self.pc_coll_mode and self._is_builtin_coll_ty(hir_expr_type(obj)):
                     _ins_ok = method == "push" or method == "append" or method == "insert" or method == "set" or method == "add" or method == "extend" or method == "update"
+                # A user-enum variant constructor retains a collection payload (E_drop releases it).
+                mut _ector = false
+                if self.pc_coll_mode:
+                    match obj.read():
+                        case HirExpr.EIdent(_ecn, _, _):
+                            if self.enums.contains(_ecn) and not self.classes.contains(_ecn) and self.enums.get(_ecn).generics.len == 0: _ector = true
+                        case _: pass
                 mut j2 = 0
                 while j2 < args.len:
-                    if _ins_ok and self._pc_is_ident(args.get(j2), pname) and self._is_builtin_coll_ty(hir_expr_type(args.get(j2))):
+                    if (_ins_ok or _ector) and self._pc_is_ident(args.get(j2), pname) and self._is_builtin_coll_ty(hir_expr_type(args.get(j2))):
                         j2 = j2 + 1
                         continue
                     if self._pc_is_ident(args.get(j2), pname): return true            # receiver-type deferred -> conservative
@@ -8835,7 +8949,7 @@ extend Sema:
                 return self._param_consumed_in_expr(pname, a) or self._param_consumed_in_expr(pname, b) or self._param_consumed_in_expr(pname, c)
             case _: return false
 
-    # True if a (non-generic) user enum has a variant payload field that is an owned `str` or a
+    # True if a (non-generic) user enum has a variant payload field that is an owned `str`, a builtin collection or a
     # refcounted heap class: its ctor retains the field, so a holder must release it (drop glue).
     pub def _enum_owns_payload(self, en: str) -> bool:
         if not self.enums.contains(en): return false
@@ -8850,6 +8964,8 @@ extend Sema:
                 mut fn_ = fp.name
                 if fp.ty as usize != 0 as usize: fn_ = fp.ty.read().name
                 if fn_ == "str": return true
+                # a builtin collection payload: the ctor retains it, the drop glue releases it
+                if fn_ == "List" or fn_ == "Vec" or fn_ == "Dict" or fn_ == "Map" or (fn_ == "Set" and not self.classes.contains("Set")): return true
                 if self.classes.contains(fn_) and not self.class_method_exists(fn_, "free") and self._is_rc_class(fn_) and self.classes.get(fn_).generics.len == 0: return true
                 fi = fi + 1
             vi = vi + 1
@@ -12457,6 +12573,10 @@ extend Sema:
                     fty = subj_ty.args.get(1).read()
                 if fty.name == "void": fty = AstType.init("int")
                 self.declare(field, SymbolKind.SVariable, box_asttype(fty), false)
+                # A collection payload binding aliases the payload the matched value still owns:
+                # never dropped through the binding (a Dict payload was Dict_free'd at the arm's
+                # return, then released again by its owner).
+                if self._pat_bind_is_coll(fty): self.set_borrows_region(field, "@borrowed")
             case Pattern.PVariantBindMany(type_name, variant_name, fields):
                 mut _pi = 0
                 while _pi < fields.len:
@@ -12465,6 +12585,7 @@ extend Sema:
                         mut fty = self.variant_field_ty(type_name, variant_name, _pi)
                         if fty.name == "void": fty = AstType.init("int")
                         self.declare(_pf, SymbolKind.SVariable, box_asttype(fty), false)
+                        if self._pat_bind_is_coll(fty): self.set_borrows_region(_pf, "@borrowed")
                     _pi = _pi + 1
             case Pattern.PTuple(first, second):
                 self.declare(first, SymbolKind.SVariable, box_asttype(AstType.init("int")), false)
@@ -12475,6 +12596,11 @@ extend Sema:
                     self.declare_pattern_binds_typed(pats.get(i), subj_ty)
                     i = i + 1
             case _: pass
+
+    pub def _pat_bind_is_coll(self, t: AstType) -> bool:
+        mut n = t.name
+        if n == "List" or n == "Vec" or n == "Dict" or n == "Map": return true
+        return n == "Set" and not self.classes.contains("Set")
 
     # A match EXPRESSION must produce a value on every path, so a missing variant is always an error
     # (the statement form reports the same condition). Guarded arms do not count as covering.
