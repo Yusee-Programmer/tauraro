@@ -7,9 +7,9 @@ __attribute__((malloc,returns_nonnull,hot)) GpuGenerator* GpuGenerator_init() {
 #line 33 "src/codegen/gpu/mod.tr"
     g->ok = true;
 #line 34 "src/codegen/gpu/mod.tr"
-    TrStr _sfo_t13362 = g->fail_note;
+    TrStr _sfo_t13678 = g->fail_note;
     g->fail_note = _tr_str_lit_len("", 0LL);
-    _tr_str_release(_sfo_t13362);
+    _tr_str_release(_sfo_t13678);
 #line 35 "src/codegen/gpu/mod.tr"
     g->n_kernels = 0LL;
 #line 36 "src/codegen/gpu/mod.tr"
@@ -23,9 +23,9 @@ __attribute__((hot)) TrStr GpuGenerator_emit(GpuGenerator* self, HirProgram* pro
 #line 42 "src/codegen/gpu/mod.tr"
     if (_tr_str_eqv((tgt), (_tr_str_lit_len("", 0LL)))) {
 #line 42 "src/codegen/gpu/mod.tr"
-        TrStr _strtmp_t13363 = _tr_str_lit_len("spirv", 5LL);
+        TrStr _strtmp_t13679 = _tr_str_lit_len("spirv", 5LL);
         _tr_str_release(tgt);
-        tgt = _strtmp_t13363;
+        tgt = _strtmp_t13679;
     }
 #line 43 "src/codegen/gpu/mod.tr"
     StringBuilder* sb = StringBuilder_init(2048LL);
@@ -102,9 +102,9 @@ __attribute__((hot)) TrStr GpuGenerator_emit(GpuGenerator* self, HirProgram* pro
 #line 82 "src/codegen/gpu/mod.tr"
         GpuEmitter* e0 = GpuEmitter_init(tgt);
 #line 83 "src/codegen/gpu/mod.tr"
-        { void* _cfn_t13366 = (void*)(((List_ptr*)_tr_coll_retain(dev_fns))); void* _cfo_t13366 = (void*)(e0->dev_fns); e0->dev_fns = (List_ptr*)_cfn_t13366; _tr_ar_coll(_cfo_t13366, ({ static const _TrDropDesc _tdd_t13364 = {_TR_DK_OBJ, 0, _trdrop_HirFunction}; static const _TrDropDesc _tdd_t13365 = {_TR_DK_LIST_PTR, &_tdd_t13364, 0}; &_tdd_t13365; })); }
+        { void* _cfn_t13682 = (void*)(((List_ptr*)_tr_coll_retain(dev_fns))); void* _cfo_t13682 = (void*)(e0->dev_fns); e0->dev_fns = (List_ptr*)_cfn_t13682; _tr_ar_coll(_cfo_t13682, ({ static const _TrDropDesc _tdd_t13680 = {_TR_DK_OBJ, 0, _trdrop_HirFunction}; static const _TrDropDesc _tdd_t13681 = {_TR_DK_LIST_PTR, &_tdd_t13680, 0}; &_tdd_t13681; })); }
 #line 84 "src/codegen/gpu/mod.tr"
-        ({ TrStr _sbt_t13367 = (GpuEmitter_emit_device_fn(e0, ((HirFunction*)List_ptr_get(dev_fns, de)))); StringBuilder_append(sb, _sbt_t13367); _tr_str_release(_sbt_t13367); });
+        ({ TrStr _sbt_t13683 = (GpuEmitter_emit_device_fn(e0, ((HirFunction*)List_ptr_get(dev_fns, de)))); StringBuilder_append(sb, _sbt_t13683); _tr_str_release(_sbt_t13683); });
 #line 85 "src/codegen/gpu/mod.tr"
         if ((!e0->ok)) {
 #line 86 "src/codegen/gpu/mod.tr"
@@ -112,9 +112,9 @@ __attribute__((hot)) TrStr GpuGenerator_emit(GpuGenerator* self, HirProgram* pro
 #line 87 "src/codegen/gpu/mod.tr"
             if (_tr_str_eqv((self->fail_note), (_tr_str_lit_len("", 0LL)))) {
 #line 87 "src/codegen/gpu/mod.tr"
-                TrStr _sfo_t13369 = self->fail_note;
-                self->fail_note = ({ __auto_type _ord_t13368 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("device fn '", 11LL)), (((HirFunction*)List_ptr_get(dev_fns, de))->name))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("': ", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); __auto_type _wr = (({ TrStr _tr_cl = (_ord_t13368); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (e0->fail_note)); _tr_str_release(_tr_cl); _tr_cres; })); _wr; });
-                _tr_str_release(_sfo_t13369);
+                TrStr _sfo_t13685 = self->fail_note;
+                self->fail_note = ({ __auto_type _ord_t13684 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("device fn '", 11LL)), (((HirFunction*)List_ptr_get(dev_fns, de))->name))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("': ", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); __auto_type _wr = (({ TrStr _tr_cl = (_ord_t13684); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (e0->fail_note)); _tr_str_release(_tr_cl); _tr_cres; })); _wr; });
+                _tr_str_release(_sfo_t13685);
             }
         }
 #line 88 "src/codegen/gpu/mod.tr"
@@ -134,9 +134,9 @@ __attribute__((hot)) TrStr GpuGenerator_emit(GpuGenerator* self, HirProgram* pro
 #line 95 "src/codegen/gpu/mod.tr"
             GpuEmitter* e = GpuEmitter_init(tgt);
 #line 96 "src/codegen/gpu/mod.tr"
-            { void* _cfn_t13372 = (void*)(((List_ptr*)_tr_coll_retain(dev_fns))); void* _cfo_t13372 = (void*)(e->dev_fns); e->dev_fns = (List_ptr*)_cfn_t13372; _tr_ar_coll(_cfo_t13372, ({ static const _TrDropDesc _tdd_t13370 = {_TR_DK_OBJ, 0, _trdrop_HirFunction}; static const _TrDropDesc _tdd_t13371 = {_TR_DK_LIST_PTR, &_tdd_t13370, 0}; &_tdd_t13371; })); }
+            { void* _cfn_t13688 = (void*)(((List_ptr*)_tr_coll_retain(dev_fns))); void* _cfo_t13688 = (void*)(e->dev_fns); e->dev_fns = (List_ptr*)_cfn_t13688; _tr_ar_coll(_cfo_t13688, ({ static const _TrDropDesc _tdd_t13686 = {_TR_DK_OBJ, 0, _trdrop_HirFunction}; static const _TrDropDesc _tdd_t13687 = {_TR_DK_LIST_PTR, &_tdd_t13686, 0}; &_tdd_t13687; })); }
 #line 97 "src/codegen/gpu/mod.tr"
-            ({ TrStr _sbt_t13373 = (GpuEmitter_emit_kernel(e, f)); StringBuilder_append(sb, _sbt_t13373); _tr_str_release(_sbt_t13373); });
+            ({ TrStr _sbt_t13689 = (GpuEmitter_emit_kernel(e, f)); StringBuilder_append(sb, _sbt_t13689); _tr_str_release(_sbt_t13689); });
 #line 98 "src/codegen/gpu/mod.tr"
             if ((!e->ok)) {
 #line 99 "src/codegen/gpu/mod.tr"
@@ -144,9 +144,9 @@ __attribute__((hot)) TrStr GpuGenerator_emit(GpuGenerator* self, HirProgram* pro
 #line 100 "src/codegen/gpu/mod.tr"
                 if (_tr_str_eqv((self->fail_note), (_tr_str_lit_len("", 0LL)))) {
 #line 100 "src/codegen/gpu/mod.tr"
-                    TrStr _sfo_t13374 = self->fail_note;
+                    TrStr _sfo_t13690 = self->fail_note;
                     self->fail_note = ({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("kernel '", 8LL)), (f->name))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("': ", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (e->fail_note)); _tr_str_release(_tr_cl); _tr_cres; });
-                    _tr_str_release(_sfo_t13374);
+                    _tr_str_release(_sfo_t13690);
                 }
             }
             _tr_obj_release(e, _trdrop_GpuEmitter);
@@ -161,9 +161,9 @@ __attribute__((hot)) TrStr GpuGenerator_emit(GpuGenerator* self, HirProgram* pro
 #line 105 "src/codegen/gpu/mod.tr"
         if (_tr_str_eqv((self->fail_note), (_tr_str_lit_len("", 0LL)))) {
 #line 105 "src/codegen/gpu/mod.tr"
-            TrStr _sfo_t13375 = self->fail_note;
+            TrStr _sfo_t13691 = self->fail_note;
             self->fail_note = _tr_str_lit_len("no @kernel functions found", 26LL);
-            _tr_str_release(_sfo_t13375);
+            _tr_str_release(_sfo_t13691);
         }
     }
 #line 108 "src/codegen/gpu/mod.tr"
@@ -186,7 +186,7 @@ __attribute__((hot)) TrStr GpuGenerator_emit(GpuGenerator* self, HirProgram* pro
                     StringBuilder_append(sb, _tr_str_lit_len(", ", 2LL));
                 }
 #line 116 "src/codegen/gpu/mod.tr"
-                ({ TrStr _sbt_t13376 = (({ TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(ki)))); TrStr _tr_cres = _tr_strx_concatv((_tr_str_lit_len("!", 1LL)), _tr_cr); _tr_str_release(_tr_cr); _tr_cres; })); StringBuilder_append(sb, _sbt_t13376); _tr_str_release(_sbt_t13376); });
+                ({ TrStr _sbt_t13692 = (({ TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(ki)))); TrStr _tr_cres = _tr_strx_concatv((_tr_str_lit_len("!", 1LL)), _tr_cr); _tr_str_release(_tr_cr); _tr_cres; })); StringBuilder_append(sb, _sbt_t13692); _tr_str_release(_sbt_t13692); });
 #line 117 "src/codegen/gpu/mod.tr"
                 ki = (ki + 1LL);
             }
@@ -206,7 +206,7 @@ __attribute__((hot)) TrStr GpuGenerator_emit(GpuGenerator* self, HirProgram* pro
 #line 124 "src/codegen/gpu/mod.tr"
             if (fn_is_kernel(f3)) {
 #line 125 "src/codegen/gpu/mod.tr"
-                ({ __auto_type _ord_t13377 = (({ TrStr _tr_cl = (({ TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(ki2)))); TrStr _tr_cres = _tr_strx_concatv((_tr_str_lit_len("!", 1LL)), _tr_cr); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = !{ptr @", 10LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _sbt_t13378 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t13377); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (f3->name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", !\"kernel\", i32 1}\n", 20LL))); _tr_str_release(_tr_cl); _tr_cres; })); StringBuilder_append(sb, _sbt_t13378); _tr_str_release(_sbt_t13378); });
+                ({ __auto_type _ord_t13693 = (({ TrStr _tr_cl = (({ TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(ki2)))); TrStr _tr_cres = _tr_strx_concatv((_tr_str_lit_len("!", 1LL)), _tr_cr); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(" = !{ptr @", 10LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _sbt_t13694 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t13693); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (f3->name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(", !\"kernel\", i32 1}\n", 20LL))); _tr_str_release(_tr_cl); _tr_cres; })); StringBuilder_append(sb, _sbt_t13694); _tr_str_release(_sbt_t13694); });
 #line 126 "src/codegen/gpu/mod.tr"
                 ki2 = (ki2 + 1LL);
             }
@@ -215,9 +215,9 @@ __attribute__((hot)) TrStr GpuGenerator_emit(GpuGenerator* self, HirProgram* pro
         }
     }
 #line 129 "src/codegen/gpu/mod.tr"
-    TrStr _trret2412 = StringObj_as_str(StringBuilder_to_string(sb));
+    TrStr _trret2429 = StringObj_as_str(StringBuilder_to_string(sb));
     _tr_str_release(tgt);
     StringBuilder__tr_fn_free(sb);
-    return _trret2412;
+    return _trret2429;
 }
 
