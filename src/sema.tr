@@ -708,6 +708,7 @@ pub class Sema:
     pub heap_boxes_tuples: bool         # true when the selected backend heap-allocates tuples/enums (llvm/native). The C backend keeps them as stack value structs, so under --no-heap it allows them; the other backends must reject them to keep the zero-heap guarantee honest.
     pub mutating_methods: Map[str, bool] # "ClassName.method" -> true if it stores into self.<field> (implicit-borrow check)
     pub enum_method_arity: Map[str, int]   # "Enum.method" -> parameter count without self (-1: variadic / overloaded)
+    pub enum_method_ret: Map[str, AstType]   # "Enum.method" -> declared concrete return type (instance methods)
     pub fn_coll_fresh:   Map[str, bool] # collection-ownership inference: fn/method key -> every return path yields a FRESH collection the caller owns (see compute_coll_fresh)
     pub pc_ret_ok_name:  str            # _param_consumed_*: a bare `return <this name>` does not count as consuming it (compute_coll_fresh)
     pub fn_tuple_fresh:  Map[str, bool] # tuple-ownership inference: fn/method key -> every return path builds a fresh tuple (see compute_tuple_fresh)
@@ -903,6 +904,7 @@ extend Sema:
         s.heap_boxes_tuples      = false
         s.mutating_methods       = Map[str, bool].init(32)
         s.enum_method_arity      = Map[str, int].init(8)
+        s.enum_method_ret        = Map[str, AstType].init(8)
         s.fn_ret_owned           = Map[str, bool].init(64)
         s.fn_tuple_fresh         = Map[str, bool].init(64)
         s.fn_coll_fresh          = Map[str, bool].init(64)
@@ -6242,6 +6244,17 @@ extend Sema:
                                     _emv = _emv + 1
                             if self.enum_method_arity.contains(_ea_t + "." + em.name): _ema = -1
                             self.enum_method_arity.insert(_ea_t + "." + em.name, _ema)
+                            # Its declared return type: `e.text()` is a str, not an `E`
+                            # (a generic parameter / Self return keeps the enum type).
+                            if em.params.len > 0 and em.params.get(0).name == "self" and em.ret_ty as usize != 0 as usize:
+                                mut _emr = em.ret_ty.read()
+                                mut _emr_ok = _emr.name != "" and _emr.name != "Self" and _emr.name != _ea_t and _emr.name != "void"
+                                mut _emg = 0
+                                mut _emed = self.enums.get(_ea_t)
+                                while _emg < _emed.generics.len:
+                                    if _emed.generics.get(_emg) == _emr.name: _emr_ok = false
+                                    _emg = _emg + 1
+                                if _emr_ok: self.enum_method_ret.insert(_ea_t + "." + em.name, _emr)
                             _ea_j = _ea_j + 1
                 case _: pass
             _ea_i = _ea_i + 1
@@ -14955,6 +14968,7 @@ extend Sema:
                             _gi5 = _gi5 + 1
                 elif self.enums.contains(hobj_ty.name):
                     ret_ty = AstType.init(hobj_ty.name)
+                    if self.enum_method_ret.contains(hobj_ty.name + "." + method): ret_ty = self.enum_method_ret.get(hobj_ty.name + "." + method)
                     # `E.Nope()` on a user enum: neither a variant nor a method of it
                     if hobj_ty.name != "Option" and hobj_ty.name != "Result" and not self.classes.contains(hobj_ty.name) and not self.ambiguous_classes.contains(hobj_ty.name) and not self.is_universal_method(method):
                         mut _ev_ed = self.enums.get(hobj_ty.name)

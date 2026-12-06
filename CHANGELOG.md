@@ -91,6 +91,7 @@ there is no deprecation period.
 
 ### Fixed
 
+- An `extend E:` instance method of a user enum has its declared return type: `a.text() != b.text()` compared enum tags (a C error) and `mut d = tok.text()` typed `d` as the enum. Bug log T1-2.
 - A plain user function named `resize`, `copy`, `alloc` or `dealloc` is called as itself; `resize(img, 4, 3, 1)` used to be lowered to `_tr_c_realloc` (heap corruption). Only the std.core.alloc generics are intrinsics. Bug log M1-3.
 - A user method named `alloc` (static `Foo.alloc(n)` or instance `a.alloc(n)`) returns its declared type; it was typed as the receiver class (`[E-1] No method write found on type Foo`, or a C pointer-type error). Bug log C1-1/D1-3.
 - Parse errors that used to be accepted silently: `from std.test TestRunner` without `import`, `List[]` with no type argument, a stray token in a variant pattern, and a closing bracket inside a class field type. Reject tests may now say `# EXPECT: parse-error` (sh and ps1 soundness runners).
