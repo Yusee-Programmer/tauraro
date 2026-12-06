@@ -5888,6 +5888,11 @@ extend Sema:
     # `j = jobs.get_at(i)` then `self.fire(j)`). Only release locals whose release is
     # rc-balanced and so safe even then: `str` and plain (non-`free()`, non-collection)
     # heap classes. User-`free()` classes, collections, locks ... keep their old behaviour.
+    # Not a runtime/builtin handle type (whose drop is not a plain free() + release).
+    pub def _early_exit_drop_class_ok(self, tn: str) -> bool:
+        if tn == "Vec" or tn == "Map" or tn == "List" or tn == "Dict" or tn == "Set" or tn == "Box" or tn == "Mutex" or tn == "RwLock" or tn == "Atomic" or tn == "Shared" or tn == "Weak" or tn == "Option" or tn == "Result" or tn == "Chan" or tn == "StringBuilder" or tn == "StringObj" or tn == "File": return false
+        return true
+
     pub def _early_exit_drop_ok(self, tn: str) -> bool:
         if tn == "str": return true
         # Collections / Shared handles that reach here already passed is_droppable_sym (no escape,
@@ -6403,6 +6408,7 @@ extend Sema:
         # a call-result local is auto-dropped — enabling reclamation of owned
         # factory/free-function results without ever over-releasing a borrow.
         self.compute_return_ownership(hp)
+        self.strip_borrowed_free_drops(hp)
         self.compute_tuple_fresh(hp)
         self.compute_coll_fresh(hp)
         self.compute_closure_fresh(hp)
@@ -7086,6 +7092,132 @@ extend Sema:
                 self._borrow_drops_block(en.methods.get(emi).body)
                 emi = emi + 1
             eni = eni + 1
+
+    # A user-`free()` class instance has ONE owner and is never retained, so a local bound to
+    # a call that hands back a BORROW of it (`mut a = h.a_get(0)` where a_get returns
+    # `self.items.get(i)`: compute_return_ownership says not-owned) does not own it: its
+    # scope-exit / early-exit `free()` + release would free the container's element
+    # (use-after-free on the next access; bug log N1-3). Drop those auto-drops.
+    pub def strip_borrowed_free_drops(self, hp: HirProgram):
+        mut fi = 0
+        while fi < hp.functions.len:
+            self._sbf_block(hp.functions.get(fi).body)
+            fi = fi + 1
+        mut ci = 0
+        while ci < hp.classes.len:
+            mut c = hp.classes.get(ci)
+            mut mi = 0
+            while mi < c.methods.len:
+                self._sbf_block(c.methods.get(mi).body)
+                mi = mi + 1
+            ci = ci + 1
+        mut eni = 0
+        while eni < hp.enums.len:
+            mut en = hp.enums.get(eni)
+            mut emi = 0
+            while emi < en.methods.len:
+                self._sbf_block(en.methods.get(emi).body)
+                emi = emi + 1
+            eni = eni + 1
+
+    # True when `val` is a call to a user function/method whose result is a BORROW.
+    pub def _sbf_borrow_call(self, val: Pointer[HirExpr]) -> bool:
+        if val as usize == 0 as usize: return false
+        if _is_invalid_ptr(val as usize): return false
+        match val.read():
+            case HirExpr.ECall(callee, _, _):
+                if callee as usize == 0 as usize: return false
+                match callee.read():
+                    case HirExpr.EIdent(fnm, _, _):
+                        if self.fn_ret_owned.contains(fnm): return not self.fn_ret_owned.get(fnm)
+                    case _: pass
+            case HirExpr.EMethodCall(obj, m, _, _):
+                if obj as usize == 0 as usize: return false
+                mut mkey = hir_expr_type(obj).name + "." + m
+                if self.fn_ret_owned.contains(mkey): return not self.fn_ret_owned.get(mkey)
+            case _: pass
+        return false
+
+    pub def _sbf_block(self, b: HirBlock):
+        if b as usize == 0 as usize: return
+        mut i = 0
+        while i < b.stmts.len:
+            mut sp = b.stmts.get(i)
+            match sp.read():
+                case HirStmt.SLet(nm, _, _, _, _, ty, val):
+                    mut cn = ty.name
+                    if self.classes.contains(cn) and self.classes.get(cn).is_class and self.classes.get(cn).generics.len == 0 and self.class_method_exists(cn, "free") and self._sbf_borrow_call(val):
+                        mut j = i + 1
+                        while j < b.stmts.len:
+                            self._sbf_strip_stmt(b.stmts.get(j), nm, cn)
+                            j = j + 1
+                case _: pass
+            self._sbf_recurse(sp)
+            i = i + 1
+
+    pub def _sbf_recurse(self, sp: Pointer[HirStmt]):
+        if sp as usize == 0 as usize: return
+        match sp.read():
+            case HirStmt.SIf(_, tb, eb):
+                self._sbf_block(tb)
+                self._sbf_block(eb)
+            case HirStmt.SWhile(_, wb): self._sbf_block(wb)
+            case HirStmt.SFor(_, _, fb): self._sbf_block(fb)
+            case HirStmt.SForUnpack(_, _, fub): self._sbf_block(fub)
+            case HirStmt.SMatch(_, arms):
+                mut ai = 0
+                while ai < arms.len:
+                    self._sbf_block(arms.get(ai).body)
+                    ai = ai + 1
+            case HirStmt.SUnsafe(ub): self._sbf_block(ub)
+            case HirStmt.SWith(_, _, wb): self._sbf_block(wb)
+            case HirStmt.STaskGroup(tb): self._sbf_block(tb)
+            case HirStmt.STry(tb, catches, fb):
+                self._sbf_block(tb)
+                self._sbf_block(fb)
+                mut ci = 0
+                while ci < catches.len:
+                    self._sbf_block(catches.get(ci).read().body)
+                    ci = ci + 1
+            case _: pass
+
+    # Replace every SAutoDrop(nm, cn) in `sp` (recursively) with a no-op.
+    pub def _sbf_strip_stmt(self, sp: Pointer[HirStmt], nm: str, cn: str):
+        if sp as usize == 0 as usize: return
+        match sp.read():
+            case HirStmt.SAutoDrop(dn, dc):
+                if dn == nm and dc == cn:
+                    unsafe:
+                        sp.write(HirStmt.SPass)
+            case HirStmt.SIf(_, tb, eb):
+                self._sbf_strip_block(tb, nm, cn)
+                self._sbf_strip_block(eb, nm, cn)
+            case HirStmt.SWhile(_, wb): self._sbf_strip_block(wb, nm, cn)
+            case HirStmt.SFor(_, _, fb): self._sbf_strip_block(fb, nm, cn)
+            case HirStmt.SForUnpack(_, _, fub): self._sbf_strip_block(fub, nm, cn)
+            case HirStmt.SMatch(_, arms):
+                mut ai = 0
+                while ai < arms.len:
+                    self._sbf_strip_block(arms.get(ai).body, nm, cn)
+                    ai = ai + 1
+            case HirStmt.SUnsafe(ub): self._sbf_strip_block(ub, nm, cn)
+            case HirStmt.SWith(_, _, wb): self._sbf_strip_block(wb, nm, cn)
+            case HirStmt.STaskGroup(tb): self._sbf_strip_block(tb, nm, cn)
+            case HirStmt.STry(tb, catches, fb):
+                self._sbf_strip_block(tb, nm, cn)
+                self._sbf_strip_block(fb, nm, cn)
+                mut ci = 0
+                while ci < catches.len:
+                    self._sbf_strip_block(catches.get(ci).read().body, nm, cn)
+                    ci = ci + 1
+            case _: pass
+
+    pub def _sbf_strip_block(self, b: HirBlock, nm: str, cn: str):
+        if b as usize == 0 as usize: return
+        mut i = 0
+        while i < b.stmts.len:
+            self._sbf_strip_stmt(b.stmts.get(i), nm, cn)
+            i = i + 1
 
     pub def _borrow_drops_block(self, b: HirBlock):
         if b as usize == 0 as usize: return
@@ -10310,7 +10442,12 @@ extend Sema:
                                                         while aei < ret_excl.len:
                                                             if ret_excl.get(aei) == adn: was_excl = true
                                                             aei = aei + 1
-                                                        if was_excl and not self._early_exit_drop_ok(adt): keep_d = false
+                                                        # A user-free() class the primitive result READ (`return a.get_n()`) is
+                                                        # released exactly like at the end of the scope, as long as this return
+                                                        # is outside every loop: a later loop statement can then never have
+                                                        # moved/aliased the local before this exit runs (bug log D1-5).
+                                                        mut ret_free_ok = self.loop_scope_base.len == 0 and self.classes.contains(adt) and self.class_has_free(adt) and self._early_exit_drop_class_ok(adt)
+                                                        if was_excl and not self._early_exit_drop_ok(adt) and not ret_free_ok: keep_d = false
                                                     case _: pass
                                                 if keep_d: pre_drops.push(ad)
                                                 adi = adi + 1
