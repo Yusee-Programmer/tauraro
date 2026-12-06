@@ -48,8 +48,21 @@ foreach ($src in (Get-ChildItem -Path tests/soundness/reject -Filter *.tr -Error
     $out = & $TAURAROC $src.FullName --strict --check 2>&1 | Out-String
     $rc = $LASTEXITCODE
     if ($rc -eq 0) { Write-Host "FAIL  $name (compiled clean; expected $want)"; $rejFail++; continue }
-    if ($out -match [regex]::Escape($want)) { Write-Host "PASS  $name ($want)"; $rejPass++ }
-    else { Write-Host "FAIL  $name (failed, but not with $want)"; $rejFail++ }
+    if (-not ($out -match [regex]::Escape($want))) { Write-Host "FAIL  $name (failed, but not with $want)"; $rejFail++; continue }
+    # optional `# EXPECT-TEXT: <text>` lines: each text must appear in the diagnostics too
+    $txtBad = ""
+    foreach ($ln in (Get-Content $src.FullName)) {
+        if ($ln.StartsWith("# EXPECT-TEXT: ")) {
+            $t = $ln.Substring(15)
+            if (-not $out.Contains($t)) { $txtBad = $t }
+        }
+        if ($ln.StartsWith("# EXPECT-NO-TEXT: ")) {
+            $t = $ln.Substring(18)
+            if ($out.Contains($t)) { $txtBad = "(unwanted) $t" }
+        }
+    }
+    if ($txtBad -ne "") { Write-Host "FAIL  $name ($want fired, but the text check failed: $txtBad)"; $rejFail++; continue }
+    Write-Host "PASS  $name ($want)"; $rejPass++
 }
 
 Write-Host ""

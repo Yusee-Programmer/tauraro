@@ -292,7 +292,7 @@ runs in CI:
 |---|---|
 | INV-1/INV-2 (no UAF/double-free/leak) | **Leak gate** (`tests/leak/`, `TAURARO_MEMCOUNT` net ≤ 0 over a loop) + **ASan/UBSan** on the accept corpus (Linux CI) |
 | INV-3 (escape exhaustiveness) | Match-exhaustiveness `[E-1]` on the escape walkers (compile-time, self-guarding) + escape regression tests |
-| `[B-*]`/`[L-*]`/`[M-*]`/`[U-1]`/`[P-1]` actually fire | **Reject corpus** (`tests/soundness/reject/`): each program *must* fail under `--strict` with its declared `# EXPECT: [CODE]` |
+| `[B-*]`/`[L-*]`/`[M-*]`/`[U-1]`/`[P-1]` actually fire | **Reject corpus** (`tests/soundness/reject/`): each program *must* fail under `--strict` with its declared `# EXPECT: [CODE]`; optional `# EXPECT-TEXT: <text>` / `# EXPECT-NO-TEXT: <text>` lines pin diagnostic wording |
 | Safe patterns keep compiling/running | **Accept corpus** (`tests/soundness/accept/`): must compile under `--strict`, build, run, exit 0 |
 | THM-ELISION (elision soundness) | **Differential oracle**: every accept program built with elision **and** `--no-elide`; outputs must be identical (`elide ≡ arc`) |
 | Self-consistency | stage1→stage2→stage3 self-host **fixpoint** from the committed C seed (stage2 ≡ stage3 byte-identical; `bootstrap-fixpoint` CI job) |

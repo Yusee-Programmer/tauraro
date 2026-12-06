@@ -132,6 +132,10 @@ pub class MvCtx:
     pub site:      str                  # description of the consuming position being visited
     pub callee:    str
     pub msite:     Map[str, str]        # name -> where it was last consumed
+    pub exiting:   bool                 # visiting a return / raise: the path ends there, so the
+    pub ex_nm:     Vec[str]             # mline / msite entries it overwrites are restored after it
+    pub ex_line:   Vec[int]             # (previous line, -1 = none)
+    pub ex_site:   Vec[str]
 
 extend MvCtx:
     pub def init() -> MvCtx:
@@ -161,6 +165,10 @@ extend MvCtx:
         c.site = ""
         c.callee = ""
         c.msite = Map[str, str].init(4)
+        c.exiting = false
+        c.ex_nm = Vec[str].init(2)
+        c.ex_line = Vec[int].init(2)
+        c.ex_site = Vec[str].init(2)
         return c
 
     pub def err(self, msg: str):
@@ -240,9 +248,38 @@ def mv_mark(cx: MvCtx, nm: str, st: MvState):
         cx.err("[M-1] '" + nm + "' is read by a `defer` statement of this function and is moved here; the deferred statement would run after its new owner released it.\n      FIX: move a `clone()` instead, or do not move '" + nm + "' after deferring a use of it.")
     mv_add(st.any, nm)
     mv_add(st.all, nm)
+    if cx.exiting:
+        cx.ex_nm.push(nm)
+        if cx.mline.contains(nm): cx.ex_line.push(cx.mline.get(nm))
+        else: cx.ex_line.push(-1)
+        if cx.msite.contains(nm): cx.ex_site.push(cx.msite.get(nm))
+        else: cx.ex_site.push("")
     cx.mline.insert(nm, cx.line)
     cx.msite.insert(nm, cx.site)
     if cx.try_depth > 0: mv_add(cx.try_acc, nm)
+
+# A return / raise ends its path: the moves made while visiting it are never seen by a later
+# statement, so the line / site they recorded must not stand in for an earlier, live move when a
+# later use is reported (it would say "moved ... into a return" for a move made elsewhere).
+def mv_exit_begin(cx: MvCtx):
+    cx.exiting = true
+    cx.ex_nm = Vec[str].init(2)
+    cx.ex_line = Vec[int].init(2)
+    cx.ex_site = Vec[str].init(2)
+
+def mv_exit_end(cx: MvCtx):
+    cx.exiting = false
+    mut i = cx.ex_nm.len - 1
+    while i >= 0:
+        mut nm = cx.ex_nm.get(i)
+        mut ln = cx.ex_line.get(i)
+        if ln < 0:
+            if cx.mline.contains(nm): cx.mline.remove(nm)
+            if cx.msite.contains(nm): cx.msite.remove(nm)
+        else:
+            cx.mline.insert(nm, ln)
+            cx.msite.insert(nm, cx.ex_site.get(i))
+        i = i - 1
 
 def mv_reinit(cx: MvCtx, nm: str, st: MvState):
     st.any = mv_without(st.any, nm)
@@ -760,6 +797,7 @@ def mv_stmt(cx: MvCtx, sp: Pointer[HirStmt], st: MvState):
                         cx.site = "a field/element store"
                         mv_consume(cx, val, st, 2)
         case HirStmt.SReturn(v):
+            mv_exit_begin(cx)
             if mv_null(v): pass
             else:
                 match v.read():
@@ -769,9 +807,12 @@ def mv_stmt(cx: MvCtx, sp: Pointer[HirStmt], st: MvState):
                     case _:
                         cx.site = "a return"
                         mv_consume(cx, v, st, 2)
+            mv_exit_end(cx)
             st.dead = true
         case HirStmt.SRaise(v):
+            mv_exit_begin(cx)
             mv_expr(cx, v, st)
+            mv_exit_end(cx)
             st.dead = true
         case HirStmt.SDefer(ds):
             mut ids = Vec[str].init(2)

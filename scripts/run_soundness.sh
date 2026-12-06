@@ -8,6 +8,8 @@
 #              a safety check silently regressing to non-fatal is caught.
 #              A syntax error has no rule code: write `# EXPECT: parse-error` instead
 #              (the compile must fail with an `error` that is not a late [C-1]/[ICE]).
+#              Optional `# EXPECT-TEXT: <text>` lines pin wording: each text must also
+#              appear in the diagnostics (`# EXPECT-NO-TEXT: <text>`: must not appear).
 #   accept/  - safe programs that MUST compile under --strict, build, and run
 #              (exit 0). Guards the "safe patterns keep working" half of the claim.
 #
@@ -83,9 +85,20 @@ for src in tests/soundness/reject/*.tr; do
     out="$("$TAURAROC" "$src" --strict --check 2>&1)"; rc=$?
     if [ "$rc" -eq 0 ]; then echo "FAIL  $name (compiled clean; expected $want)"; rej_fail=$((rej_fail+1)); continue; fi
     case "$out" in
-        *"$want"*) echo "PASS  $name ($want)"; rej_pass=$((rej_pass+1)) ;;
-        *)         echo "FAIL  $name (failed, but not with $want)"; rej_fail=$((rej_fail+1)) ;;
+        *"$want"*) ;;
+        *)         echo "FAIL  $name (failed, but not with $want)"; rej_fail=$((rej_fail+1)); continue ;;
     esac
+    # optional `# EXPECT-TEXT: <text>` lines: each text must appear in the diagnostics too
+    # (pins diagnostic wording, e.g. the line a move error cites)
+    txt_bad=""
+    while IFS= read -r t; do
+        case "$out" in *"$t"*) ;; *) txt_bad="$t" ;; esac
+    done < <(sed -n 's/^# EXPECT-TEXT: //p' "$src")
+    while IFS= read -r t; do
+        case "$out" in *"$t"*) txt_bad="(unwanted) $t" ;; esac
+    done < <(sed -n 's/^# EXPECT-NO-TEXT: //p' "$src")
+    if [ -n "$txt_bad" ]; then echo "FAIL  $name ($want fired, but the text check failed: $txt_bad)"; rej_fail=$((rej_fail+1)); continue; fi
+    echo "PASS  $name ($want)"; rej_pass=$((rej_pass+1))
 done
 
 # Build one accept source into build/<exe> with the given extra tauraroc flag and

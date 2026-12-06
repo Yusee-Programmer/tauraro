@@ -108,6 +108,7 @@ there is no deprecation period.
 
 ### Fixed
 
+- `--strict` move errors cite the live move: a move made inside a `return` / `raise` (whose path ends there) no longer overwrites the line and site a later [M-1]/[M-5] reports, so a loop-carried move no longer says "moved at line N, into ..." for an early `return` it never passed through (`src/movecheck.tr`). The soundness runner gained `# EXPECT-TEXT:` / `# EXPECT-NO-TEXT:` lines to pin diagnostic wording (`tests/soundness/reject/mv_loop_site_not_return.tr`).
 - **`Ed25519.verify` / `verify_bytes`** accepted signatures RFC 8032 section 5.1.7 forbids: a scalar `S >= L` (so `S+L`, `S+2L`, ... also verified: signature malleability), trailing garbage after the 128 hex characters, and non-hex characters (read as zero). Found by the Wycheproof vectors (tcIds 33, 34, 37, 63-66, 85). Exact lengths, valid hex and `S < L` are now required (`runtime/tauraro_rt.h`, bug log G-2).
 
 - A generic class with a user `free()` has its struct released after free() runs (scope exit and explicit `x.free()`), like a non-generic class; it leaked. Full drop glue for generic classes without `free()` is still open (roadmap Phase 1). Bug log D1-4 (partial).
