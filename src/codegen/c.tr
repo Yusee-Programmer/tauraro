@@ -13793,7 +13793,25 @@ pub class CGenerator:
             i = i + 1
         self.scan_mono_block(f.body)
 
+    # Every module-level global/const name, so a function body generated BEFORE the
+    # per-module/main C files register them (the monomorphized generic-class methods
+    # emitted into tauraro_types.h by scan_mono_prog) writes the global instead of
+    # declaring a shadowing `__auto_type` local (`frees = frees + 1` in `extend Ring[T]`).
+    pub def register_global_names(self, prog: HirProgram):
+        if _is_invalid_ptr(prog as usize) or _is_invalid_ptr(prog.top_level_stmts as usize): return
+        mut gi = 0
+        while gi < prog.top_level_stmts.len:
+            match prog.top_level_stmts.get(gi).read():
+                case HirStmt.SLet(gn, _, _, _, _, _, _): self.global_vars.insert(gn, true)
+                case HirStmt.SAssign(gt, _):
+                    match gt.read():
+                        case HirExpr.EIdent(gn2, _, _): self.global_vars.insert(gn2, true)
+                        case _: pass
+                case _: pass
+            gi = gi + 1
+
     pub def scan_mono_prog(self, prog: HirProgram):
+        self.register_global_names(prog)
         # Scan field and method types in concrete (non-generic) classes only.
         # Generic classes use unresolved type params (T, V, ...) in their signatures;
         # scanning them here would call ensure_mono with non-concrete args.
@@ -14368,6 +14386,24 @@ pub class CGenerator:
         out.append(self.buf.to_string().as_str())
         self.buf = StringBuilder.init(256)
         out.append("\n")
+
+        # -- Scalar module-level globals/consts, declared BEFORE the monomorphized
+        # generic bodies below: a generic-class method reading a module `const`
+        # (`return SKIP_MAXL`) is emitted here, long before the full extern list at
+        # the end of this header. Only C scalar / TrStr types (complete via
+        # tauraro_rt.h); a repeated identical `extern` further down is legal C.
+        mut sgi = 0
+        while sgi < prog.top_level_stmts.len:
+            match prog.top_level_stmts.get(sgi).read():
+                case HirStmt.SLet(sgn, _, _, _, _, sgty, sgval):
+                    mut sg_cty = self.type_to_c(sgty)
+                    if sg_cty == "void" or sg_cty == "__auto_type":
+                        if sgval as usize != 0 as usize: sg_cty = self.type_to_c(hir_expr_type(sgval))
+                    if sg_cty == "void" or sg_cty == "__auto_type": sg_cty = "long long"
+                    if sg_cty == "long long" or sg_cty == "double" or sg_cty == "float" or sg_cty == "bool" or sg_cty == "TrStr" or sg_cty == "char" or sg_cty == "int" or sg_cty == "int64_t" or sg_cty == "int32_t" or sg_cty == "int16_t" or sg_cty == "int8_t" or sg_cty == "uint64_t" or sg_cty == "uint32_t" or sg_cty == "uint16_t" or sg_cty == "uint8_t" or sg_cty == "size_t":
+                        out.append("extern " + sg_cty + " " + sgn + ";\n")
+                case _: pass
+            sgi = sgi + 1
 
         # -- Monomorphized generic types (must precede prototypes that use them) -
         mut mono_early = self.mono_buf.to_string().as_str()
