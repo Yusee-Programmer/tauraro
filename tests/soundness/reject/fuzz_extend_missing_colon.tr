@@ -1,4 +1,5 @@
-# EXPECT: expected ':' after 'extend
+# EXPECT: parse-error
+# EXPECT-TEXT: expected ':' after 'extend
 # A garbled `extend` header is a parse error (fuzz-found: an [ICE] in the generated C).
 class Item:
     mut n: int
