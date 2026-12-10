@@ -327,7 +327,7 @@ is supported, add an `accept/` test (it is automatically differential-checked).
 
 ## 7. Honest gaps (0.x)
 
-- **Not formally proven.** THM-ELISION and INV-1..INV-3 are tested, not mechanized.
+- **Not mechanized.** A paper specification with proof sketches is in [12 — Formal Core](12_formal_core.md) (with an executable model); THM-ELISION and INV-1..INV-3 are *tested* and sketched, not machine-checked.
   A small mechanized proof of the region/outlives core is future work.
 - **Partial compile-time data-race freedom** (§5): the common shapes are caught
   (`[T-1]`/`[T-2]`-transitive/`[T-6]`), but detached-thread lifetimes for owned
@@ -349,6 +349,7 @@ mechanized core proof.
 
 ## See also
 
+- [12 — Formal Core](12_formal_core.md) — core calculus, judgments, theorems with proof sketches, assumptions.
 - [Known Soundness Gaps](10_known_soundness_gaps.md) — open implementation gaps, with status.
 - [01 — Lifetimes & Borrow Checking](01_lifetimes.md) — the borrow/region mechanics.
 - [08 — Zero-Copy Guide](08_zero_copy.md) — where elision actually wins.

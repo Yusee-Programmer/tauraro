@@ -78,7 +78,7 @@ because every unproven borrow falls back to refcounting.
 
 | ID | Gap | Mode | Status | Guarded by / notes |
 |---|---|---|---|---|
-| G-50 | Nothing is formally proven: INV-1..INV-3 and THM-ELISION are tested (ASan/UBSan, leak gate, `elide ≡ arc` differential), not mechanized. Single implementation. | — | open | spec §6 |
+| G-50 | Nothing is formally proven: INV-1..INV-3 and THM-ELISION are tested (ASan/UBSan, leak gate, `elide ≡ arc` differential), not mechanized. Single implementation. | — | partial: paper spec + proof sketches ([12](12_formal_core.md)) and an executable model; no mechanized proof | spec §6, 12 |
 | G-51 | `--strict` is not purely check-only: it also turns on release-build raw-pointer checks (`--checked-pointers`), so the emitted C differs. Harmless, and now stated in the spec. | docs | fixed (docs) | spec §3 |
 
 ## How to use this page
