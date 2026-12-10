@@ -120,6 +120,7 @@ there is no deprecation period.
 - `scripts/asan_check.sh` builds through `tauraroc --debug` (so std C shims link), reports leaks as `LEAK` with `LEAKS=1`, and honours `tests/asan_leak_allow.list`.
 
 ### Fixed
+- Drop flags (roadmap 1.3): a user-`free()` class, `Result` or tuple local moved on only some paths (`if c: mut y = x`) is zeroed by the move and released at scope exit only when it is not, so it is freed exactly once on every path (it leaked when it did not move). Collections returned by methods (including `extend` blocks and generic classes) are owned by the caller and released; `f()[i]` and `f().len` release the fresh collection; a key returned from inside a `for k in d.keys()` loop no longer leaks; a discarded `str` match payload (`case Result.Ok(_)`) takes no reference. `tests/regression/drop_flags_moves.tr`; `collections_linked_list`, `dict_keys_outlive_dict`, `153_eval_once`, `45_term` and `80_vec_set_arc` are LSan-clean (allow list 118 -> 115).
 
 - `--strict` move errors cite the live move: a move made inside a `return` / `raise` (whose path ends there) no longer overwrites the line and site a later [M-1]/[M-5] reports, so a loop-carried move no longer says "moved at line N, into ..." for an early `return` it never passed through (`src/movecheck.tr`). The soundness runner gained `# EXPECT-TEXT:` / `# EXPECT-NO-TEXT:` lines to pin diagnostic wording (`tests/soundness/reject/mv_loop_site_not_return.tr`).
 
