@@ -2997,8 +2997,15 @@ extend Sema:
                         case _: pass
             case _: pass
         if not known:
-            # A tuple's elements have different types, so the element a runtime index
-            # selects has no type (and the read used to give 0 / garbage at run time).
+            # A tuple's elements may have different types, so the element a runtime index
+            # selects would have no type: only a homogeneous tuple takes one (codegen
+            # bounds-checks it at run time).
+            mut _hom = true
+            mut _hi = 1
+            while _hi < tt.args.len:
+                if tt.args.get(_hi).read().name != tt.args.get(0).read().name: _hom = false
+                _hi = _hi + 1
+            if _hom: return
             self.error("[E-4] a tuple is indexed by a constant, not a run-time value: the tuple has " + tt.args.len.to_str() + " elements of possibly different types.\n      FIX: use a literal index (`t[0]`), unpack it (`a, b = t`), or keep the values in a `List` to index them dynamically.")
             return
         if k < 0 or k >= tt.args.len:
@@ -16066,7 +16073,14 @@ extend Sema:
                         case Expr.ELitInt(tup_ci):
                             if tup_ci >= 0 and tup_ci < tup_full.args.len:
                                 telem_ty = tup_full.args.get(tup_ci).read()
-                        case _: pass
+                        case _:
+                            # run-time index on a homogeneous tuple: the common element type
+                            mut _hom2 = tup_full.args.len > 0
+                            mut _hj = 1
+                            while _hj < tup_full.args.len:
+                                if tup_full.args.get(_hj).read().name != tup_full.args.get(0).read().name: _hom2 = false
+                                _hj = _hj + 1
+                            if _hom2: telem_ty = tup_full.args.get(0).read()
                     mut tup_args = Vec[Pointer[HirExpr]].init(1)
                     tup_args.push(self.lower_index_operand(idx_inner, hexpr_obj))
                     return box_hirexpr(HirExpr.EMethodCall(hexpr_obj, "get_index", tup_args, telem_ty))

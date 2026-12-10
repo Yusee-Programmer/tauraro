@@ -7655,6 +7655,13 @@ pub class CGenerator:
         # hold the f64 bit pattern (bug #16: this used to emit undefined Tuple_get_index).
         if t_n == "Tuple" and (method == "get_index" or method == "get") and args.len == 1:
             mut _tix_s = self.gen_expr(args.get(0))
+            # A run-time index is bounds-checked against the tuple's arity (a literal
+            # index was range-checked by sema).
+            match args.get(0).read():
+                case HirExpr.ELitInt(_, _): pass
+                case _:
+                    mut _tar = hir_expr_type(obj).args.len
+                    if _tar > 0: _tix_s = "_tr_tuple_ix(" + _tix_s + ", " + _tar.to_str() + ")"
             mut _tslot = obj_s + ".data[" + _tix_s + "]"
             if _is_str_type(call_ty.name):
                 return "_tr_str_retain(_tr_str_unbox((void*)(uintptr_t)" + _tslot + "))"
