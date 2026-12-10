@@ -2996,7 +2996,11 @@ extend Sema:
                             known = true
                         case _: pass
             case _: pass
-        if not known: return
+        if not known:
+            # A tuple's elements have different types, so the element a runtime index
+            # selects has no type (and the read used to give 0 / garbage at run time).
+            self.error("[E-4] a tuple is indexed by a constant, not a run-time value: the tuple has " + tt.args.len.to_str() + " elements of possibly different types.\n      FIX: use a literal index (`t[0]`), unpack it (`a, b = t`), or keep the values in a `List` to index them dynamically.")
+            return
         if k < 0 or k >= tt.args.len:
             self.error("[E-4] tuple index " + k.to_str() + " is out of range: the tuple has " + tt.args.len.to_str() + " elements (indices 0.." + (tt.args.len - 1).to_str() + ").\n      FIX: use an index from 0 to " + (tt.args.len - 1).to_str() + ", or unpack it: `a, b = t`.")
 
@@ -9253,6 +9257,13 @@ extend Sema:
     pub def check_class_bounds(self, cls_name: str, arg_tys: Vec[Pointer[AstType]]):
         if not self.classes.contains(cls_name): return
         mut cd = self.classes.get(cls_name)
+        if not self.infer_mode and self.gen_reqs.contains("cls:" + cls_name):
+            mut _gi = 0
+            while _gi < cd.generics.len and _gi < arg_tys.len:
+                mut _cn = arg_tys.get(_gi).read().name
+                if _cn != "" and _cn != "void" and not self.current_func_generics.contains(_cn) and not cd.generics.contains(_cn) and _tr_strlen(_cn) > 0:
+                    self.gen_insts.push("cls:" + cls_name + "|" + cd.generics.get(_gi) + "|" + _cn + "|" + self.current_file + "|" + self.current_line.to_str())
+                _gi = _gi + 1
         if cd.constraints.len == 0: return
         mut ci = 0
         while ci < cd.constraints.len:
@@ -12511,10 +12522,17 @@ extend Sema:
     # reports a mismatch as a Tauraro diagnostic at the call. A method that NO type in the program
     # could provide is rejected at the definition itself.
     pub def gen_req_add(self, ty_n: str, kind: str, name: str):
-        if self.current_class_name != "" or self.current_func_name == "" or ty_n == "": return
-        if not self.current_func_generics.contains(ty_n): return
+        if self.current_func_name == "" or ty_n == "": return
+        # A generic CLASS's method records its uses of the class's type parameters under
+        # "cls:Name"; check_class_bounds binds them to the concrete type arguments.
+        mut cls_tp = false
+        if self.current_class_name != "" and self.classes.contains(self.current_class_name) and not self.current_func_generics.contains(ty_n):
+            cls_tp = self.classes.get(self.current_class_name).generics.contains(ty_n)
+            if not cls_tp: return
+        elif self.current_class_name != "" or not self.current_func_generics.contains(ty_n): return
         if self.infer_mode: return
         mut key = self.current_func_name
+        if cls_tp: key = "cls:" + self.current_class_name
         mut ent = ty_n + "|" + kind + "|" + name
         mut cur = ""
         if self.gen_reqs.contains(key): cur = self.gen_reqs.get(key)
@@ -12522,7 +12540,7 @@ extend Sema:
         if cur == "": cur = ent
         else: cur = cur + ";" + ent
         self.gen_reqs.insert(key, cur)
-        if kind == "m" and self._is_declared_type_param(ty_n) and not self._tp_has_bound(ty_n) and not self.any_type_has_method(name):
+        if kind == "m" and not cls_tp and self._is_declared_type_param(ty_n) and not self._tp_has_bound(ty_n) and not self.any_type_has_method(name):
             self.error("[G-1] '" + name + "()' is called on a value of type parameter '" + ty_n + "', but no type in the program has a method '" + name + "', so no call of '" + self.current_func_name + "' could compile.\n      FIX: check the spelling, or bound the parameter with an interface that declares it (`" + ty_n + ": HasMethod`).")
 
     pub def _tp_has_bound(self, t: str) -> bool:
@@ -12563,6 +12581,16 @@ extend Sema:
                     mut cn = hir_expr_type(hargs.get(ai)).name
                     if cn != "" and cn != "void" and not self.current_func_generics.contains(cn) and _tr_strlen(cn) > 0:
                         self.gen_insts.push(fname + "|" + pty.read().name + "|" + cn + "|" + self.current_file + "|" + self.current_line.to_str())
+            # `xs: List[T]` (or Vec/Set) bound to a `List[X]` argument: T is X, so the
+            # element operations of the body are checked against X as well.
+            elif pty as usize != 0 as usize and pty.read().args.len == 1 and (pty.read().name == "List" or pty.read().name == "Vec" or pty.read().name == "Set") and fd.generics.contains(pty.read().args.get(0).read().name) and pty.read().args.get(0).read().args.len == 0:
+                mut ai2 = pi - sk
+                if ai2 >= 0 and ai2 < hargs.len:
+                    mut at2 = hir_expr_type(hargs.get(ai2))
+                    if at2.name == pty.read().name and at2.args.len == 1:
+                        mut cn2 = at2.args.get(0).read().name
+                        if cn2 != "" and cn2 != "void" and not self.current_func_generics.contains(cn2) and _tr_strlen(cn2) > 0:
+                            self.gen_insts.push(fname + "|" + pty.read().args.get(0).read().name + "|" + cn2 + "|" + self.current_file + "|" + self.current_line.to_str())
             pi = pi + 1
 
     pub def _gen_split(self, s: str, sep: str) -> Vec[str]:
@@ -12642,7 +12670,7 @@ extend Sema:
                 mut use_s = "calls '." + rq.get(2) + "()' on"
                 if rq.get(1) == "o": use_s = "applies '" + rq.get(2) + "' to"
                 elif rq.get(1) == "f": use_s = "reads the field '." + rq.get(2) + "' of"
-                self.error("[G-1] '" + parts.get(2) + "' cannot be used as type parameter '" + rq.get(0) + "' of '" + fname + "': its body " + use_s + " a '" + rq.get(0) + "' value, but '" + parts.get(2) + "' " + miss + ".\n      FIX: pass a type that provides it, add it to '" + parts.get(2) + "' (a method / operator dunder / field), or bound '" + rq.get(0) + "' with an interface so the requirement is checked where it is declared.")
+                self.error("[G-1] '" + parts.get(2) + "' cannot be used as type parameter '" + rq.get(0) + "' of '" + fname.replace("cls:", "class ") + "': its body " + use_s + " a '" + rq.get(0) + "' value, but '" + parts.get(2) + "' " + miss + ".\n      FIX: pass a type that provides it, add it to '" + parts.get(2) + "' (a method / operator dunder / field), or bound '" + rq.get(0) + "' with an interface so the requirement is checked where it is declared.")
         self.current_file = saved_f
         self.current_line = saved_l
 
@@ -16033,7 +16061,7 @@ extend Sema:
                     match idx_inner.read():
                         case Expr.ELitInt(_): self.check_tuple_const_index(hexpr_obj, self.lower_expr(idx_inner))
                         case Expr.EUnaryOp(_, _): self.check_tuple_const_index(hexpr_obj, self.lower_expr(idx_inner))
-                        case _: pass
+                        case _: self.check_tuple_const_index(hexpr_obj, self.lower_expr(idx_inner))
                     match idx_inner.read():
                         case Expr.ELitInt(tup_ci):
                             if tup_ci >= 0 and tup_ci < tup_full.args.len:

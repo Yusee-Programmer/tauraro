@@ -10,6 +10,9 @@ version is `0`, **any** version bump may contain breaking changes, and
 there is no deprecation period.
 
 ## [Unreleased]
+
+### Fixed
+- G-40: a field read off a generic call (`sum2(a, b).v`) emitted no instance of the function ([C-1]); generic class methods and `List[T]` element operations are checked against the concrete type arguments in sema (`[G-1]`); a tuple indexed by a run-time value is `[E-4]` instead of reading garbage.
 - std strict-clean 296 of 296 (100.0%, roadmap 2.7, G-24): the `std/core` allocators and raw-pointer helpers are `unsafe def` / `unsafe:` with SAFETY notes, `YamlValue.items` is `Vec[Box[YamlValue]]` (an alias expands to `deep_copy()`), the abandoned-timeout `_Call` is parked in a module list rather than self-referencing, xlsx style tables clone the shared style. Strict borrow precision (G-23): a stable index and the same index plus a constant, or two indices separated by an `i != j` guard, are distinct places.
 
 ### Generics

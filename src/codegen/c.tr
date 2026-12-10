@@ -13888,6 +13888,17 @@ pub class CGenerator:
             # entirely, not just misplaced).
             case HirExpr.EAwait(aw_inner, _):
                 self.scan_mono_expr(aw_inner)
+            # A field / element / cast / `?` read straight off a generic call
+            # (`f(a, b).v`) needs f's instance too.
+            case HirExpr.EPropAccess(po, _, _):
+                self.scan_mono_expr(po)
+            case HirExpr.EIndex(io, ii, _):
+                self.scan_mono_expr(io)
+                self.scan_mono_expr(ii)
+            case HirExpr.ECast(ce, _):
+                self.scan_mono_expr(ce)
+            case HirExpr.ETryExpr(te, _):
+                self.scan_mono_expr(te)
             case _: pass
 
     pub def scan_mono_stmt(self, s_ptr: Pointer[HirStmt]):
