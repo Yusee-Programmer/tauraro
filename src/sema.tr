@@ -2161,6 +2161,19 @@ extend Sema:
                     if md.name != "" and md.ret_ty as usize != 0 as usize and not (md.throws_ty as usize != 0 as usize and md.throws_ty.read().name != ""):
                         return md.ret_ty.read()
                 return nothing
+            case HirExpr.ETuple(_tt_items, _):
+                # `(1, "s")`: a tuple of items whose types are all certain
+                mut _tt = AstType.init("Tuple")
+                mut _tti = 0
+                while _tti < _tt_items.len:
+                    mut _ti = self.firm_type(_tt_items.get(_tti))
+                    if _ti.name == "":
+                        mut _tf = self.firm_family(_tt_items.get(_tti))
+                        if _tf != "int" and _tf != "float" and _tf != "bool" and _tf != "str": return nothing
+                        _ti = AstType.init(_tf)
+                    _tt.args.push(box_asttype(_ti))
+                    _tti = _tti + 1
+                return _tt
             case _: return nothing
         return nothing
 
@@ -2265,6 +2278,16 @@ extend Sema:
                             if self.decl_family(_tg_t.args.get(_tg_i).read()) != _tg_f: _tg_f = ""
                             _tg_i = _tg_i + 1
                         if _tg_f != "": return _tg_f
+                match mo.read():
+                    case HirExpr.EIdent(_ev_en, _, _):
+                        # `Tok.A(7)`: a user enum's variant constructor is an enum value
+                        if self.enums.contains(_ev_en) and not self.classes.contains(_ev_en) and not self.ambiguous_classes.contains(_ev_en) and self.resolve(_ev_en).kind != SymbolKind.SVariable:
+                            mut _ev_d = self.enums.get(_ev_en)
+                            mut _ev_k = 0
+                            while _ev_k < _ev_d.variants.len:
+                                if _ev_d.variants.get(_ev_k).name == mm: return "class"
+                                _ev_k = _ev_k + 1
+                    case _: pass
                 if mm == "unwrap" and margs.len == 0:
                     mut _uw_t = self.firm_type(mo)
                     if (_uw_t.name == "Option" or _uw_t.name == "Result") and _uw_t.args.len > 0:
@@ -14446,7 +14469,7 @@ extend Sema:
                                     mut _pe_i = 0
                                     while _pe_i < pr_t.args.len:
                                         mut _pe_n = pr_t.args.get(_pe_i).read().name
-                                        if (self.classes.contains(_pe_n) and not self.ambiguous_classes.contains(_pe_n) and not self.is_builtin_dispatch_class(_pe_n) and _pe_n != "Str") or _pe_n == "List" or _pe_n == "Vec" or _pe_n == "Dict" or _pe_n == "Map" or _pe_n == "Set":
+                                        if (self.classes.contains(_pe_n) and not self.ambiguous_classes.contains(_pe_n) and not self.is_builtin_dispatch_class(_pe_n) and _pe_n != "Str") or _pe_n == "List" or _pe_n == "Vec" or _pe_n == "Dict" or _pe_n == "Map" or _pe_n == "Set" or (self.enums.contains(_pe_n) and not self.classes.contains(_pe_n) and _pe_n != "Option" and _pe_n != "Result" and not self.class_method_exists(_pe_n, "__str__") and not self.class_method_exists(_pe_n, "to_str")):
                                             self.error("[E-5] Type mismatch: a " + pr_t.name + " with " + _pe_n + " elements cannot be printed directly.\n      FIX: print the elements one by one (e.g. in a `for` loop, printing a field or a str built from each).")
                                             break
                                         _pe_i = _pe_i + 1
@@ -14541,7 +14564,7 @@ extend Sema:
                                     _bi = _bi + 1
                                 if n == "len" and hl.len == 1:
                                     mut _lf = self.firm_family(hl.get(0))
-                                    if _lf == "int" or _lf == "float" or _lf == "bool" or _lf == "None":
+                                    if _lf == "int" or _lf == "float" or _lf == "bool" or _lf == "None" or _lf == "Tuple":
                                         self.error("[E-5] Type mismatch: len() needs a string, list, dict or set, but is given " + self.family_word(_lf) + ".\n      FIX: len() counts elements; for a number use str(x).len() or compare the value directly.")
                                 if (n == "int" or n == "float") and hl.len == 1:
                                     mut _cf = self.firm_family(hl.get(0))
@@ -15812,6 +15835,12 @@ extend Sema:
                                 _ev_i = _ev_i + 1
                             if not _ev_found and not self.is_universal_method(prop) and prop != "tag" and prop != "name" and prop != "values":
                                 self.error("[E-7] Enum '" + _pmv_cn + "' has no variant or method '" + prop + "'.\n      FIX: check the spelling of the variant name.")
+                        if (_pmv_cn == "Option" or _pmv_cn == "Result") and _pmv_sym.kind != SymbolKind.SVariable and not self.classes.contains(_pmv_cn):
+                            mut _or_ok = self.is_universal_method(prop) or self.class_method_exists(_pmv_cn, prop)
+                            if _pmv_cn == "Option" and (prop == "Some" or prop == "None" or prop == "some" or prop == "none"): _or_ok = true
+                            if _pmv_cn == "Result" and (prop == "Ok" or prop == "Err" or prop == "ok" or prop == "err"): _or_ok = true
+                            if not _or_ok:
+                                self.error("[E-1] '" + _pmv_cn + "' has no variant or method '" + prop + "'.\n      FIX: the variants of " + _pmv_cn + " are " + (if _pmv_cn == "Option": "Some and None" else: "Ok and Err") + ".")
                         # A class name is itself a registered `SymbolKind.SClass` symbol
                         # (declared alongside the class, see `Decl.DClass` handling above)
                         # -- NOT an empty/unresolved symbol as originally assumed here. An
@@ -16128,7 +16157,7 @@ extend Sema:
                     self.error("[E-5] Type mismatch: a str cannot be cast to " + cast_to + " with 'as'.\n      FIX: parse it with int(s) / float(s) instead.")
                 if (cast_from == "List" or cast_from == "Dict" or cast_from == "Tuple" or cast_from == "Option" or cast_from == "Result" or cast_from == "None") and (self.decl_family(ty.read()) == "float" or self.decl_family(ty.read()) == "bool" or cast_to == "str" or (cast_from == "Tuple" and self.decl_family(ty.read()) == "int")):
                     self.error("[E-5] Type mismatch: " + self.family_word(cast_from) + " cannot be cast to " + cast_to + " with 'as'.\n      FIX: 'as' converts between numbers and pointers; extract a value first (indexing, len(x), x.unwrap()).")
-                if cast_to == "Pointer" and (cast_from == "float" or cast_from == "bool"):
+                if cast_to == "Pointer" and (cast_from == "float" or cast_from == "bool" or cast_from == "Tuple"):
                     self.error("[E-5] Type mismatch: " + self.family_word(cast_from) + " cannot be cast to a Pointer with 'as'.\n      FIX: only integers (addresses), strings and other pointers convert to a Pointer; cast to int first if an address is what you mean.")
                 return box_hirexpr(HirExpr.ECast(cast_in, ty.read()))
             case Expr.EFString(parts):

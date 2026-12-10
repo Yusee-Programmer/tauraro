@@ -3828,6 +3828,8 @@ extend Parser:
                 _erg = self.consume_ident()
         if self.peek() == Token.Colon:
             self.pos = self.pos + 1
+        else:
+            self.emit_diag_at(self.cur_line(), 0, "expected ':' after 'extend " + target + "'", "write 'extend " + target + ":' followed by an indented block of methods.")
         self.skip_newlines()
         match self.peek():
             case Token.Indent:
