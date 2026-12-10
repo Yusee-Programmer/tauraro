@@ -791,6 +791,9 @@ pub class Sema:
     pub shadow_scopes: Vec[int]
     pub block_stack_base: Vec[int] # auto-drop: block_stack.len at each enter_scope, restored on exit_scope
     pub do_temp_ctr: int           # `do:` block-expression: monotonic counter for synthetic result-capture temps
+    pub pc_strict: bool            # _param_consumed_in_*: while true, ANY argument / alias / non-receiver use counts as consuming (generic-class instances are not refcounted on store)
+    pub gen_drop_ok: Map[str, bool] # generic class -> its instances may be released by an owning local (rc class, no free(), no method lets `self` escape)
+    pub cb_opt_pn: str             # _coll_count_binds: when set, `x = None` / `x = Option.Some(<fresh pn instance>)` is not counted (owned Option[Class] local rebinds)
     pub pc_alias_consumes: bool    # apply_borrow_drops: while true, `x = y` / `mut x = y` (a bare-ident alias/move of the tracked local `y`) counts as CONSUMING y (set only for user-`free()` classes, whose owner must be unique)
 
 extend Sema:
@@ -992,6 +995,9 @@ extend Sema:
         s.block_stack_base       = Vec[int].init(8)
         s.do_temp_ctr            = 0
         s.pc_alias_consumes      = false
+        s.cb_opt_pn              = ""
+        s.pc_strict              = false
+        s.gen_drop_ok            = Map[str, bool].init(8)
 
         # -- Built-in functions -------------------------------------------------
         s.globals.insert("print",    Symbol.init("print",    SymbolKind.SFunction, box_asttype(AstType.init("void"))))
@@ -7273,7 +7279,49 @@ extend Sema:
                         if not self._opt_none_val(orv) and not (self._opt_some_ctor(orv) and self._opt_some_fresh_arg(orv)): ook = false
                         ori = ori + 1
                     if ook: self.fn_coll_fresh.insert("@opt:" + of.name, true)
+            self._opt_ctor_fn_scan(of, of.name)
             oi = oi + 1
+        mut oci = 0
+        while oci < hp.classes.len:
+            mut occ = hp.classes.get(oci)
+            mut ocm = 0
+            while ocm < occ.methods.len:
+                self._opt_ctor_fn_scan(occ.methods.get(ocm), occ.name + "." + occ.methods.get(ocm).name)
+                ocm = ocm + 1
+            oci = oci + 1
+
+    # A function returning `Option[..]` whose every return is `None` / `Some(..)`: each call result is
+    # a value nobody else holds (the Some constructor boxes a str / nested value afresh). Key "@optc:<key>".
+    pub def _opt_ctor_fn_scan(self, of: HirFunction, key: str):
+        if of.is_extern or of.is_async or of.ret_ty.name != "Option" or of.ret_ty.args.len == 0: return
+        mut orets = Vec[Pointer[HirExpr]].init(4)
+        self._collect_returns(of.body, orets)
+        if orets.len == 0: return
+        mut ori = 0
+        while ori < orets.len:
+            mut orv = orets.get(ori)
+            if not self._opt_none_val(orv) and not self._opt_some_ctor(orv) and not self._opt_bare_some(orv): return
+            ori = ori + 1
+        self.fn_coll_fresh.insert("@optc:" + key, true)
+
+    pub def _opt_bare_some(self, v: Pointer[HirExpr]) -> bool:
+        if v as usize == 0 as usize: return false
+        match v.read():
+            case HirExpr.ECall(sc, sargs, _): return sargs.len == 1 and self._pc_is_ident(sc, "Some")
+            case _: return false
+
+    # `f(..)` / `x.m(..)` where every return of the callee constructs its Option (see _opt_ctor_fn_scan).
+    pub def _opt_ctor_call(self, v: Pointer[HirExpr]) -> bool:
+        if v as usize == 0 as usize: return false
+        if _is_invalid_ptr(v as usize): return false
+        match v.read():
+            case HirExpr.ECall(oc, _, _):
+                match oc.read():
+                    case HirExpr.EIdent(ocn, _, _): return self.fn_coll_fresh.contains("@optc:" + ocn)
+                    case _: return false
+            case HirExpr.EMethodCall(mo, mm, _, _):
+                return self.fn_coll_fresh.contains("@optc:" + hir_expr_type(mo).name + "." + mm)
+            case _: return false
 
     # `None` / `Option.None` (an empty Option value).
     pub def _opt_none_val(self, v: Pointer[HirExpr]) -> bool:
@@ -7577,7 +7625,55 @@ extend Sema:
     # true on ANY uncertainty (unknown/extern/indirect callee, method-arg, store,
     # return, free, spawn), so a drop is added ONLY when the local is PROVEN borrow-only
     # and locally owned. Missing a case → a leak (unchanged), never a double-free/UAF.
+    # Rewrite every `SAutoDrop(nm, cn)` (any depth) to `SAutoDrop(nm, cn#gen)`; returns how many.
+    pub def _gen_mark_drops(self, b: HirBlock, nm: str, cn: str) -> int:
+        if b as usize == 0 as usize: return 0
+        mut n = 0
+        mut i = 0
+        while i < b.stmts.len:
+            mut st = b.stmts.get(i)
+            match st.read():
+                case HirStmt.SAutoDrop(dn, dc):
+                    if dn == nm and dc == cn:
+                        unsafe:
+                            st.write(HirStmt.SAutoDrop(dn, cn + "#gen"))
+                        n = n + 1
+                    elif dn == nm and dc == cn + "#gen": n = n + 1
+                case HirStmt.SIf(_, tb, eb): n = n + self._gen_mark_drops(tb, nm, cn) + self._gen_mark_drops(eb, nm, cn)
+                case HirStmt.SWhile(_, wb): n = n + self._gen_mark_drops(wb, nm, cn)
+                case HirStmt.SFor(_, _, fb): n = n + self._gen_mark_drops(fb, nm, cn)
+                case HirStmt.SForUnpack(_, _, fub): n = n + self._gen_mark_drops(fub, nm, cn)
+                case HirStmt.SMatch(_, arms):
+                    mut ai = 0
+                    while ai < arms.len:
+                        n = n + self._gen_mark_drops(arms.get(ai).body, nm, cn)
+                        ai = ai + 1
+                case HirStmt.SUnsafe(ub): n = n + self._gen_mark_drops(ub, nm, cn)
+                case HirStmt.SWith(_, _, wb2): n = n + self._gen_mark_drops(wb2, nm, cn)
+                case HirStmt.STry(tb2, catches, fb2):
+                    n = n + self._gen_mark_drops(tb2, nm, cn) + self._gen_mark_drops(fb2, nm, cn)
+                    mut ci = 0
+                    while ci < catches.len:
+                        n = n + self._gen_mark_drops(catches.get(ci).read().body, nm, cn)
+                        ci = ci + 1
+                case _: pass
+            i = i + 1
+        return n
+
     pub def apply_borrow_drops(self, hp: HirProgram):
+        mut gi = 0
+        while gi < hp.classes.len:
+            mut gc = hp.classes.get(gi)
+            if gc.generics.len > 0 and self._is_rc_class(gc.name) and not self.class_method_exists(gc.name, "free"):
+                mut gok = gc.base_classes.len == 0
+                mut gmi = 0
+                self.pc_strict = true
+                while gok and gmi < gc.methods.len:
+                    if self._param_consumed_in_block("self", gc.methods.get(gmi).body): gok = false
+                    gmi = gmi + 1
+                self.pc_strict = false
+                if gok: self.gen_drop_ok.insert(gc.name, true)
+            gi = gi + 1
         mut fi = 0
         while fi < hp.functions.len:
             self._borrow_drops_block(hp.functions.get(fi).body)
@@ -7755,9 +7851,24 @@ extend Sema:
                             if not self._pc_coll_consumed(nm, b):
                                 add_names.push(nm)
                                 add_cls.push(cn)
+                    elif cn == "Option" and _ty.args.len > 0 and self._opt_obj_owned_val(val, _ty.args.get(0).read().name) and self._opt_obj_rebinds_ok(b, nm, _ty.args.get(0).read().name):
+                        # `mut o: Option[C] = None / Some(<fresh C>)`, rebound only to None / Some(<fresh C>)
+                        # (any depth): the local owns its payload. Each rebind computes the new value into a
+                        # temporary, releases the old payload, then stores; the scope exit releases the last.
+                        if not self._coll_name_dropped_deep(b, nm) and not self._pc_coll_consumed(nm, b):
+                            self._opt_obj_rewrite_rebinds(b, nm, _ty)
+                            add_names.push(nm)
+                            add_cls.push(cn)
                     elif cn == "Option" and _ty.args.len > 0 and self._opt_some_ctor(val) and (self._opt_boxed_payload(_ty.args.get(0).read().name) or (self._is_builtin_coll_ty(_ty.args.get(0).read()) and self._opt_some_fresh_arg(val)) or self._opt_some_fresh_obj(val, _ty.args.get(0).read().name)):
                         # Option holding a str it boxed itself: free the box (and release the str) when the
                         # local is provably only borrowed.
+                        if not self._block_has_drop_or_reassign(b, nm):
+                            if not self._pc_coll_consumed(nm, b):
+                                add_names.push(nm)
+                                add_cls.push(cn)
+                    elif cn == "Option" and _ty.args.len > 0 and self._opt_boxed_payload(_ty.args.get(0).read().name) and self._opt_ctor_call(val):
+                        # `mut o = find_name(..)` where every return of the callee is None / Some(..): the
+                        # local owns the freshly boxed payload; released when it is only borrowed.
                         if not self._block_has_drop_or_reassign(b, nm):
                             if not self._pc_coll_consumed(nm, b):
                                 add_names.push(nm)
@@ -7788,6 +7899,33 @@ extend Sema:
                         if _ca_drop:
                             add_names.push(nm)
                             add_cls.push(cn + "#rc")
+                    elif self.gen_drop_ok.contains(cn) and self._is_fresh_owned_producer(val, cn):
+                        # A generic-class local bound to a fresh instance (`Box[int].init(..)`): generic
+                        # instances are not refcounted on store / pass, so it is released at scope exit
+                        # only when it is used purely as a receiver (never passed, stored, aliased, returned).
+                        # The scope-exit drops lower_block already placed (incl. early exits) are kept and
+                        # marked `#gen` (codegen ignores an unmarked drop of a generic instance).
+                        if not self._coll_name_assigned_deep(b, nm, true) and not self._pc_name_captured(b, nm):
+                            self.pc_strict = true
+                            self.pc_alias_consumes = true
+                            mut _gd_consumed = self._param_consumed_in_block(nm, b)
+                            self.pc_alias_consumes = false
+                            self.pc_strict = false
+                            if not _gd_consumed and self._gen_mark_drops(b, nm, cn) == 0:
+                                add_names.push(nm)
+                                add_cls.push(cn + "#gen")
+                    elif cn == "Thread" and self._thread_spawn_val(val):
+                        # `mut t: Thread = Thread.spawn(..)` used only as a receiver (`t.join()`): the handle
+                        # is freed at scope exit once joined (_tr_threadobj_release).
+                        if not self._block_has_drop_or_reassign(b, nm) and not self._coll_name_assigned_deep(b, nm, true):
+                            self.pc_strict = true
+                            self.pc_alias_consumes = true
+                            mut _th_consumed = self._param_consumed_in_block(nm, b)
+                            self.pc_alias_consumes = false
+                            self.pc_strict = false
+                            if not _th_consumed:
+                                add_names.push(nm)
+                                add_cls.push(cn)
                     elif cn == "Shared" and self._shared_fresh_val(val):
                         # A local holding the strong handle `Shared[T].init(..)` / `x.clone()` created:
                         # release it at scope exit unless something takes the handle over.
@@ -7884,12 +8022,84 @@ extend Sema:
                 return sargs.len == 1 and self._is_fresh_owned_producer(sargs.get(0), pn)
             case _: return false
 
+    # `None`, or `Option.Some(<fresh refcounted pn instance>)`: a value an owning Option[pn] local may hold.
+    pub def _opt_obj_owned_val(self, v: Pointer[HirExpr], pn: str) -> bool:
+        if not self._is_rc_class(pn) or self.class_method_exists(pn, "free") or self.classes.get(pn).generics.len > 0: return false
+        if self._opt_none_val(v): return true
+        if self._opt_some_ctor(v): return self._opt_some_fresh_obj(v, pn)
+        match v.read():
+            case HirExpr.ECall(sc, sargs, _):
+                if sargs.len == 1 and self._pc_is_ident(sc, "Some"): return self._is_fresh_owned_producer(sargs.get(0), pn)
+            case _: pass
+        return false
+
+    # Every rebind of `nm` (any depth) is `nm = None` / `nm = Option.Some(<fresh pn>)`, and nm is bound once.
+    pub def _opt_obj_rebinds_ok(self, b: HirBlock, nm: str, pn: str) -> bool:
+        self.cb_opt_pn = pn
+        mut n = self._coll_count_binds(b, nm)
+        self.cb_opt_pn = ""
+        return n == 1
+
+    # `nm = v` (any depth) -> `mut _tropt = v; <release nm's payload>; nm = _tropt`.
+    pub def _opt_obj_rewrite_rebinds(self, b: HirBlock, nm: str, oty: AstType):
+        if b as usize == 0 as usize: return
+        mut i = 0
+        while i < b.stmts.len:
+            mut st = b.stmts.get(i)
+            match st.read():
+                case HirStmt.SAssign(t, v):
+                    if self._pc_is_ident(t, nm):
+                        self.do_temp_ctr = self.do_temp_ctr + 1
+                        mut tn = "_tropt" + self.do_temp_ctr.to_str()
+                        b.stmts.remove(i)
+                        mut tail = Vec[Pointer[HirStmt]].init(2)
+                        while b.stmts.len > i:
+                            tail.push(b.stmts.get(i))
+                            b.stmts.remove(i)
+                        b.stmts.push(box_hirstmt(HirStmt.SLet(tn, Ownership.Own, true, false, false, oty, v)))
+                        b.stmts.push(box_hirstmt(HirStmt.SAutoDrop(nm, "Option")))
+                        b.stmts.push(box_hirstmt(HirStmt.SAssign(t, box_hirexpr(HirExpr.EIdent(tn, oty, false)))))
+                        mut ti = 0
+                        while ti < tail.len:
+                            b.stmts.push(tail.get(ti))
+                            ti = ti + 1
+                        i = i + 2
+                case HirStmt.SIf(_, tb, eb):
+                    self._opt_obj_rewrite_rebinds(tb, nm, oty)
+                    self._opt_obj_rewrite_rebinds(eb, nm, oty)
+                case HirStmt.SWhile(_, wb): self._opt_obj_rewrite_rebinds(wb, nm, oty)
+                case HirStmt.SFor(_, _, fb): self._opt_obj_rewrite_rebinds(fb, nm, oty)
+                case HirStmt.SForUnpack(_, _, fub): self._opt_obj_rewrite_rebinds(fub, nm, oty)
+                case HirStmt.SMatch(_, arms):
+                    mut ai = 0
+                    while ai < arms.len:
+                        self._opt_obj_rewrite_rebinds(arms.get(ai).body, nm, oty)
+                        ai = ai + 1
+                case HirStmt.SUnsafe(ub): self._opt_obj_rewrite_rebinds(ub, nm, oty)
+                case HirStmt.SWith(_, _, wb2): self._opt_obj_rewrite_rebinds(wb2, nm, oty)
+                case HirStmt.STaskGroup(tgb): self._opt_obj_rewrite_rebinds(tgb, nm, oty)
+                case HirStmt.STry(tb2, catches, fb2):
+                    self._opt_obj_rewrite_rebinds(tb2, nm, oty)
+                    self._opt_obj_rewrite_rebinds(fb2, nm, oty)
+                    mut ci = 0
+                    while ci < catches.len:
+                        self._opt_obj_rewrite_rebinds(catches.get(ci).read().body, nm, oty)
+                        ci = ci + 1
+                case _: pass
+            i = i + 1
+
     # `Option.Some(<fresh collection>)`: the Option holds the only reference to its payload.
     pub def _opt_some_fresh_arg(self, v: Pointer[HirExpr]) -> bool:
         if v as usize == 0 as usize: return false
         match v.read():
             case HirExpr.EMethodCall(_, _, sargs, _):
                 return sargs.len == 1 and self._coll_fresh_val(sargs.get(0))
+            case _: return false
+
+    pub def _thread_spawn_val(self, v: Pointer[HirExpr]) -> bool:
+        if v as usize == 0 as usize: return false
+        match v.read():
+            case HirExpr.EMethodCall(recv, m, _, _): return m == "spawn" and self._pc_is_ident(recv, "Thread")
             case _: return false
 
     pub def _shared_fresh_val(self, v: Pointer[HirExpr]) -> bool:
@@ -8027,10 +8237,12 @@ extend Sema:
             case HirStmt.SLet(ln, _, _, _, _, _, _):
                 if ln == nm: return 1
                 return 0
-            case HirStmt.SAssign(t, _):
+            case HirStmt.SAssign(t, av):
                 match t.read():
                     case HirExpr.EIdent(an, _, _):
-                        if an == nm: return 1
+                        if an == nm:
+                            if self.cb_opt_pn != "" and self._opt_obj_owned_val(av, self.cb_opt_pn): return 0
+                            return 1
                     case _: pass
                 return 0
             case HirStmt.SMultiLet(mns, _, _):
@@ -8496,7 +8708,7 @@ extend Sema:
                         # `return f(nm) + 1`: a scalar result cannot alias nm, so compute it into a
                         # temporary first, release nm, then return the temporary (drop elaboration).
                         mut ert = hir_expr_type(rv)
-                        if self.is_primitive_name(ert.name) and ert.name != "str" and ert.name != "void" and ert.name != "None" and ert.name != "lambda" and ert.name != "":
+                        if (self.is_primitive_name(ert.name) and ert.name != "str" and ert.name != "void" and ert.name != "None" and ert.name != "lambda" and ert.name != "") or (cn.ends_with("#rc") and self._ret_elab_coll(rv, nm)):
                             self.do_temp_ctr = self.do_temp_ctr + 1
                             mut ert_n = "_trret" + self.do_temp_ctr.to_str()
                             b.stmts.remove(k)
@@ -8579,6 +8791,38 @@ extend Sema:
                         ti = ti + 1
                     k = k + 1
             k = k + 1
+
+    # `(nm, <scalars>)` / `Result.Ok(nm)` / `Err(nm)` for a collection local nm: the tuple / Result
+    # retains its collection payload (codegen gen_tuple / wrap_res_arg), so nm may be released after it.
+    pub def _ret_elab_coll(self, rv: Pointer[HirExpr], nm: str) -> bool:
+        if rv as usize == 0 as usize: return false
+        match rv.read():
+            case HirExpr.ETuple(items, _):
+                mut seen = false
+                mut i = 0
+                while i < items.len:
+                    mut it = items.get(i)
+                    if self._pc_is_ident(it, nm) and self._is_builtin_coll_ty(hir_expr_type(it)):
+                        seen = true
+                    else:
+                        mut itn = hir_expr_type(it).name
+                        if not (itn == "int" or itn == "float" or itn == "bool" or itn == "i64" or itn == "f64"): return false
+                        if not self._term_expr_ok(it, nm): return false
+                    i = i + 1
+                return seen
+            case _: return self._res_ctor_of(rv, nm)
+
+    # `Result.Ok(nm)` / `Ok(nm)` / `Err(nm)` with nm a collection local.
+    pub def _res_ctor_of(self, rv: Pointer[HirExpr], nm: str) -> bool:
+        if rv as usize == 0 as usize: return false
+        match rv.read():
+            case HirExpr.EMethodCall(ro, rm, ras, _):
+                if ras.len != 1 or not (rm == "Ok" or rm == "Err" or rm == "ok" or rm == "err") or not self._pc_is_ident(ro, "Result"): return false
+                return self._pc_is_ident(ras.get(0), nm) and self._is_builtin_coll_ty(hir_expr_type(ras.get(0)))
+            case HirExpr.ECall(rc, ras2, _):
+                if ras2.len != 1 or not (self._pc_is_ident(rc, "Ok") or self._pc_is_ident(rc, "Err")): return false
+                return self._pc_is_ident(ras2.get(0), nm) and self._is_builtin_coll_ty(hir_expr_type(ras2.get(0)))
+            case _: return false
 
     # A `return` / `break` value expression that does not read `nm` (dropping first would read freed memory).
     pub def _term_expr_ok(self, ev: Pointer[HirExpr], nm: str) -> bool:
@@ -8736,7 +8980,21 @@ extend Sema:
             while tri < term_refs.len:
                 if term_refs.get(tri) == nm: nm_referenced = true
                 tri = tri + 1
-            if nm_referenced: return
+            if nm_referenced:
+                # `return (nm, k)` / `return Ok(nm)`: the tuple / Result takes its own reference to the
+                # collection, so build it into a temporary, release nm, then return the temporary.
+                if cn.ends_with("#rc") and self._ret_elab_coll(term_val, nm):
+                    match last.read():
+                        case HirStmt.SReturn(_):
+                            mut rty = hir_expr_type(term_val)
+                            self.do_temp_ctr = self.do_temp_ctr + 1
+                            mut rtn = "_trret" + self.do_temp_ctr.to_str()
+                            b.stmts.remove(n - 1)
+                            b.stmts.push(box_hirstmt(HirStmt.SLet(rtn, Ownership.Own, false, false, false, rty, term_val)))
+                            b.stmts.push(drop)
+                            b.stmts.push(box_hirstmt(HirStmt.SReturn(box_hirexpr(HirExpr.EIdent(rtn, rty, false)))))
+                        case _: pass
+                return
             b.stmts.remove(n - 1)
             b.stmts.push(drop)
             b.stmts.push(last)
@@ -8812,6 +9070,34 @@ extend Sema:
             case HirExpr.ERange(ra, rb, _, _): return self._pc_refs(ra, name) or self._pc_refs(rb, name)
             case _: return false
 
+    # `_pc_refs` that does not count `name.f`, `name.m(..)` or `name[i]` (receiver / field uses).
+    pub def _pc_bare_refs(self, ep: Pointer[HirExpr], name: str) -> bool:
+        if ep as usize == 0 as usize: return false
+        match ep.read():
+            case HirExpr.EPropAccess(o, _, _):
+                if self._pc_is_ident(o, name): return false
+                return self._pc_bare_refs(o, name)
+            case HirExpr.EMethodCall(o, _, args, _):
+                if not self._pc_is_ident(o, name) and self._pc_bare_refs(o, name): return true
+                mut i = 0
+                while i < args.len:
+                    if self._pc_bare_refs(args.get(i), name): return true
+                    i = i + 1
+                return false
+            case HirExpr.EIndex(o, ix, _):
+                if not self._pc_is_ident(o, name) and self._pc_bare_refs(o, name): return true
+                return self._pc_bare_refs(ix, name)
+            case HirExpr.ECall(cl, args, _):
+                mut j = 0
+                while j < args.len:
+                    if self._pc_bare_refs(args.get(j), name): return true
+                    j = j + 1
+                return self._pc_bare_refs(cl, name)
+            case HirExpr.EBinOp(_, l, r, _): return self._pc_bare_refs(l, name) or self._pc_bare_refs(r, name)
+            case HirExpr.EUnaryOp(_, e, _): return self._pc_bare_refs(e, name)
+            case HirExpr.ECast(e, _): return self._pc_bare_refs(e, name)
+            case _: return self._pc_refs(ep, name)
+
     pub def _pc_anyrefs(self, args: Vec[Pointer[HirExpr]], name: str) -> bool:
         mut i = 0
         while i < args.len:
@@ -8844,6 +9130,7 @@ extend Sema:
                 # (free/store/consuming-call) is still caught by the other cases.
                 if not self._pc_owns_return(e): return self._param_consumed_in_expr(pname, e)   # a scalar result, but the expression itself may hand `pname` on (`return self.q.on(f)`)
                 if self.pc_coll_mode and self._pc_is_call_of(e, pname): return self._pc_call_args_ref(e, pname)
+                if self.pc_strict: return self._pc_bare_refs(e, pname) or self._param_consumed_in_expr(pname, e)
                 return self._pc_refs(e, pname)
             case HirStmt.SRaise(e):
                 if not self._pc_owns_return(e): return self._param_consumed_in_expr(pname, e)
@@ -8857,6 +9144,10 @@ extend Sema:
                 # A collection stored into a class field: the field takes its OWN reference (codegen
                 # retains a borrowed value), so the local stays the owner of its reference.
                 if self.pc_coll_mode and self._pc_is_ident(val, pname) and self._coll_field_store_retains(tgt): return false
+                if self.pc_strict and self._pc_is_store_target(tgt):
+                    if self._pc_bare_refs(val, pname): return true
+                    if self._pc_bare_refs(tgt, pname): return true
+                    return self._param_consumed_in_expr(pname, val)
                 if self._pc_is_store_target(tgt) and self._pc_refs(val, pname): return true   # store into field/index
                 if self.pc_alias_consumes and self._pc_is_ident(val, pname): return true      # `other = pname`: ownership moves to `other`
                 return self._param_consumed_in_expr(pname, val)
@@ -8868,11 +9159,20 @@ extend Sema:
                 return self._param_consumed_in_expr(pname, val)
             case HirStmt.SMultiLet(_, _, val): return self._param_consumed_in_expr(pname, val)
             case HirStmt.SExpr(e): return self._param_consumed_in_expr(pname, e)
-            case HirStmt.SIf(_, tb, eb): return self._param_consumed_in_block(pname, tb) or self._param_consumed_in_block(pname, eb)
-            case HirStmt.SWhile(_, wb): return self._param_consumed_in_block(pname, wb)
-            case HirStmt.SFor(_, _, fb): return self._param_consumed_in_block(pname, fb)
-            case HirStmt.SForUnpack(_, _, fub): return self._param_consumed_in_block(pname, fub)
-            case HirStmt.SMatch(_, arms):
+            case HirStmt.SIf(ic, tb, eb):
+                if self.pc_strict and self._param_consumed_in_expr(pname, ic): return true
+                return self._param_consumed_in_block(pname, tb) or self._param_consumed_in_block(pname, eb)
+            case HirStmt.SWhile(wc, wb):
+                if self.pc_strict and self._param_consumed_in_expr(pname, wc): return true
+                return self._param_consumed_in_block(pname, wb)
+            case HirStmt.SFor(_, fit, fb):
+                if self.pc_strict and self._param_consumed_in_expr(pname, fit): return true
+                return self._param_consumed_in_block(pname, fb)
+            case HirStmt.SForUnpack(_, fuit, fub):
+                if self.pc_strict and self._param_consumed_in_expr(pname, fuit): return true
+                return self._param_consumed_in_block(pname, fub)
+            case HirStmt.SMatch(ms, arms):
+                if self.pc_strict and self._param_consumed_in_expr(pname, ms): return true
                 mut ai = 0
                 while ai < arms.len:
                     if self._param_consumed_in_block(pname, arms.get(ai).body): return true
@@ -8901,10 +9201,11 @@ extend Sema:
             case HirExpr.ECall(callee, args, _):
                 mut gname = self._pc_callee_name(callee)
                 if gname == "_tr_coll_retain" or gname == "_tr_coll_park" or gname == "_tr_coll_park_retain": return false
+                if self.pc_coll_mode and self._res_ctor_of(ep, pname): return false     # the Result retains it (wrap_res_arg)
                 mut j = 0
                 while j < args.len:
                     if self._pc_is_ident(args.get(j), pname):
-                        if gname == "": return true                                  # indirect callee -> conservative
+                        if gname == "" or self.pc_strict: return true                # indirect callee -> conservative
                         if not (self.pc_coll_mode and self._pc_readonly_builtin(gname)):
                             mut ck = gname + "#" + j.to_str()
                             if not self.fn_param_consumes.contains(ck): return true       # extern/unknown -> conservative
@@ -8919,6 +9220,7 @@ extend Sema:
                 # owned value to a function whose body frees it is not ALSO auto-dropped
                 # (would double-free). Any other method leaves the receiver borrowed.
                 if method == "free" and self._pc_is_ident(obj, pname): return true
+                if self.pc_coll_mode and self._res_ctor_of(ep, pname): return false     # the Result retains it (wrap_res_arg)
                 # A builtin collection insert (push/append/insert/set/add, dict set) takes its own
                 # reference to the stored value (codegen retains str / class / collection values), so
                 # in collection mode the caller keeps its reference.
@@ -8940,10 +9242,21 @@ extend Sema:
                     if self._pc_is_ident(args.get(j2), pname): return true            # receiver-type deferred -> conservative
                     if self._param_consumed_in_expr(pname, args.get(j2)): return true
                     j2 = j2 + 1
+                if self.pc_strict and self._pc_is_ident(obj, pname): return false   # receiver: a borrow
                 return self._param_consumed_in_expr(pname, obj)
             case HirExpr.EList(items, _): return self._pc_anyrefs(items, pname)        # collection literal stores it
             case HirExpr.ESet(items, _): return self._pc_anyrefs(items, pname)
-            case HirExpr.ETuple(items, _): return self._pc_anyrefs(items, pname)
+            case HirExpr.ETuple(items, _):
+                if self.pc_coll_mode:
+                    # a tuple retains a collection slot (codegen gen_tuple): `(xs, n)` does not consume xs
+                    mut ti = 0
+                    while ti < items.len:
+                        mut tit = items.get(ti)
+                        if not (self._pc_is_ident(tit, pname) and self._is_builtin_coll_ty(hir_expr_type(tit))):
+                            if self._pc_refs(tit, pname): return true
+                        ti = ti + 1
+                    return false
+                return self._pc_anyrefs(items, pname)
             case HirExpr.EDict(dks, dvs, _): return self._pc_anyrefs(dks, pname) or self._pc_anyrefs(dvs, pname)
             case HirExpr.EClosure(_, _, _, _, caps):
                 mut cj = 0
@@ -8954,12 +9267,17 @@ extend Sema:
             case HirExpr.EBinOp(_, l, r, _): return self._param_consumed_in_expr(pname, l) or self._param_consumed_in_expr(pname, r)
             case HirExpr.EUnaryOp(_, e, _): return self._param_consumed_in_expr(pname, e)
             case HirExpr.ECast(e, _): return self._param_consumed_in_expr(pname, e)
-            case HirExpr.EPropAccess(o, _, _): return self._param_consumed_in_expr(pname, o)
-            case HirExpr.EIndex(o, ix, _): return self._param_consumed_in_expr(pname, o) or self._param_consumed_in_expr(pname, ix)
+            case HirExpr.EPropAccess(o, _, _):
+                if self.pc_strict and self._pc_is_ident(o, pname): return false
+                return self._param_consumed_in_expr(pname, o)
+            case HirExpr.EIndex(o, ix, _):
+                if self.pc_strict and self._pc_is_ident(o, pname): return self._param_consumed_in_expr(pname, ix)
+                return self._param_consumed_in_expr(pname, o) or self._param_consumed_in_expr(pname, ix)
             case HirExpr.EIfElse(cnd, te, ee, _): return self._param_consumed_in_expr(pname, cnd) or self._param_consumed_in_expr(pname, te) or self._param_consumed_in_expr(pname, ee)
             case HirExpr.EAwait(e, _): return self._param_consumed_in_expr(pname, e)
             case HirExpr.ETryExpr(e, _): return self._param_consumed_in_expr(pname, e)
             case _:
+                if self.pc_strict: return self._pc_bare_refs(ep, pname)
                 if self.pc_coll_mode: return self._pc_coll_complex(pname, ep)
                 return false
 

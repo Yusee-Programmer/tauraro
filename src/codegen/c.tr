@@ -304,6 +304,7 @@ pub class CGenerator:
     pub coll_fresh_bound: Map[str, bool]  # collection local whose only binding so far is a fresh value (a scope-exit drop of it frees a unique header directly)
     pub coll_fresh: Map[str, bool]   # collection-ownership inference (sema HirFunction.returns_fresh_coll): fn key ("name" or "Class.method") -> every return yields a FRESH collection the caller owns
     pub tuple_fresh: Map[str, bool]  # tuple-ownership inference (sema HirFunction.returns_fresh_tuple): fn key ("name" or "Class.method") -> every return builds a FRESH tuple whose str/class slots the result owns
+    pub res_ret_arg: usize           # address of the payload operand of a `return Ok(x)` / `return Err(x)` being generated
     pub tup_ret_addr: usize          # address of the tuple literal that is the direct operand of the `return` being generated (class locals move into it instead of being retained)
     pub fn_owned: Map[str, bool]  # return-ownership inference (from sema HirFunction.returns_owned): fn key ("name" or "Class.method") -> returns an OWNED heap-class ref; drives _obj_expr_owns_ref
     pub raw_aliased: Map[str, bool]  # class names reachable as Pointer[T] anywhere in the program — their instances are aliased by RAW pointers that bypass refcounting, so they must NEVER be auto-dropped (is_heap_class_tn excludes them). e.g. AstType via AstType.args: Vec[Pointer[AstType]]
@@ -414,6 +415,7 @@ pub class CGenerator:
         g.coll_local_ty = Map[str, AstType].init(16)
         g.tuple_fresh = Map[str, bool].init(64)
         g.tup_ret_addr = 0 as usize
+        g.res_ret_arg = 0 as usize
         g.raw_aliased = Map[str, bool].init(32)
         g.coll_field_owned = Map[str, bool].init(32)
         g.coll_field_disq = Map[str, bool].init(32)
@@ -1613,6 +1615,19 @@ pub class CGenerator:
         self.buf        = _cmb_obuf
         self.struct_buf = _cmb_osbuf
         self.proto_buf  = _cmb_opbuf
+        # Drop glue for a heap mono (`_trdrop_Box_i64`): sema releases a generic-class local bound to a
+        # fresh instance that never escapes (see Sema._gen_local_owned). type_subst is still active.
+        if not _mono_vt and not self._cls_has_method(cls, "free"):
+            self.w("static void _trdrop_" + mono_name + "(void* vp);\n")
+            mut _gd_sb = StringBuilder.init(256)
+            self.buf        = _gd_sb
+            self.struct_buf = _gd_sb
+            self.proto_buf  = _gd_sb
+            self.gen_mono_drop(cls, mono_name)
+            self.fn_mono_body.append(_gd_sb.to_string().as_str())
+            self.buf        = _cmb_obuf
+            self.struct_buf = _cmb_osbuf
+            self.proto_buf  = _cmb_opbuf
 
         # Generate monomorphized interface vtable + wrapper for each implemented interface.
         # type_subst is still active here so type_to_c substitutes T->concrete correctly.
@@ -2625,6 +2640,74 @@ pub class CGenerator:
         if not self.has_method(cn, "free"): return false
         return not self.class_free_frees_self(cn)
 
+    # Does the class's `free()` read or write `self.<fname>` (or use `self` / anything unrecognised)?
+    pub def _free_mentions_field(self, cn: str, fname: str) -> bool:
+        if not self.classes.contains(cn): return true
+        mut c = self.classes.get(cn)
+        mut i = 0
+        while i < c.methods.len:
+            if c.methods.get(i).name == "free": return self._fm_block(c.methods.get(i).body, fname)
+            i = i + 1
+        return true
+
+    pub def _fm_block(self, b: HirBlock, f: str) -> bool:
+        if _is_invalid_ptr(b as usize): return false
+        mut i = 0
+        while i < b.stmts.len:
+            if self._fm_stmt(b.stmts.get(i), f): return true
+            i = i + 1
+        return false
+
+    pub def _fm_stmt(self, sp: Pointer[HirStmt], f: str) -> bool:
+        if _is_invalid_ptr(sp as usize): return true
+        match sp.read():
+            case HirStmt.SLineMarker(_): return false
+            case HirStmt.SPass: return false
+            case HirStmt.SAutoDrop(_, _): return false
+            case HirStmt.SExpr(e): return self._fm_expr(e, f)
+            case HirStmt.SLet(_, _, _, _, _, _, v): return self._fm_expr(v, f)
+            case HirStmt.SAssign(t, v): return self._fm_expr(t, f) or self._fm_expr(v, f)
+            case HirStmt.SReturn(v): return self._fm_expr(v, f)
+            case HirStmt.SIf(c, tb, eb): return self._fm_expr(c, f) or self._fm_block(tb, f) or self._fm_block(eb, f)
+            case HirStmt.SWhile(c, wb): return self._fm_expr(c, f) or self._fm_block(wb, f)
+            case HirStmt.SFor(_, it, fb): return self._fm_expr(it, f) or self._fm_block(fb, f)
+            case HirStmt.SUnsafe(ub): return self._fm_block(ub, f)
+            case _: return true
+
+    pub def _fm_expr(self, e: Pointer[HirExpr], f: str) -> bool:
+        if e as usize == 0 as usize: return false
+        if _is_invalid_ptr(e as usize): return true
+        match e.read():
+            case HirExpr.EIdent(n, _, _): return n == "self"
+            case HirExpr.ELitInt(_, _): return false
+            case HirExpr.ELitStr(_, _, _): return false
+            case HirExpr.ELitBool(_, _): return false
+            case HirExpr.EPropAccess(o, p, _):
+                match o.read():
+                    case HirExpr.EIdent(on, _, _):
+                        if on == "self": return p == f
+                    case _: pass
+                return self._fm_expr(o, f)
+            case HirExpr.EMethodCall(o, _, args, _):
+                if self._fm_expr(o, f): return true
+                mut i = 0
+                while i < args.len:
+                    if self._fm_expr(args.get(i), f): return true
+                    i = i + 1
+                return false
+            case HirExpr.ECall(c, args2, _):
+                if self._fm_expr(c, f): return true
+                mut j = 0
+                while j < args2.len:
+                    if self._fm_expr(args2.get(j), f): return true
+                    j = j + 1
+                return false
+            case HirExpr.EBinOp(_, l, r, _): return self._fm_expr(l, f) or self._fm_expr(r, f)
+            case HirExpr.EUnaryOp(_, x, _): return self._fm_expr(x, f)
+            case HirExpr.ECast(x2, _): return self._fm_expr(x2, f)
+            case HirExpr.EIndex(o2, ix, _): return self._fm_expr(o2, f) or self._fm_expr(ix, f)
+            case _: return true
+
     pub def hir_block_mutates_self(self, block: HirBlock) -> bool:
         if _is_invalid_ptr(block as usize): return false
         if _is_invalid_ptr(block.stmts as usize): return false
@@ -2953,6 +3036,47 @@ pub class CGenerator:
                 self.ws("}\n")
                 if self.debug_meta.contains(c.name): self.gen_class_trace(c)
         self.ws("#endif\n\n")
+
+    pub def _cls_has_method(self, c: HirClass, mn: str) -> bool:
+        mut i = 0
+        while i < c.methods.len:
+            if c.methods.get(i).name == mn: return true
+            i = i + 1
+        return false
+
+    # `_trdrop_<mono>` for a monomorphised heap class (type_subst active): runs `__del__`, then releases
+    # the fields whose stores are refcount-balanced (str, collections, Weak / Shared handles, non-generic
+    # heap-class and Option[heap class] fields). A generic-class-typed field is never retained on store,
+    # so it is left alone (a leak, never a double free).
+    pub def gen_mono_drop(self, c: HirClass, mono: str):
+        self.w("static void _trdrop_" + mono + "(void* vp) {\n")
+        self.w("    " + mono + "* self = (" + mono + "*)vp; (void)self;\n")
+        if self._cls_has_method(c, "__del__"):
+            self.w("    _tr_del_enter(vp, \"" + mono + "\"); " + mono + "___del__(self); if (_tr_del_leave(vp, \"" + mono + "\")) return;\n")
+        mut i = 0
+        while i < c.fields.len:
+            mut f = c.fields.get(i)
+            mut fty = f.ty
+            mut fcn = _c_field(f.name)
+            mut rn = self.resolve_generic_tyname(fty.name)
+            if fty.is_borrow and self._class_is_trusted(c.name):
+                pass
+            elif _is_str_type(self.resolve_generic_prim(fty.name)):
+                self.w("    _tr_str_release(self->" + fcn + ");\n")
+            elif fty.name == "Weak":
+                self.w("    if (self->" + fcn + ") _tr_weak_drop(self->" + fcn + ");\n")
+            elif fty.name == "Shared":
+                self.w("    if (self->" + fcn + ") _tr_shared_drop(self->" + fcn + ");\n")
+            elif fty.name == "Option" and fty.args.len > 0 and fty.args.get(0).read().args.len == 0 and self.is_heap_class_tn(self.resolve_generic_tyname(fty.args.get(0).read().name)):
+                mut on = self.resolve_generic_tyname(fty.args.get(0).read().name)
+                self.w("    if (self->" + fcn + ".tag == Option_Some && self->" + fcn + ".data.Some.val) _tr_obj_release(self->" + fcn + ".data.Some.val, " + self.obj_drop_fn(on) + ");\n")
+            elif fty.args.len == 0 and self.is_heap_class_tn(rn):
+                self.w("    _tr_obj_release(self->" + fcn + ", " + self.obj_drop_fn(rn) + ");\n")
+            elif self._is_builtin_coll_tn(fty.name):
+                mut cf = self.coll_release_stmt("self->" + fcn, fty)
+                if cf != "": self.w("    " + cf + "\n")
+            i = i + 1
+        self.w("}\n\n")
 
     pub def gen_enum_struct(self, e: HirEnum):
         # Emit tag constants
@@ -3549,9 +3673,10 @@ pub class CGenerator:
             if _is_int_type(pay_n) or pay_n == "bool":
                 return "long long " + bind_c + " = (long long)(intptr_t)(" + slot + ");\n"
             if _is_str_type(pay_n):
-                # a discarded payload (`case Result.Ok(_)`) takes no reference (it was never released)
+                # a discarded payload (`case Result.Ok(_)`) takes no reference; a named binder BORROWS the
+                # box's str (like a parameter: a store or return retains it), the box keeps its reference
                 if bind_c == "_": return ""
-                return "TrStr " + bind_c + " = _tr_str_retain(_tr_str_unbox(" + slot + "));\n"
+                return "TrStr " + bind_c + " = _tr_str_unbox(" + slot + ");   // a borrow of the box\n"
             # A heap-class payload is a (borrowed) object pointer: type the binding so field /
             # method access on it compiles (a bare `__auto_type` over the void* slot is `void*`).
             if self.is_heap_class_tn(self.resolve_generic_tyname(pay_n)):
@@ -5470,6 +5595,8 @@ pub class CGenerator:
         if self.coll_fresh_bound.contains(n): self.coll_fresh_bound.remove(n)
         if self.coll_local_ty.contains(n): self.coll_local_ty.remove(n)
         if self.coll_local_ty.contains("@opt:" + n): self.coll_local_ty.remove("@opt:" + n)
+        if self.coll_local_ty.contains("@res0:" + n): self.coll_local_ty.remove("@res0:" + n)
+        if self.coll_local_ty.contains("@res1:" + n): self.coll_local_ty.remove("@res1:" + n)
         if self.decl_vars.contains(n): self.decl_vars.remove(n)
         if self.str_local_names.contains(n): self.str_local_names.remove(n)
         if self.class_local_names.contains(n): self.class_local_names.remove(n)
@@ -6489,11 +6616,11 @@ pub class CGenerator:
             return "((Option){.tag=Option_Some, .data.Some.val=" + some_cv2 + "})"
         if base_callee == "Ok":
             mut ok_cv2 = "NULL"
-            if args.len > 0: ok_cv2 = self.wrap_voidp_arg(args.get(0))
+            if args.len > 0: ok_cv2 = self.wrap_res_arg(args.get(0))
             return "((Result){.tag=Result_Ok, .data.Ok.val=" + ok_cv2 + "})"
         if base_callee == "Err":
             mut err_cv2 = "NULL"
-            if args.len > 0: err_cv2 = self.wrap_voidp_arg(args.get(0))
+            if args.len > 0: err_cv2 = self.wrap_res_arg(args.get(0))
             return "((Result){.tag=Result_Err, .data.Err.err=" + err_cv2 + "})"
 
         # Intercept alloc
@@ -6710,12 +6837,12 @@ pub class CGenerator:
                     if variant == "ok" or variant == "Ok":
                         mut ok_val = "NULL"
                         if args.len > 0:
-                            ok_val = self.wrap_voidp_arg(args.get(0))
+                            ok_val = self.wrap_res_arg(args.get(0))
                         return "((Result){.tag=Result_Ok, .data.Ok.val=" + ok_val + "})"
                     elif variant == "err" or variant == "Err":
                         mut err_val = "NULL"
                         if args.len > 0:
-                            err_val = self.wrap_voidp_arg(args.get(0))
+                            err_val = self.wrap_res_arg(args.get(0))
                         return "((Result){.tag=Result_Err, .data.Err.err=" + err_val + "})"
                 elif oi_type_n == "Option":
                     if variant == "some" or variant == "Some":
@@ -7094,6 +7221,40 @@ pub class CGenerator:
         if s.starts_with("((Option){"): return self.box_value(s, "Option")
         if s.starts_with("((Result){"): return self.box_value(s, "Result")
         return "(void*)(" + s + ")"
+
+    # A Result payload: a List / Dict / Set payload is co-owned by the Result (a borrowed value is
+    # retained, a fresh one moves in), released when a Result local is dropped.
+    pub def wrap_res_arg(self, arg: Pointer[HirExpr]) -> str:
+        mut ws = self.wrap_voidp_arg(arg)
+        if self._is_builtin_coll_tn(hir_expr_type(arg).name) and not self._coll_expr_fresh(arg):
+            # `return Ok(xs)` of a local bound to a fresh collection: the local is not released on
+            # this path (the return reads it), so its reference moves into the Result.
+            if arg as usize == self.res_ret_arg and self._coll_fresh_local(arg): return ws
+            return "_tr_coll_retain(" + ws + ")"
+        return ws
+
+    pub def _coll_fresh_local(self, e: Pointer[HirExpr]) -> bool:
+        match e.read():
+            case HirExpr.EIdent(n, _, _): return self.coll_fresh_bound.contains(n)
+            case _: return false
+
+    # The payload operand of `Ok(x)` / `Err(x)` / `Result.Ok(x)` (null otherwise).
+    pub def _res_ctor_arg(self, e: Pointer[HirExpr]) -> Pointer[HirExpr]:
+        if _is_invalid_ptr(e as usize): return Pointer[HirExpr](0)
+        match e.read():
+            case HirExpr.ECall(c, a, _):
+                match c.read():
+                    case HirExpr.EIdent(cn, _, _):
+                        if (cn == "Ok" or cn == "Err") and a.len == 1: return a.get(0)
+                    case _: pass
+            case HirExpr.EMethodCall(o, m, a2, _):
+                if a2.len == 1 and (m == "Ok" or m == "Err" or m == "ok" or m == "err"):
+                    match o.read():
+                        case HirExpr.EIdent(on, _, _):
+                            if on == "Result": return a2.get(0)
+                        case _: pass
+            case _: pass
+        return Pointer[HirExpr](0)
 
     # Heap copy of a @value_type struct, for a void* Result/Option payload.
     pub def box_value(self, s: str, tn: str) -> str:
@@ -7810,12 +7971,12 @@ pub class CGenerator:
                 if method == "ok" or method == "Ok":
                     mut ok_cv = "NULL"
                     if args.len > 0:
-                        ok_cv = self.wrap_voidp_arg(args.get(0))
+                        ok_cv = self.wrap_res_arg(args.get(0))
                     return "((Result){.tag=Result_Ok, .data.Ok.val=" + ok_cv + "})"
                 elif method == "err" or method == "Err":
                     mut err_cv = "NULL"
                     if args.len > 0:
-                        err_cv = self.wrap_voidp_arg(args.get(0))
+                        err_cv = self.wrap_res_arg(args.get(0))
                     return "((Result){.tag=Result_Err, .data.Err.err=" + err_cv + "})"
             # Instance methods on a Result value
             if method == "is_err": return "(" + obj_s + ".tag == Result_Err)"
@@ -9739,6 +9900,9 @@ pub class CGenerator:
                 out = out + "{ void* _tb = (void*)(uintptr_t)" + slot + "; if (_tb) { _tr_str_release(*(TrStr*)_tb); _tr_free(_tb); } } "
             elif self.is_heap_class_tn(self.resolve_generic_tyname(ty.args.get(i).read().name)):
                 out = out + "_tr_obj_release((void*)(uintptr_t)" + slot + ", " + self.obj_drop_fn(self.resolve_generic_tyname(ty.args.get(i).read().name)) + "); "
+            elif self._is_builtin_coll_tn(ty.args.get(i).read().name):
+                mut _tcr = self.coll_release_stmt("(uintptr_t)" + slot, ty.args.get(i).read())
+                if _tcr != "": out = out + _tcr + " "
             i = i + 1
         return out
 
@@ -9803,6 +9967,12 @@ pub class CGenerator:
                     s = s + "(long long)(uintptr_t)(" + tup_es + ")"
                 else:
                     s = s + "(long long)(uintptr_t)_tr_obj_retain(" + tup_es + ")"
+            elif self._is_builtin_coll_tn(hir_expr_type(tup_e).name):
+                # The tuple co-owns a collection slot: a fresh value moves in, anything else is retained.
+                if self._coll_expr_fresh(tup_e) or (is_return and self._coll_fresh_local(tup_e) and not self._tuple_ident_dup(items, i)):
+                    s = s + "(long long)(uintptr_t)(" + tup_es + ")"
+                else:
+                    s = s + "(long long)(uintptr_t)_tr_coll_retain((void*)(" + tup_es + "))"
             else:
                 s = s + "(long long)(uintptr_t)(" + tup_es + ")"
             i = i + 1
@@ -11192,6 +11362,7 @@ pub class CGenerator:
                 self.defer_stack.push("if (_tr_df" + _df_idx.to_str() + ") {\n" + deferred_c + "}\n")
             case HirStmt.SReturn(e):
                 self.tup_ret_addr = e as usize
+                self.res_ret_arg = self._res_ctor_arg(e) as usize
                 # Flush deferred statements in LIFO order before returning (unless
                 # gen_block already ran them ahead of this exit's local auto-drops).
                 if self.defers_pre_flushed:
@@ -11349,6 +11520,8 @@ pub class CGenerator:
                 if _rl_ty.name != "Result" and v as usize != 0 as usize: _rl_ty = hir_expr_type(v)
                 if _rl_ty.name == "Result" and _rl_ty.args.len >= 2:
                     self.coll_local_sfx.insert("@res:" + n, self.resolve_generic_prim(_rl_ty.args.get(0).read().name) + "|" + self.resolve_generic_prim(_rl_ty.args.get(1).read().name))
+                    if self._is_builtin_coll_tn(_rl_ty.args.get(0).read().name): self.coll_local_ty.insert("@res0:" + n, _rl_ty.args.get(0).read())
+                    if self._is_builtin_coll_tn(_rl_ty.args.get(1).read().name): self.coll_local_ty.insert("@res1:" + n, _rl_ty.args.get(1).read())
                 mut _ol_ty = ty
                 if _ol_ty.name != "Option" and v as usize != 0 as usize: _ol_ty = hir_expr_type(v)
                 if _ol_ty.name == "Option" and _ol_ty.args.len >= 1:
@@ -12735,8 +12908,14 @@ pub class CGenerator:
                         mut _rv = _safe_c_varname(adn)
                         mut _rok = self.payload_free_stmt(_rv + ".data.Ok.val", _rk.slice(0, _rbar))
                         mut _rer = self.payload_free_stmt(_rv + ".data.Err.err", _rk.slice(_rbar + 1, _rk.len()))
+                        # a collection payload is co-owned by the Result (wrap_res_arg)
+                        if self.coll_local_ty.contains("@res0:" + adn): _rok = self.coll_release_stmt(_rv + ".data.Ok.val", self.coll_local_ty.get("@res0:" + adn))
+                        if self.coll_local_ty.contains("@res1:" + adn): _rer = self.coll_release_stmt(_rv + ".data.Err.err", self.coll_local_ty.get("@res1:" + adn))
                         if _rok != "" or _rer != "":
                             self.w(pad + "if (" + _rv + ".tag == Result_Err) { " + _rer + " } else { " + _rok + " }\n")
+                elif adc == "Thread":
+                    # Thread.spawn handle used only as a receiver: freed once joined
+                    self.w(pad + "_tr_threadobj_release(" + _safe_c_varname(adn) + ");\n")
                 elif adc == "def":
                     # fresh heap closure env owned by this local (sema proved it never escapes)
                     self.w(pad + "free(" + _safe_c_varname(adn) + ".env);\n")
@@ -12828,7 +13007,12 @@ pub class CGenerator:
                     # holds the mono C prefix, recorded at the local's declaration.
                     mut _adc_c = adc
                     if self.class_local_mono.contains(adn): _adc_c = self.class_local_mono.get(adn)
-                    if self.is_heap_class_tn(adc) and not self.has_method(adc, "free"):
+                    if adc.ends_with("#gen"):
+                        # A generic-class local bound to a fresh instance that never escapes (sema
+                        # proved it): release it through the mono's drop glue.
+                        if self.class_local_mono.contains(adn) and not self.value_types.contains(_adc_c):
+                            self.w(pad + "_tr_obj_release(" + _adn_safe + ", _trdrop_" + _adc_c + ");\n")
+                    elif self.is_heap_class_tn(adc) and not self.has_method(adc, "free"):
                         # Refcounted plain class: release OUR reference. The struct is
                         # freed and its owned fields dropped (via _trdrop_T) only when
                         # the count hits zero — sound under aliasing. Gated on
@@ -12862,8 +13046,18 @@ pub class CGenerator:
                             self.w(pad + "_tr_str_release(" + _ad_tmps.get(_ad_ti) + ");\n")
                             _ad_ti = _ad_ti + 1
                         # The struct allocation itself: released here unless free() already
-                        # frees `self` (bug log #16).
+                        # frees `self` (bug log #16). Before it, the collection fields free() never
+                        # touches: a field owns one reference (stores retain, see coll_store_val).
                         if self.user_free_releases_struct(adc):
+                            if self.classes.contains(adc):
+                                mut _uf_cls = self.classes.get(adc)
+                                mut _uf_fi = 0
+                                while _uf_fi < _uf_cls.fields.len:
+                                    mut _uf_fld = _uf_cls.fields.get(_uf_fi)
+                                    if self._is_builtin_coll_tn(_uf_fld.ty.name) and not _uf_fld.ty.is_borrow and not self._free_mentions_field(adc, _uf_fld.name):
+                                        mut _uf_rel = self.coll_release_stmt(_adn_safe + "->" + _c_field(_uf_fld.name), _uf_fld.ty)
+                                        if _uf_rel != "": self.w(pad + _uf_rel + "\n")
+                                    _uf_fi = _uf_fi + 1
                             self.w(pad + "_tr_obj_release(" + _adn_safe + ", NULL);\n")
             case _: pass
 

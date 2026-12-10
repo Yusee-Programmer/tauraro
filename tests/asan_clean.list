@@ -69,3 +69,9 @@ tests/regression/dict_keys_outlive_dict.tr
 tests/lang/153_eval_once.tr
 tests/lang/45_term.tr
 tests/lang/80_vec_set_arc.tr
+tests/regression/generic_class_drop.tr
+tests/regression/opt_class_rebind.tr
+tests/regression/payload_str_binders.tr
+tests/regression/result_tuple_coll_payload.tr
+tests/regression/free_class_coll_fields.tr
+tests/regression/spawn_moved_release.tr

@@ -163,3 +163,10 @@ extend BloomFilter:
     # Number of hash probes (k) performed per add/might_contain.
     pub def hash_count(self) -> int:
         return self.k
+
+    # The bit array is freed with the filter.
+    pub def __del__(self):
+        unsafe:
+            # SAFETY: `bits` came from _tr_checked_alloc in init and nothing else frees it.
+            if self.bits as int != 0: _tr_c_free(self.bits)
+            self.bits = 0 as Pointer[char]

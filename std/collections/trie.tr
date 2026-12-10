@@ -185,6 +185,7 @@ extend Trie[V]:
                 nb.offset(0).write(b as char)
                 nb.offset(1).write(0 as char)
                 mut nacc = acc + (nb as str)
+                _tr_c_free(nb)
                 self._collect(child, nacc, out)
             b = b + 1
 
@@ -224,6 +225,7 @@ extend Trie[V]:
             # live slot keeps pointing at it.
             mut child_node = self._node(child)
             _tr_c_free(child_node.children as Pointer[char])
+            _tr_c_free(child_node as Pointer[char])
             _tr_c_free(child as Pointer[char])
             self._set_child(node, b, 0 as Pointer[TrieNode[V]])
             node.child_count = node.child_count - 1
@@ -240,6 +242,25 @@ extend Trie[V]:
             # SAFETY: the root is always a live node (it is never pruned: only children are).
             self._remove_at(self.root, key, 0, klen)
         return self.count != before
+
+    # SAFETY contract: `n` is a live node no slot points at any more: frees its subtree.
+    unsafe def _free_node(self, n: Pointer[TrieNode[V]]):
+        mut node = self._node(n)
+        mut b = 0
+        while b < 256:
+            mut child = self._child(node, b)
+            if child as int != 0: self._free_node(child)
+            b = b + 1
+        _tr_c_free(node.children as Pointer[char])
+        _tr_c_free(node as Pointer[char])
+        _tr_c_free(n as Pointer[char])
+
+    # Every node (and its 256-slot table) is freed with the trie.
+    pub def __del__(self):
+        unsafe:
+            # SAFETY: the root is always a live node and nothing outside the trie holds a node.
+            if self.root as int != 0: self._free_node(self.root)
+            self.root = 0 as Pointer[TrieNode[V]]
 
     # ── size ─────────────────────────────────────────────────────────────────
 
