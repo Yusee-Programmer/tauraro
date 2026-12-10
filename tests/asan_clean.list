@@ -75,3 +75,13 @@ tests/regression/payload_str_binders.tr
 tests/regression/result_tuple_coll_payload.tr
 tests/regression/free_class_coll_fields.tr
 tests/regression/spawn_moved_release.tr
+tests/lang/35_ini.tr
+tests/lang/48_collections2.tr
+tests/lang/53_io_watch.tr
+tests/lang/56_test_extensions.tr
+tests/lang/61_markdown.tr
+tests/lang/97_str_substr_split.tr
+tests/regression/generic_2param_class_get_return_ty.tr
+tests/regression/generic_autodrop_early_return.tr
+tests/regression/generic_freefn_dual_mono_decl.tr
+tests/regression/generic_param_cast_to_pointer.tr
