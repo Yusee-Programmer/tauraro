@@ -3750,6 +3750,12 @@ pub class CGenerator:
         if c.ends_with("*"): c = c.slice(0, c.len() - 1)
         return c
 
+    # `mono_cls_name_for` after substituting a type parameter (inside a generic monomorph `T` -> its class).
+    pub def dunder_cls_for(self, ty: AstType) -> str:
+        mut dt = ty
+        if dt.args.len == 0 and self.type_subst.contains(dt.name): dt = AstType.init(self.resolve_generic_tyname(dt.name))
+        return self.mono_cls_name_for(dt)
+
     pub def mono_cls_name_for(self, ty: AstType) -> str:
         mut cn: str = ty.name
         if self.classes.contains(cn) and (not (cn == "Vec" or cn == "Map" or cn == "Dict" or cn == "List") or self._is_real_generic_class_by_arity(cn, ty.args.len)):
@@ -5575,8 +5581,9 @@ pub class CGenerator:
                 if _in_set_str:
                     return "_tr_set_contains(" + rs + ", " + self.strz(ls) + ")"
                 return "_tr_iset_contains(" + rs + ", (int64_t)(" + ls + "))"
-            if self.has_method(rt_n, "__contains__"):
-                return self.cls_method_c_call(rt_n, "__contains__", rs, ls)
+            mut ct_cls = self.dunder_cls_for(hir_expr_type(r))
+            if self.has_method(ct_cls, "__contains__"):
+                return self.cls_method_c_call(ct_cls, "__contains__", rs, ls)
             return "_tr_contains(" + self.strz(rs) + ", " + self.strz(ls) + ")"
         # Dunder dispatch for arithmetic and comparison ops
         mut dunder = ""
@@ -5594,7 +5601,10 @@ pub class CGenerator:
         elif op == ">": dunder = "__gt__"
         elif op == ">=": dunder = "__ge__"
         if dunder != "":
-            mut mono_l = self.mono_cls_name_for(hir_expr_type(l))
+            # Inside a generic monomorph `a + b` on `T` dispatches on T's concrete class.
+            mut dn_lt = hir_expr_type(l)
+            if dn_lt.args.len == 0 and self.type_subst.contains(dn_lt.name): dn_lt = AstType.init(self.resolve_generic_tyname(dn_lt.name))
+            mut mono_l = self.mono_cls_name_for(dn_lt)
             if self.has_method(mono_l, dunder):
                 return self.cls_method_c_call(mono_l, dunder, ls, rs)
         if op == "**":
@@ -5857,8 +5867,9 @@ pub class CGenerator:
                         return "((" + _lie_c + ")" + idx_r + ")"
             return idx_r
         if self.classes.contains(ty_n) and ty_n != "Vec" and ty_n != "List" and ty_n != "Map" and ty_n != "Dict":
-            if self.has_method(ty_n, "__getitem__"):
-                return self.cls_method_c_call(ty_n, "__getitem__", os, is_idx)
+            mut gi_cls = self.dunder_cls_for(hir_expr_type(o))
+            if self.has_method(gi_cls, "__getitem__"):
+                return self.cls_method_c_call(gi_cls, "__getitem__", os, is_idx)
             return ty_n + "_get_index(" + os + ", " + is_idx + ")"
         if _is_str_type(ty_n):
             return "_tr_str_at(" + self.strv(os) + ", (long long)(" + is_idx + "))"
@@ -6123,8 +6134,9 @@ pub class CGenerator:
                 mut arg0 = args.get(0)
                 mut arg0_ty_n: str = hir_expr_type(arg0).name
                 if _is_str_type(arg0_ty_n): return "_tr_str_lenv(" + self.strv(self.gen_expr(arg0)) + ")"
-                if self.has_method(arg0_ty_n, "__len__"):
-                    return self.cls_method_c_call(arg0_ty_n, "__len__", self.gen_expr(arg0), "")
+                mut ln_cls = self.dunder_cls_for(hir_expr_type(arg0))
+                if self.has_method(ln_cls, "__len__"):
+                    return self.cls_method_c_call(ln_cls, "__len__", self.gen_expr(arg0), "")
                 if self._is_fresh_list_do(arg0):
                     # len(sorted(xs)) / len(list(xs)): the fresh copy is a temporary nothing owns.
                     mut fl_ct = self.type_to_c(hir_expr_type(arg0))
@@ -8594,8 +8606,10 @@ pub class CGenerator:
             return "((long long)" + obj_s + "->len)"
 
         # __getitem__ dunder: sema lowers bag[i] -> EMethodCall(bag, "get_index", [i], void)
-        if method == "get_index" and self.has_method(class_name, "__getitem__") and args.len > 0:
-            return self.cls_method_c_call(class_name, "__getitem__", obj_s, self.gen_args(args))
+        if method == "get_index" and args.len > 0:
+            mut gi2_cls = self.dunder_cls_for(hir_expr_type(obj))
+            if self.has_method(gi2_cls, "__getitem__"):
+                return self.cls_method_c_call(gi2_cls, "__getitem__", obj_s, self.gen_args(args))
 
         # User-defined generic class: dispatch through monomorphized name.
         # A real class literally named Vec/Map/Dict/List is included here (not
@@ -11765,7 +11779,7 @@ pub class CGenerator:
                             self.decl_vars.insert(n, true)
                             return
                     case HirExpr.EIndex(idx_obj, idx_key, _):
-                        mut idx_ty_n: str = hir_expr_type(idx_obj).name
+                        mut idx_ty_n: str = self.dunder_cls_for(hir_expr_type(idx_obj))
                         if self.has_method(idx_ty_n, "__setitem__"):
                             mut _si_obj = self.gen_expr(idx_obj)
                             mut _si_key = self.gen_expr(idx_key)
@@ -11838,7 +11852,7 @@ pub class CGenerator:
                     case HirExpr.EMethodCall(mc_obj, mc_meth, mc_args, _):
                         # sema lowers bag[i] = v -> SAssign(EMethodCall(bag, "get_index", [i]), v)
                         if mc_meth == "get_index" and mc_args.len > 0:
-                            mut mc_ty_n: str = hir_expr_type(mc_obj).name
+                            mut mc_ty_n: str = self.dunder_cls_for(hir_expr_type(mc_obj))
                             if self.has_method(mc_ty_n, "__setitem__"):
                                 mut _si2_obj = self.gen_expr(mc_obj)
                                 mut _si2_key = self.gen_args(mc_args)
@@ -12848,6 +12862,7 @@ pub class CGenerator:
         mut tmp = self.next_temp()
         mut iter_ty = hir_expr_type(iter)
         mut iter_ty_n: str = iter_ty.name
+        if self.classes.contains(iter_ty_n) and not (iter_ty_n == "Vec" or iter_ty_n == "Map" or iter_ty_n == "Dict" or iter_ty_n == "List"): iter_ty_n = self.dunder_cls_for(iter_ty)
 
         # __iter__ + __next__ protocol (iterator objects)
         if self.has_method(iter_ty_n, "__iter__"):

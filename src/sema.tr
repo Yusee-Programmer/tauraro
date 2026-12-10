@@ -2975,6 +2975,31 @@ extend Sema:
             self.check_type_known(t.args.get(ai), where_)
             ai = ai + 1
 
+    # `t.get(k)` / `t[k]` with a constant k outside a tuple of known arity: the tuple has no
+    # element k (the read used to give 0 / garbage at run time).
+    pub def check_tuple_const_index(self, tobj: Pointer[HirExpr], idx: Pointer[HirExpr]):
+        if _is_invalid_ptr(tobj as usize) or _is_invalid_ptr(idx as usize): return
+        mut tt = self.firm_type(tobj)
+        if tt.name != "Tuple" or tt.args.len == 0: tt = hir_expr_type(tobj)
+        if (tt.name != "Tuple" and tt.name != "tuple") or tt.args.len == 0: return
+        mut k = 0
+        mut known = false
+        match idx.read():
+            case HirExpr.ELitInt(kv, _):
+                k = kv
+                known = true
+            case HirExpr.EUnaryOp(uop, ux, _):
+                if uop == "-":
+                    match ux.read():
+                        case HirExpr.ELitInt(kv2, _):
+                            k = 0 - kv2
+                            known = true
+                        case _: pass
+            case _: pass
+        if not known: return
+        if k < 0 or k >= tt.args.len:
+            self.error("[E-4] tuple index " + k.to_str() + " is out of range: the tuple has " + tt.args.len.to_str() + " elements (indices 0.." + (tt.args.len - 1).to_str() + ").\n      FIX: use an index from 0 to " + (tt.args.len - 1).to_str() + ", or unpack it: `a, b = t`.")
+
     # A bool or a tuple has (almost) no methods; calling an unknown one is a typo or the wrong variable.
     pub def check_scalar_method(self, fam: str, method: str, ty_name: str):
         if self.class_method_exists(ty_name, method): return   # std's real Map / Vec classes declare extra methods
@@ -14899,6 +14924,7 @@ extend Sema:
                             elif _ba_n == "str": _ba_fam = "str"
                     self.check_builtin_method_arity(_ba_fam, method, hl.len)
                     self.check_scalar_method(self.firm_family(hobj), method, hir_expr_type(hobj).name)
+                    if method == "get" and hl.len == 1 and self.firm_family(hobj) == "Tuple": self.check_tuple_const_index(hobj, hl.get(0))
                     if _ba_fam == "str" and not self.classes.contains("str"): self.check_str_method_arg_kinds(method, hl)
                     self.check_builtin_class_method(hir_expr_type(hobj).name, method, hl)
                     self.check_collection_arg_types(hir_expr_type(hobj), method, hl)
@@ -16004,6 +16030,10 @@ extend Sema:
                 if obj_ty_n == "Tuple":
                     mut tup_full = hir_expr_type(hexpr_obj)
                     mut telem_ty = AstType.init("void")
+                    match idx_inner.read():
+                        case Expr.ELitInt(_): self.check_tuple_const_index(hexpr_obj, self.lower_expr(idx_inner))
+                        case Expr.EUnaryOp(_, _): self.check_tuple_const_index(hexpr_obj, self.lower_expr(idx_inner))
+                        case _: pass
                     match idx_inner.read():
                         case Expr.ELitInt(tup_ci):
                             if tup_ci >= 0 and tup_ci < tup_full.args.len:

@@ -12,6 +12,10 @@ there is no deprecation period.
 ## [Unreleased]
 - std strict-clean 296 of 296 (100.0%, roadmap 2.7, G-24): the `std/core` allocators and raw-pointer helpers are `unsafe def` / `unsafe:` with SAFETY notes, `YamlValue.items` is `Vec[Box[YamlValue]]` (an alias expands to `deep_copy()`), the abandoned-timeout `_Call` is parked in a module list rather than self-referencing, xlsx style tables clone the shared style. Strict borrow precision (G-23): a stable index and the same index plus a constant, or two indices separated by an `i != j` guard, are distinct places.
 
+### Generics
+
+- **Generic dunders and tuple indexes** (G-40): operators and protocol dunders (`+ - == < ...`, `[]`, `[]=`, `in`, `len()`, `for` over `__iter__`/`__next__`) on a generic class instance (`Box[int]`, `Box[str]`) or on a `T` inside a generic body dispatch to the substituted instance (`Box___getitem__` was emitted unmangled). A constant tuple index outside the tuple's arity is a compile error `[E-4]`. Tests: `tests/soundness/accept/generic_class_dunders.tr`, `generic_dunder_iter.tr`, `reject/tuple_const_index_oob.tr`.
+
 ### Tooling
 
 - **`tauraroc audit`** (roadmap 5.4): a cargo-geiger-style report of the unsafe surface of a program and everything it imports, per module (root, user modules, `packages/`, std): `unsafe:` blocks, `unsafe def`, `UnsafeSendable`, honoured `# @trusted` pragmas, `extern "C"` functions, C shims, raw `Pointer` sites and `asm`. Table output, `--json` (documented schema), `--sites`, `--std`, a directory mode (`tauraroc audit std/`) and `--forbid` (exit 1 when code outside std uses unsafe code). Gated by `scripts/audit_check.sh`. See `docs/lang/25_audit.md`.
