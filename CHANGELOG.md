@@ -11,6 +11,10 @@ there is no deprecation period.
 
 ## [Unreleased]
 
+### Security
+
+- **Constant-time crypto shims** (roadmap 5.5): AES now uses a bitsliced, table-free S-box (and masked `xtime`) instead of the 256-byte lookup table; GHASH is a masked bit-serial multiply instead of Shoup's 4-bit table; the NIST-curve point addition (ECDSA/ECDH, P-256/P-384) no longer branches on infinity/doubling, so scalar multiplication time no longer depends on the scalar. New `scripts/ct_check.sh` (ctgrind-style taint check under MemorySanitizer, skipped without clang MSan) runs every primitive with secrets marked uninitialised and fails on a secret-dependent branch or index; `tests/ct/`.
+
 ### Tooling
 
 - **`tauraroc audit`** (roadmap 5.4): a cargo-geiger-style report of the unsafe surface of a program and everything it imports, per module (root, user modules, `packages/`, std): `unsafe:` blocks, `unsafe def`, `UnsafeSendable`, honoured `# @trusted` pragmas, `extern "C"` functions, C shims, raw `Pointer` sites and `asm`. Table output, `--json` (documented schema), `--sites`, `--std`, a directory mode (`tauraroc audit std/`) and `--forbid` (exit 1 when code outside std uses unsafe code). Gated by `scripts/audit_check.sh`. See `docs/lang/25_audit.md`.
