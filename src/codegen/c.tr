@@ -3549,6 +3549,8 @@ pub class CGenerator:
             if _is_int_type(pay_n) or pay_n == "bool":
                 return "long long " + bind_c + " = (long long)(intptr_t)(" + slot + ");\n"
             if _is_str_type(pay_n):
+                # a discarded payload (`case Result.Ok(_)`) takes no reference (it was never released)
+                if bind_c == "_": return ""
                 return "TrStr " + bind_c + " = _tr_str_retain(_tr_str_unbox(" + slot + "));\n"
             # A heap-class payload is a (borrowed) object pointer: type the binding so field /
             # method access on it compiles (a bare `__auto_type` over the void* slot is `void*`).
@@ -4138,6 +4140,9 @@ pub class CGenerator:
                 # local's auto-drop (0xC0000374 on Windows) — see
                 # std/validate/result.tr's ValidationResult.errors() for a
                 # real-world repro (`mut errs = result.errors()`).
+                # ...unless sema proved every return of the method hands the caller its own
+                # reference (returns_fresh_coll: a borrowed field return is retained, +1).
+                if self._coll_expr_fresh(v): return false
                 if m != "init" and m != "new" and self.classes.contains(rtn) and not self._is_coll_type_name(rtn):
                     return true
                 return false
@@ -5816,6 +5821,11 @@ pub class CGenerator:
 
     pub def gen_prop_access(self, o: Pointer[HirExpr], p0: str) -> str:
         mut t_n: str = hir_expr_type(o).name
+        # `make_list().len`: the fresh collection is released once its length is read.
+        if (p0 == "len" or p0 == "length") and self._is_builtin_coll_tn(t_n) and self._coll_expr_fresh(o) and self.coll_desc(hir_expr_type(o)) != "":
+            mut pl_ct = self.type_to_c(hir_expr_type(o))
+            mut pl_t = "_flp" + self.next_temp()
+            return "({ " + pl_ct + " " + pl_t + " = " + self.gen_expr(o) + "; long long " + pl_t + "n = (long long)" + pl_t + "->len; " + self.coll_release_stmt(pl_t, hir_expr_type(o)) + " " + pl_t + "n; })"
         mut obj_s = self.gen_expr(o)
         # class / struct fields use their C-safe name; enum payloads, Result and
         # Option members below keep the raw name
@@ -5877,8 +5887,20 @@ pub class CGenerator:
             return obj_s + "." + p
         return obj_s + "->" + p
 
-    pub def gen_index(self, o: Pointer[HirExpr], idx: Pointer[HirExpr]) -> str:
+    pub def gen_index(self, o_in: Pointer[HirExpr], idx: Pointer[HirExpr]) -> str:
+        mut o = o_in
         mut ty_n: str = hir_expr_type(o).name
+        # `make_list()[i]` with a scalar / str element: the fresh list is bound to a temporary
+        # released after the statement (the element is read, or retained by its new owner, first).
+        mut o_ty0 = hir_expr_type(o)
+        if (ty_n == "List" or ty_n == "Vec" or ty_n == "Dict" or ty_n == "Map") and o_ty0.args.len > 0 and self._coll_expr_fresh(o) and self.coll_desc(o_ty0) != "":
+            mut _ie = self.resolve_generic_prim(o_ty0.args.get(o_ty0.args.len - 1).read().name)
+            if _is_int_type(_ie) or _is_float_type(_ie) or _ie == "int" or _ie == "float" or _ie == "bool" or _ie == "char" or _is_str_type(_ie):
+                mut _ixt = "_rcv" + self.next_temp()
+                self.wrap_temp_decls.push(self.type_to_c(o_ty0) + " " + _ixt + " = (" + self.gen_expr(o) + ")")
+                self.wrap_obj_names.push(_ixt)
+                self.wrap_obj_drops.push("@coll" + self.coll_desc(o_ty0))
+                o = box_hirexpr(HirExpr.EIdent(_ixt, o_ty0, false))
         mut os = self.gen_expr(o)
         mut is_idx = self.gen_expr(idx)
         # The generated access repeats both texts (`os->data[(check(i, os->len), i)]`), so an
@@ -6073,6 +6095,10 @@ pub class CGenerator:
                 # sema's collection-ARC intrinsic (apply_borrow_drops): the local bound to an alias
                 # takes its own reference.
                 if _kl_n == "_tr_spawn_moved" and args.len == 1: return self.gen_expr(args.get(0))
+                # sema's drop flag (roadmap 1.3): a move out of a maybe-moved local zeroes it.
+                if _kl_n == "_tr_moved_out" and args.len == 1:
+                    mut _mo_v = self.gen_expr(args.get(0))
+                    return "memset(&(" + _mo_v + "), 0, sizeof(" + _mo_v + "))"
                 if _kl_n == "_tr_coll_retain" and args.len == 1:
                     return "((" + self.type_to_c(call_ty) + ")_tr_coll_retain(" + self.gen_expr(args.get(0)) + "))"
                 # A rebound collection local: its value is parked on the frame's autorelease stack.
@@ -12663,6 +12689,13 @@ pub class CGenerator:
             case HirStmt.SChanSelect(cs_arms):
                 self.gen_chan_select(cs_arms, indent)
             case HirStmt.SAutoDrop(adn, adc_in):
+                if adc_in.ends_with("#df"):
+                    # drop flag (roadmap 1.3): the local was zeroed if it moved on this path
+                    mut _df_v = _safe_c_varname(adn)
+                    self.w(pad + "if (!_tr_is_zeroed(&" + _df_v + ", sizeof(" + _df_v + "))) {\n")
+                    self.gen_stmt(box_hirstmt(HirStmt.SAutoDrop(adn, adc_in.slice(0, adc_in.len() - 3))), indent + 1)
+                    self.w(pad + "}\n")
+                    return
                 # "#rc": a collection drop the borrow-drop pass added (the value may be co-owned, so
                 # it goes through the refcounted release). Any other drop of a local bound to a
                 # fresh collection is of a UNIQUE header (nothing retained it), freed directly: an
@@ -12939,7 +12972,7 @@ pub class CGenerator:
                             if not _dk_store:
                                 self.w(pad + "    TrStr " + cvar + " = _tr_str_lit(" + bw + "n->key);\n")
                                 self.w(_dk_body)
-                            elif _tr_str_contains(_dk_body, "return"):
+                            elif _tr_str_contains(_dk_body, "return") and not _loopkey_returns_safe(_dk_body, cvar):
                                 self.w(pad + "    TrStr " + cvar + " = _tr_str_wrap(_tr_str_dup_owned(" + bw + "n->key));\n")
                                 self.w(_dk_body)
                                 self.w(pad + "    _tr_str_release(" + cvar + ");\n")
@@ -13181,7 +13214,7 @@ pub class CGenerator:
                         mut _di_store = _tr_str_contains(_di_body, di_v0) and (_tr_str_contains(_di_body, "_append") or _tr_str_contains(_di_body, "_insert") or _tr_str_contains(_di_body, "_push") or _tr_str_contains(_di_body, "_set(") or _tr_str_contains(_di_body, "_add(") or _tr_str_contains(_di_body, "_send(") or _tr_str_contains(_di_body, "return") or _tr_str_contains(_di_body, "= " + di_v0 + ";") or _tr_str_contains(_di_body, "_tr_str_retain(" + di_v0 + ")"))
                         if not _di_store:
                             self.w(pad + "      TrStr " + di_v0 + " = _tr_str_lit(" + tmp + "_nd->key);\n")
-                        elif _tr_str_contains(_di_body, "return"):
+                        elif _tr_str_contains(_di_body, "return") and not _loopkey_returns_safe(_di_body, di_v0):
                             self.w(pad + "      TrStr " + di_v0 + " = _tr_str_wrap(_tr_str_dup_owned(" + tmp + "_nd->key));\n")
                         else:
                             self.w(pad + "      TrStr " + di_v0 + " __attribute__((cleanup(_tr_str_cleanup))) = _tr_str_wrap(_tr_str_dup_owned(" + tmp + "_nd->key));\n")
@@ -15410,6 +15443,30 @@ pub class CGenerator:
         self.w("    return 0;\n}\n")
         self.flush_closures()
         return self.buf.to_string().as_str()
+
+# A dict-key loop variable bound to an owned copy may use the cleanup release when no `return`
+# in the generated body hands the variable out un-retained: every `return X;` either does not
+# mention it or returns sema's `_trret` temp that retained it. (Conservative: a short name
+# found inside another identifier just keeps the explicit-release form.)
+def _loopkey_returns_safe(body: str, cv: str) -> bool:
+    mut rest = body
+    mut i = rest.find("return ")
+    while i >= 0:
+        rest = rest.slice(i + 7, rest.len())
+        mut semi = rest.find(";")
+        if semi < 0: return false
+        mut x = rest.slice(0, semi)
+        if _tr_str_contains(x, cv): return false
+        if x.starts_with("_trret"):
+            if not _tr_str_contains(body, "TrStr " + x + " = _tr_str_retain(" + cv + ");"):
+                mut dpos = body.find(" " + x + " = ")
+                if dpos < 0: return false
+                mut dl = body.slice(dpos, body.len())
+                mut nl = dl.find("\n")
+                if nl >= 0: dl = dl.slice(0, nl)
+                if _tr_str_contains(dl, cv): return false
+        i = rest.find("return ")
+    return true
 
 def _hir_ident_name(e: Pointer[HirExpr]) -> str:
     if e as usize == 0 as usize: return ""

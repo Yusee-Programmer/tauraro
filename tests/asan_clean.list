@@ -63,3 +63,6 @@ tests/lang/173_enum_method_ret.tr
 tests/lang/176_generic_user_free.tr
 tests/lang/190_box_unique.tr
 tests/regression/payload_coll_release.tr
+tests/regression/drop_flags_moves.tr
+tests/regression/collections_linked_list.tr
+tests/regression/dict_keys_outlive_dict.tr

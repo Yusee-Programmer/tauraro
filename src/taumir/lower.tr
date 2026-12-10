@@ -2352,6 +2352,12 @@ def _value_struct_generic_size(m: LModule, ty: AstType) -> int:
         gi = gi + 1
     return 0
 
+def _mo_ident(e: Pointer[HirExpr]) -> str:
+    if e as usize == 0 as usize: return ""
+    match e.read():
+        case HirExpr.EIdent(n, _, _): return n
+        case _: return ""
+
 def _lower_stmt_impl(m: LModule, lf: LFunc, s: Pointer[HirStmt]) -> bool:
     match s.read():
         case HirStmt.SLineMarker(_): return true
@@ -2818,6 +2824,22 @@ def _lower_stmt_impl(m: LModule, lf: LFunc, s: Pointer[HirStmt]) -> bool:
         case HirStmt.SForUnpack(vars, iter, body):
             return _lower_for_unpack(m, lf, vars, iter, body)
         case HirStmt.SExpr(e):
+            # sema's drop flag (roadmap 1.3): a move out of a maybe-moved local zeroes it, so its
+            # flagged scope-exit drop (a null-safe object release) is a no-op on that path.
+            match e.read():
+                case HirExpr.ECall(mo_c, mo_a, _):
+                    if _mo_ident(mo_c) == "_tr_moved_out" and mo_a.len == 1:
+                        mut mo_n = _mo_ident(mo_a.get(0))
+                        if mo_n == "" or lf.var_index(mo_n) < 0: return false
+                        mut mo_t = lf.var_type(mo_n)
+                        if mo_t != 10 and mo_t != 11:
+                            m.fail_note = "drop flag on a non-object local"
+                            return false
+                        mut mo_z = lf.new_vreg()
+                        lf.emit(LInst.IConst(mo_z, 0))
+                        lf.emit(LInst.IStoreVar(mo_n, mo_z))
+                        return true
+                case _: pass
             mut se_ok = lower_expr_stmt(m, lf, e)
             _flush_fresh_strs(m, lf)
             if not se_ok and m.fail_note == "":

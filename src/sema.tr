@@ -62,6 +62,7 @@ pub class Symbol:
     pub is_param: bool
     pub is_maybe_moved: bool  # moved in SOME but not ALL branches
     pub is_maybe_init: bool   # init in SOME but not ALL branches
+    pub spawn_moved: bool     # moved into a detached thread (no drop flag: the move is inside a call)
     pub ptr_region: int       # 0=LOCAL, 1=HEAP(alloc), 2=PARAM, 3=GLOBAL
     pub is_freed: bool        # [M-6] dealloc() was called on this pointer
     pub decl_block_depth: int # auto-drop: nested-block depth (if/while bodies) at declaration; only depth==0 is droppable by the enclosing scope
@@ -97,6 +98,7 @@ extend Symbol:
         s.is_param = false
         s.is_maybe_moved = false
         s.is_maybe_init = false
+        s.spawn_moved = false
         s.ptr_region = 0
         s.is_freed = false
         s.decl_block_depth = 0
@@ -641,6 +643,8 @@ pub class Sema:
     pub unset_skip:         str             # the local whose next EIdent lowering is the base of a `local.field` access
     pub in_defer:           bool            # lowering the statement of a `defer`
     pub defer_names:        Map[str, bool]  # names read by a `defer` statement of the function being lowered
+    pub move_stmts:         Map[str, str]   # (roadmap 1.3) SLet/SAssign stmt address -> the local it MOVES out of (`mut y = x`)
+    pub drop_flag_names:    Map[str, bool]  # (roadmap 1.3) maybe-moved locals dropped at scope exit behind a zero drop flag
     pub alias_assigned:     Map[str, bool]  # locals of the function being lowered that are ever re-pointed at an alias (see _block_alias_assigns)
     pub globals:            Map[str, Symbol]
     pub scopes:             Vec[Scope]
@@ -897,6 +901,8 @@ extend Sema:
         s.container_borrows = Map[str, str].init(16)
         s.holds_regions = Map[str, str].init(4)
         s.alias_assigned = Map[str, bool].init(8)
+        s.move_stmts = Map[str, str].init(8)
+        s.drop_flag_names = Map[str, bool].init(4)
         s.in_defer = false
         s.unset_fields = Map[str, bool].init(4)
         s.unset_skip = ""
@@ -4852,6 +4858,14 @@ extend Sema:
             case HirExpr.EIdent(nm, _, _):
                 if self._is_transfer(e, false):
                     self.mark_moved(nm)
+                    mut _sm_si = self.scopes.len - 1
+                    while _sm_si >= 0:
+                        if self.scopes.get(_sm_si).variables.contains(nm):
+                            mut _sm_sym = self.scopes.get(_sm_si).variables.get(nm)
+                            _sm_sym.spawn_moved = true
+                            self.scopes.get(_sm_si).variables.insert(nm, _sm_sym)
+                            break
+                        _sm_si = _sm_si - 1
                     # the thread owns the moved instance: codegen releases it after the worker returns
                     if not is_str:
                         mut _sm_args = Vec[Pointer[HirExpr]].init(1)
@@ -5035,6 +5049,15 @@ extend Sema:
     # A local is auto-dropped at scope exit if it is a user-defined class with a
     # 'free' method, was never moved/returned/borrowed-out, was never freed
     # manually, and was definitely initialized on every path.
+    # (roadmap 1.3 drop elaboration) `sym` was moved on SOME paths only: it is still dropped at
+    # scope exit, behind a drop flag -- every move out of it zeroes the local (`_tr_moved_out`,
+    # inserted by apply_drop_flags), and the `#df` drop skips an all-zero value. Only for a
+    # local whose every move is a recorded `mut y = x` / `y = x` (a detached-spawn move is not).
+    pub def _drop_flag(self, sym: Symbol) -> bool:
+        if sym.spawn_moved: return false
+        self.drop_flag_names.insert(sym.name, true)
+        return true
+
     pub def is_droppable_sym(self, sym: Symbol) -> bool:
         if sym.kind != SymbolKind.SVariable: return false
         if sym.is_param: return false
@@ -5126,16 +5149,18 @@ extend Sema:
         if tn == "Tuple" or tn == "tuple":
             if sym.coll_escaped: return false
             if self.alias_assigned.contains(sym.name) or self.alias_assigned.contains("#2" + sym.name): return false
-            if sym.is_moved or sym.is_maybe_moved or sym.is_freed: return false
+            if sym.is_moved or sym.is_freed: return false
             if sym.active_borrows > 0: return false
             if not sym.is_init or sym.is_maybe_init: return false
+            if sym.is_maybe_moved: return self._drop_flag(sym)
             return true
         if tn == "Result":
             if sym.coll_escaped: return false
             if self.alias_assigned.contains(sym.name): return false
-            if sym.is_moved or sym.is_maybe_moved or sym.is_freed: return false
+            if sym.is_moved or sym.is_freed: return false
             if sym.active_borrows > 0: return false
             if not sym.is_init or sym.is_maybe_init: return false
+            if sym.is_maybe_moved: return self._drop_flag(sym)
             return true
         if not self.classes.contains(tn): return false
         # "Box" omitted: builtin Box[T] is not in self.classes (guarded above), so a
@@ -5145,7 +5170,7 @@ extend Sema:
         # pointer that aliases the instance's own internal buffer; auto-freeing
         # the instance would dangle that alias. Require an explicit .free().
         if tn == "StringBuilder" or tn == "StringObj": return false
-        if sym.is_moved or sym.is_maybe_moved or sym.is_freed: return false
+        if sym.is_moved or sym.is_freed: return false
         if sym.active_borrows > 0: return false
         if not sym.is_init or sym.is_maybe_init: return false
         mut cls = self.classes.get(tn)
@@ -5163,11 +5188,14 @@ extend Sema:
                 # collection path does. (Refcounted plain classes below are exempt —
                 # rc is the safety net there.)
                 if sym.coll_escaped: return false
+                # (roadmap 1.3) moved on SOME paths: the move zeroes the source (its drop flag)
+                if sym.is_maybe_moved: return self._drop_flag(sym)
                 return true          # user free(): called at scope exit
             if mnm == "dispose": has_dispose = true
             mi = mi + 1
         # A `dispose()` class self-manages its memory — hands off (no double-free).
         if has_dispose: return false
+        if sym.is_maybe_moved: return false
         # Plain heap class: REFCOUNTED. Released at scope exit via _tr_obj_release,
         # which the codegen gates on class_local_names (only OWNING locals enter it).
         # Combined with retain-on-bind/store/return, this is balanced regardless of
@@ -6978,7 +7006,13 @@ extend Sema:
         return t.name == "List" or t.name == "Vec" or t.name == "Dict" or t.name == "Map" or (t.name == "Set" and not self.classes.contains("Set"))
 
     pub def _coll_fresh_fn_ok(self, f: HirFunction) -> bool:
-        if not self._is_builtin_coll_ty(f.ret_ty) or f.generics.len > 0 or f.is_extern or f.is_async: return false
+        # A collection a method returns carries the ELIDED region of `self` (from_param) for the
+        # --strict borrow checker; under ARC every collection return is retained (+1) all the same
+        # (apply_coll_return_retain), so it is an owned result. An explicit `ref` return is not.
+        mut rt = f.ret_ty
+        if (rt as usize) == 0 as usize or rt.is_borrow: return false
+        if not (rt.name == "List" or rt.name == "Vec" or rt.name == "Dict" or rt.name == "Map" or (rt.name == "Set" and not self.classes.contains("Set"))): return false
+        if f.generics.len > 0 or f.is_extern or f.is_async: return false
         return true
 
     pub def _coll_fresh_val(self, e: Pointer[HirExpr]) -> bool:
@@ -7123,6 +7157,10 @@ extend Sema:
             if self._coll_fresh_fn_ok(f) and f.class_name == "":
                 keys.push(f.name)
                 fns.push(f)
+            elif self._coll_fresh_fn_ok(f) and f.class_name != "":
+                # a method from an `extend C:` block (lowered as a free function of class C)
+                keys.push(f.class_name + "." + f.name)
+                fns.push(f)
             fi = fi + 1
         mut ci = 0
         while ci < hp.classes.len:
@@ -7130,7 +7168,7 @@ extend Sema:
             mut mi = 0
             while mi < c.methods.len:
                 mut m = c.methods.get(mi)
-                if self._coll_fresh_fn_ok(m) and c.generics.len == 0:
+                if self._coll_fresh_fn_ok(m):
                     keys.push(c.name + "." + m.name)
                     fns.push(m)
                 mi = mi + 1
@@ -7141,13 +7179,19 @@ extend Sema:
             if fns.get(ki).class_name != "": self.fn_coll_fresh.insert("." + fns.get(ki).name, true)
             ki = ki + 1
         # A method name is fresh only when EVERY class's method of that name is (dynamic dispatch).
+        mut fj = 0
+        while fj < hp.functions.len:
+            mut f2 = hp.functions.get(fj)
+            if f2.class_name != "" and not self._coll_fresh_fn_ok(f2):
+                self.fn_coll_fresh.insert("." + f2.name, false)
+            fj = fj + 1
         mut cj = 0
         while cj < hp.classes.len:
             mut c2 = hp.classes.get(cj)
             mut mj = 0
             while mj < c2.methods.len:
                 mut m2 = c2.methods.get(mj)
-                if not (self._coll_fresh_fn_ok(m2) and c2.generics.len == 0):
+                if not self._coll_fresh_fn_ok(m2):
                     self.fn_coll_fresh.insert("." + m2.name, false)
                 mj = mj + 1
             cj = cj + 1
@@ -8209,7 +8253,7 @@ extend Sema:
         mut ci = 0
         while ci < hp.classes.len:
             mut c = hp.classes.get(ci)
-            if c.generics.len == 0:
+            if true:
                 mut mi = 0
                 while mi < c.methods.len:
                     self._coll_ret_retain_fn(c.methods.get(mi))
@@ -10449,6 +10493,10 @@ extend Sema:
         self.unset_fields = Map[str, bool].init(4)
         self.defer_names = Map[str, bool].init(4)
         self.alias_assigned = Map[str, bool].init(8)
+        mut saved_move_stmts = self.move_stmts
+        mut saved_drop_flags = self.drop_flag_names
+        self.move_stmts = Map[str, str].init(8)
+        self.drop_flag_names = Map[str, bool].init(4)
         _block_alias_assigns(f.body, self.alias_assigned)
         hf.body = self.lower_block(f.body)
         self.alias_assigned = saved_alias_assigned
@@ -10550,6 +10598,9 @@ extend Sema:
         # exit_scope so the collection escape gate (coll_droppable_by_sema) can read
         # live symbols.
         self.apply_mir_if_drops(hf)
+        self.apply_drop_flags(hf.body)
+        self.move_stmts = saved_move_stmts
+        self.drop_flag_names = saved_drop_flags
         self._esc_closure_block(hf.body)
         self.exit_scope()
         # Restore async context and lifetime context
@@ -10851,6 +10902,14 @@ extend Sema:
     # Mark any `str`/collection local passed as a call/method-call argument in
     # this (lowered) statement as "escaped" (excluded from auto-drop) - see
     # mark_escaped_str_args. Shared by lower_block and the `do:` lowering.
+    # A recorded move (`mut y = x` of a class / Result / tuple local, roadmap 1.3) hands the value to
+    # its new owner: the source is marked moved (never dropped) or, moved on some paths only, zeroed
+    # by the move (drop flag) -- it is not an escape that has to suppress the source's drop.
+    pub def _is_class_move_stmt(self, st: Pointer[HirStmt], v: Pointer[HirExpr]) -> bool:
+        if not self.move_stmts.contains((st as usize).to_str()): return false
+        if v as usize == 0 as usize: return false
+        return not self._is_builtin_coll_ty(hir_expr_type(v))
+
     pub def apply_escape_marks(self, _hs: Pointer[HirStmt]):
         match _hs.read():
             case HirStmt.SExpr(_es_e):
@@ -10858,13 +10917,13 @@ extend Sema:
                 self.mark_escaped_coll_args(_es_e)
             case HirStmt.SLet(_, _, _, _, _, _, _sl_v):
                 self.mark_escaped_str_args(_sl_v)
-                self.mark_coll_arg(_sl_v)
+                if not self._is_class_move_stmt(_hs, _sl_v): self.mark_coll_arg(_sl_v)
                 self.mark_escaped_coll_args(_sl_v)
             case HirStmt.SAssign(_sa_t, _sa_v):
                 self.mark_escaped_str_args(_sa_t)
                 self.mark_escaped_str_args(_sa_v)
                 self.mark_escaped_coll_args(_sa_t)
-                self.mark_coll_arg(_sa_v)
+                if not self._is_class_move_stmt(_hs, _sa_v): self.mark_coll_arg(_sa_v)
                 self.mark_escaped_coll_args(_sa_v)
             case HirStmt.SReturn(_sr_e):
                 self.mark_escaped_str_args(_sr_e)
@@ -11216,6 +11275,7 @@ extend Sema:
                 # `xs`, not a hand-off: the owner stays valid (the borrow checker below
                 # governs the aliasing), so it must not be marked moved.
                 mut m1_is_borrow_decl = false
+                mut m1_move_src = ""
                 if ty_ptr as usize != 0 as usize:
                     if ty_ptr.read().is_borrow: m1_is_borrow_decl = true
                 if val_ptr as usize != 0 as usize and not is_shared and not m1_is_borrow_decl:
@@ -11229,6 +11289,7 @@ extend Sema:
                                 self.check_no_active_borrows(m1_src, m1_ty.name)
                                 self.check_defer_capture_moved(m1_src)
                                 self.mark_moved(m1_src)
+                                m1_move_src = m1_src
                             elif self.class_has_free(m1_ty.name) and m1_sym.name != "" and not m1_sym.is_shared:
                                 # A destructor class whose fields all look copy-like (e.g. Url:
                                 # str + int) is classed Copy, which exempts it from move CHECKS
@@ -11236,6 +11297,7 @@ extend Sema:
                                 # auto-drop purposes: record the hand-off so the source is not
                                 # freed again at scope exit (was a double free of the same struct).
                                 self.mark_moved(m1_src)
+                                m1_move_src = m1_src
                         case _: pass
                 # `shared x = f()` where f returns Shared[T]: x is the shared handle of T
                 # (typed as its inner T, like every other shared local).
@@ -11442,7 +11504,9 @@ extend Sema:
                                 self.scopes.get(_shi).variables.insert(name, _sh_sym)
                                 break
                             _shi = _shi - 1
-                return box_hirstmt(HirStmt.SLet(name, ownership, is_mut, is_const, is_shared, ty, hval))
+                mut m1_st = box_hirstmt(HirStmt.SLet(name, ownership, is_mut, is_const, is_shared, ty, hval))
+                if m1_move_src != "": self.move_stmts.insert((m1_st as usize).to_str(), m1_move_src)
+                return m1_st
             case Stmt.SAssign(target, val):
                 # `_ = expr` (roadmap 4.4 discard idiom for a [F-8] must-use result): each one binds a
                 # fresh hidden immutable local (released at scope exit like any owned local), so
@@ -11720,6 +11784,7 @@ extend Sema:
                 # Without this gate, any `self.field = local_var` anywhere falsely
                 # marked `local_var` moved for the rest of that function.
                 mut sa_target_is_plain_ident = false
+                mut sa_move_src = ""
                 if target as usize != 0 as usize:
                     match target.read():
                         case Expr.EIdent(_): sa_target_is_plain_ident = true
@@ -11734,8 +11799,10 @@ extend Sema:
                                 self.check_no_active_borrows(sa_src, sa_ty.name)
                                 self.check_defer_capture_moved(sa_src)
                                 self.mark_moved(sa_src)
+                                sa_move_src = sa_src
                             elif sa_is_known and self.class_has_free(sa_ty.name) and sa_sym.name != "" and not sa_sym.is_shared:
                                 self.mark_moved(sa_src)   # see the SLet case: single owner for auto-drop
+                                sa_move_src = sa_src
                         case _: pass
                 # mark assignment target as initialised after any assignment
                 if target as usize != 0 as usize:
@@ -11750,7 +11817,9 @@ extend Sema:
                         case Expr.EIdent(pc_tgt): self.clear_container_borrow(pc_tgt)
                         case _: pass
                 hv = self.retype_none(hv, hir_expr_type(htgt))
-                return box_hirstmt(HirStmt.SAssign(htgt, hv))
+                mut sa_st = box_hirstmt(HirStmt.SAssign(htgt, hv))
+                if sa_move_src != "": self.move_stmts.insert((sa_st as usize).to_str(), sa_move_src)
+                return sa_st
             case Stmt.SIf(cond, then_b, elifs, else_b):
                 # Rule T-5: numeric variable used directly as boolean condition
                 if cond as usize != 0 as usize:
@@ -13392,6 +13461,58 @@ extend Sema:
                         return
                     ci = ci + 1
             case _: pass
+
+    # (roadmap 1.3) Drop flags: a local moved on SOME paths (`drop_flag_names`) is zeroed by each
+    # recorded move out of it (`_tr_moved_out(x)` after `mut y = x` / `y = x`) and its scope-exit
+    # drops are tagged "#df" (codegen skips an all-zero value), so it is released exactly once on
+    # every path: by its new owner where it moved, here where it did not.
+    pub def apply_drop_flags(self, b: HirBlock):
+        if self.drop_flag_names.len == 0: return
+        mut out = Vec[Pointer[HirStmt]].init(b.stmts.len + 2)
+        mut changed = false
+        mut i = 0
+        while i < b.stmts.len:
+            mut st = b.stmts.get(i)
+            out.push(st)
+            if st as usize != 0 as usize:
+                mut key = (st as usize).to_str()
+                if self.move_stmts.contains(key) and self.drop_flag_names.contains(self.move_stmts.get(key)):
+                    mut src = self.move_stmts.get(key)
+                    mut src_sym = self.resolve(src)
+                    mut src_ty = AstType.init("void")
+                    if src_sym.ty as usize != 0 as usize: src_ty = src_sym.ty.read()
+                    mut mo_args = Vec[Pointer[HirExpr]].init(1)
+                    mo_args.push(box_hirexpr(HirExpr.EIdent(src, src_ty, false)))
+                    out.push(box_hirstmt(HirStmt.SExpr(box_hirexpr(HirExpr.ECall(box_hirexpr(HirExpr.EIdent("_tr_moved_out", AstType.init("void"), false)), mo_args, AstType.init("void"))))))
+                    changed = true
+                match st.read():
+                    case HirStmt.SAutoDrop(dn, dc):
+                        if self.drop_flag_names.contains(dn) and not dc.ends_with("#df"):
+                            unsafe:
+                                st.write(HirStmt.SAutoDrop(dn, dc + "#df"))
+                    case HirStmt.SIf(_, tb, eb):
+                        self.apply_drop_flags(tb)
+                        self.apply_drop_flags(eb)
+                    case HirStmt.SWhile(_, b2): self.apply_drop_flags(b2)
+                    case HirStmt.SFor(_, _, b2): self.apply_drop_flags(b2)
+                    case HirStmt.SForUnpack(_, _, b2): self.apply_drop_flags(b2)
+                    case HirStmt.SUnsafe(b2): self.apply_drop_flags(b2)
+                    case HirStmt.SWith(_, _, b2): self.apply_drop_flags(b2)
+                    case HirStmt.SMatch(_, arms):
+                        mut ai = 0
+                        while ai < arms.len:
+                            self.apply_drop_flags(arms.get(ai).body)
+                            ai = ai + 1
+                    case HirStmt.STry(tb, catches, fb):
+                        self.apply_drop_flags(tb)
+                        self.apply_drop_flags(fb)
+                        mut ci = 0
+                        while ci < catches.len:
+                            self.apply_drop_flags(catches.get(ci).read().body)
+                            ci = ci + 1
+                    case _: pass
+            i = i + 1
+        if changed: b.stmts = out
 
     pub def _esc_closure_block(self, b: HirBlock):
         mut i = 0
