@@ -9075,10 +9075,11 @@ extend Sema:
     # all known interfaces and none does, -1 when that cannot be decided (no bound, or a bound
     # that is not a known interface).
     pub def _bound_declares_method(self, pname: str, method: str) -> int:
+        mut cons = self._tp_cons(pname)
         mut any = false
         mut ci = 0
-        while ci < self.current_func_constraints.len:
-            mut gc = self.current_func_constraints.get(ci)
+        while ci < cons.len:
+            mut gc = cons.get(ci)
             if gc.target == pname:
                 mut bi = 0
                 while bi < gc.bounds.len:
@@ -9096,10 +9097,11 @@ extend Sema:
         return 0
 
     pub def _bounds_text(self, pname: str) -> str:
+        mut cons = self._tp_cons(pname)
         mut out = ""
         mut ci = 0
-        while ci < self.current_func_constraints.len:
-            mut gc = self.current_func_constraints.get(ci)
+        while ci < cons.len:
+            mut gc = cons.get(ci)
             if gc.target == pname:
                 mut bi = 0
                 while bi < gc.bounds.len:
@@ -12547,13 +12549,22 @@ extend Sema:
         if cur == "": cur = ent
         else: cur = cur + ";" + ent
         self.gen_reqs.insert(key, cur)
-        if kind == "m" and not cls_tp and self._is_declared_type_param(ty_n) and not self._tp_has_bound(ty_n) and not self.any_type_has_method(name):
+        if kind == "m" and self._is_declared_type_param(ty_n) and not self._tp_has_bound(ty_n) and not self.any_type_has_method(name):
             self.error("[G-1] '" + name + "()' is called on a value of type parameter '" + ty_n + "', but no type in the program has a method '" + name + "', so no call of '" + self.current_func_name + "' could compile.\n      FIX: check the spelling, or bound the parameter with an interface that declares it (`" + ty_n + ": HasMethod`).")
 
+    # The bound list that declares type parameter `t`: the enclosing generic class's for a
+    # class parameter, else the current function's.
+    pub def _tp_cons(self, t: str) -> Vec[GenericConstraint]:
+        if not self.current_func_generics.contains(t) and self.current_class_name != "" and self.classes.contains(self.current_class_name):
+            mut cd = self.classes.get(self.current_class_name)
+            if cd.generics.contains(t): return cd.constraints
+        return self.current_func_constraints
+
     pub def _tp_has_bound(self, t: str) -> bool:
+        mut cons = self._tp_cons(t)
         mut i = 0
-        while i < self.current_func_constraints.len:
-            if self.current_func_constraints.get(i).target == t: return true
+        while i < cons.len:
+            if cons.get(i).target == t: return true
             i = i + 1
         return false
 
@@ -15109,6 +15120,9 @@ extend Sema:
                     # methods its bound interfaces declare.
                     if _gpb_ret as usize == 0 as usize and self._is_declared_type_param(hobj_ty.name) and not self.is_universal_method(method) and self._bound_declares_method(hobj_ty.name, method) == 0:
                         self.error("[G-1] '" + method + "()' is not a method of the bounds of type parameter '" + hobj_ty.name + "' (" + self._bounds_text(hobj_ty.name) + "), so a generic body cannot call it.\n      FIX: add the method to a bound interface, add another bound that declares it (`" + hobj_ty.name + ": A + B`), or check the spelling.")
+                # [G-1] the same check for a type parameter of the enclosing generic CLASS.
+                if not self.current_func_generics.contains(hobj_ty.name) and self.current_class_name != "" and self.classes.contains(self.current_class_name) and self.classes.get(self.current_class_name).generics.contains(hobj_ty.name) and not self.is_universal_method(method) and self._bound_declares_method(hobj_ty.name, method) == 0:
+                    self.error("[G-1] '" + method + "()' is not a method of the bounds of type parameter '" + hobj_ty.name + "' (" + self._bounds_text(hobj_ty.name) + ") of class '" + self.current_class_name + "', so a generic body cannot call it.\n      FIX: add the method to a bound interface, add another bound that declares it (`" + hobj_ty.name + ": A + B`), or check the spelling.")
                 # Built-in module static type inference: OS, Process, Env, Hash, File
                 if _gpb_ret as usize != 0 as usize:
                     ret_ty = _gpb_ret.read()

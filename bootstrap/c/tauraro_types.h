@@ -5485,6 +5485,7 @@ __attribute__((hot)) void Sema_check_variant_subject(Sema* self, TrStr vt, TrStr
 __attribute__((hot)) List_TrStr* Sema_match_variants_of(Sema* self, TrStr ty_name);
 __attribute__((hot)) bool Sema__variant_covered(Sema* self, List_TrStr* covered, TrStr vn);
 __attribute__((hot)) void Sema_gen_req_add(Sema* self, TrStr ty_n, TrStr kind, TrStr name);
+__attribute__((hot)) List_ptr* Sema__tp_cons(Sema* self, TrStr t);
 __attribute__((hot)) bool Sema__tp_has_bound(Sema* self, TrStr t);
 __attribute__((hot)) bool Sema_any_type_has_method(Sema* self, TrStr m);
 __attribute__((hot)) void Sema_gen_inst_add(Sema* self, TrStr fname, List_ptr* hargs);
