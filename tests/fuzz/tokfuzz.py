@@ -16,6 +16,8 @@ Failures are kept under <out>/<class>/<seed>/{prog.tr,note.txt}.
 Env: TAURAROC (default ./tauraroc), TOK_FLAGSETS (';'-separated option sets), TOK_OUT (default ./tok_out), TOK_TIMEOUT (seconds, default 60).
 """
 import os, re, sys, random, subprocess, shutil, tempfile, concurrent.futures as cf
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from timed import run_timed
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 TAURAROC = os.environ.get("TAURAROC", os.path.join(ROOT, "tauraroc"))
@@ -159,12 +161,9 @@ def one(task):
     try:
         open(target, "wb").write(data)
         env = dict(os.environ, TAURARO_SHOW_C_ERRORS="0")
-        try:
-            extra = FLAGSETS[seed % len(FLAGSETS)] if FLAGSETS else []
-            p = subprocess.run([TAURAROC, name, "-o", "out"] + extra, cwd=d, capture_output=True, timeout=TIMEOUT, env=env)
-            rc, text = p.returncode, (p.stdout + p.stderr).decode("utf-8", "replace")
-        except subprocess.TimeoutExpired:
-            rc, text = 124, "TIMEOUT"
+        extra = FLAGSETS[seed % len(FLAGSETS)] if FLAGSETS else []
+        rc, so, se = run_timed([TAURAROC, name, "-o", "out"] + extra, d, TIMEOUT, env)
+        text = (so + se).decode("utf-8", "replace")
         cls, why = classify(rc, text)
         keep = (data, text[:4000]) if cls in ("ICE", "CRASH", "NODIAG") else None
         return seed, cls, desc + (" | " + why if why else ""), path, keep

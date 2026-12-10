@@ -11,6 +11,8 @@ program in several modes, and classify any discrepancy:
 Failing cases are kept under <out>/<class>/<seed>/ together with a note.txt.
 """
 import os, sys, subprocess, shutil, tempfile, concurrent.futures as cf, hashlib
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from timed import run_timed
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 GEN = os.path.join(ROOT, os.environ.get("FUZZ_GEN", "gen2.py"))   # gen2.py (programs) or gen3.py (expressions)
@@ -20,11 +22,7 @@ MODES = os.environ.get("FUZZ_MODES", "default,debug").split(",")
 
 
 def run(cmd, cwd, timeout, env=None):
-    try:
-        p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env, errors="replace")
-        return p.returncode, p.stdout, p.stderr
-    except subprocess.TimeoutExpired:
-        return 124, "", "TIMEOUT"
+    return run_timed(cmd, cwd, timeout, env, text=True)
 
 
 def one(seed, size):
@@ -40,7 +38,7 @@ def one(seed, size):
         for mode in MODES:
             flags = {"default": [], "debug": ["--debug"], "strict": ["--strict"], "O0": ["-O0"], "O3": ["-O3"]}[mode]
             exe = "p_" + mode
-            rc, so, se = run([TAURAROC, "p.tr", "-o", exe] + flags, d, 240)
+            rc, so, se = run([TAURAROC, "p.tr", "-o", exe] + flags, d, int(os.environ.get("RUN2_TIMEOUT", "120")))
             if rc != 0 or not os.path.exists(os.path.join(d, exe)):
                 msg = "\n".join(l for l in (so + se).splitlines() if "error" in l)[:600]
                 return seed, "CFAIL", "[%s] %s" % (mode, msg), d

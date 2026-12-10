@@ -15,6 +15,8 @@ Env: TAURAROC (compiler path, default ./tauraroc), BAD_OUT (default ./bad_out), 
 compiler flags, e.g. --strict), FUZZ_CORPUS (pinned list of programs).
 """
 import os, re, sys, random, subprocess, shutil, tempfile, concurrent.futures as cf
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from timed import run_timed
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 TAURAROC = os.environ.get("TAURAROC", os.path.join(ROOT, "tauraroc"))
@@ -288,11 +290,8 @@ def one(task):
     try:
         open(target, "w").write("\n".join(ls))
         env = dict(os.environ, TAURARO_SHOW_C_ERRORS="0")
-        try:
-            p = subprocess.run([TAURAROC, name, "-o", "out"] + os.environ.get("BAD_FLAGS", "").split(), cwd=d, capture_output=True, text=True, timeout=240, env=env, errors="replace")
-            rc, text = p.returncode, p.stdout + p.stderr
-        except subprocess.TimeoutExpired:
-            rc, text = 124, "TIMEOUT"
+        rc, so, se = run_timed([TAURAROC, name, "-o", "out"] + os.environ.get("BAD_FLAGS", "").split(), d, int(os.environ.get("BAD_TIMEOUT", "60")), env, text=True)
+        text = so + se
         cls, why = classify(rc, text)
         keep = None
         if cls in ("ICE", "CRASH"):

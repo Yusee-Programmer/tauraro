@@ -3148,7 +3148,7 @@ extend Sema:
     # the dispatch in codegen/c.tr; closure-taking helpers included).
     pub def known_collection_method(self, fam: str, m: str) -> bool:
         # sequence-only methods a Dict/Map does not have (the code generator has no Dict form of them)
-        if fam == "Dict" and (m == "join" or m == "append" or m == "push" or m == "sort" or m == "sort_asc" or m == "sort_desc" or m == "sort_by" or m == "reverse" or m == "reversed_copy" or m == "swap" or m == "slice" or m == "index_of"): return false
+        if fam == "Dict" and (m == "join" or m == "append" or m == "push" or m == "sort" or m == "sort_asc" or m == "sort_desc" or m == "sort_by" or m == "reverse" or m == "reversed_copy" or m == "swap" or m == "slice" or m == "index_of" or m == "add" or m == "union" or m == "difference" or m == "intersection" or m == "is_subset"): return false
         if m == "add" or m == "all" or m == "any" or m == "append" or m == "clear" or m == "clone" or m == "contains" or m == "copy" or m == "count" or m == "difference" or m == "extend" or m == "first" or m == "free": return true
         if m == "get" or m == "has" or m == "index_of" or m == "init" or m == "insert" or m == "intersection" or m == "is_empty" or m == "is_subset" or m == "join" or m == "last" or m == "len" or m == "length": return true
         if m == "max" or m == "max_val" or m == "min" or m == "min_val" or m == "new" or m == "pop" or m == "push" or m == "remove" or m == "reserve" or m == "reverse" or m == "reversed" or m == "reversed_copy": return true
@@ -13891,6 +13891,16 @@ extend Sema:
                     mut _ue_c = self.firm_type(hleft).name
                     if _ue_c != "" and self.classes.contains(_ue_c) and not self.classes.get(_ue_c).is_class and self.classes.get(_ue_c).generics.len == 0 and not self.ambiguous_classes.contains(_ue_c) and not self.class_method_exists(_ue_c, "__eq__") and not self.class_method_exists(_ue_c, "__ne__") and not self._class_has_dec(_ue_c, "derive_eq"):
                         self.error("[E-5] Type mismatch: '" + op + "' on the value type '" + _ue_c + "' needs an `__eq__` method: two structs are not compared field by field implicitly.\n      FIX: define `def __eq__(self, other: " + _ue_c + ") -> bool` in an `extend " + _ue_c + ":` block, or compare the fields.")
+                if op == "in" or op == "not in":
+                    # The right side of `in` must be a container or string: a number, bool, char or a
+                    # value type / newtype without `__contains__` is a Tauraro diagnostic, not a late C error.
+                    mut _in_rn = hir_expr_type(hright).name
+                    if _in_rn == "": _in_rn = self.firm_type(hright).name
+                    mut _in_bad = _in_rn == "int" or _in_rn == "float" or _in_rn == "bool" or _in_rn == "char" or _in_rn == "usize"
+                    if not _in_bad and _in_rn.len > 1 and (_in_rn.starts_with("i") or _in_rn.starts_with("u") or _in_rn.starts_with("f")) and (_in_rn == "i8" or _in_rn == "i16" or _in_rn == "i32" or _in_rn == "i64" or _in_rn == "u8" or _in_rn == "u16" or _in_rn == "u32" or _in_rn == "u64" or _in_rn == "f32" or _in_rn == "f64"): _in_bad = true
+                    if not _in_bad and _in_rn != "" and self.classes.contains(_in_rn) and not self.enums.contains(_in_rn) and not self.classes.get(_in_rn).is_class and self.classes.get(_in_rn).generics.len == 0 and not self.ambiguous_classes.contains(_in_rn) and not self.class_method_exists(_in_rn, "__contains__"): _in_bad = true
+                    if _in_bad:
+                        self.error("[E-5] Type mismatch: the right-hand side of '" + op + "' must be a list, dict, set or string, but it is a '" + _in_rn + "'.\n      FIX: put the collection (or the string to search in) on the right: `item in collection`; to compare two values use '=='.")
                 if op == "+" or op == "-" or op == "*" or op == "/" or op == "//" or op == "%" or op == "**":
                     self.check_not_type_value(left)
                     self.check_not_type_value(right)
@@ -13918,8 +13928,8 @@ extend Sema:
                     mut _bo_rf = self.firm_family(hright)
                     # `s + 42` where `s` is typed str (a guard / call result) and the other side is a numeric
                     # literal: the str side is certain enough for the str-vs-number mismatch below
-                    if _bo_lf == "" and (_bo_rf == "int" or _bo_rf == "float") and hir_expr_type(hleft).name == "str" and (op == "+" or op == "-"): _bo_lf = "str"
-                    if _bo_rf == "" and (_bo_lf == "int" or _bo_lf == "float") and hir_expr_type(hright).name == "str" and (op == "+" or op == "-"): _bo_rf = "str"
+                    if _bo_lf == "" and (_bo_rf == "int" or _bo_rf == "float") and hir_expr_type(hleft).name == "str" and (op == "+" or op == "-" or op == "==" or op == "!=" or op == "<" or op == ">" or op == "<=" or op == ">="): _bo_lf = "str"
+                    if _bo_rf == "" and (_bo_lf == "int" or _bo_lf == "float") and hir_expr_type(hright).name == "str" and (op == "+" or op == "-" or op == "==" or op == "!=" or op == "<" or op == ">" or op == "<=" or op == ">="): _bo_rf = "str"
                     mut _bo_bad = _bo_rf
                     if _bo_lf == "str" or _bo_lf == "List" or _bo_lf == "Dict" or _bo_lf == "float": _bo_bad = _bo_lf
                     if (op == "|" or op == "&" or op == "^" or op == "<<" or op == ">>") and (_bo_lf == "float" or _bo_rf == "float" or _bo_lf == "str" or _bo_rf == "str" or _bo_lf == "List" or _bo_rf == "List" or _bo_lf == "Dict" or _bo_rf == "Dict"):
@@ -14013,6 +14023,7 @@ extend Sema:
                 return box_hirexpr(HirExpr.EBinOp(op, hleft, hright, bin_ty))
             case Expr.EUnaryOp(op, expr):
                 mut hexpr_inner = self.lower_expr(expr)
+                if op == "-" or op == "+" or op == "~": self.check_not_fn_operand(expr, op)
                 if (op == "-" or op == "+") and self.firm_family(hexpr_inner) == "str":
                     self.error("[E-5] Type mismatch: unary '" + op + "' cannot be applied to a str.\n      FIX: convert it first, e.g. -int(s).")
                 if op == "not":
@@ -15215,6 +15226,8 @@ extend Sema:
                 # str primitive method dispatch - str.split/strip/join/etc.
                 elif hobj_ty.name == "str":
                     ret_ty = self.str_method_ret_ty(method)
+                    if method == "free" and not self.class_method_exists("str", "free"):
+                        self.error("[E-1] No method 'free' found on type 'str'.\n      FIX: a str is reference-counted and released automatically; drop the '.free()' (only classes declared `free` need it).")
                     if not _str_method_known(method) and not self.class_method_exists("str", method) and not self.is_universal_method(method):
                         # Otherwise the call reaches the C compiler as an undeclared
                         # `TrStr_<method>` function.
@@ -15806,6 +15819,8 @@ extend Sema:
                     self.error("[E-7] A tuple has no field '" + prop + "'.\n      FIX: tuples have a fixed size known from the literal; read elements with t[0], t[1], ... or unpack them: a, b = t.")
                 elif _pc_f == "str" and not (prop == "len" or prop == "length" or prop == "data"):
                     self.error("[E-7] A str has no field '" + prop + "'.\n      FIX: strings expose .len and methods such as .upper(); check the spelling.")
+                if hobj_ty_n == "Set" and not self.classes.contains("Set") and not (prop == "len" or prop == "length" or prop == "capacity" or prop == "data"):
+                    self.error("[E-7] A Set has no field '" + prop + "'.\n      FIX: a Set exposes .len and methods such as .add(x) / .contains(x); call the method with parentheses or check the spelling.")
                 if (hobj_ty_n == "Result" or hobj_ty_n == "Option"):
                     if not (prop == "err" or prop == "ok" or prop == "is_err" or prop == "is_ok" or prop == "is_some" or prop == "is_none" or prop == "val" or prop == "value" or prop == "some" or prop == "none" or prop == "tag" or prop == "data" or (prop.len() > 0 and prop.slice(0, 1) >= "A" and prop.slice(0, 1) <= "Z")):
                         self.error("[E-7] '" + hobj_ty_n + "' has no field '" + prop + "'.\n      FIX: use .is_ok / .is_err / .ok / .err (Result) or .is_some / .is_none / .value (Option), or the unwrap() family of methods.")

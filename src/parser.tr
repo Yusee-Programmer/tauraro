@@ -592,11 +592,14 @@ extend Parser:
                 # Tuple type: (T1, T2, ...) -> AstType{ name="Tuple", args=[T1,T2,...] }
                 self.pos = self.pos + 1
                 mut tup_t = AstType.init("Tuple")
-                while self.peek() != Token.RParen and self.peek() != Token.Eof:
+                while self.peek() != Token.RParen and self.peek() != Token.Eof and self.peek() != Token.Newline:
+                    mut tpos0 = self.pos
                     mut elem_t = self.parse_type()
                     tup_t.args.push(box_asttype(elem_t))
                     if self.peek() == Token.Comma: self.pos = self.pos + 1
+                    if self.pos == tpos0: break   # no progress (a stray `]`): the error is already reported
                 if self.peek() == Token.RParen: self.pos = self.pos + 1
+                else: self.emit_diag("unclosed '(' in a tuple type", "add the matching ')' after the element types, e.g. (int, str).")
                 return tup_t
             case Token.LBracket:
                 # Fixed-size array type: [T; N] -> AstType{name="Array", args=[T], array_size=N}
@@ -3442,9 +3445,12 @@ extend Parser:
                 if self.peek() == Token.LBracket:
                     self.pos = self.pos + 1
                     while self.peek() != Token.RBracket and self.peek() != Token.Eof:
+                        mut _impos0 = self.pos
                         _im_ty.args.push(box_asttype(self.parse_type()))
                         if self.peek() == Token.Comma: self.pos = self.pos + 1
+                        if self.pos == _impos0: break   # no progress (a stray `)`): the error is already reported
                     if self.peek() == Token.RBracket: self.pos = self.pos + 1
+                    else: self.emit_diag("unclosed '[' in the type arguments of an 'implements' clause", "add the matching ']'.")
                 c.iface_targs.push(box_asttype(_im_ty))
                 if self.peek() == Token.Comma:
                     self.pos = self.pos + 1
@@ -3720,11 +3726,15 @@ extend Parser:
         # Generic type parameters: interface Container[T]:
         if self.peek() == Token.LBracket:
             self.pos = self.pos + 1
-            while self.peek() != Token.RBracket and self.peek() != Token.Eof:
+            while self.peek() != Token.RBracket and self.peek() != Token.Eof and self.peek() != Token.Newline and self.peek() != Token.Colon:
                 mut gname = self.consume_ident()
-                if gname != "": i.generics.push(gname)
+                if gname == "":
+                    self.emit_diag("expected a generic parameter name", "write generics as 'interface Iter[T]:'.")
+                    break
+                i.generics.push(gname)
                 if self.peek() == Token.Comma: self.pos = self.pos + 1
             if self.peek() == Token.RBracket: self.pos = self.pos + 1
+            else: self.emit_diag("unclosed '[' in the generic parameter list of interface '" + name + "'", "add the matching ']'.")
         # Region (lifetime) parameters: `interface View from r:` — method signatures
         # may return `ref T from r`. Erased for codegen; drives the L-2 check.
         if self.peek() == Token.KwFrom:
