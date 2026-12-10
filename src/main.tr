@@ -127,7 +127,9 @@ pub def print_usage():
     print("                    Or pass a raw LLVM triple (e.g. aarch64-linux-gnu)")
     print("  --wasm-memory <MB> Initial linear memory for a --target wasm turnkey link (default 64)")
     print("  --sysroot <path>  Override sysroot for the cross-compiler")
-    print("  --debug           Compile with ASAN and bounds-check assertions")
+    print("  --debug           Compile with ASAN and bounds-check assertions; implies --ub-oracle")
+    print("  --ub-oracle       Check each elided borrow's source at every read of the borrower, and raw")
+    print("                    pointer accesses against their alloc block (a violation aborts, naming the site)")
     print("  --coverage        Instrument for line coverage (gcov data mapped to .tr lines)")
     print("  --strict          Opt-in proofs: borrows [B-*], regions [L-*], moves [M-*], no strong cycles [S-2];")
     print("                    implies --checked-pointers ([U-1]/[P-1]/[P-2] are on in every build)")
@@ -2323,6 +2325,7 @@ pub def main(args: Vec[str]):
     mut debug_mode  = false              # --debug         : ASAN + assertions
     mut prof_mode   = false              # --prof          : auto-wrap main() with CPU sampling start/stop, dump a flat profile to stderr on exit
     mut strict_mode = false              # --strict        : alloc outside unsafe -> hard error
+    mut ub_oracle   = false              # --ub-oracle     : run-time check of every elided borrow (implied by --debug)
     mut no_elide    = false              # --no-elide      : disable zero-copy borrow elision -> pure ARC (differential-soundness oracle)
     mut no_heap     = false              # --no-heap       : reject heap-allocating types (List/Dict/Set/heap class/dynamic str) -> structurally zero-heap for bare metal
     mut tier_define = ""                 # --freestanding=>TAURARO_KERNEL (no libc), --no-std=>TAURARO_NO_OS (no OS); auto-emitted so the bare-metal build needs no hand-passed -D
@@ -2452,6 +2455,8 @@ pub def main(args: Vec[str]):
             _tr_setenv("TAURARO_PTR_CHECK", "1")
         elif arg == "--no-elide":
             no_elide = true
+        elif arg == "--ub-oracle":
+            ub_oracle = true
         elif str_starts_with(arg, "--allow-trusted="):
             allow_trusted.push(arg.slice(16, arg.len()))
         elif arg == "--allow-trusted" and i + 1 < args.len:
@@ -2991,6 +2996,9 @@ pub def main(args: Vec[str]):
     # differential-soundness oracle: an elided build and a --no-elide build must
     # produce identical observable output; any divergence is an unsound elision.
     c_gen.no_elide = no_elide
+    # --debug / --ub-oracle: the UB oracle checks THM-ELISION at run time (every read of an elided
+    # borrow verifies its source is still live and unmodified) and range/provenance-checks raw pointers.
+    c_gen.ub_oracle = debug_mode or ub_oracle
     c_gen.tier_define = tier_define
     # --debug / --strict: integer + - * overflow panics, like Rust's debug builds (release keeps the
     # defined two's-complement wrap; wrapping_* / saturating_* / checked_* state an intended wrap).
@@ -3033,6 +3041,7 @@ pub def main(args: Vec[str]):
     mut flags_sig = "opt=" + opt_level + ";tgt=" + target
     if static_link: flags_sig = flags_sig + ";static"
     if debug_mode:  flags_sig = flags_sig + ";debug"
+    if ub_oracle:   flags_sig = flags_sig + ";ubo"
     if _tr_getenv("TAURARO_PTR_CHECK") == "1": flags_sig = flags_sig + ";ptrchk"
     if cov_mode:    flags_sig = flags_sig + ";cov"
     if sysroot != "": flags_sig = flags_sig + ";sysroot=" + sysroot

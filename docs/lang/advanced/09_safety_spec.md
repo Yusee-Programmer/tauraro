@@ -158,6 +158,18 @@ differential oracle (§6): every safe program is compiled twice — with elision
 with `--no-elide` (pure ARC) — and the outputs must be identical. A divergence is,
 by definition, an unsound elision.
 
+The **UB oracle** checks the same claim directly, at run time. In a `--debug` build
+(or with `--ub-oracle`, which adds the checks without the sanitizers), each elided
+borrow snapshots its source — a heap object's address, or a string's refcount cell
+— into a registry that hands out a generation number, and *every* read of the
+borrower verifies the source is still registered under that generation. Freeing the
+source, or growing a string in place, retires the generation. A borrower that
+outlives its source therefore aborts with a message naming the elision site
+(`elided borrow `v` (file.tr:8), used at file.tr:11 ...`) instead of reading
+freed memory, even where the differential oracle would not see different output.
+Checking each read is at least as strong as checking the last one, and never
+reports a borrow whose source is still alive when it is read.
+
 ---
 
 ## 4. Unsafe code
@@ -294,7 +306,8 @@ runs in CI:
 | INV-3 (escape exhaustiveness) | Match-exhaustiveness `[E-1]` on the escape walkers (compile-time, self-guarding) + escape regression tests |
 | `[B-*]`/`[L-*]`/`[M-*]`/`[U-1]`/`[P-1]` actually fire | **Reject corpus** (`tests/soundness/reject/`): each program *must* fail under `--strict` with its declared `# EXPECT: [CODE]`; optional `# EXPECT-TEXT: <text>` / `# EXPECT-NO-TEXT: <text>` lines pin diagnostic wording |
 | Safe patterns keep compiling/running | **Accept corpus** (`tests/soundness/accept/`): must compile under `--strict`, build, run, exit 0 |
-| THM-ELISION (elision soundness) | **Differential oracle**: every accept program built with elision **and** `--no-elide`; outputs must be identical (`elide ≡ arc`) |
+| THM-ELISION (elision soundness) | **Differential oracle**: every accept program built with elision **and** `--no-elide`; outputs must be identical (`elide ≡ arc`). **UB oracle** (`scripts/ub_oracle_check.sh`, `ub-oracle` Verify job): the oracle self-tests run under `--debug` and the language, regression and accept suites under `--ub-oracle`, where each read of an elided borrow checks its source is still live and unmodified |
+| `unsafe:` raw pointers (debug) | The same builds check `alloc` blocks: `.offset()`/`.read()`/`.write()`/indexing outside the block, a pointer into a block `dealloc` already released (use after dealloc), a second `dealloc`, and `dealloc` of a pointer into the middle of a block each abort with a message (`tests/ub_oracle/`) |
 | Self-consistency | stage1→stage2→stage3 self-host **fixpoint** from the committed C seed (stage2 ≡ stage3 byte-identical; `bootstrap-fixpoint` CI job) |
 | Diagnostics before C | invalid-program and token **fuzzers** with a fixed seed budget (`fuzz` CI job): no `[C-1]`/`[ICE]` escapes |
 

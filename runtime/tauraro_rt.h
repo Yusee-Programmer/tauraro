@@ -649,7 +649,7 @@ _TR_XLINK char* _tr_rt_str_new(const char* s);
 #if defined(TAURARO_PTR_CHECK) && !defined(_TR_NO_CRASH_HANDLER)
 #  define _TR_PTRCHK_WANT 1
 #endif
-#if defined(_TR_NO_CRASH_HANDLER) || defined(_TR_PTRCHK_WANT)
+#if defined(_TR_NO_CRASH_HANDLER) || defined(_TR_PTRCHK_WANT) || defined(TAURARO_UBO)
 #  define _TR_PTRCHK_ON 1
 #endif
 #if defined(_TR_PTRCHK_ON) \
@@ -678,9 +678,42 @@ static void _tr_pt_grow(void) {                 /* caller holds the lock */
     }
     free(_tr_ptrtab); _tr_ptrtab = nt; _tr_ptrtab_cap = ncap; _tr_ptrtab_used = live;
 }
+/* Provenance: the most recently released alloc blocks (base + size), so a raw pointer into a block
+ * that dealloc already released is reported as a use after dealloc (and a second dealloc of it as a
+ * double dealloc) rather than read as an untracked pointer. An entry leaves the ring when a new
+ * tracked block reuses its addresses. */
+#define _TR_PT_FREED_N 1024
+static _TrPtrTabEnt _tr_pt_freed[_TR_PT_FREED_N];
+static size_t _tr_pt_freed_at = 0;
+static void _tr_pt_unfree(uintptr_t b, size_t size) {   /* caller holds the lock */
+    for (size_t i = 0; i < _TR_PT_FREED_N; i++) {
+        uintptr_t fb = _tr_pt_freed[i].base;
+        if (fb && fb < b + size && b < fb + _tr_pt_freed[i].size) _tr_pt_freed[i].base = 0;
+    }
+}
+/* Size of the released block containing p (0 if none); its base in *base_out. Consulted only under
+ * AddressSanitizer (--debug), whose quarantine keeps a released block's addresses from being reused
+ * by an untracked allocation (a string buffer) right away; without it a recycled address would be
+ * misreported. */
+static size_t _tr_pt_freed_find(const void* p, void** base_out) {
+    size_t r = 0;
+#ifdef _TR_NO_CRASH_HANDLER
+    if (!p) return 0;
+    _tr_pt_lock();
+    for (size_t i = 0; i < _TR_PT_FREED_N; i++) {
+        uintptr_t fb = _tr_pt_freed[i].base;
+        if (fb && (uintptr_t)p >= fb && (uintptr_t)p < fb + _tr_pt_freed[i].size) { *base_out = (void*)fb; r = _tr_pt_freed[i].size; break; }
+    }
+    _tr_pt_unlock();
+#else
+    (void)p; (void)base_out;
+#endif
+    return r;
+}
 static void _tr_pt_add(void* p, size_t size) {
     if (!p || size == 0) return;
     _tr_pt_lock();
+    _tr_pt_unfree((uintptr_t)p, size);
     if ((_tr_ptrtab_used + 1) * 2 > _tr_ptrtab_cap) _tr_pt_grow();
     if (_tr_ptrtab_cap) {
         size_t h = _tr_pt_hash((uintptr_t)p) & (_tr_ptrtab_cap - 1);
@@ -696,7 +729,11 @@ static void _tr_pt_del(void* p) {
     if (_tr_ptrtab_cap) {
         size_t h = _tr_pt_hash((uintptr_t)p) & (_tr_ptrtab_cap - 1);
         while (_tr_ptrtab[h].base) {
-            if (_tr_ptrtab[h].base == (uintptr_t)p) { _tr_ptrtab[h].base = _TR_PT_TOMB; break; }
+            if (_tr_ptrtab[h].base == (uintptr_t)p) {
+                _tr_pt_freed[_tr_pt_freed_at].base = (uintptr_t)p; _tr_pt_freed[_tr_pt_freed_at].size = _tr_ptrtab[h].size;
+                _tr_pt_freed_at = (_tr_pt_freed_at + 1) % _TR_PT_FREED_N;
+                _tr_ptrtab[h].base = _TR_PT_TOMB; break;
+            }
             h = (h + 1) & (_tr_ptrtab_cap - 1);
         }
     }
@@ -759,9 +796,106 @@ void _tr_objreg_del(void* p);
 #else
 #  define _TR_OBJREG_FORGET(p) ((void)0)
 #endif
+/* ── UB oracle (--debug / --ub-oracle; roadmap 5.1) ─────────────────────────────────────────
+ * THM-ELISION says an elided (zero-copy) borrow's source outlives the borrower's last use and is
+ * not modified while the borrower is live. The oracle checks that claim at run time: when a borrow
+ * is elided, codegen snapshots its source (a heap object's address, or a string's refcount cell)
+ * into a registry that hands out a fresh GENERATION number; every read of the borrower then checks
+ * that the source is still registered under that generation. Freeing the source (refcount reaching
+ * zero, a free()) or growing a string in place removes it from the registry, so a borrower that
+ * outlived its source aborts with a message naming the elision site instead of reading freed
+ * memory. One registry per PROGRAM (the main TU defines it; module TUs call it extern). */
+#if defined(TAURARO_UBO) && (defined(__GNUC__) || defined(__clang__)) && !defined(TAURARO_BARE) && !defined(TAURARO_KERNEL)
+#  define _TR_UBO 1
+typedef struct { const void* k; unsigned long long g; } _TrUboSnap;
+_TrUboSnap _tr_ubo_snap(const void* k);
+int  _tr_ubo_live(const void* k, unsigned long long g);
+void _tr_ubo_kill(const void* k);
+void _tr_ubo_fail(const char* site, const char* file, int line);
+#  define _TR_UBO_KILL(p) _tr_ubo_kill((const void*)(p))
+#ifdef _TR_MAIN
+typedef struct { const void* k; unsigned long long g; } _TrUboEnt;
+static _TrUboEnt* _tr_ubo_tab = 0;
+static size_t _tr_ubo_cap = 0, _tr_ubo_used = 0;
+static unsigned long long _tr_ubo_gen = 0;
+static volatile int _tr_ubo_lock_v = 0;
+#define _TR_UBO_TOMB ((const void*)1)
+static inline void _tr_ubo_lock(void)   { while (__atomic_exchange_n(&_tr_ubo_lock_v, 1, __ATOMIC_ACQUIRE)) { } }
+static inline void _tr_ubo_unlock(void) { __atomic_store_n(&_tr_ubo_lock_v, 0, __ATOMIC_RELEASE); }
+static inline size_t _tr_ubo_hash(const void* p) { uintptr_t b = (uintptr_t)p; b ^= b >> 17; b *= 0x9E3779B97F4A7C15ULL; return (size_t)(b >> 20); }
+static size_t _tr_ubo_find(const void* k) {          /* caller holds the lock */
+    if (!_tr_ubo_cap) return (size_t)-1;
+    size_t h = _tr_ubo_hash(k) & (_tr_ubo_cap - 1);
+    while (_tr_ubo_tab[h].k) {
+        if (_tr_ubo_tab[h].k == k) return h;
+        h = (h + 1) & (_tr_ubo_cap - 1);
+    }
+    return (size_t)-1;
+}
+static void _tr_ubo_grow(void) {                     /* caller holds the lock */
+    size_t ncap = _tr_ubo_cap ? _tr_ubo_cap * 2 : 1024, live = 0;
+    _TrUboEnt* nt = (_TrUboEnt*)calloc(ncap, sizeof(_TrUboEnt));
+    if (!nt) return;
+    for (size_t i = 0; i < _tr_ubo_cap; i++) {
+        const void* q = _tr_ubo_tab[i].k;
+        if (q && q != _TR_UBO_TOMB) {
+            size_t h = _tr_ubo_hash(q) & (ncap - 1);
+            while (nt[h].k) h = (h + 1) & (ncap - 1);
+            nt[h] = _tr_ubo_tab[i]; live++;
+        }
+    }
+    free(_tr_ubo_tab); _tr_ubo_tab = nt; _tr_ubo_cap = ncap; _tr_ubo_used = live;
+}
+/* Snapshot a source: its current generation (registering it under a fresh one if it is not yet
+ * tracked). A NULL key (an immortal string literal) is never checked. */
+_TrUboSnap _tr_ubo_snap(const void* k) {
+    _TrUboSnap s; s.k = k; s.g = 0;
+    if (!k || k == _TR_UBO_TOMB) return s;
+    _tr_ubo_lock();
+    size_t i = _tr_ubo_find(k);
+    if (i != (size_t)-1) s.g = _tr_ubo_tab[i].g;
+    else {
+        if ((_tr_ubo_used + 1) * 2 > _tr_ubo_cap) _tr_ubo_grow();
+        if (_tr_ubo_cap) {
+            size_t h = _tr_ubo_hash(k) & (_tr_ubo_cap - 1);
+            while (_tr_ubo_tab[h].k && _tr_ubo_tab[h].k != _TR_UBO_TOMB) h = (h + 1) & (_tr_ubo_cap - 1);
+            if (!_tr_ubo_tab[h].k) _tr_ubo_used++;
+            _tr_ubo_tab[h].k = k; _tr_ubo_tab[h].g = s.g = ++_tr_ubo_gen;
+        }
+    }
+    _tr_ubo_unlock();
+    return s;
+}
+int _tr_ubo_live(const void* k, unsigned long long g) {
+    _tr_ubo_lock();
+    size_t i = _tr_ubo_find(k);
+    int ok = i != (size_t)-1 && _tr_ubo_tab[i].g == g;
+    _tr_ubo_unlock();
+    return ok;
+}
+void _tr_ubo_kill(const void* k) {
+    if (!k || !_tr_ubo_cap) return;
+    _tr_ubo_lock();
+    size_t i = _tr_ubo_find(k);
+    if (i != (size_t)-1) { _tr_ubo_tab[i].k = _TR_UBO_TOMB; _tr_ubo_tab[i].g = 0; }
+    _tr_ubo_unlock();
+}
+void _tr_ubo_fail(const char* site, const char* file, int line) {
+    fflush(stdout);
+    fprintf(stderr, "tauraro UB oracle: %s, used at %s:%d after its source was freed or modified "
+                    "while the borrow was live (THM-ELISION violated: the elided refcount was needed; a compiler "
+                    "soundness bug unless unsafe code released the source)\n", site, file, line);
+    fflush(stderr);
+    abort();
+}
+#endif /* _TR_MAIN */
+#else
+#  define _TR_UBO_KILL(p) ((void)0)
+#endif
+
 _TR_XLINK void _tr_free(void* p) {
     _TR_HEAPCHK("free");
-    if (p) { _tr_pt_del(p); _TR_OBJREG_FORGET(p); _TR_MEMCOUNT_DEC(); TAURARO_FREE(p); }
+    if (p) { _tr_pt_del(p); _TR_OBJREG_FORGET(p); _TR_UBO_KILL(p); _TR_MEMCOUNT_DEC(); TAURARO_FREE(p); }
 }
 /* Runtime memory helpers used by std/core (Vec/String) via `extern "C"` decls. `static
  * inline` for the C backend (#includes this header, inlines them); EXPORTED as real
@@ -974,6 +1108,7 @@ static inline void _tr_obj_release(void* p, void (*drop)(void*)) {
         }
         _TR_MEMCOUNT_DEC();
         _tr_objreg_del(p);
+        _TR_UBO_KILL(p);
         TAURARO_FREE(p);
     }
 }
@@ -1035,6 +1170,22 @@ typedef struct {
     size_t len;
     long* rc;
 } TrStr;
+
+#ifdef _TR_UBO
+/* Checked read of an elided borrow (see the UB oracle above): `v` is the borrower variable, `sn` its
+ * snapshot. A borrower that now names a different value (reassigned) is re-snapshotted. */
+static inline TrStr* _tr_ubo_ck_s(TrStr* v, _TrUboSnap* sn, const char* site, const char* file, int line) {
+    if ((const void*)v->rc != sn->k) *sn = _tr_ubo_snap((const void*)v->rc);
+    else if (sn->g && !_tr_ubo_live(sn->k, sn->g)) _tr_ubo_fail(site, file, line);
+    return v;
+}
+static inline void* _tr_ubo_ck_o(void* slot, _TrUboSnap* sn, const char* site, const char* file, int line) {
+    const void* o = *(void* const*)slot;
+    if (o != sn->k) *sn = _tr_ubo_snap(o);
+    else if (sn->g && !_tr_ubo_live(sn->k, sn->g)) _tr_ubo_fail(site, file, line);
+    return slot;
+}
+#endif
 
 static inline TrStr _tr_str_lit_impl(const char* s) {
     /* A NULL input (e.g. _tr_getenv() on an unset variable) must not become
@@ -1114,6 +1265,7 @@ static inline void _tr_str_append(TrStr* dst, TrStr p) {
     if (n == 0) return;
     size_t old = dst->len;
     if (dst->rc && *dst->rc == 1) {
+        _TR_UBO_KILL(dst->rc);   /* grown in place: a borrow elided against the old value is stale */
         size_t off = 0; int alias = 0;
         if (p.data >= dst->data && p.data <= dst->data + old) { alias = 1; off = (size_t)(p.data - dst->data); }
         char* nd = (char*)_tr_c_realloc(dst->data, old + n + 1);
@@ -5924,8 +6076,18 @@ extern const char* __asan_locate_address(void* addr, char* name, size_t name_siz
 #endif
 static inline void* _tr_dbg_ptr(void* p, long long k, size_t esz, int deref) {
     void* rb = 0; size_t rs = _tr_pt_find(p, &rb);
+    if (!rs && p) {
+        void* fb = 0; size_t fs = _tr_pt_freed_find(p, &fb);
+        if (fs) {
+            _TR_DIAG("raw pointer %s into an alloc block of %zu bytes that dealloc already released (use after dealloc, byte offset %lld)\n",
+                     deref ? "access" : "offset", fs, (long long)((char*)p - (char*)fb));
+            _TR_TRAP();
+        }
+    }
 #ifdef _TR_HAVE_ASAN_LOCATE
-    if (!rs && p) {   /* interior pointer: let ASan name the heap block it points into (Linux) */
+    /* interior pointer: let ASan name the heap block it points into (Linux). Not for a plain
+     * .read()/.write() (k == 0): ASan checks that access itself, and the lookup is slow. */
+    if (!rs && p && !(deref && k == 0)) {
         char nm[16]; const char* cat = __asan_locate_address(p, nm, sizeof nm, &rb, &rs);
         if (!(cat && cat[0] == 'h' && cat[1] == 'e' && cat[2] == 'a' && cat[3] == 'p' && cat[4] == 0 && (char*)p >= (char*)rb && (char*)p < (char*)rb + rs)) rs = 0;
     }
@@ -5942,9 +6104,30 @@ static inline void* _tr_dbg_ptr(void* p, long long k, size_t esz, int deref) {
 }
 #define _TR_PTR_OFF(p, k) ((__typeof__(p))_tr_dbg_ptr((void*)(p), (long long)(k), sizeof(*(p)), 0))
 #define _TR_PTR_IDX(p, i) (*(__typeof__(p))_tr_dbg_ptr((void*)(p), (long long)(i), sizeof(*(p)), 1))
+#define _TR_PTR_DEREF(p)  (*(__typeof__(p))_tr_dbg_ptr((void*)(p), 0LL, sizeof(*(p)), 1))
+/* dealloc(p): p must be the base of a live alloc block (or untracked memory). A second dealloc of a
+ * released block, or a pointer into the middle of a live block, is reported before free() sees it. */
+static inline void _tr_dbg_dealloc(void* p) {
+    if (p && !_tr_pt_size(p)) {
+        void* b = 0; size_t n = _tr_pt_find(p, &b);
+        if (n) {
+            _TR_DIAG("dealloc of a pointer %lld byte(s) into an alloc block of %zu bytes (dealloc needs the block's base pointer)\n", (long long)((char*)p - (char*)b), n);
+            _TR_TRAP();
+        }
+        n = _tr_pt_freed_find(p, &b);
+        if (n) {
+            _TR_DIAG("dealloc of an alloc block of %zu bytes that was already released (double dealloc)\n", n);
+            _TR_TRAP();
+        }
+    }
+    _tr_free(p);
+}
+#define _TR_DEALLOC(p) _tr_dbg_dealloc((void*)(p))
 #else
 #define _TR_PTR_OFF(p, k) ((p) + (k))
 #define _TR_PTR_IDX(p, i) ((p)[i])
+#define _TR_PTR_DEREF(p)  (*(p))
+#define _TR_DEALLOC(p)    _tr_free((void*)(p))
 #endif
 
 #ifndef _TR_GLOBAL

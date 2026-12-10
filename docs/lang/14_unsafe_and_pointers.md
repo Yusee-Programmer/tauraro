@@ -756,14 +756,20 @@ Inside `unsafe:` you take over the guarantees the compiler gives everywhere else
   An out-of-range or freed access is undefined behaviour; a crash prints
   `tauraro: fatal: invalid memory access ...` (or `stack overflow` for runaway recursion).
 - `--checked-pointers` (also implied by `--strict`, or set `TAURARO_PTR_CHECK=1`): the same range check on
-  `p[i]` / `p.offset(k)` as `--debug`, in an optimised release build and without AddressSanitizer. Every
+  `p[i]` / `p.offset(k)` / `p.read()` / `p.write(v)` as `--debug`, in an optimised release build and without AddressSanitizer. Every
   `alloc[T](n)` block is recorded in a table, so each access costs a hash lookup (interior pointers a
   scan); an out-of-range access prints `raw pointer ... out of bounds` and traps. Pointers into memory the
   table does not know (stack, globals, C-owned) stay unchecked. Not available on Windows or bare-metal.
-- `--debug` builds (AddressSanitizer + UBSan): every `p[i]` and `p.offset(k)` is checked against the heap
-  block `p` points into (interior pointers such as `p.offset(2)` are resolved to their block on every
-  platform, not only where ASan can locate it) (`raw pointer ... out of bounds`), and ASan additionally traps use-after-free,
-  double free and heap-buffer-overflow on every read/write. Leaks are reported at exit.
+- `--debug` builds (AddressSanitizer + UBSan): every `p[i]`, `p.offset(k)`, `p.read()` and `p.write(v)` is
+  checked against the heap block `p` points into (interior pointers such as `p.offset(2)` are resolved to
+  their block on every platform, not only where ASan can locate it) (`raw pointer ... out of bounds`).
+  Provenance is checked too: a pointer into a block that `dealloc` already released aborts with
+  `... that dealloc already released (use after dealloc ...)`; a second `dealloc` of a block reports
+  `(double dealloc)`, and `dealloc` of a pointer into the middle of a block reports that `dealloc` needs the
+  block's base pointer. ASan additionally traps use-after-free, double free and heap-buffer-overflow on
+  every read/write. Leaks are reported at exit. The same builds run the UB oracle for elided borrows (see
+  [the safety spec](advanced/09_safety_spec.md)); `--ub-oracle` turns on all of these checks without
+  the sanitizers, except the use-after-dealloc and double-dealloc reports, which need ASan's quarantine.
 
 **Never checked (your responsibility)**
 - Offsets computed at run time when the pointer is not into a heap `alloc` block (stack, global, `List`

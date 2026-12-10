@@ -322,6 +322,11 @@ pub class CGenerator:
     pub debug_leaks: bool        # --debug: register heap class instances for the exit cycle report (_trmeta_T / _trtrace_T)
     pub debug_meta: Map[str, bool]   # classes with a forward-declared _trmeta_T (alloc sites use _tr_obj_alloc_reg)
     pub no_elide: bool           # --no-elide: force pure ARC (drop ALL proven-borrow elision) — the differential-soundness oracle baseline
+    pub ub_oracle: bool          # --debug / --ub-oracle: check every elided borrow's source at each read of the borrower (THM-ELISION at run time)
+    pub ubo_kind: Map[str, str]  # UB oracle: elided-borrow locals of the current function with a snapshot ("s" = str, "o" = object)
+    pub ubo_site: Map[str, str]  # UB oracle: borrower -> C string literal naming its elision site
+    pub ubo_line: int            # UB oracle: source line of the statement being generated (from SLineMarker)
+    pub ubo_skip: str            # UB oracle: borrower being assigned (its old value is not read, so not checked)
     pub tier_define: str         # --freestanding => "TAURARO_KERNEL" (no libc), --no-std => "TAURARO_NO_OS" (no OS); emitted as a #define before the runtime include so the tier build "just works" without a hand-passed -D
     pub bare_arch:   str         # bare-metal boot architecture for @entry glue + linker script: "cortex-m" (default) or "riscv" (selected by --target embedded-riscv*)
     pub cur_self_is_ptr: bool     # inside a MUTATING @value_type method, `self` is a POINTER (`ClassName* self`) so writes persist — gen_prop_access uses `self->field`, not `self.field`
@@ -421,6 +426,11 @@ pub class CGenerator:
         g.cur_ret_ty = AstType.init("void")
         g.eliding_get_retain = false
         g.no_elide = false
+        g.ub_oracle = false
+        g.ubo_kind = Map[str, str].init(8)
+        g.ubo_site = Map[str, str].init(8)
+        g.ubo_line = 0
+        g.ubo_skip = ""
         g.overflow_trap = false
         g.debug_leaks = false
         g.debug_meta = Map[str, bool].init(16)
@@ -3195,6 +3205,7 @@ pub class CGenerator:
                 # regardless of which registry it came from.
                 if _ei_ty.name == "def" and not self.decl_vars.contains(n) and not self.functions.contains(n):
                     return "((TrFnVal){(void*)" + n + ", NULL})"
+                if self.ub_oracle and self.ubo_kind.contains(n) and self.closure_env_var == "": return self.ubo_read(n)
                 return n
             case HirExpr.EBinOp(op, l, r, _): return self.gen_binop(op, l, r)
             case HirExpr.EUnaryOp(op, expr, _): return self.gen_unary(op, expr)
@@ -3951,10 +3962,32 @@ pub class CGenerator:
     # buffer correctly and pass through unchanged. For `is_return=true` with an
     # EIdent that's a tracked str local, no retain - ownership transfers to the
     # caller (matches the SAutoDrop exclusion for `return x`).
+    # UB oracle (roadmap 5.1): after an elided borrow `n` is bound, snapshot its source (an object's
+    # address or a string's refcount cell) into `_ubg_<n>`; every later read of `n` checks the snapshot
+    # (see ubo_read). `kind` is "s" (str) or "o" (heap object).
+    pub def ubo_snapshot(self, n: str, kind: str, pad: str) -> str:
+        if not self.ub_oracle or kind == "": return ""
+        mut cn = _safe_c_varname(n)
+        self.ubo_kind.insert(n, kind)
+        self.ubo_site.insert(n, "\"elided borrow `" + _escape_str_for_c(n, n.len()) + "` (" + _escape_str_for_c(self.cur_src_file, self.cur_src_file.len()) + ":" + str(self.ubo_line) + ")\"")
+        if kind == "s": return pad + "_TrUboSnap _ubg_" + cn + " = _tr_ubo_snap((const void*)" + cn + ".rc);\n"
+        return pad + "_TrUboSnap _ubg_" + cn + " = _tr_ubo_snap((const void*)" + cn + ");\n"
+
+    # A checked read of the elided borrow `n` (an lvalue, like the bare name).
+    pub def ubo_read(self, n: str) -> str:
+        mut cn = _safe_c_varname(n)
+        if n == self.ubo_skip: return cn
+        mut site = self.ubo_site.get(n)
+        if self.ubo_kind.get(n) == "s":
+            return "(*_tr_ubo_ck_s((TrStr*)&" + cn + ", &_ubg_" + cn + ", " + site + ", __FILE__, __LINE__))"
+        return "(*(__typeof__(" + cn + ")*)_tr_ubo_ck_o((void*)&" + cn + ", &_ubg_" + cn + ", " + site + ", __FILE__, __LINE__))"
+
     # Load the current function's proven-borrow set (from the outlives engine), so
     # the SLet codegen can elide refcounts for those locals.
     pub def set_proven_borrows(self, pb: Vec[str]):
         self.cur_proven_borrows = Map[str, bool].init(8)
+        self.ubo_kind = Map[str, str].init(8)
+        self.ubo_site = Map[str, str].init(8)
         if self.no_elide: return                  # --no-elide → pure ARC, elide nothing
         if (pb as usize) == 0 as usize: return   # field unset (synthetic fn) → empty
         mut spi = 0
@@ -5415,6 +5448,9 @@ pub class CGenerator:
         if self.decl_vars.contains(n): self.decl_vars.remove(n)
         if self.str_local_names.contains(n): self.str_local_names.remove(n)
         if self.class_local_names.contains(n): self.class_local_names.remove(n)
+        if self.ubo_kind.contains(n):
+            self.ubo_kind.remove(n)
+            self.ubo_site.remove(n)
         if self.enum_local_names.contains(n): self.enum_local_names.remove(n)
         if self.coll_local_idict.contains(n): self.coll_local_idict.remove(n)
         if self.coll_local_strval.contains(n): self.coll_local_strval.remove(n)
@@ -6438,7 +6474,7 @@ pub class CGenerator:
         # Intercept dealloc
         if base_callee == "dealloc" and not _user_shadows_intr:
             if args.len > 0:
-                return "_tr_free((void*)(" + self.gen_expr(args.get(0)) + "))"
+                return "_TR_DEALLOC(" + self.gen_expr(args.get(0)) + ")"
             return ""
 
         # Intercept resize[T](ptr, n) -> _tr_c_realloc
@@ -7859,8 +7895,8 @@ pub class CGenerator:
                     _ptr_intercept = true
         if _ptr_intercept:
             if method == "offset": return "_TR_PTR_OFF(" + obj_s + ", " + self.gen_expr(args.get(0)) + ")"
-            if method == "read": return "(*" + obj_s + ")"
-            if method == "write": return "(*" + obj_s + " = " + self.gen_expr(args.get(0)) + ")"
+            if method == "read": return "_TR_PTR_DEREF(" + obj_s + ")"
+            if method == "write": return "(_TR_PTR_DEREF(" + obj_s + ") = " + self.gen_expr(args.get(0)) + ")"
             if method == "as_ptr": return obj_s
 
         # Chan[T] method dispatch - also handles Chan.init() static constructor
@@ -11051,6 +11087,25 @@ pub class CGenerator:
     pub def gen_stmt(self, s_ptr: Pointer[HirStmt], indent: int):
         if _is_invalid_ptr(s_ptr as usize): return
         pad = _indent_str(indent)
+        # UB oracle: assigning an elided borrow does not read its old value (no check of the target),
+        # and the new value is snapshotted afresh.
+        if self.ub_oracle and self.ubo_kind.len > 0 and self.ubo_skip == "":
+            match s_ptr.read():
+                case HirStmt.SAssign(ua_t, _):
+                    match ua_t.read():
+                        case HirExpr.EIdent(ua_n, _, _):
+                            if self.ubo_kind.contains(ua_n) and self.decl_vars.contains(ua_n):
+                                mut ua_k = self.ubo_kind.get(ua_n)
+                                self.ubo_skip = ua_n
+                                self.gen_stmt(s_ptr, indent)
+                                self.ubo_skip = ""
+                                if self.ubo_kind.contains(ua_n):
+                                    mut ua_cn = _safe_c_varname(ua_n)
+                                    if ua_k == "s": self.w(pad + "_ubg_" + ua_cn + " = _tr_ubo_snap((const void*)" + ua_cn + ".rc);\n")
+                                    else: self.w(pad + "_ubg_" + ua_cn + " = _tr_ubo_snap((const void*)" + ua_cn + ");\n")
+                                return
+                        case _: pass
+                case _: pass
         match s_ptr.read():
             case HirStmt.SExpr(e):
                 # ? propagation at expression-statement level
@@ -11463,6 +11518,7 @@ pub class CGenerator:
                                 if _slet_cls.generics.len > 0 and _slet_val_ty.args.len > 0:
                                     val_ty_n = val_ty_n + "_" + self.type_args_suffix(_slet_val_ty.args)
                                 init_s = val_ty_n + "_as_" + _slet_iface_name + "(" + self.gen_expr(v) + ")"
+                        mut _ubo_k = ""
                         # Zero-copy collection-element borrow: when this binding is an
                         # outlives-PROVEN borrow whose RHS is `coll.get(k)` / `coll[i]`,
                         # generate the str-valued get/index as a pure alias (no retain);
@@ -11531,7 +11587,7 @@ pub class CGenerator:
                                 # that provably outlives it → NO retain at the binding and
                                 # NO release at scope (not tracked in str_local_names).
                                 # Zero-copy borrow.
-                                pass
+                                _ubo_k = "s"
                             else:
                                 init_s = self.str_retain_wrap(v, init_s, false)
                                 # NOT-proven borrow from a `-> ref` call: the callee did not
@@ -11577,7 +11633,7 @@ pub class CGenerator:
                             # `_tr_obj_retain(<struct>)` around it is a C type error. The interface
                             # local borrows the underlying object (never drop-tracked), so no retain.
                             if self.cur_proven_borrows.contains(n):
-                                pass
+                                _ubo_k = "o"
                             else:
                                 init_s = self.obj_retain_wrap(v, init_s, false)
                                 mut _owns = self._obj_expr_owns_ref(v)
@@ -11609,6 +11665,7 @@ pub class CGenerator:
                                     self.class_local_names.insert(n, true)
                         init_s = self.flush_wraps(init_s, false)
                         self.w(" = " + init_s + ";\n")
+                        if _ubo_k != "" and self.closure_env_var == "": self.w(self.ubo_snapshot(n, _ubo_k, pad))
                 else:
                     if is_shared:
                         self.w(" = NULL;\n")
@@ -11708,6 +11765,7 @@ pub class CGenerator:
                                 if self.cur_proven_borrows.contains(n):
                                     # proven borrow: pure alias, no retain/release
                                     self.w(pad + "TrStr " + _safe_c_varname(n) + " = " + _sa_rhs + ";\n")
+                                    if self.closure_env_var == "": self.w(self.ubo_snapshot(n, "s", pad))
                                 else:
                                     _sa_rhs = self.str_retain_wrap(v, _sa_rhs, false)
                                     if self._expr_is_borrow_call(v):
@@ -11739,6 +11797,7 @@ pub class CGenerator:
                                 mut _sa_cty = self.type_to_c(hir_expr_type(v))
                                 if self.cur_proven_borrows.contains(n):
                                     self.w(pad + _sa_cty + " " + _safe_c_varname(n) + " = " + _sa_rhs + ";\n")
+                                    if self.closure_env_var == "": self.w(self.ubo_snapshot(n, "o", pad))
                                 else:
                                     _sa_rhs = self.obj_retain_wrap(v, _sa_rhs, false)
                                     mut _sa_owns = self._obj_expr_owns_ref(v)
@@ -12554,6 +12613,7 @@ pub class CGenerator:
             case HirStmt.SContinue: self.w(pad + "continue;\n")
             case HirStmt.SPass: self.w(pad + "/* pass */\n")
             case HirStmt.SLineMarker(ln):
+                self.ubo_line = ln
                 # In --debug builds, emit a C `#line` directive so GCC/GDB map
                 # the following generated C back to the original .tr source
                 # (file + line). `#line` must start at column 0. Otherwise
@@ -13949,6 +14009,7 @@ pub class CGenerator:
         # -- Runtime header include + file-wide optimization pragmas ----
         self.w("#define _TR_MAIN\n")
         if self.tier_define != "": self.w("#define " + self.tier_define + "\n")
+        if self.ub_oracle: self.w("#define TAURARO_UBO 1\n")
         self.w(self.emit_tier_hooks(prog))
         self.w("#include \"tauraro_rt.h\"\n")
 
@@ -14398,6 +14459,7 @@ pub class CGenerator:
         if has_std_file_io:
             out.append("#define TAURARO_RT_NO_FILEIO\n")
         if self.tier_define != "": out.append("#define " + self.tier_define + "\n")
+        if self.ub_oracle: out.append("#define TAURARO_UBO 1\n")
         # Hook wiring (@allocator/@output) goes in the SHARED header so every module
         # TU — not just main.c — sees TAURARO_ALLOC/... before the runtime include
         # (else a std module like std.hal.mmio hits the TAURARO_KERNEL #error).
@@ -15020,6 +15082,7 @@ pub class CGenerator:
 
         self.w("#define _TR_MAIN\n")
         if self.tier_define != "": self.w("#define " + self.tier_define + "\n")
+        if self.ub_oracle: self.w("#define TAURARO_UBO 1\n")
         self.w(self.emit_tier_hooks(prog))
         self.w("#include \"tauraro_types.h\"\n\n")
 

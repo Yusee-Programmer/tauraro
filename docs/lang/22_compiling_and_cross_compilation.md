@@ -223,7 +223,8 @@ backends — see the note above — so array-heavy firmware stays heap-free ever
 |---|---|
 | `-O0`/`-O1`/`-O2`/`-O3` | Optimization level (default `-O2`). |
 | `-Os` | Optimize for size. |
-| `--debug` | AddressSanitizer + bounds-check assertions. |
+| `--debug` | AddressSanitizer + bounds-check assertions; implies `--ub-oracle`. |
+| `--ub-oracle` | Run-time UB oracle: every read of a borrow whose refcount was elided checks that its source is still live and unmodified, and raw pointers are checked against their `alloc` block. A violation aborts, naming the site. |
 | `--prof` | Auto-wrap `main()` with CPU sampling; prints a flat profile to stderr on exit (zero source changes). See [`std.prof`](../std/prof.md). |
 
 ### Linking
