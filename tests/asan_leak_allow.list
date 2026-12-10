@@ -59,7 +59,6 @@
 150_compiler_fixes2
 151_compiler_fixes3
 152_eval_order
-153_eval_once
 157_inference
 30_regex
 31_log
@@ -76,7 +75,6 @@
 42_aes
 43_serialize
 44_crypto2
-45_term
 46_gzip_tar
 47_text
 48_collections2
@@ -99,7 +97,6 @@
 72_base32_cbor
 73_protobuf_cron
 75_zstd
-80_vec_set_arc
 81_try_field_assign
 83_closure_capture_str
 84_free_class_move

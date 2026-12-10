@@ -66,3 +66,6 @@ tests/regression/payload_coll_release.tr
 tests/regression/drop_flags_moves.tr
 tests/regression/collections_linked_list.tr
 tests/regression/dict_keys_outlive_dict.tr
+tests/lang/153_eval_once.tr
+tests/lang/45_term.tr
+tests/lang/80_vec_set_arc.tr
