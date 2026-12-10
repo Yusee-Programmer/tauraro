@@ -6039,6 +6039,11 @@ __attribute__((noinline, cold, noreturn)) static void _tr_bounds_fail(long long 
 static inline void _tr_bounds_check(long long i, size_t len) {
     if (__builtin_expect(i < 0 || (size_t)i >= len, 0)) _tr_bounds_fail(i, len);
 }
+/* A tuple read by a run-time index: checked against the tuple's static arity. */
+static inline long long _tr_tuple_ix(long long i, size_t arity) {
+    _tr_bounds_check(i, arity);
+    return i;
+}
 
 /* Bounds-checked byte index of a str: `s[i]` traps (same message as List) instead of reading
  * outside the buffer. */
