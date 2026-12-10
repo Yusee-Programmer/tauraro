@@ -7,10 +7,8 @@
 # (double-quoted supports backslash escapes; single-quoted supports the YAML
 # `''` -> `'` literal-quote escape), integers, floats, and booleans.
 # Anchors (`&name`) and aliases (`*name`) ARE supported, in both flow and
-# block position (an alias reuses the previously-anchored `YamlValue` node by
-# reference — safe because YamlValue is an ARC tree/DAG and a well-formed
-# YAML document's aliases can never point back up to one of their own
-# ancestors, so no reference cycle can form).
+# block position (an alias expands to an independent copy of the previously-anchored
+# `YamlValue` subtree, so every child has exactly one owner: `items` is a `Vec[Box[YamlValue]]`).
 #
 # Booleans: this parser follows YAML 1.1's boolean set — `true`/`false`,
 # `yes`/`no`, and `on`/`off` (case-insensitive) are all recognized as
@@ -31,7 +29,7 @@
 #   - Dates/timestamps are parsed as plain strings, exactly like TOML's dates.
 #
 # SAFE API: `YamlValue` is an ARC class — the parse tree is a tree (or, with
-# aliases, a DAG — still acyclic by construction) of owned ARC nodes;
+# aliases, copies) of uniquely owned nodes;
 # reclaimed automatically. No raw pointers are exposed, so callers never need
 # `unsafe:` (the parser's internal string-slicing does, exactly like TOML's):
 #   from std.encoding.yaml import YamlValue, Yaml
@@ -64,7 +62,7 @@ pub class YamlValue:
     pub i_val: int
     pub f_val: float
     pub s_val: str
-    pub items: Vec[YamlValue]   # array items OR table values (owned/shared children)
+    pub items: Vec[Box[YamlValue]]   # array items OR table values (owned/shared children)
     pub keys:  Vec[str]         # table keys (parallel to items)
 
 extend YamlValue:
@@ -75,7 +73,7 @@ extend YamlValue:
         v.i_val = 0
         v.f_val = 0.0
         v.s_val = ""
-        v.items = Vec[YamlValue].init(4)
+        v.items = Vec[Box[YamlValue]].init(4)
         v.keys  = Vec[str].init(4)
         return v
 
@@ -123,6 +121,25 @@ extend YamlValue:
     pub def get_int(self)   -> int:   return self.i_val
     pub def get_float(self) -> float: return self.f_val
     pub def get_str(self)   -> str:   return self.s_val
+
+    # An independent copy of this node and everything under it (an alias expands to a copy, so the
+    # tree stays a tree of uniquely owned `Box` children).
+    pub def deep_copy(self) -> YamlValue:
+        mut c = YamlValue._new()
+        c.tag = self.tag
+        c.b_val = self.b_val
+        c.i_val = self.i_val
+        c.f_val = self.f_val
+        c.s_val = self.s_val
+        mut i = 0
+        while i < self.items.len:
+            c.items.push(self.items.get(i).deep_copy())
+            i = i + 1
+        i = 0
+        while i < self.keys.len:
+            c.keys.push(self.keys.get(i))
+            i = i + 1
+        return c
 
     pub def push(self, v: YamlValue):
         self.items.push(v)
@@ -270,21 +287,21 @@ extend YamlParser:
 
     # ─── Anchors / aliases ──────────────────────────────────────────────────
 
-    def _register_anchor(self, name: str, v: YamlValue):
+    def _register_anchor(self, name: str, v: ref YamlValue):
         mut i = 0
         while i < self.anchor_names.len:
             if self.anchor_names.get(i) == name:
-                self.anchor_vals.set(i, v)
+                self.anchor_vals.set(i, v.deep_copy())
                 return
             i = i + 1
         self.anchor_names.push(name)
-        self.anchor_vals.push(v)
+        self.anchor_vals.push(v.deep_copy())
 
     def _lookup_anchor(self, name: str) -> YamlValue:
         mut i = 0
         while i < self.anchor_names.len:
             if self.anchor_names.get(i) == name:
-                return self.anchor_vals.get(i)
+                return self.anchor_vals.get(i).deep_copy()
             i = i + 1
         return YamlValue.absent()
 
@@ -583,7 +600,7 @@ extend YamlParser:
     # parse_* function sets `self.next_idx` to the index of the first line it
     # did not consume.
 
-    def _line_is_seq_item(self, ln: YamlLine) -> bool:
+    def _line_is_seq_item(self, ln: ref YamlLine) -> bool:
         if ln.end <= ln.start: return false
         if self._srcat(ln.start) != 45: return false  # '-'
         mut nc = self._srcat(ln.start + 1)
@@ -703,7 +720,7 @@ extend YamlParser:
     # of physical line `line_idx`, inserting it into `tbl`. Returns the index
     # of the first line after this entry (which may swallow several
     # deeper-indented lines if the value is a nested block).
-    def _consume_map_line(self, line_idx: int, off: int, end: int, indent: int, tbl: YamlValue) -> int:
+    def _consume_map_line(self, line_idx: int, off: int, end: int, indent: int, tbl: mut ref YamlValue) -> int:
         mut colon = self._find_map_colon(off, end)
         mut key = ""
         mut val_off = off
@@ -770,7 +787,7 @@ def _yaml_lower(s: str) -> str:
         mut c: int = 0
         unsafe:
             # SAFETY: in bounds - the offset stays below the length (or the NUL terminator) checked by the surrounding code.
-            c = (s as Pointer[char]).offset(i).read() as int
+            c = _yaml_byte(s, i)
         if c >= 65 and c <= 90: c = c + 32
         sb.append_char(c)
         i = i + 1
@@ -778,13 +795,19 @@ def _yaml_lower(s: str) -> str:
     sb.free()
     return out
 
+# Byte `i` of `s` (callers keep 0 <= i < len(s); the NUL terminator reads as 0).
+def _yaml_byte(s: str, i: int) -> int:
+    # SAFETY: i is inside the string (or at its NUL terminator), per the callers' bounds checks.
+    unsafe:
+        return (s as Pointer[char]).offset(i).read() as int
+
 def _yaml_trim(s: str) -> str:
     mut n = _tr_strlen(s)
     mut a = 0
     mut b = n
-    while a < b and _yaml_is_ws((s as Pointer[char]).offset(a).read() as int):
+    while a < b and _yaml_is_ws(_yaml_byte(s, a)):
         a = a + 1
-    while b > a and _yaml_is_ws((s as Pointer[char]).offset(b - 1).read() as int):
+    while b > a and _yaml_is_ws(_yaml_byte(s, b - 1)):
         b = b - 1
     if a == 0 and b == n: return s
     mut out = ""
@@ -1005,7 +1028,7 @@ extend Yaml:
         mut any_content = false
         while i < n:
             mut line_start = i
-            while i < n and (src as Pointer[char]).offset(i).read() as int != 10:
+            while i < n and _yaml_byte(src, i) != 10:
                 i = i + 1
             mut line = src.slice(line_start, i)
             if i < n: i = i + 1  # consume '\n'

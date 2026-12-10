@@ -692,8 +692,8 @@ def _new_sheet(name: str, d1904: bool) -> Worksheet:
     ws.auto_filter = ""
     ws.d1904 = d1904
     mut def_style = CellStyle.init()
-    ws.styles.append(def_style)
     mut dk = def_style.key()
+    ws.styles.append(def_style)
     ws.style_keys.set(dk, 1)
     return ws
 
@@ -728,7 +728,7 @@ extend Worksheet:
         c.d1904 = self.d1904
         self.cmap.set(k, self.cells.len() + 1)
         self.cells.append(c)
-        return c
+        return self.cells[self.cells.len() - 1]
 
     def _set_value(self, row: int, col: int, kind: int, text: str, num: float) -> Cell:
         mut c = self.touch(row, col)
@@ -1446,13 +1446,13 @@ def _parse_styles(src: str) -> List[_Xf]:
             mut en = r.name
             if en == "font" and in_font:
                 in_font = false
-                fonts.append(cur)
+                fonts.append(cur.clone())
             elif en == "fill" and in_fill:
                 in_fill = false
                 if fill_col == "-": fill_col = ""
                 fills.append(fill_col)
             elif en == "border" and section == "borders":
-                borders.append(cur)
+                borders.append(cur.clone())
                 side = ""
             elif en == "left" or en == "right" or en == "top" or en == "bottom" or en == "start" or en == "end":
                 side = ""
@@ -1505,6 +1505,7 @@ def _read_string_item(r: mut ref XlsxXml, runs: mut ref List[TextRun]) -> str:
                 mut rt = run_sb.to_owned()
                 run.text = xlsx_unescape_ooxml(rt)
                 runs.append(run)
+                run = _new_run()
     run_sb.free()
     mut out = sb.to_owned()
     sb.free()
@@ -1882,7 +1883,7 @@ extend Workbook:
         if self.has_sheet(name): raise(f"xlsx: duplicate sheet name '{name}'")
         mut ws = _new_sheet(name, self.date1904)
         self.sheets.append(ws)
-        return ws
+        return self.sheets[self.sheets.len() - 1]
 
     pub def remove_sheet(self, name: str) throws str:
         mut out: List[Worksheet] = []
@@ -2002,7 +2003,7 @@ def _new_style_table() -> _StyleTable:
     _xf_id(t, d)
     return t
 
-def _xf_id(t: _StyleTable, st: CellStyle) -> int:
+def _xf_id(t: mut ref _StyleTable, st: ref CellStyle) -> int:
     mut k = st.key()
     if t.xf_keys.has(k): return (t.xf_keys.get(k) - 1)
     mut fk = st.font_key()
@@ -2010,14 +2011,14 @@ def _xf_id(t: _StyleTable, st: CellStyle) -> int:
     if t.font_keys.has(fk): fid = (t.font_keys.get(fk) - 1)
     else:
         fid = t.fonts.len()
-        t.fonts.append(st)
+        t.fonts.append(st.clone())
         t.font_keys.set(fk, fid + 1)
     mut bk = st.border_key()
     mut bid = 0
     if t.border_keys.has(bk): bid = (t.border_keys.get(bk) - 1)
     else:
         bid = t.borders.len()
-        t.borders.append(st)
+        t.borders.append(st.clone())
         t.border_keys.set(bk, bid + 1)
     mut fill = _norm_color(st.fill_color)
     mut flid = 0
@@ -2037,7 +2038,7 @@ def _xf_id(t: _StyleTable, st: CellStyle) -> int:
                 t.fmt_codes.append(st.num_fmt)
                 t.fmt_keys.set(st.num_fmt, nid + 1)
     mut id = t.xfs.len()
-    t.xfs.append(st)
+    t.xfs.append(st.clone())
     t.xf_font.append(fid)
     t.xf_fill.append(flid)
     t.xf_border.append(bid)
@@ -2178,7 +2179,7 @@ def _sst_xml(s: _Sstw) -> str:
 
 # Style for a cell: the sheet style, with a date format filled in for date
 # cells that have none.
-def _cell_xf(t: ref _StyleTable, ws: ref Worksheet, c: ref Cell) -> int:
+def _cell_xf(t: mut ref _StyleTable, ws: ref Worksheet, c: ref Cell) -> int:
     mut sidx = 0
     if c.style > 0 and c.style < ws.styles.len(): sidx = c.style
     mut st = ws.styles[sidx]
@@ -2192,7 +2193,7 @@ def _cell_xf(t: ref _StyleTable, ws: ref Worksheet, c: ref Cell) -> int:
     if c.style == 0: return 0
     return _xf_id(t, st)
 
-def _sheet_xml(ws: Worksheet, idx: int, selected: bool, t: ref _StyleTable, sst: ref _Sstw, wb_d1904: bool, link_rids: List[str]) -> str:
+def _sheet_xml(ws: Worksheet, idx: int, selected: bool, t: mut ref _StyleTable, sst: ref _Sstw, wb_d1904: bool, link_rids: List[str]) -> str:
     mut sb = StringBuilder.init(4096)
     sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n")
     sb.append("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">")

@@ -69,11 +69,133 @@ def _pl_index_seg(ix: Pointer[HirExpr]) -> str:
         case _: pass
     return "[]"
 
+# Symbolic index steps (roadmap 2.3, G-23): with a builder context, an index that is a STABLE
+# int local -- an immutable parameter, or an immutable `let` declared once in the function and
+# outside every loop, so it holds one value for the whole call -- or such a local plus/minus a
+# constant is the segment "[$base@off#k1#k2]": `base@off` names the value base+off (a stable
+# `j = i + 1` is canonicalised to `i@1`), and each `#k` is a key the value is KNOWN to differ
+# from at this point (an enclosing `if i != j:` guard, the else of `if i == j:`, or the rest of
+# a block after `if i == j: return`). Distinct offsets of one base, or a recorded `!=` fact,
+# make two such steps distinct elements; anything else may alias.
+def _pl_index_key_b(b: MirBuilder, ix: Pointer[HirExpr]) -> str:
+    if ix as usize == 0 as usize or b.ix_off > 0: return ""
+    match ix.read():
+        case HirExpr.EIdent(n, _, _):
+            if b.ix_canon.contains(n): return b.ix_canon.get(n)
+        case HirExpr.EBinOp(op, l, r, _):
+            if op != "+" and op != "-": return ""
+            mut kn = ""
+            mut kc = 0
+            mut have_c = false
+            match l.read():
+                case HirExpr.EIdent(ln, _, _):
+                    if b.ix_canon.contains(ln): kn = b.ix_canon.get(ln)
+                case HirExpr.ELitInt(lv, _):
+                    if op == "+":
+                        kc = lv
+                        have_c = true
+                case _: pass
+            match r.read():
+                case HirExpr.EIdent(rn, _, _):
+                    if kn == "" and have_c and b.ix_canon.contains(rn): kn = b.ix_canon.get(rn)
+                    else: return ""
+                case HirExpr.ELitInt(rv, _):
+                    if have_c: return ""
+                    kc = rv
+                    if op == "-": kc = 0 - rv
+                case _: return ""
+            if kn == "": return ""
+            mut at = kn.index_of("@")
+            if at < 0: return ""
+            return kn.slice(0, at) + "@" + (kn.slice(at + 1, kn.len()).to_int() + kc).to_str()
+        case _: pass
+    return ""
+
+def _pl_index_seg_b(b: MirBuilder, ix: Pointer[HirExpr]) -> str:
+    mut k = _pl_index_key_b(b, ix)
+    if k == "": return _pl_index_seg(ix)
+    mut seg = "[$" + k
+    mut fi = 0
+    while fi < b.ix_facts.len:
+        mut f = b.ix_facts.get(fi)
+        mut bang = f.index_of("!")
+        if f.slice(0, bang) == k: seg = seg + "#" + f.slice(bang + 1, f.len())
+        elif f.slice(bang + 1, f.len()) == k: seg = seg + "#" + f.slice(0, bang)
+        fi = fi + 1
+    return seg + "]"
+
+# `_pl_path` with the builder's symbolic-index context.
+def _pl_path_b(b: MirBuilder, e: Pointer[HirExpr]) -> str:
+    mut segs = Vec[str].init(4)
+    mut cur = e
+    mut guard = 0
+    while cur as usize != 0 as usize and guard < 64:
+        match cur.read():
+            case HirExpr.EPropAccess(o, prop, _):
+                segs.push(prop)
+                cur = o
+            case HirExpr.EIndex(o, ix, _):
+                segs.push(_pl_index_seg_b(b, ix))
+                cur = o
+            case _: cur = 0 as Pointer[HirExpr]
+        guard = guard + 1
+    mut out = ""
+    mut i = segs.len - 1
+    while i >= 0:
+        if out != "": out = out + "."
+        out = out + segs.get(i)
+        i = i - 1
+    return out
+
+# Record the `!=` facts a branch condition establishes when it evaluates to `want`: `a != b`,
+# `a < b`, `a > b` (true), `a == b`, `a <= b`, `a >= b` (false), through `and`/`or`/`not`.
+def _ix_cond_facts(b: MirBuilder, c: Pointer[HirExpr], want: bool):
+    if c as usize == 0 as usize: return
+    match c.read():
+        case HirExpr.EUnaryOp(op, inner, _):
+            if op == "not" or op == "!": _ix_cond_facts(b, inner, not want)
+        case HirExpr.EBinOp(op, l, r, _):
+            if (op == "and" and want) or (op == "or" and not want):
+                _ix_cond_facts(b, l, want)
+                _ix_cond_facts(b, r, want)
+                return
+            mut ne = false
+            if want and (op == "!=" or op == "<" or op == ">"): ne = true
+            if not want and (op == "==" or op == "<=" or op == ">="): ne = true
+            if not ne: return
+            mut kl = _pl_index_key_b(b, l)
+            mut kr = _pl_index_key_b(b, r)
+            if kl != "" and kr != "" and kl != kr: b.ix_facts.push(kl + "!" + kr)
+        case _: pass
+
+# A segment's key and its known-distinct keys.
+def _pl_sym_distinct(a: str, b: str) -> bool:
+    mut pa = a.slice(2, a.len() - 1).split("#")
+    mut pb = b.slice(2, b.len() - 1).split("#")
+    mut ka = pa.get(0)
+    mut kb = pb.get(0)
+    if ka == kb: return false
+    mut aa = ka.index_of("@")
+    mut ab = kb.index_of("@")
+    if aa > 0 and ab > 0 and ka.slice(0, aa) == kb.slice(0, ab): return true   # same base, other offset
+    mut i = 1
+    while i < pa.len:
+        if pa.get(i) == kb: return true
+        i = i + 1
+    i = 1
+    while i < pb.len:
+        if pb.get(i) == ka: return true
+        i = i + 1
+    return false
+
 # Two path segments name possibly-the-same place: equal, or two index steps one of which is the
-# wildcard (distinct constants `[0]`/`[1]` are distinct elements).
+# wildcard (distinct constants `[0]`/`[1]` are distinct elements; symbolic steps see above).
 def _pl_seg_may_alias(a: str, b: str) -> bool:
     if a == b: return true
     if a.starts_with("[") and b.starts_with("["):
+        if a.starts_with("[$") or b.starts_with("[$"):
+            if a.starts_with("[$") and b.starts_with("[$"): return not _pl_sym_distinct(a, b)
+            return true
         return a == "[]" or b == "[]"
     return false
 
@@ -233,6 +355,10 @@ pub class MirBuilder:
     pub defers: Vec[Pointer[HirStmt]]   # `defer` statements seen so far (re-lowered at exits)
     pub in_defer: int                   # >0 while lowering deferred statements
     pub unchecked: str                  # see MirFunction.unchecked
+    pub ix_canon: Map[str, str]         # stable int local -> canonical "base@off" (symbolic indices)
+    pub ix_stable: Map[str, int]        # name -> declarations seen in the function (pre-scan)
+    pub ix_facts: Vec[str]              # "k1!k2": known-distinct keys at the current point
+    pub ix_off: int                     # >0 inside match arms (pattern bindings may shadow)
 
 extend MirBuilder:
     pub def init() -> MirBuilder:
@@ -250,6 +376,10 @@ extend MirBuilder:
         b.defers        = Vec[Pointer[HirStmt]].init(0)
         b.in_defer      = 0
         b.unchecked     = ""
+        b.ix_canon      = Map[str, str].init(8)
+        b.ix_stable     = Map[str, int].init(8)
+        b.ix_facts      = Vec[str].init(0)
+        b.ix_off        = 0
         return b
 
     pub def mark_unchecked(self, kind: str):
@@ -351,9 +481,98 @@ extend MirProgram:
         p.functions = Vec[MirFunction].init(16)
         return p
 
+# Symbolic-index pre-scan: count every declaration of each name in the function (lets, loop
+# variables, catch / with / select bindings) -- a name declared more than once is never stable.
+def _ix_count(b: MirBuilder, n: str):
+    if b.ix_stable.contains(n): b.ix_stable.set(n, b.ix_stable.get(n) + 1)
+    else: b.ix_stable.insert(n, 1)
+
+def _ix_scan(b: MirBuilder, hb: HirBlock):
+    mut i = 0
+    while i < hb.stmts.len:
+        _ix_scan_stmt(b, hb.stmts.get(i))
+        i = i + 1
+
+def _ix_scan_stmt(b: MirBuilder, sp: Pointer[HirStmt]):
+    if sp as usize == 0 as usize: return
+    match sp.read():
+        case HirStmt.SLet(n, _, _, _, _, _, _): _ix_count(b, n)
+        case HirStmt.SMultiLet(ns, _, _):
+            mut k = 0
+            while k < ns.len:
+                _ix_count(b, ns.get(k))
+                _ix_count(b, ns.get(k))
+                k = k + 1
+        case HirStmt.SIf(_, t, e):
+            _ix_scan(b, t)
+            _ix_scan(b, e)
+        case HirStmt.SWhile(_, body): _ix_scan(b, body)
+        case HirStmt.SFor(v, _, body):
+            _ix_count(b, v)
+            _ix_count(b, v)
+            _ix_scan(b, body)
+        case HirStmt.SForUnpack(vs, _, body):
+            mut k2 = 0
+            while k2 < vs.len:
+                _ix_count(b, vs.get(k2))
+                _ix_count(b, vs.get(k2))
+                k2 = k2 + 1
+            _ix_scan(b, body)
+        case HirStmt.SMatch(_, arms):
+            mut k3 = 0
+            while k3 < arms.len:
+                _ix_scan(b, arms.get(k3).body)
+                k3 = k3 + 1
+        case HirStmt.STry(tb, cs, fb):
+            _ix_scan(b, tb)
+            mut k4 = 0
+            while k4 < cs.len:
+                mut cc = cs.get(k4).read()
+                _ix_count(b, cc.err_name)
+                _ix_count(b, cc.err_name)
+                _ix_scan(b, cc.body)
+                k4 = k4 + 1
+            _ix_scan(b, fb)
+        case HirStmt.SWith(_, als, body):
+            mut k5 = 0
+            while k5 < als.len:
+                _ix_count(b, als.get(k5))
+                _ix_count(b, als.get(k5))
+                k5 = k5 + 1
+            _ix_scan(b, body)
+        case HirStmt.SUnsafe(body): _ix_scan(b, body)
+        case HirStmt.STaskGroup(body): _ix_scan(b, body)
+        case HirStmt.SGpuBlock(body): _ix_scan(b, body)
+        case HirStmt.SDefer(ds): _ix_scan_stmt(b, ds)
+        case HirStmt.SChanSelect(arms2):
+            mut k6 = 0
+            while k6 < arms2.len:
+                mut sa = arms2.get(k6).read()
+                if sa.var_name != "":
+                    _ix_count(b, sa.var_name)
+                    _ix_count(b, sa.var_name)
+                _ix_scan(b, sa.body)
+                k6 = k6 + 1
+        case _: pass
+
+# Does this block always leave (return / raise / break / continue as its last statement)?
+def _ix_block_exits(hb: HirBlock) -> bool:
+    mut i = hb.stmts.len - 1
+    while i >= 0:
+        match hb.stmts.get(i).read():
+            case HirStmt.SLineMarker(_): pass
+            case HirStmt.SReturn(_): return true
+            case HirStmt.SRaise(_): return true
+            case HirStmt.SBreak(_): return true
+            case HirStmt.SContinue: return true
+            case _: return false
+        i = i - 1
+    return false
+
 # Lower one HIR block's statements into the builder's CFG, flattening control flow.
 def lower_stmts(b: MirBuilder, hb: HirBlock):
     mut saved_hb = b.cur_hb
+    mut saved_facts = b.ix_facts.len
     b.cur_hb = hb
     mut i = 0
     while i < hb.stmts.len:
@@ -363,8 +582,14 @@ def lower_stmts(b: MirBuilder, hb: HirBlock):
             b.cur = b.new_block()
         mut sp = hb.stmts.get(i)
         match sp.read():
-            case HirStmt.SLet(nm, _, _, _, _, slet_ty, val):
+            case HirStmt.SLet(nm, _, slet_m, _, _, slet_ty, val):
                 b.push_stmt(MirStmt.MDeclare(nm, val))
+                # Symbolic indices: an immutable let declared once, outside every loop, holds
+                # one value for the whole call.
+                if not slet_m and not slet_ty.is_borrow and b.loop_continue.len == 0 and b.ix_stable.contains(nm) and b.ix_stable.get(nm) == 1:
+                    mut sk = _pl_index_key_b(b, val)
+                    if sk == "": sk = nm + "@0"
+                    b.ix_canon.set(nm, sk)
                 # A closure local borrows every variable it captures BY REFERENCE (the closure
                 # sees later writes to them): mutating / moving a captured variable while the
                 # closure is still used afterwards is a borrow conflict. Captures taken by
@@ -399,20 +624,20 @@ def lower_stmts(b: MirBuilder, hb: HirBlock):
                         case HirExpr.EPropAccess(_, _, _):
                             # `ref T = c.name` borrows the sub-place `c.name`.
                             mut pb_root = _pl_root(val)
-                            if pb_root != "": b.record_path_borrow(nm, pb_root, _pl_path(val), _slet_mut or slet_ty.is_mut_borrow)
+                            if pb_root != "": b.record_path_borrow(nm, pb_root, _pl_path_b(b, val), _slet_mut or slet_ty.is_mut_borrow)
                         case HirExpr.EIndex(iobj, _, _):
                             # `ref T = coll[i]` borrows the indexed element.
                             match iobj.read():
                                 case HirExpr.EIdent(cnm2, _, _):
                                     b.record_coll_borrow(nm, cnm2, _slet_mut or slet_ty.is_mut_borrow)
-                                    b.borrows.get(b.borrows.len - 1).chk_path = _pl_path(val)
+                                    b.borrows.get(b.borrows.len - 1).chk_path = _pl_path_b(b, val)
                                 case HirExpr.EPropAccess(_, _, _):
                                     # `ref T = c.items[i]` borrows an element of the sub-place
                                     # `c.items` (roadmap 2.4: so `c.reset()` while it is live is
                                     # caught). Check-only: it never enables an elision.
                                     mut ib_root = _pl_root(iobj)
                                     if ib_root != "":
-                                        b.record_path_borrow(nm, ib_root, _pl_path(val), _slet_mut or slet_ty.is_mut_borrow)
+                                        b.record_path_borrow(nm, ib_root, _pl_path_b(b, val), _slet_mut or slet_ty.is_mut_borrow)
                                         b.borrows.get(b.borrows.len - 1).check_only = true
                                 case _: pass
                         case _: pass
@@ -424,14 +649,14 @@ def lower_stmts(b: MirBuilder, hb: HirBlock):
                     case _:
                         b.push_stmt(MirStmt.MEval(val))
                         mut pw_root = _pl_root(tgt)
-                        if pw_root != "": b.record_pwrite(pw_root, _pl_path(tgt))
+                        if pw_root != "": b.record_pwrite(pw_root, _pl_path_b(b, tgt))
                         # `holder.field = x` into a `ref` field: the holder now borrows x.
                         if pw_root != "" and hir_expr_type(tgt).is_borrow:
                             mut fr_src = _pl_root(val)
                             if fr_src != "" and fr_src != pw_root:
                                 match val.read():
                                     case HirExpr.EIdent(_, _, _): b.record_borrow(pw_root, fr_src, false)
-                                    case _: b.record_path_borrow(pw_root, fr_src, _pl_path(val), false)
+                                    case _: b.record_path_borrow(pw_root, fr_src, _pl_path_b(b, val), false)
             case HirStmt.SExpr(e):
                 b.push_stmt(MirStmt.MEval(e))
                 # `holder.append(x)` into a List[ref T]: the list now borrows x.
@@ -468,13 +693,20 @@ def lower_stmts(b: MirBuilder, hb: HirBlock):
                     b.if_bodies.push(then_b)
                     b.if_bodies.push(else_b)
                 b.set_term(MirTerm.TBranch(cond, tb, eb))
+                mut if_facts = b.ix_facts.len
                 b.cur = tb
+                _ix_cond_facts(b, cond, true)
                 lower_stmts(b, then_b)
+                while b.ix_facts.len > if_facts: b.ix_facts.pop()
                 if not b.terminated(): b.set_term(MirTerm.TGoto(jb))
                 b.cur = eb
+                _ix_cond_facts(b, cond, false)
                 lower_stmts(b, else_b)
+                while b.ix_facts.len > if_facts: b.ix_facts.pop()
                 if not b.terminated(): b.set_term(MirTerm.TGoto(jb))
                 b.cur = jb
+                # `if i == j: return` -- the rest of this block runs only when the cond was false.
+                if else_b.stmts.len == 0 and _ix_block_exits(then_b): _ix_cond_facts(b, cond, false)
             case HirStmt.SWhile(cond, body):
                 mut hdr  = b.new_block()
                 mut body_b = b.new_block()
@@ -571,7 +803,9 @@ def lower_stmts(b: MirBuilder, hb: HirBlock):
                     if marm.guard as usize != 0 as usize:
                         b.push_stmt(MirStmt.MEval(marm.guard))
                     if b.in_unsafe == 0: b.if_bodies.push(marm.body)
+                    b.ix_off = b.ix_off + 1   # pattern bindings may shadow a stable name
                     lower_stmts(b, marm.body)
+                    b.ix_off = b.ix_off - 1
                     if not b.terminated(): b.set_term(MirTerm.TGoto(m_exit))
                     b.cur = arm_next
                     mai = mai + 1
@@ -715,6 +949,7 @@ def lower_stmts(b: MirBuilder, hb: HirBlock):
                 b.complete = false
                 b.mark_unchecked("statement")
         i = i + 1
+    while b.ix_facts.len > saved_facts: b.ix_facts.pop()
     b.cur_hb = saved_hb
 
 # Lower the pending `defer` statements (innermost first) at a function exit.
@@ -740,6 +975,16 @@ pub def lower_function(hf: HirFunction) -> MirFunction:
     mut b  = MirBuilder.init()
     b.cur  = b.new_block()           # entry block bb0
     if hf.is_unsafe: b.in_unsafe = 1 # `unsafe def`: the body is an `unsafe:` context
+    mut ixp = 0
+    while ixp < hf.params.len:
+        _ix_count(b, hf.params.get(ixp).name)
+        ixp = ixp + 1
+    _ix_scan(b, hf.body)
+    ixp = 0
+    while ixp < hf.params.len:
+        mut ixpp = hf.params.get(ixp)
+        if not ixpp.ty.is_borrow and b.ix_stable.get(ixpp.name) == 1: b.ix_canon.set(ixpp.name, ixpp.name + "@0")
+        ixp = ixp + 1
     lower_stmts(b, hf.body)
     if not b.terminated():
         lower_defers(b)

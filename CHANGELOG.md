@@ -10,6 +10,7 @@ version is `0`, **any** version bump may contain breaking changes, and
 there is no deprecation period.
 
 ## [Unreleased]
+- std strict-clean 296 of 296 (100.0%, roadmap 2.7, G-24): the `std/core` allocators and raw-pointer helpers are `unsafe def` / `unsafe:` with SAFETY notes, `YamlValue.items` is `Vec[Box[YamlValue]]` (an alias expands to `deep_copy()`), the abandoned-timeout `_Call` is parked in a module list rather than self-referencing, xlsx style tables clone the shared style. Strict borrow precision (G-23): a stable index and the same index plus a constant, or two indices separated by an `i != j` guard, are distinct places.
 
 ### Tooling
 

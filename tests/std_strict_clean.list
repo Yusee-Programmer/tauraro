@@ -6,10 +6,12 @@ std/async/coro.tr
 std/async/events.tr
 std/async/group.tr
 std/async/lazy.tr
+std/async/mod.tr
 std/async/mutex.tr
 std/async/once.tr
 std/async/pool.tr
 std/async/ratelimit.tr
+std/async/retry.tr
 std/async/sched.tr
 std/async/semaphore.tr
 std/async/send.tr
@@ -65,8 +67,13 @@ std/compress/xz.tr
 std/compress/zip.tr
 std/compress/zlib.tr
 std/compress/zstd.tr
+std/config.tr
+std/core/alloc.tr
 std/core/io.tr
+std/core/map.tr
 std/core/mod.tr
+std/core/string.tr
+std/core/vec.tr
 std/crypto/aead.tr
 std/crypto/aes.tr
 std/crypto/age.tr
@@ -109,8 +116,10 @@ std/encoding/mod.tr
 std/encoding/pdf.tr
 std/encoding/protobuf.tr
 std/encoding/toml.tr
+std/encoding/xlsx.tr
 std/encoding/xlsx_xml.tr
 std/encoding/xml.tr
+std/encoding/yaml.tr
 std/font/layout.tr
 std/font/mod.tr
 std/font/native.tr
