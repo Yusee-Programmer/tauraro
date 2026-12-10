@@ -992,6 +992,13 @@ static inline int _tr_coll_last_ref(size_t* rc) {
     if (__builtin_expect(*rc == 0 && !_tr_mt_active, 1)) return 1;
     return _tr_coll_last_ref_slow(rc);
 }
+/* Drop flag (roadmap 1.3): a local moved on only SOME paths is zeroed by the move; its
+ * scope-exit drop runs only when the value is not all-zero (a live owner never is). */
+static inline int _tr_is_zeroed(const void* p, size_t n) {
+    const unsigned char* b = (const unsigned char*)p;
+    for (size_t i = 0; i < n; i++) if (b[i]) return 0;
+    return 1;
+}
 static inline void* _tr_coll_retain(void* p) {
     if (p) _TR_RC_INC(&((size_t*)p)[3]);
     return p;

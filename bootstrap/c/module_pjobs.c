@@ -9,15 +9,15 @@ __attribute__((malloc,returns_nonnull,hot)) PendingShims* PendingShims_init() {
 #line 111 "src/pjobs.tr"
     PendingShims* p = ((PendingShims*)_tr_obj_alloc(sizeof(PendingShims)));
 #line 112 "src/pjobs.tr"
-    { void* _cfn_t1514 = (void*)((void*)List_TrStr_new()); void* _cfo_t1514 = (void*)(p->cmds); p->cmds = (List_TrStr*)_cfn_t1514; _tr_ar_coll(_cfo_t1514, ({ static const _TrDropDesc _tdd_t1513 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1513; })); }
+    { void* _cfn_t1709 = (void*)((void*)List_TrStr_new()); void* _cfo_t1709 = (void*)(p->cmds); p->cmds = (List_TrStr*)_cfn_t1709; _tr_ar_coll(_cfo_t1709, ({ static const _TrDropDesc _tdd_t1708 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1708; })); }
 #line 113 "src/pjobs.tr"
-    { void* _cfn_t1516 = (void*)((void*)List_TrStr_new()); void* _cfo_t1516 = (void*)(p->names); p->names = (List_TrStr*)_cfn_t1516; _tr_ar_coll(_cfo_t1516, ({ static const _TrDropDesc _tdd_t1515 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1515; })); }
+    { void* _cfn_t1711 = (void*)((void*)List_TrStr_new()); void* _cfo_t1711 = (void*)(p->names); p->names = (List_TrStr*)_cfn_t1711; _tr_ar_coll(_cfo_t1711, ({ static const _TrDropDesc _tdd_t1710 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1710; })); }
 #line 114 "src/pjobs.tr"
-    { void* _cfn_t1518 = (void*)((void*)List_TrStr_new()); void* _cfo_t1518 = (void*)(p->logs); p->logs = (List_TrStr*)_cfn_t1518; _tr_ar_coll(_cfo_t1518, ({ static const _TrDropDesc _tdd_t1517 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1517; })); }
+    { void* _cfn_t1713 = (void*)((void*)List_TrStr_new()); void* _cfo_t1713 = (void*)(p->logs); p->logs = (List_TrStr*)_cfn_t1713; _tr_ar_coll(_cfo_t1713, ({ static const _TrDropDesc _tdd_t1712 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1712; })); }
 #line 115 "src/pjobs.tr"
-    { void* _cfn_t1520 = (void*)((void*)List_TrStr_new()); void* _cfo_t1520 = (void*)(p->sidecars); p->sidecars = (List_TrStr*)_cfn_t1520; _tr_ar_coll(_cfo_t1520, ({ static const _TrDropDesc _tdd_t1519 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1519; })); }
+    { void* _cfn_t1715 = (void*)((void*)List_TrStr_new()); void* _cfo_t1715 = (void*)(p->sidecars); p->sidecars = (List_TrStr*)_cfn_t1715; _tr_ar_coll(_cfo_t1715, ({ static const _TrDropDesc _tdd_t1714 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1714; })); }
 #line 116 "src/pjobs.tr"
-    { void* _cfn_t1522 = (void*)((void*)List_TrStr_new()); void* _cfo_t1522 = (void*)(p->keys); p->keys = (List_TrStr*)_cfn_t1522; _tr_ar_coll(_cfo_t1522, ({ static const _TrDropDesc _tdd_t1521 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1521; })); }
+    { void* _cfn_t1717 = (void*)((void*)List_TrStr_new()); void* _cfo_t1717 = (void*)(p->keys); p->keys = (List_TrStr*)_cfn_t1717; _tr_ar_coll(_cfo_t1717, ({ static const _TrDropDesc _tdd_t1716 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1716; })); }
 #line 117 "src/pjobs.tr"
     return p;
 }
@@ -42,9 +42,9 @@ __attribute__((hot)) void pj_worker(_TrSharedBox* job) {
             break;
         }
 #line 36 "src/pjobs.tr"
-        long long rc = ({ TrStr _apt_t1523 = _tr_str_retain(((PJob*)(job->data))->blob); TrStr _aet_t1524 = (pj_line(_apt_t1523, i)); __auto_type _wr = (_tr_system(_aet_t1524.data)); _tr_str_release(_apt_t1523); _tr_str_release(_aet_t1524); _wr; });
+        long long rc = ({ TrStr _apt_t1718 = _tr_str_retain(((PJob*)(job->data))->blob); TrStr _aet_t1719 = (pj_line(_apt_t1718, i)); __auto_type _wr = (_tr_system(_aet_t1719.data)); _tr_str_release(_apt_t1718); _tr_str_release(_aet_t1719); _wr; });
 #line 37 "src/pjobs.tr"
-        ({ __auto_type _ord_t1525 = (((PJob*)(job->data))->base); TrStr _at_t1526 = (({ TrStr _tr_cl = (({ TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(i)))); TrStr _tr_cres = _tr_strx_concatv((_ord_t1525), _tr_cr); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(".rc", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _at_t1527 = (_tr_str_wrap(_tr_int_to_str((long long)(rc)))); write_file(_at_t1526, _at_t1527); _tr_str_release(_at_t1526); _tr_str_release(_at_t1527); });
+        ({ __auto_type _ord_t1720 = (((PJob*)(job->data))->base); TrStr _at_t1721 = (({ TrStr _tr_cl = (({ TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(i)))); TrStr _tr_cres = _tr_strx_concatv((_ord_t1720), _tr_cr); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len(".rc", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _at_t1722 = (_tr_str_wrap(_tr_int_to_str((long long)(rc)))); write_file(_at_t1721, _at_t1722); _tr_str_release(_at_t1721); _tr_str_release(_at_t1722); });
     }
 #line 38 "src/pjobs.tr"
     _tr_atomic_add(((PJob*)(job->data))->done, (long long)(1LL));
@@ -82,7 +82,7 @@ __attribute__((hot)) long long pjobs_workers(long long njobs) {
 #line 53 "src/pjobs.tr"
     long long w = _tr_cpu_count();
 #line 54 "src/pjobs.tr"
-    long long env = ({ TrStr _at_t1528 = (_tr_str_lit(_tr_getenv(_tr_strz(_tr_str_lit_len("TAURARO_JOBS", 12LL))))); __auto_type _wr = (pj_parse_int(_at_t1528)); _tr_str_release(_at_t1528); _wr; });
+    long long env = ({ TrStr _at_t1723 = (_tr_str_lit(_tr_getenv(_tr_strz(_tr_str_lit_len("TAURARO_JOBS", 12LL))))); __auto_type _wr = (pj_parse_int(_at_t1723)); _tr_str_release(_at_t1723); _wr; });
 #line 55 "src/pjobs.tr"
     if ((env > 0LL)) {
 #line 55 "src/pjobs.tr"
@@ -117,7 +117,7 @@ __attribute__((hot)) List_i64* pjobs_run(List_TrStr* cmds, long long workers, Tr
 #line 67 "src/pjobs.tr"
         while ((k < cmds->len)) {
 #line 68 "src/pjobs.tr"
-            ({ TrStr _aet_t1529 = (List_TrStr_get(cmds, k)); List_i64_append(rcs, _tr_system(_aet_t1529.data)); _tr_str_release(_aet_t1529); });
+            ({ TrStr _aet_t1724 = (List_TrStr_get(cmds, k)); List_i64_append(rcs, _tr_system(_aet_t1724.data)); _tr_str_release(_aet_t1724); });
 #line 69 "src/pjobs.tr"
             k = (k + 1LL);
         }
@@ -133,10 +133,10 @@ __attribute__((hot)) List_i64* pjobs_run(List_TrStr* cmds, long long workers, Tr
 #line 74 "src/pjobs.tr"
         if ((k > 0LL)) {
 #line 74 "src/pjobs.tr"
-            ({ TrStr _ap_t1530 = (_tr_str_lit_len("\n", 1LL)); _tr_str_append(&blob, _ap_t1530); });
+            ({ TrStr _ap_t1725 = (_tr_str_lit_len("\n", 1LL)); _tr_str_append(&blob, _ap_t1725); });
         }
 #line 75 "src/pjobs.tr"
-        ({ TrStr _ap_t1531 = (List_TrStr_get(cmds, k)); _tr_str_append(&blob, _ap_t1531); _tr_str_release(_ap_t1531); });
+        ({ TrStr _ap_t1726 = (List_TrStr_get(cmds, k)); _tr_str_append(&blob, _ap_t1726); _tr_str_release(_ap_t1726); });
 #line 76 "src/pjobs.tr"
         k = (k + 1LL);
     }
@@ -147,13 +147,13 @@ __attribute__((hot)) List_i64* pjobs_run(List_TrStr* cmds, long long workers, Tr
 #line 79 "src/pjobs.tr"
     ((PJob*)(job->data))->total = _tr_atomic_new((long long)(cmds->len));
 #line 80 "src/pjobs.tr"
-    TrStr _sfo_t1532 = ((PJob*)(job->data))->blob;
+    TrStr _sfo_t1727 = ((PJob*)(job->data))->blob;
     ((PJob*)(job->data))->blob = _tr_str_retain(blob);
-    _tr_str_release(_sfo_t1532);
+    _tr_str_release(_sfo_t1727);
 #line 81 "src/pjobs.tr"
-    TrStr _sfo_t1533 = ((PJob*)(job->data))->base;
+    TrStr _sfo_t1728 = ((PJob*)(job->data))->base;
     ((PJob*)(job->data))->base = _tr_str_retain(rcbase);
-    _tr_str_release(_sfo_t1533);
+    _tr_str_release(_sfo_t1728);
 #line 82 "src/pjobs.tr"
     ((PJob*)(job->data))->done = _tr_atomic_new((long long)(0LL));
 #line 83 "src/pjobs.tr"
@@ -179,7 +179,7 @@ __attribute__((hot)) List_i64* pjobs_run(List_TrStr* cmds, long long workers, Tr
 #line 92 "src/pjobs.tr"
         if (file_exists(rf)) {
 #line 93 "src/pjobs.tr"
-            ({ TrStr _at_t1534 = (read_file(rf)); List_i64_append(rcs, pj_parse_int(_at_t1534)); _tr_str_release(_at_t1534); });
+            ({ TrStr _at_t1729 = (read_file(rf)); List_i64_append(rcs, pj_parse_int(_at_t1729)); _tr_str_release(_at_t1729); });
 #line 94 "src/pjobs.tr"
             _tr_file_delete(_tr_strz(rf));
         } else {
