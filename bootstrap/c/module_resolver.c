@@ -1380,7 +1380,7 @@ __attribute__((hot)) void ModuleResolver_resolve_module_path(ModuleResolver* sel
 #line 718 "src/resolver.tr"
             ({ TrStr _at_t1701 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((base), (_tr_str_lit_len("/", 1LL)))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (dir_path)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("/src", 4LL))); _tr_str_release(_tr_cl); _tr_cres; })); ModuleResolver_add_search_path(self, _at_t1701); _tr_str_release(_at_t1701); });
 #line 719 "src/resolver.tr"
-            bool already = _tr_dict_contains(self->visited, _tr_strz(pkg_path));
+            __auto_type already = _tr_dict_contains(self->visited, _tr_strz(pkg_path));
 #line 720 "src/resolver.tr"
             ModuleResolver_resolve_file(self, pkg_path, false);
 #line 721 "src/resolver.tr"
@@ -1408,7 +1408,7 @@ __attribute__((hot)) void ModuleResolver_resolve_module_path(ModuleResolver* sel
 #line 730 "src/resolver.tr"
         if (file_exists(flat_path)) {
 #line 731 "src/resolver.tr"
-            bool already = _tr_dict_contains(self->visited, _tr_strz(flat_path));
+            __auto_type already = _tr_dict_contains(self->visited, _tr_strz(flat_path));
 #line 732 "src/resolver.tr"
             ModuleResolver_resolve_file(self, flat_path, false);
 #line 733 "src/resolver.tr"
@@ -1439,7 +1439,7 @@ __attribute__((hot)) void ModuleResolver_resolve_module_path(ModuleResolver* sel
 #line 753 "src/resolver.tr"
             ({ TrStr _at_t1704 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((base), (_tr_str_lit_len("/", 1LL)))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (dir_path)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (_tr_str_lit_len("/src", 4LL))); _tr_str_release(_tr_cl); _tr_cres; })); ModuleResolver_add_search_path(self, _at_t1704); _tr_str_release(_at_t1704); });
 #line 754 "src/resolver.tr"
-            bool already3 = _tr_dict_contains(self->visited, _tr_strz(pkg_src_path));
+            __auto_type already3 = _tr_dict_contains(self->visited, _tr_strz(pkg_src_path));
 #line 755 "src/resolver.tr"
             ModuleResolver_resolve_file(self, pkg_src_path, false);
 #line 756 "src/resolver.tr"

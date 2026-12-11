@@ -722,6 +722,7 @@ pub class Sema:
     pub closure_cap_set:  Map[str, bool] # dedup set for capture names
     pub in_assign_target: bool          # suppress is_init check on assignment LHS
     pub in_assign_target_plain: bool    # the assignment LHS being lowered IS a bare identifier (`x = ...`): a re-initialising write, so moved/freed state of x is not a use
+    pub in_callee_pos: bool             # lowering the callee of a call (a builtin name there is a call, not a value)
     pub in_recv_pos: bool               # [N-3] lowering a method/prop/index receiver — skip undefined-name check (module receivers like `OS`/`math` resolve to no symbol)
     pub container_borrows: Map[str, str] # container_var -> borrowing_var
     pub holds_regions: Map[str, str]     # roadmap 2.2 (--strict): local object -> the parameter region it holds a borrow of (stored into one of its `ref` fields), or "@local:<x>" for a borrow of the owned local x
@@ -898,6 +899,7 @@ extend Sema:
         s.in_assign_target  = false
         s.in_assign_target_plain = false
         s.in_recv_pos       = false
+        s.in_callee_pos     = false
         s.container_borrows = Map[str, str].init(16)
         s.holds_regions = Map[str, str].init(4)
         s.alias_assigned = Map[str, bool].init(8)
@@ -2346,6 +2348,10 @@ extend Sema:
                                 mut xd_fam = self.decl_family(xd.ret_ty.read())
                                 if xd_fam == "int" or xd_fam == "float" or xd_fam == "bool": return xd_fam   # a C function's str / pointer results are not certain
                         mut fn_sym = self.resolve(fn)
+                        # a call through a `def(...) -> R` variable: a scalar R is certain
+                        if fn_sym.name != "" and fn_sym.kind == SymbolKind.SVariable and fn_sym.ty as usize != 0 as usize and fn_sym.ty.read().name == "def" and fn_sym.ty.read().args.len > 0:
+                            mut _cv_r = fn_sym.ty.read().args.get(fn_sym.ty.read().args.len - 1).read()
+                            if _cv_r.args.len == 0 and (_cv_r.name == "int" or _cv_r.name == "float" or _cv_r.name == "bool" or _cv_r.name == "str"): return _cv_r.name
                         if fn_sym.name == "" or (fn_sym.kind == SymbolKind.SFunction and not self.classes.contains(fn)):
                             if (fn == "map" or fn == "filter") and fcargs.len == 2 and fn_sym.name != "" and not self.classes.contains(fn): return "List"
                             if fn == "str": return "str"
@@ -2529,6 +2535,14 @@ extend Sema:
         if self.firm_family(e) != "None": return
         self.error("[M-7] Type mismatch: " + what + " has type '" + exp_ty.name + "', which can never be None, but is given None.\n      FIX: declare it 'Option[" + exp_ty.name + "]' and use Option.Some(x) / Option.None (match on it to read the value), or pass a real '" + exp_ty.name + "'.")
 
+    # A variable, or a call of a non-generic user function (whose declared return type is certain).
+    pub def _is_ident_or_user_call(self, e: Pointer[HirExpr]) -> bool:
+        match e.read():
+            case HirExpr.EIdent(_, _, _): return true
+            case HirExpr.ECall(_, _, _): return true
+            case HirExpr.EMethodCall(_, _, _, _): return true
+            case _: return false
+
     pub def check_expr_assignable(self, exp_ty: AstType, e: Pointer[HirExpr], what: str):
         if not what.starts_with("the initializer of "): self.check_none_into_class(exp_ty, e, what)
         # Roadmap 4.5 newtypes: two @value_type classes are distinct types even when their
@@ -2633,9 +2647,20 @@ extend Sema:
         # `f(xs)` with `xs: List[str]` (certain) into a `List[int]` parameter: the element types of two
         # collections of the same kind must agree (scalar families only - certain facts, so no false positive).
         if (exp_ty.name == "List" or exp_ty.name == "Vec" or exp_ty.name == "Set" or exp_ty.name == "Dict" or exp_ty.name == "Map") and exp_ty.args.len > 0 and not _is_invalid_ptr(e as usize):
-            match e.read():
-                case HirExpr.EIdent(_, _, _):
+            if self._is_ident_or_user_call(e):
+                if true:
                     mut cft = self.firm_type(e)
+                    # `Str.split_keep_empty(..)`: a static call of a non-generic class method with a declared return type
+                    if cft.name == "":
+                        match e.read():
+                            case HirExpr.EMethodCall(_sm_o, _sm_m, _, _):
+                                match _sm_o.read():
+                                    case HirExpr.EIdent(_sm_cn, _, _):
+                                        if self.classes.contains(_sm_cn) and self.classes.get(_sm_cn).generics.len == 0 and not self.ambiguous_classes.contains(_sm_cn) and not self.is_local_var(_sm_cn):
+                                            mut _sm_md = self.find_unique_method(_sm_cn, _sm_m)
+                                            if _sm_md.name != "" and _sm_md.generics.len == 0 and _sm_md.ret_ty as usize != 0 as usize and not (_sm_md.throws_ty as usize != 0 as usize and _sm_md.throws_ty.read().name != ""): cft = _sm_md.ret_ty.read()
+                                    case _: pass
+                            case _: pass
                     if cft.args.len == 0 and (cft.name == "List" or cft.name == "Dict"):
                         # the kind is certain; take the element types from the variable's inferred type
                         mut hty = hir_expr_type(e)
@@ -2651,7 +2676,6 @@ extend Sema:
                                 self.error("[E-5] Type mismatch: " + what + " expects '" + self.io_ty_str(exp_ty) + "' but is given a '" + self.io_ty_str(cft) + "'.\n      FIX: pass a collection whose element type matches, or convert the elements first.")
                                 return
                             cai = cai + 1
-                case _: pass
         # (checked inside unsafe: too - these are plain type / arity facts)
         mut ef = self.decl_family(exp_ty)
         mut af = self.firm_family(e)
@@ -2754,6 +2778,10 @@ extend Sema:
             case Expr.EIndex(bo2, idx2):
                 match bo2.read():
                     case Expr.EIdent(bn2):
+                        if bn2 == "void" or bn2 == "int" or bn2 == "float" or bn2 == "bool" or bn2 == "str" or bn2 == "char":
+                            self.error("[N-4] '" + bn2 + "' takes no type arguments (in a type argument of a constructor call).\n      FIX: write '" + bn2 + "' alone, or use a generic type such as List[" + bn2 + "].")
+                        if not self.type_name_known(bn2):
+                            self.error("[N-4] Unknown type '" + bn2 + "' (in a type argument of a constructor call).\n      FIX: check the spelling, or import it (e.g. `from std.x import " + bn2 + "`).")
                         if bn2 == "Vec" or bn2 == "List" or bn2 == "Map" or bn2 == "Dict" or bn2 == "Set" or bn2 == "Option": self.check_type_arg_expr(idx2)
                     case _: pass
             case _: pass
@@ -3256,6 +3284,15 @@ extend Sema:
         if cls == "StringBuilder":
             if not (self.class_method_exists(cls, method) or method == "append" or method == "append_char" or method == "free" or method == "init" or method == "len" or method == "length" or method == "to_string" or method == "as_str" or self.is_universal_method(method)):
                 self.error("[E-1] No method '" + method + "' found on type 'StringBuilder'.\n      FIX: check the spelling; see the StringBuilder methods in docs/std/string.md.")
+            # argument types of the text appenders (the class def is not loaded without an import)
+            if (method == "append" or method == "append_int" or method == "append_float") and hl.len == 1:
+                mut _sb_an = hir_expr_type(hl.get(0)).name
+                mut _sb_want = "str"
+                if method == "append_int": _sb_want = "int"
+                if method == "append_float": _sb_want = "float"
+                mut _sb_scalar = _sb_an == "int" or _sb_an == "float" or _sb_an == "bool"
+                if _sb_scalar and _sb_an != _sb_want and not (_sb_want == "float" and _sb_an == "int"):
+                    self.error("[E-5] Type mismatch: argument 1 of 'StringBuilder." + method + "()' expects '" + _sb_want + "' but is given " + self.family_word(_sb_an) + ".\n      FIX: convert it first (str(x)), or use append_int / append_float for numbers.")
             return
         if cls == "Pointer":
             if not (method == "read" or method == "write" or method == "offset" or method == "is_null" or method == "free" or method == "cast" or method == "add" or method == "sub" or method == "to_int" or method == "addr" or self.is_universal_method(method) or self.class_method_exists("Pointer", method)):
@@ -14159,6 +14196,8 @@ extend Sema:
             case Expr.ELitChar(v): return box_hirexpr(HirExpr.ELitChar(v, AstType.init("char")))
             case Expr.ELitNone: return box_hirexpr(HirExpr.ELitNone(AstType.init("None")))
             case Expr.EIdent(name):
+                mut _is_callee = self.in_callee_pos
+                self.in_callee_pos = false
                 if self.priv_on: self.priv_use_name(name, false)
                 mut sym = self.resolve(name)
                 mut ty = sym.ty.read()
@@ -14214,6 +14253,10 @@ extend Sema:
                     self.error("[I-2] '" + name + "' is not initialized on all code paths before this use.\n      FIX: Initialize '" + name + "' before the if/loop, or ensure every branch assigns a value.")
                 mut is_move = false
                 if self.assign_froms.contains(name) and not self.is_primitive(ty): is_move = true
+                # A builtin function (`all`, `len`, `print`, ...) has no function-value form: it is expanded
+                # inline at a call, so a bare use as a value (`x = all`, `all + 1`) would reach C as an undeclared name.
+                if sym.kind == SymbolKind.SFunction and sym.name != "" and self.globals.contains(name) and not self.fn_sigs.contains(name) and not self.extern_names.contains(name) and not self.classes.contains(name) and not self.enums.contains(name) and not self.in_assign_target and not _n3_recv_ok and not _is_callee and not self.is_type_name(name) and not self._is_known_type_name(name):
+                    self.error("[E-1] '" + name + "' is a builtin function, not a value: it can only be called, not stored or passed.\n      FIX: call it (`" + name + "(...)`), or wrap it: `lambda x: " + name + "(x)`.")
                 return box_hirexpr(HirExpr.EIdent(name, ty, is_move))
             case Expr.EBinOp(op, left, right):
                 mut hleft = self.lower_expr(left)
@@ -14232,6 +14275,15 @@ extend Sema:
                     mut _ue_c = self.firm_type(hleft).name
                     if _ue_c != "" and self.classes.contains(_ue_c) and not self.classes.get(_ue_c).is_class and self.classes.get(_ue_c).generics.len == 0 and not self.ambiguous_classes.contains(_ue_c) and not self.class_method_exists(_ue_c, "__eq__") and not self.class_method_exists(_ue_c, "__ne__") and not self._class_has_dec(_ue_c, "derive_eq"):
                         self.error("[E-5] Type mismatch: '" + op + "' on the value type '" + _ue_c + "' needs an `__eq__` method: two structs are not compared field by field implicitly.\n      FIX: define `def __eq__(self, other: " + _ue_c + ") -> bool` in an `extend " + _ue_c + ":` block, or compare the fields.")
+                if op == "and" or op == "or":
+                    # A value type / newtype is a struct, not a truth value: `a and UserId(3)` is a Tauraro diagnostic.
+                    mut _ao_i = 0
+                    while _ao_i < 2:
+                        mut _ao_n = hir_expr_type(hleft).name
+                        if _ao_i == 1: _ao_n = hir_expr_type(hright).name
+                        if _ao_n != "" and self.classes.contains(_ao_n) and not self.enums.contains(_ao_n) and not self.classes.get(_ao_n).is_class and self.classes.get(_ao_n).generics.len == 0 and not self.ambiguous_classes.contains(_ao_n):
+                            self.error("[E-5] Type mismatch: '" + op + "' needs truth values, but one side is the value type '" + _ao_n + "'.\n      FIX: compare it (`x == y`) or use a field (for a newtype, `x.value`).")
+                        _ao_i = _ao_i + 1
                 if op == "in" or op == "not in":
                     # The right side of `in` must be a container or string: a number, bool, char or a
                     # value type / newtype without `__contains__` is a Tauraro diagnostic, not a late C error.
@@ -14271,6 +14323,13 @@ extend Sema:
                     # literal: the str side is certain enough for the str-vs-number mismatch below
                     if _bo_lf == "" and (_bo_rf == "int" or _bo_rf == "float") and hir_expr_type(hleft).name == "str" and (op == "+" or op == "-" or op == "==" or op == "!=" or op == "<" or op == ">" or op == "<=" or op == ">="): _bo_lf = "str"
                     if _bo_rf == "" and (_bo_lf == "int" or _bo_lf == "float") and hir_expr_type(hright).name == "str" and (op == "+" or op == "-" or op == "==" or op == "!=" or op == "<" or op == ">" or op == "<=" or op == ">="): _bo_rf = "str"
+                    # `s + v` where `s` is firmly a str and `v` is a bound variable (a `match` payload, a loop variable)
+                    # whose type is a scalar `int`/`float`: the same str-vs-number mismatch.
+                    if _bo_lf == "str" and _bo_rf == "" and op == "+" and (hir_expr_type(hright).name == "int" or hir_expr_type(hright).name == "float"):
+                        match hright.read():
+                            case HirExpr.EIdent(_bo_rn, _, _):
+                                if self.resolve(_bo_rn).kind == SymbolKind.SVariable: _bo_rf = hir_expr_type(hright).name
+                            case _: pass
                     mut _bo_bad = _bo_rf
                     if _bo_lf == "str" or _bo_lf == "List" or _bo_lf == "Dict" or _bo_lf == "float": _bo_bad = _bo_lf
                     if (op == "|" or op == "&" or op == "^" or op == "<<" or op == ">>") and (_bo_lf == "float" or _bo_rf == "float" or _bo_lf == "str" or _bo_rf == "str" or _bo_lf == "List" or _bo_rf == "List" or _bo_lf == "Dict" or _bo_rf == "Dict"):
@@ -14683,7 +14742,9 @@ extend Sema:
                                     _lc_i = _lc_i + 1
                                 self._resolve_lambda(_lc_n, _lc_tys)
                         case _: pass
+                self.in_callee_pos = true
                 mut hcallee = self.lower_expr(callee)
+                self.in_callee_pos = false
                 mut ret_ty = AstType.init("void")
                 if callee as usize == 0 as usize: return box_hirexpr(HirExpr.ECall(hcallee, hl, ret_ty))
                 match callee.read():
@@ -15239,7 +15300,11 @@ extend Sema:
                             elif _ba_n == "Set": _ba_fam = "Set"
                             elif _ba_n == "str": _ba_fam = "str"
                     self.check_builtin_method_arity(_ba_fam, method, hl.len)
-                    self.check_scalar_method(self.firm_family(hobj), method, hir_expr_type(hobj).name)
+                    mut _sm_fam = self.firm_family(hobj)
+                    # A receiver whose inferred type is the builtin List (`mut xs = List[int].init()`, `sorted(src)`) has no recorded
+                    # certain family, but an unknown method on it is just as certain a typo.
+                    if _sm_fam == "" and _ba_fam == "List" and not self.classes.contains("List") and hir_expr_type(hobj).name == "List": _sm_fam = "List"
+                    self.check_scalar_method(_sm_fam, method, hir_expr_type(hobj).name)
                     if method == "get" and hl.len == 1 and self.firm_family(hobj) == "Tuple": self.check_tuple_const_index(hobj, hl.get(0))
                     if _ba_fam == "str" and not self.classes.contains("str"): self.check_str_method_arg_kinds(method, hl)
                     self.check_builtin_class_method(hir_expr_type(hobj).name, method, hl)
@@ -15331,6 +15396,10 @@ extend Sema:
                 # unresolved), not on the symbol KIND, avoids false-flagging them.
                 if _recv_name != "" and not self.is_local_var(_recv_name) and (_recv_name == "OS" or _recv_name == "Process" or _recv_name == "Env" or _recv_name == "Hash" or _recv_name == "File" or _recv_name == "Math" or _recv_name == "Clock" or _recv_name == "Time" or _recv_name == "Random" or _recv_name == "Hmac") and not self.classes.contains(_recv_name) and not self.enums.contains(_recv_name) and self.resolve(_recv_name).name == "":
                     self.error("[E-1] '" + _recv_name + "' is not imported, so '" + _recv_name + "." + method + "(...)' cannot be resolved.\n      FIX: import it first (e.g. `from std.sys.env import Env`), or check the spelling.")
+                # `StringBuilder`/`StringObj` are recognised by name without an import, but their only
+                # static is `init`; any other `StringBuilder.m(...)` is an unchecked instance method.
+                if (_recv_name == "StringBuilder" or _recv_name == "StringObj") and method != "init" and not self.is_local_var(_recv_name) and not self.classes.contains(_recv_name):
+                    self.error("[E-1] '" + _recv_name + "." + method + "(...)' cannot be resolved: '" + _recv_name + "' is not imported, and without an instance only `" + _recv_name + ".init(...)` exists.\n      FIX: import it (`from std.core.string import " + _recv_name + "`) or call the method on a value: `sb.append(...)`.")
                 if _recv_name != "" and not self.is_local_var(_recv_name) and not self._is_known_type_name(_recv_name):
                     if self.resolve(_recv_name).name == "":
                         self.error("[E-1] '" + _recv_name + "' is not a defined type or value, so '" + _recv_name + "." + method + "(...)' cannot be resolved.\n      FIX: check the spelling, import the type, or define it — a call on an unknown name would otherwise emit invalid C.")
@@ -15651,7 +15720,7 @@ extend Sema:
                     elif hobj_ty.args.len > 0:
                         ret_ty = hobj_ty.args.get(0).read()
                 elif method == "alloc" and not self.class_method_exists(hobj_ty.name, "alloc"): ret_ty = hobj_ty
-                elif method == "contains": ret_ty = AstType.init("bool")
+                elif method == "contains" and not (self.classes.contains(hobj_ty.name) and not self.is_rt_builtin_class(hobj_ty.name) and not self.is_builtin_dispatch_class(hobj_ty.name)): ret_ty = AstType.init("bool")
                 # Fixed-size array [T; N] built-in method return types
                 elif hobj_ty.name == "Array":
                     if method == "as_ptr":

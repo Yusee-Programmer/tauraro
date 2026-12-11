@@ -3296,6 +3296,7 @@ typedef struct Sema {
     TrMap* closure_cap_set;
     bool in_assign_target;
     bool in_assign_target_plain;
+    bool in_callee_pos;
     bool in_recv_pos;
     TrMap* container_borrows;
     TrMap* holds_regions;
@@ -5171,6 +5172,7 @@ __attribute__((hot)) TrStr Sema_family_word(Sema* self, TrStr fam);
 __attribute__((hot)) bool Sema_type_mentions_generic(Sema* self, AstType* ty, List_TrStr* gens);
 __attribute__((hot)) bool Sema_is_nonnull_handle_type(Sema* self, AstType* ty);
 __attribute__((hot)) void Sema_check_none_into_class(Sema* self, AstType* exp_ty, HirExpr* e, TrStr what);
+__attribute__((hot)) bool Sema__is_ident_or_user_call(Sema* self, HirExpr* e);
 __attribute__((hot)) void Sema_check_expr_assignable(Sema* self, AstType* exp_ty, HirExpr* e, TrStr what);
 __attribute__((hot)) void Sema_check_call_args(Sema* self, FunctionDef* fd, List_ptr* args, long long sk, TrStr what);
 __attribute__((hot)) void Sema_check_callable_value_args(Sema* self, TrStr name, AstType* fty, List_ptr* hl);
