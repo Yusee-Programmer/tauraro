@@ -1860,6 +1860,7 @@ typedef HANDLE _TrThread;
 /* Trampoline: routes void*(*)(void*) through DWORD WINAPI, installs
  * per-thread panic handler (setjmp), and enforces stack size.        */
 typedef struct { void*(*fn)(void*); void* arg; _TrSpawnResult* result; } _TrWin32StartArg;
+static void _tr_thread_exc_cleanup(void);
 static DWORD WINAPI _tr_thread_start_trampoline(LPVOID raw) {
     _TrWin32StartArg* s = (_TrWin32StartArg*)raw;
     void*(*fn)(void*) = s->fn; void* arg = s->arg;
@@ -1877,6 +1878,7 @@ static DWORD WINAPI _tr_thread_start_trampoline(LPVOID raw) {
                _tr_thread_panic_message ? _tr_thread_panic_message : "?"); }
     }
     _tr_thread_has_panic_buf = 0;
+    _tr_thread_exc_cleanup();
     return 0;
 }
 _TR_XLINK _TrThread _tr_thread_start(void*(*fn)(void*), void* arg) {
@@ -1940,6 +1942,7 @@ _TR_XLINK void _tr_sleep_ms(long ms) { (void)ms; }
 typedef pthread_t _TrThread;
 /* POSIX panic trampoline — installs per-thread setjmp handler */
 typedef struct { void*(*fn)(void*); void* arg; _TrSpawnResult* result; } _TrPosixStartArg;
+static void _tr_thread_exc_cleanup(void);
 static void* _tr_posix_thread_trampoline(void* raw) {
     _TrPosixStartArg* s = (_TrPosixStartArg*)raw;
     void*(*fn)(void*) = s->fn; void* arg = s->arg;
@@ -1957,6 +1960,7 @@ static void* _tr_posix_thread_trampoline(void* raw) {
                _tr_thread_panic_message ? _tr_thread_panic_message : "?"); }
     }
     _tr_thread_has_panic_buf = 0;
+    _tr_thread_exc_cleanup();
     return NULL;
 }
 _TR_XLINK _TrThread _tr_thread_start(void*(*fn)(void*), void* arg) {
@@ -2936,8 +2940,11 @@ _TR_XLINK _TrThreadObj* _tr_threadobj_spawn(void*(*fn)(void*), void* arg) {
     return t;
 }
 _TR_XLINK void _tr_threadobj_join(_TrThreadObj* t) {
-    if (!t || t->done) return; t->done = 1; _tr_thread_join_wait(t->handle);
+    if (!t || t->done) return; t->done = 2; _tr_thread_join_wait(t->handle);
 }
+/* Scope exit of a Thread local: a joined handle is freed (a running / detached thread still
+ * writes its result into it, so that one is left alone). */
+static inline void _tr_threadobj_release(_TrThreadObj* t) { if (t && t->done == 2) TAURARO_FREE(t); }
 /* Re-raise the thread's panic in the calling thread after join */
 _TR_XLINK bool _tr_threadobj_panicked(_TrThreadObj* t) {
     return t && t->result.panicked;
@@ -4887,6 +4894,11 @@ static _TrExcChain* _tr_excchain_new(void) {
  * top-level `await`s via `_tr_co_await`'s "outside a coroutine" pump; see
  * `_tr_exc_chain_get()` below). Lazily created on first use. */
 _TR_GLOBAL _TR_THREAD_LOCAL _TrExcChain* _tr_root_exc_chain;
+/* A worker thread's lazily created root chain dies with the thread (the trampolines call this). */
+static void _tr_thread_exc_cleanup(void) {
+    _TrExcChain* ch = _tr_root_exc_chain;
+    if (ch) { _tr_root_exc_chain = NULL; if (--ch->refcount <= 0) free(ch); }
+}
 
 /* ── Autorelease stack: owned references handed out by Weak[T].upgrade() ──────────────
  * upgrade() must give the caller a reference that survives the strong owner being
