@@ -388,8 +388,8 @@ __attribute__((hot)) TrStr pf_path(HirExpr* e) {
     __auto_type _t2492 = _TR_PTR_DEREF(e);
     if (_t2492.tag == HirExpr_EIdent) {
         __auto_type nm = _t2492.data.EIdent.name;
-        TrStr _trret205 = _tr_str_retain(nm);
-        return _trret205;
+        TrStr _trret202 = _tr_str_retain(nm);
+        return _trret202;
     } else if (_t2492.tag == HirExpr_EPropAccess) {
         __auto_type o = _t2492.data.EPropAccess.obj;
 __auto_type p = _t2492.data.EPropAccess.prop;
@@ -398,9 +398,9 @@ __auto_type p = _t2492.data.EPropAccess.prop;
 #line 216 "src/ptrflow.tr"
         if ((!_tr_str_eqv((po), (_tr_str_lit_len("", 0LL))))) {
 #line 216 "src/ptrflow.tr"
-            TrStr _trret206 = ({ TrStr _tr_cl = (_tr_strx_concatv((po), (_tr_str_lit_len(".", 1LL)))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (p)); _tr_str_release(_tr_cl); _tr_cres; });
+            TrStr _trret203 = ({ TrStr _tr_cl = (_tr_strx_concatv((po), (_tr_str_lit_len(".", 1LL)))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (p)); _tr_str_release(_tr_cl); _tr_cres; });
             _tr_str_release(po);
-            return _trret206;
+            return _trret203;
         }
 #line 217 "src/ptrflow.tr"
         _tr_str_release(po);
@@ -421,13 +421,13 @@ __attribute__((hot)) TrStr pf_root(HirExpr* e) {
     __auto_type _t2493 = _TR_PTR_DEREF(e);
     if (_t2493.tag == HirExpr_EIdent) {
         __auto_type nm = _t2493.data.EIdent.name;
-        TrStr _trret207 = _tr_str_retain(nm);
-        return _trret207;
+        TrStr _trret204 = _tr_str_retain(nm);
+        return _trret204;
     } else if (_t2493.tag == HirExpr_EPropAccess) {
         __auto_type o = _t2493.data.EPropAccess.obj;
 __auto_type p = _t2493.data.EPropAccess.prop;
-        TrStr _trret208 = pf_path(e);
-        return _trret208;
+        TrStr _trret205 = pf_path(e);
+        return _trret205;
     } else if (_t2493.tag == HirExpr_ECast) {
         __auto_type x = _t2493.data.ECast.expr;
         return pf_root(x);
@@ -437,8 +437,8 @@ __auto_type m = _t2493.data.EMethodCall.method;
 #line 228 "src/ptrflow.tr"
         if ((((_tr_str_eqv((m), (_tr_str_lit_len("offset", 6LL))) || _tr_str_eqv((m), (_tr_str_lit_len("add", 3LL)))) || _tr_str_eqv((m), (_tr_str_lit_len("sub", 3LL)))) || _tr_str_eqv((m), (_tr_str_lit_len("cast", 4LL))))) {
 #line 228 "src/ptrflow.tr"
-            TrStr _trret209 = pf_root(o);
-            return _trret209;
+            TrStr _trret206 = pf_root(o);
+            return _trret206;
         }
 #line 229 "src/ptrflow.tr"
         return _tr_str_lit_len("", 0LL);
@@ -458,16 +458,16 @@ __attribute__((hot)) bool pf_is_dealloc(HirExpr* callee) {
     __auto_type _t2494 = _TR_PTR_DEREF(callee);
     if (_t2494.tag == HirExpr_EIdent) {
         __auto_type nm = _t2494.data.EIdent.name;
-        bool _trret210 = _tr_str_eqv((nm), (_tr_str_lit_len("dealloc", 7LL)));
-        return _trret210;
+        bool _trret207 = _tr_str_eqv((nm), (_tr_str_lit_len("dealloc", 7LL)));
+        return _trret207;
     } else if (_t2494.tag == HirExpr_EIndex) {
         __auto_type o = _t2494.data.EIndex.obj;
 #line 237 "src/ptrflow.tr"
         __auto_type _t2495 = _TR_PTR_DEREF(o);
         if (_t2495.tag == HirExpr_EIdent) {
             __auto_type nm = _t2495.data.EIdent.name;
-            bool _trret211 = _tr_str_eqv((nm), (_tr_str_lit_len("dealloc", 7LL)));
-            return _trret211;
+            bool _trret208 = _tr_str_eqv((nm), (_tr_str_lit_len("dealloc", 7LL)));
+            return _trret208;
         } else if (1) {
             __auto_type _ = _t2495;
             return false;
@@ -488,8 +488,8 @@ __attribute__((hot)) TrStr pf_callee_name(HirExpr* callee) {
     __auto_type _t2496 = _TR_PTR_DEREF(callee);
     if (_t2496.tag == HirExpr_EIdent) {
         __auto_type nm = _t2496.data.EIdent.name;
-        TrStr _trret212 = _tr_str_retain(nm);
-        return _trret212;
+        TrStr _trret209 = _tr_str_retain(nm);
+        return _trret209;
     } else if (1) {
         __auto_type _ = _t2496;
         return _tr_str_lit_len("", 0LL);
@@ -516,8 +516,8 @@ __auto_type x = _t2497.data.EUnaryOp.expr;
 #line 256 "src/ptrflow.tr"
                 if (((!_tr_str_eqv((nm), (_tr_str_lit_len("self", 4LL)))) && (pf_has(cx->locals, nm) || pf_has(cx->params, nm)))) {
 #line 256 "src/ptrflow.tr"
-                    TrStr _trret213 = _tr_str_retain(nm);
-                    return _trret213;
+                    TrStr _trret210 = _tr_str_retain(nm);
+                    return _trret210;
                 }
             } else if (1) {
                 __auto_type _ = _t2498;
@@ -533,12 +533,12 @@ __auto_type x = _t2497.data.EUnaryOp.expr;
 #line 261 "src/ptrflow.tr"
             if (_tr_dict_contains(cx->origin, _tr_strz(nm))) {
 #line 261 "src/ptrflow.tr"
-                TrStr _trret214 = _tr_str_retain(_tr_str_unbox(_tr_dict_get(cx->origin, _tr_strz(nm))));
-                return _trret214;
+                TrStr _trret211 = _tr_str_retain(_tr_str_unbox(_tr_dict_get(cx->origin, _tr_strz(nm))));
+                return _trret211;
             }
 #line 262 "src/ptrflow.tr"
-            TrStr _trret215 = _tr_str_retain(nm);
-            return _trret215;
+            TrStr _trret212 = _tr_str_retain(nm);
+            return _trret212;
         }
 #line 263 "src/ptrflow.tr"
         return _tr_str_lit_len("", 0LL);
@@ -551,8 +551,8 @@ __auto_type m = _t2497.data.EMethodCall.method;
 #line 266 "src/ptrflow.tr"
         if ((((_tr_str_eqv((m), (_tr_str_lit_len("offset", 6LL))) || _tr_str_eqv((m), (_tr_str_lit_len("add", 3LL)))) || _tr_str_eqv((m), (_tr_str_lit_len("sub", 3LL)))) || _tr_str_eqv((m), (_tr_str_lit_len("cast", 4LL))))) {
 #line 266 "src/ptrflow.tr"
-            TrStr _trret216 = pf_stack_src(o, st, cx);
-            return _trret216;
+            TrStr _trret213 = pf_stack_src(o, st, cx);
+            return _trret213;
         }
 #line 267 "src/ptrflow.tr"
         return _tr_str_lit_len("", 0LL);
@@ -582,8 +582,8 @@ __auto_type x = _t2499.data.EUnaryOp.expr;
             __auto_type _t2500 = _TR_PTR_DEREF(x);
             if (_t2500.tag == HirExpr_ELitInt) {
                 __auto_type v2 = _t2500.data.ELitInt.val;
-                long long _trret217 = (0LL - v2);
-                return _trret217;
+                long long _trret214 = (0LL - v2);
+                return _trret214;
             } else if (1) {
                 __auto_type _ = _t2500;
                 return (-4611686018427387904LL);
@@ -612,16 +612,16 @@ __attribute__((hot)) bool pf_named_call(HirExpr* callee, TrStr want) {
     __auto_type _t2501 = _TR_PTR_DEREF(callee);
     if (_t2501.tag == HirExpr_EIdent) {
         __auto_type nm = _t2501.data.EIdent.name;
-        bool _trret218 = _tr_str_eqv((nm), (want));
-        return _trret218;
+        bool _trret215 = _tr_str_eqv((nm), (want));
+        return _trret215;
     } else if (_t2501.tag == HirExpr_EIndex) {
         __auto_type o = _t2501.data.EIndex.obj;
 #line 291 "src/ptrflow.tr"
         __auto_type _t2502 = _TR_PTR_DEREF(o);
         if (_t2502.tag == HirExpr_EIdent) {
             __auto_type nm = _t2502.data.EIdent.name;
-            bool _trret219 = _tr_str_eqv((nm), (want));
-            return _trret219;
+            bool _trret216 = _tr_str_eqv((nm), (want));
+            return _trret216;
         } else if (1) {
             __auto_type _ = _t2502;
             return false;
@@ -681,8 +681,8 @@ __attribute__((hot)) bool pf_is_null_lit(HirExpr* val) {
     } else if (_t2505.tag == HirExpr_ELitInt) {
         __auto_type v = _t2505.data.ELitInt.val;
 __auto_type ty = _t2505.data.ELitInt.ty;
-        bool _trret220 = ((v == 0LL) && _tr_str_eqv((ty->name), (_tr_str_lit_len("Pointer", 7LL))));
-        return _trret220;
+        bool _trret217 = ((v == 0LL) && _tr_str_eqv((ty->name), (_tr_str_lit_len("Pointer", 7LL))));
+        return _trret217;
     } else if (_t2505.tag == HirExpr_ECast) {
         __auto_type x = _t2505.data.ECast.expr;
 __auto_type ty = _t2505.data.ECast.target_ty;
@@ -695,8 +695,8 @@ __auto_type ty = _t2505.data.ECast.target_ty;
         __auto_type _t2506 = _TR_PTR_DEREF(x);
         if (_t2506.tag == HirExpr_ELitInt) {
             __auto_type v = _t2506.data.ELitInt.val;
-            bool _trret221 = (v == 0LL);
-            return _trret221;
+            bool _trret218 = (v == 0LL);
+            return _trret218;
         } else if (1) {
             __auto_type _ = _t2506;
             return false;
@@ -719,9 +719,9 @@ __attribute__((hot)) long long pf_size_of(PfState* st, TrStr path) {
 #line 327 "src/ptrflow.tr"
         if (({ TrStr _cmpa_t2507 = (_tr_str_slicev((e), 0LL, eq)); TrStr _cmpb_t2508 = (path); _Bool _cmpr_t2509 = _tr_str_eqv(_cmpa_t2507, _cmpb_t2508); _tr_str_release(_cmpa_t2507); _cmpr_t2509; })) {
 #line 327 "src/ptrflow.tr"
-            long long _trret222 = _tr_str_to_int(_tr_strz(_tr_str_slicev((e), (eq + 1LL), _tr_str_lenv((e)))));
+            long long _trret219 = _tr_str_to_int(_tr_strz(_tr_str_slicev((e), (eq + 1LL), _tr_str_lenv((e)))));
             _tr_str_release(e);
-            return _trret222;
+            return _trret219;
         }
 #line 328 "src/ptrflow.tr"
         i = (i + 1LL);
@@ -873,9 +873,9 @@ __attribute__((hot)) long long pf_val(PfState* st, HirExpr* e) {
 #line 390 "src/ptrflow.tr"
             if (({ TrStr _cmpa_t2541 = (_tr_str_slicev((en), 0LL, eq)); TrStr _cmpb_t2542 = (_tr_strx_concatv((_tr_str_lit_len("#", 1LL)), (nm))); _Bool _cmpr_t2543 = _tr_str_eqv(_cmpa_t2541, _cmpb_t2542); _tr_str_release(_cmpa_t2541); _tr_str_release(_cmpb_t2542); _cmpr_t2543; })) {
 #line 390 "src/ptrflow.tr"
-                long long _trret223 = _tr_str_to_int(_tr_strz(_tr_str_slicev((en), (eq + 1LL), _tr_str_lenv((en)))));
+                long long _trret220 = _tr_str_to_int(_tr_strz(_tr_str_slicev((en), (eq + 1LL), _tr_str_lenv((en)))));
                 _tr_str_release(en);
-                return _trret223;
+                return _trret220;
             }
 #line 391 "src/ptrflow.tr"
             i = (i + 1LL);
@@ -994,9 +994,9 @@ __attribute__((hot)) TrStr pf_is_freed(PfState* st, TrStr path) {
 #line 442 "src/ptrflow.tr"
         if (_tr_str_eqv((f), (path))) {
 #line 442 "src/ptrflow.tr"
-            TrStr _trret224 = _tr_str_retain(f);
+            TrStr _trret221 = _tr_str_retain(f);
             _tr_str_release(f);
-            return _trret224;
+            return _trret221;
         }
 #line 443 "src/ptrflow.tr"
         i = (i + 1LL);
@@ -1069,9 +1069,9 @@ __auto_type r = _t2554.data.EBinOp.right;
             return _tr_str_lit_len("", 0LL);
         }
 #line 466 "src/ptrflow.tr"
-        TrStr _trret225 = ({ TrStr _tr_cl = (_tr_strx_concatv((op), (_tr_str_lit_len(":", 1LL)))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pth)); _tr_str_release(_tr_cl); _tr_cres; });
+        TrStr _trret222 = ({ TrStr _tr_cl = (_tr_strx_concatv((op), (_tr_str_lit_len(":", 1LL)))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (pth)); _tr_str_release(_tr_cl); _tr_cres; });
         _tr_str_release(pth);
-        return _trret225;
+        return _trret222;
     } else if (1) {
         __auto_type _ = _t2554;
         return _tr_str_lit_len("", 0LL);
@@ -1820,9 +1820,9 @@ __auto_type bargs = _t2607.data.EMethodCall.args;
 #line 768 "src/ptrflow.tr"
                 if ((((bsz >= 0LL) && (k >= 0LL)) && (k <= bsz))) {
 #line 768 "src/ptrflow.tr"
-                    long long _trret226 = (bsz - k);
+                    long long _trret223 = (bsz - k);
                     _tr_str_release(bp);
-                    return _trret226;
+                    return _trret223;
                 }
             }
             _tr_str_release(bp);

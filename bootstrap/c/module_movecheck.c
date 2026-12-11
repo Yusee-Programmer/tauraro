@@ -322,9 +322,9 @@ __attribute__((hot)) bool mv_is_move(MvCtx* cx, AstType* t) {
 #line 191 "src/movecheck.tr"
         if ((t->args->len > 0LL)) {
 #line 191 "src/movecheck.tr"
-            bool _trret227 = mv_is_move(cx, _TR_PTR_DEREF(((AstType**)List_ptr_get(t->args, 0LL))));
+            bool _trret224 = mv_is_move(cx, _TR_PTR_DEREF(((AstType**)List_ptr_get(t->args, 0LL))));
             _tr_str_release(n);
-            return _trret227;
+            return _trret224;
         }
 #line 192 "src/movecheck.tr"
         _tr_str_release(n);
@@ -358,9 +358,9 @@ __attribute__((hot)) bool mv_is_move(MvCtx* cx, AstType* t) {
 #line 200 "src/movecheck.tr"
     if (_tr_dict_contains(cx->mv, _tr_strz(n))) {
 #line 200 "src/movecheck.tr"
-        bool _trret228 = ((bool)(uintptr_t)_tr_dict_get(cx->mv, _tr_strz(n)));
+        bool _trret225 = ((bool)(uintptr_t)_tr_dict_get(cx->mv, _tr_strz(n)));
         _tr_str_release(n);
-        return _trret228;
+        return _trret225;
     }
 #line 201 "src/movecheck.tr"
     _tr_str_release(n);
@@ -767,40 +767,40 @@ __attribute__((hot)) TrStr mv_callee_name(HirExpr* c) {
     __auto_type _t2750 = _TR_PTR_DEREF(c);
     if (_t2750.tag == HirExpr_EIdent) {
         __auto_type n = _t2750.data.EIdent.name;
-        TrStr _trret229 = _tr_str_retain(n);
-        return _trret229;
+        TrStr _trret226 = _tr_str_retain(n);
+        return _trret226;
     } else if (_t2750.tag == HirExpr_EPropAccess) {
         __auto_type o = _t2750.data.EPropAccess.obj;
 __auto_type p = _t2750.data.EPropAccess.prop;
 #line 381 "src/movecheck.tr"
         if (mv_null(o)) {
 #line 381 "src/movecheck.tr"
-            TrStr _trret230 = _tr_str_retain(p);
-            return _trret230;
+            TrStr _trret227 = _tr_str_retain(p);
+            return _trret227;
         }
 #line 382 "src/movecheck.tr"
         __auto_type _t2751 = _TR_PTR_DEREF(o);
         if (_t2751.tag == HirExpr_EIdent) {
             __auto_type on = _t2751.data.EIdent.name;
-            TrStr _trret231 = ({ TrStr _tr_cl = (_tr_strx_concatv((on), (_tr_str_lit_len(".", 1LL)))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (p)); _tr_str_release(_tr_cl); _tr_cres; });
-            return _trret231;
+            TrStr _trret228 = ({ TrStr _tr_cl = (_tr_strx_concatv((on), (_tr_str_lit_len(".", 1LL)))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (p)); _tr_str_release(_tr_cl); _tr_cres; });
+            return _trret228;
         } else if (_t2751.tag == HirExpr_EIndex) {
             __auto_type b = _t2751.data.EIndex.obj;
 #line 385 "src/movecheck.tr"
             __auto_type _t2752 = _TR_PTR_DEREF(b);
             if (_t2752.tag == HirExpr_EIdent) {
                 __auto_type bn = _t2752.data.EIdent.name;
-                TrStr _trret232 = ({ TrStr _tr_cl = (_tr_strx_concatv((bn), (_tr_str_lit_len(".", 1LL)))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (p)); _tr_str_release(_tr_cl); _tr_cres; });
-                return _trret232;
+                TrStr _trret229 = ({ TrStr _tr_cl = (_tr_strx_concatv((bn), (_tr_str_lit_len(".", 1LL)))); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (p)); _tr_str_release(_tr_cl); _tr_cres; });
+                return _trret229;
             } else if (1) {
                 __auto_type _ = _t2752;
-                TrStr _trret233 = _tr_str_retain(p);
-                return _trret233;
+                TrStr _trret230 = _tr_str_retain(p);
+                return _trret230;
             }
         } else if (1) {
             __auto_type _ = _t2751;
-            TrStr _trret234 = _tr_str_retain(p);
-            return _trret234;
+            TrStr _trret231 = _tr_str_retain(p);
+            return _trret231;
         }
     } else if (1) {
         __auto_type _ = _t2750;
@@ -826,8 +826,8 @@ __attribute__((hot)) TrStr mv_static_base(MvCtx* cx, HirExpr* o) {
             return _tr_str_lit_len("", 0LL);
         }
 #line 397 "src/movecheck.tr"
-        TrStr _trret235 = _tr_str_retain(nm);
-        return _trret235;
+        TrStr _trret232 = _tr_str_retain(nm);
+        return _trret232;
     } else if (_t2753.tag == HirExpr_EIndex) {
         __auto_type b = _t2753.data.EIndex.obj;
 #line 399 "src/movecheck.tr"
@@ -838,8 +838,8 @@ __auto_type mm = _t2753.data.EMethodCall.method;
 #line 401 "src/movecheck.tr"
         if (_tr_str_eqv((mm), (_tr_str_lit_len("get_index", 9LL)))) {
 #line 401 "src/movecheck.tr"
-            TrStr _trret236 = mv_static_base(cx, b2);
-            return _trret236;
+            TrStr _trret233 = mv_static_base(cx, b2);
+            return _trret233;
         }
 #line 402 "src/movecheck.tr"
         return _tr_str_lit_len("", 0LL);
