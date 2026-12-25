@@ -53,6 +53,7 @@ extern "C":
     def _tr_getenv(name: str) -> Pointer[char]
     def _tr_dir_exists(path: str) -> bool
     def _tr_c_malloc(size: int) -> Pointer[char]
+    def _tr_c_free(p: Pointer[char])
     def _tr_str_wrap_len(s: Pointer[char], blen: int) -> str
 
 # Policies for local_to_unix.
@@ -691,6 +692,9 @@ extend Tz:
                 mut key = w.slice(0, nl)
                 mut wr: Result[TzRule, str] = TzRule.parse(w.slice(nl + 1, w.len()))
                 if wr.is_ok: return Tz._from_rule(key, wr.ok, "windows")
+        else:
+            # no Windows zone (every other platform): the scratch buffer was never handed to a str
+            unsafe: _tr_c_free(wbuf)
         if File.file_exists("/etc/localtime"):
             mut name = ""
             mut lbuf = _tr_c_malloc(4100)
