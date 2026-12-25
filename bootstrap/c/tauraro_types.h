@@ -4494,6 +4494,7 @@ typedef struct CGenerator {
     TrMap* type_alias_map;
     TrMap* type_alias_tr;
     bool fn_uses_ar;
+    TrStr ret_retained;
     List_TrStr* defer_stack;
     bool defers_pre_flushed;
     unsigned long long func_body_blk;
@@ -4620,6 +4621,7 @@ static void _trdrop_CGenerator(void* vp) {
     _tr_drop_val((void*)(self->overloaded_sigs), ({ static const _TrDropDesc _tdd_t757 = {_TR_DK_DICT, 0, 0}; &_tdd_t757; }));
     _tr_drop_val((void*)(self->type_alias_map), ({ static const _TrDropDesc _tdd_t758 = {_TR_DK_STRBOX, 0, 0}; static const _TrDropDesc _tdd_t759 = {_TR_DK_DICT, &_tdd_t758, 0}; &_tdd_t759; }));
     _tr_drop_val((void*)(self->type_alias_tr), ({ static const _TrDropDesc _tdd_t760 = {_TR_DK_STRBOX, 0, 0}; static const _TrDropDesc _tdd_t761 = {_TR_DK_DICT, &_tdd_t760, 0}; &_tdd_t761; }));
+    _tr_str_release(self->ret_retained);
     _tr_drop_val((void*)(self->defer_stack), ({ static const _TrDropDesc _tdd_t762 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t762; }));
     _tr_drop_val((void*)(self->wrap_temp_decls), ({ static const _TrDropDesc _tdd_t763 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t763; }));
     _tr_drop_val((void*)(self->wrap_temp_names), ({ static const _TrDropDesc _tdd_t764 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t764; }));
@@ -6008,6 +6010,9 @@ __attribute__((hot)) void Sema_phase3_apply_ownership(Sema* self, HirProgram* hp
 __attribute__((hot)) void Sema_phase4_verify(Sema* self, HirProgram* hp);
 __attribute__((hot)) void Sema_check_free_fn_method_c_name_collisions(Sema* self, HirProgram* hp);
 __attribute__((hot)) bool Sema__local_owning_fresh_init(Sema* self, HirBlock* b, TrStr nm, TrStr cn);
+__attribute__((hot)) bool Sema__is_borrow_shape(Sema* self, HirExpr* v, TrStr cn);
+__attribute__((hot)) bool Sema__ret_free_class_borrow(Sema* self, HirBlock* body, HirExpr* rv);
+__attribute__((hot)) bool Sema__ident_bound_unfresh(Sema* self, HirBlock* b, TrStr nm, TrStr cn);
 __attribute__((hot)) bool Sema__ident_rebound_unfresh(Sema* self, HirBlock* b, TrStr nm, TrStr cn);
 __attribute__((hot)) void Sema_compute_return_ownership(Sema* self, HirProgram* hp);
 __attribute__((hot)) bool Sema__is_tuple_ty(Sema* self, AstType* t);
@@ -6138,6 +6143,7 @@ __attribute__((hot)) bool Sema__ret_str_ctor(Sema* self, HirExpr* rv);
 __attribute__((hot)) bool Sema__ret_tuple_scalar_reads(Sema* self, HirExpr* rv, TrStr nm);
 __attribute__((hot)) TrStr Sema__ret_result_payload_name(Sema* self, HirExpr* rv);
 __attribute__((hot)) TrStr Sema__ret_obj_field_read_name(Sema* self, HirExpr* rv);
+__attribute__((hot)) List_TrStr* Sema__ret_payload_call_names(Sema* self, HirExpr* rv);
 __attribute__((hot)) bool Sema__ret_scalar_arg_call(Sema* self, HirExpr* rv);
 __attribute__((hot)) bool Sema__ret_elab_coll(Sema* self, HirExpr* rv, TrStr nm);
 __attribute__((hot)) bool Sema__str_elem_read(Sema* self, HirExpr* obj, HirExpr* ix, HirExpr* rv, TrStr nm);
@@ -7338,6 +7344,13 @@ __attribute__((hot)) void CGenerator__scan_coll_fields_block(CGenerator* self, H
 __attribute__((hot)) void CGenerator__scan_coll_fields_stmt(CGenerator* self, HirStmt* sp);
 __attribute__((hot)) void CGenerator__scan_ffree_fields(CGenerator* self, HirProgram* prog);
 __attribute__((hot)) bool CGenerator__ff_is_fresh_ctor(CGenerator* self, HirExpr* v, TrStr tn);
+__attribute__((hot)) bool CGenerator__ff_method_fresh(CGenerator* self, TrStr cn, TrStr m, TrStr tn, long long depth);
+__attribute__((hot)) bool CGenerator__ff_factory_fresh(CGenerator* self, HirFunction* f, TrStr tn, long long depth);
+__attribute__((hot)) bool CGenerator__ff_fresh_depth(CGenerator* self, HirExpr* v, TrStr tn, long long depth);
+__attribute__((hot)) HirExpr* CGenerator__ff_single_let(CGenerator* self, HirBlock* b, TrStr nm);
+__attribute__((hot)) void CGenerator__ff_scan_binds(CGenerator* self, HirBlock* b, TrStr nm, List_i64* cnt);
+__attribute__((hot)) HirExpr* CGenerator__ff_let_init(CGenerator* self, HirBlock* b, TrStr nm);
+__attribute__((hot)) void CGenerator__ff_collect_returns(CGenerator* self, HirBlock* b, List_ptr* out);
 __attribute__((hot)) void CGenerator__ff_note_read(CGenerator* self, HirExpr* v);
 __attribute__((hot)) void CGenerator__ff_disq(CGenerator* self, TrStr cn, TrStr fname);
 __attribute__((hot)) void CGenerator__ff_block(CGenerator* self, HirBlock* b);
@@ -7382,6 +7395,7 @@ __attribute__((hot)) bool CGenerator__is_user_borrow_wrapper_call(CGenerator* se
 __attribute__((hot)) bool CGenerator__store_target_is_borrow_field(CGenerator* self, HirExpr* t);
 __attribute__((hot)) bool CGenerator__class_is_trusted(CGenerator* self, TrStr cn);
 __attribute__((hot)) bool CGenerator__str_field_target_ok(CGenerator* self, HirExpr* t);
+__attribute__((hot)) bool CGenerator__str_field_of_elem(CGenerator* self, HirExpr* t);
 __attribute__((hot)) bool CGenerator__pure_path(CGenerator* self, HirExpr* e);
 __attribute__((hot)) bool CGenerator__is_fresh_fnval_expr(CGenerator* self, HirExpr* e);
 __attribute__((hot)) bool CGenerator__store_is_fnval_field(CGenerator* self, HirExpr* t);
@@ -7397,6 +7411,8 @@ __attribute__((hot)) bool CGenerator__obj_store_needs_retain(CGenerator* self, H
 __attribute__((hot)) TrStr CGenerator_lv_name(CGenerator* self, TrStr n);
 __attribute__((hot)) TrStr CGenerator_typeinfo_ref(CGenerator* self, AstType* ty);
 __attribute__((hot)) bool CGenerator__plain_rc_class_tn(CGenerator* self, TrStr tn);
+__attribute__((hot)) bool CGenerator__throws_str_err(CGenerator* self, HirExpr* e);
+__attribute__((hot)) TrStr CGenerator__discarded_pop_release(CGenerator* self, HirExpr* e);
 __attribute__((hot)) bool CGenerator__discarded_user_str(CGenerator* self, HirExpr* e);
 __attribute__((hot)) TrStr CGenerator__discarded_try_drop(CGenerator* self, HirExpr* inner);
 __attribute__((hot)) TrStr CGenerator_obj_drop_fn(CGenerator* self, TrStr tn);
@@ -7470,6 +7486,8 @@ __attribute__((hot)) bool CGenerator__is_closure_lit(CGenerator* self, HirExpr* 
 __attribute__((hot)) TrStr CGenerator_gen_args(CGenerator* self, List_ptr* args);
 __attribute__((hot)) bool CGenerator__is_subclass_of(CGenerator* self, TrStr child, TrStr parent);
 __attribute__((hot)) TrStr CGenerator_gen_intr_str(CGenerator* self, HirExpr* a);
+__attribute__((hot)) bool CGenerator__is_fresh_result_ok(CGenerator* self, HirExpr* a);
+__attribute__((hot)) TrStr CGenerator__fresh_result_ok(CGenerator* self, HirExpr* a);
 __attribute__((hot)) TrStr CGenerator_gen_args_casts(CGenerator* self, List_ptr* args, List_TrStr* casts);
 __attribute__((hot)) TrStr CGenerator_gen_args_strify(CGenerator* self, List_ptr* args, TrStr elem_sfx);
 __attribute__((hot)) TrStr CGenerator__resolve_alias_tr(CGenerator* self, TrStr name);
@@ -7528,6 +7546,7 @@ __attribute__((hot)) void CGenerator_gen_for_unpack(CGenerator* self, List_TrStr
 __attribute__((hot)) void CGenerator_gen_try(CGenerator* self, HirBlock* try_body, List_ptr* catches, HirBlock* finally_b, long long indent);
 __attribute__((hot)) void CGenerator_gen_chan_select(CGenerator* self, List_ptr* arms, long long indent);
 __attribute__((hot)) void CGenerator__collect_drops_for_lets(CGenerator* self, HirBlock* b, TrMap* let_names, TrMap* drop_map);
+__attribute__((hot)) void CGenerator__retain_before_drops(CGenerator* self, HirBlock* b, long long i, long long indent);
 __attribute__((hot)) void CGenerator_gen_block(CGenerator* self, HirBlock* b, long long indent);
 __attribute__((hot)) void CGenerator_gen_match(CGenerator* self, HirExpr* expr, List_ptr* arms, long long indent);
 __attribute__((hot)) bool CGenerator__cr_expr_direct(CGenerator* self, HirExpr* e);

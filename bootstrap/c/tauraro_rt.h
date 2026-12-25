@@ -5745,7 +5745,9 @@ static _TrExcChain* _tr_excchain_new(void) {
  * `_tr_exc_chain_get()` below). Lazily created on first use. */
 _TR_GLOBAL _TR_THREAD_LOCAL _TrExcChain* _tr_root_exc_chain;
 /* A worker thread's lazily created root chain dies with the thread (the trampolines call this). */
+static void _tr_thread_ar_cleanup(void);   /* defined with the autorelease stack below */
 static void _tr_thread_exc_cleanup(void) {
+    _tr_thread_ar_cleanup();
     _TrExcChain* ch = _tr_root_exc_chain;
     if (ch) {
         _tr_root_exc_chain = NULL;
@@ -5799,6 +5801,12 @@ static inline void _tr_ar_drain(size_t mark) {
     while (_tr_ar_len > mark) { _TrArEnt e = _tr_ar_buf[--_tr_ar_len]; if (e.desc) _tr_drop_val(e.p, e.desc); else _tr_obj_release(e.p, e.drop); }
 }
 static inline void _tr_ar_cleanup(size_t* mark) { _tr_ar_drain(*mark); }
+/* The autorelease stack is per thread: a worker releases what is still parked and frees the buffer on exit
+ * (it leaked, one block per thread that replaced a collection field). */
+static void _tr_thread_ar_cleanup(void) {
+    _tr_ar_drain(0);
+    if (_tr_ar_buf) { free(_tr_ar_buf); _tr_ar_buf = NULL; _tr_ar_cap = 0; }
+}
 
 #if !defined(TAURARO_BARE) && !defined(TAURARO_WASM)
 #define _TR_HAS_CORO 1
