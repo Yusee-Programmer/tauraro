@@ -174,6 +174,11 @@ extend TlsServerConfig:
 
     pub def handle(self) -> Pointer[char]: return self._h
 
+    # Released automatically when the last reference goes away; dispose() is idempotent, so an
+    # explicit early dispose() followed by this is safe.
+    def __del__(self):
+        self.dispose()
+
     pub def dispose(self):
         if not _tls_null(self._h):
             unsafe:

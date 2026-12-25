@@ -103,6 +103,11 @@ extend Blake3Stream:
         mut d = self.finish(32)
         return _cn_hex(d)
 
+    # Released automatically when the last reference goes away; dispose() is idempotent, so an
+    # explicit early dispose() followed by this is safe.
+    def __del__(self):
+        self.dispose()
+
     pub def dispose(self):
         if self._live:
             _cn_free(self._st)

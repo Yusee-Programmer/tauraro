@@ -658,18 +658,25 @@ extend KvStore:
         self._check_open()?
         if b.len() == 0: return
         mut now = self._now()
+        # validate everything first: nothing has to be torn down when an operation is rejected
+        mut j = 0
+        while j < b.len():
+            mut kj = b.keys[j]
+            if b.kinds[j] == 1:
+                self._check_kv(kj, b.vals[j])?
+                if b.ttls[j] < 0: raise("kv: negative ttl")
+            elif kj.len() == 0 or kj.len() > self.opts.max_key_size or kj.contains_char(0):
+                raise("kv: bad key in batch")
+            j = j + 1
         mut sb = StringBuilder.init(256)
         mut i = 0
         while i < b.len():
             mut k = b.keys[i]
             if b.kinds[i] == 1:
-                self._check_kv(k, b.vals[i])?
-                if b.ttls[i] < 0: raise("kv: negative ttl")
                 mut exp = 0
                 if b.ttls[i] > 0: exp = now + b.ttls[i]
                 sb.append(_body(1, exp, k, b.vals[i]))
             else:
-                if k.len() == 0 or k.len() > self.opts.max_key_size or k.contains_char(0): raise("kv: bad key in batch")
                 sb.append(_body(2, 0, k, ""))
             i = i + 1
         mut payload = sb.to_owned()

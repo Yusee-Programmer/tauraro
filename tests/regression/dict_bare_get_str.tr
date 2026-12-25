@@ -1,0 +1,12 @@
+# Regression: reading a str out of a bare `Dict` bound it without a reference of its own, while the
+# local was still released at scope exit: a second read of a heap str was a use-after-free.
+# (The bare Dict's value boxes themselves are never freed: it does not know their type.)
+from std.test import TestRunner
+
+def main():
+    mut t = TestRunner.init("dict_bare_get_str")
+    mut config: Dict = {"host": "local" + "host"}
+    a: str = config.get("host")
+    b: str = config.get("host")
+    t.assert_eq_str(a + b, "localhostlocalhost", "two reads of a heap str")
+    t.summary()

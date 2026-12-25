@@ -265,7 +265,7 @@ extend Regex:
     # Like `find`, but returns a Match (whole-match text/position + capture
     # groups) instead of a bare substring. Caller must call `.free()`.
     pub def find_match(self, text: str, from_: int) -> Match:
-        mut m = Match.init()
+        mut m = Match()     # not Match.init(): its empty Captures would be overwritten and never released
         m.caps = Regex.captures(self, text, from_)
         return m
 

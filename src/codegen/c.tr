@@ -653,6 +653,21 @@ pub class CGenerator:
         if not self.is_heap_class_tn(dcls) or self.has_method(dcls, "free"): return
         self.p_register(n, "_tr_obj_release(" + _safe_c_varname(n) + ", " + self.obj_drop_fn(dcls) + ");")
 
+    # A str local sema releases at the end of its own block joins the live tracker too: without it a `?`
+    # exit after it (`mut s = f()?` then `return g(s)?`) leaked it when Perceus placed no drop of its own.
+    pub def p_register_str_local(self, b: HirBlock, n: str):
+        if n.starts_with("__") or self.cur_perceus_fn.borrowed_params.has(n) or self.cur_perceus_fn.raii_pinned.has(n): return
+        if not self.str_local_names.contains(n) or self.shared_vars.contains(n) or self.p_is_live_undropped(n): return
+        mut k = 0
+        while k < b.stmts.len:
+            match b.stmts.get(k).read():
+                case HirStmt.SAutoDrop(dn, dc):
+                    if dn == n and dc == "str":
+                        self.p_register(n, "_tr_str_release(" + _safe_c_varname(n) + ");")
+                        return
+                case _: pass
+            k = k + 1
+
     # A Result local first bound by `r = f(..)` (an untyped plain binding, lowered as an assignment): the same
     # payload-drop tables and live-tracker registration the typed `SLet` path does, so the Err payload box (and
     # an Ok payload the Result owns) is released at scope exit and on early exits.
@@ -6744,6 +6759,52 @@ pub class CGenerator:
         if c.generics.len > 0: return false
         return not self._cls_has_method(c, "free")
 
+    # A call of a compiled user method returning an owned `str` (not `-> ref`, not extern): every such
+    # return hands the caller its own reference.
+    pub def _discarded_user_str(self, e: Pointer[HirExpr]) -> bool:
+        mut rt = hir_expr_type(e)
+        if rt.is_borrow or rt.name != "str": return false
+        match e.read():
+            case HirExpr.EMethodCall(recv, m, _, _):
+                mut cls = self.mono_cls_name_for(hir_expr_type(recv))
+                match recv.read():
+                    case HirExpr.EIdent(rn, _, _):
+                        if self.classes.contains(rn): cls = rn
+                    case _: pass
+                if cls == "StringBuilder" or cls == "StringObj" or not self.classes.contains(cls): return false
+                mut cd = self.classes.get(cls)
+                mut mi = 0
+                while mi < cd.methods.len:
+                    if cd.methods.get(mi).name == m: return not cd.methods.get(mi).is_extern and not cd.methods.get(mi).is_async
+                    mi = mi + 1
+                return false
+            case _: return false
+
+    # The drop function for the Ok payload of a discarded `call(..)?`, or "" when the payload is not
+    # provably a reference of its own (then it is left alone: a leak, never a double release).
+    pub def _discarded_try_drop(self, inner: Pointer[HirExpr]) -> str:
+        mut ok_tn = ""
+        mut rt = hir_expr_type(inner)
+        if rt.name != "Result" or rt.args.len < 1 or rt.is_borrow: return ""
+        ok_tn = rt.args.get(0).read().name
+        if rt.args.get(0).read().is_borrow or not self.is_heap_class_tn(self.resolve_generic_tyname(ok_tn)) or not self._plain_rc_class_tn(ok_tn): return ""
+        match inner.read():
+            case HirExpr.ECall(callee, _, _):
+                match callee.read():
+                    case HirExpr.EIdent(cn, _, _):
+                        if self._fn_owned_or_plus1(cn): return self.obj_drop_fn(ok_tn)
+                        return ""
+                    case _: return ""
+            case HirExpr.EMethodCall(recv, m, _, _):
+                mut cls = self.mono_cls_name_for(hir_expr_type(recv))
+                match recv.read():
+                    case HirExpr.EIdent(rn, _, _):
+                        if self.classes.contains(rn): cls = rn
+                    case _: pass
+                if self.classes.contains(cls) and self.has_method(cls, m) and self._fn_owned_or_plus1(cls + "." + m): return self.obj_drop_fn(ok_tn)
+                return ""
+            case _: return ""
+
     pub def obj_drop_fn(self, tn: str) -> str:
         # Inside a generic monomorph a class-typed parameter (`T`) names its concrete class.
         mut rn = self.resolve_generic_tyname(tn)
@@ -9148,9 +9209,9 @@ pub class CGenerator:
                 self.wrap_temp_names.push(ptmp)
                 a_s = ptmp
                 did_hoist = true
-            elif my_fn != "" and self.borrow_param.contains(my_fn + "#" + i.to_str()) and self._is_closure_lit(a):
-                # A lambda literal handed to a parameter the callee only borrows: its heap env is
-                # freed after the statement (nothing can keep the closure).
+            elif my_fn != "" and (self.borrow_param.contains(my_fn + "#" + i.to_str()) or self.borrow_param.contains("@keep:" + my_fn + "#" + i.to_str())) and self._is_closure_lit(a):
+                # A lambda literal handed to a parameter the callee only borrows, or only stores with a
+                # reference of its own (`@keep:`): the caller's reference is released after the statement.
                 mut ctmp = "_acl" + self.next_temp()
                 self.wrap_temp_decls.push("TrFnVal " + ctmp + " = (" + a_s + ")")
                 self.wrap_obj_names.push(ctmp)
@@ -9737,7 +9798,7 @@ pub class CGenerator:
                     mut _mi_pt = hir_expr_type(_mi_a0).name
                     mut mx_init_v = "(long long)(" + self.gen_expr(_mi_a0) + ")"
                     # a str payload is a TrStr struct: it travels as a heap box (the mutex owns that reference)
-                    if _is_str_type(self.resolve_generic_prim(_mi_pt)): mx_init_v = "(long long)(uintptr_t)(" + self.wrap_voidp_arg(_mi_a0) + ")"
+                    if _is_str_type(self.resolve_generic_prim(_mi_pt)): return "_tr_mutexbox_new_owned_coll(" + self.chan_str_pack(_mi_a0) + ", _tr_boxstr_free)"
                     if self._is_fresh_obj_expr(_mi_a0) and self.is_heap_class_tn(_mi_pt):
                         return "_tr_mutexbox_new_owned(" + mx_init_v + ", (void(*)(void*))" + self.obj_drop_fn(_mi_pt) + ")"
                     # F-4: a FRESH collection payload is owned by the mutex too.
@@ -9750,14 +9811,14 @@ pub class CGenerator:
                 mut mx_get = "_tr_mutexbox_lock_get(" + obj_s + ")"
                 mut mx_obj_ty = hir_expr_type(obj)
                 if mx_obj_ty.args.len > 0:
-                    if _is_str_type(self.resolve_generic_prim(mx_obj_ty.args.get(0).read().name)): return "_tr_str_unbox((void*)(uintptr_t)(" + mx_get + "))"
+                    if _is_str_type(self.resolve_generic_prim(mx_obj_ty.args.get(0).read().name)): return "_tr_boxstr_copy(" + mx_get + ")"
                     return self.unwrap_voidp_as(mx_get, mx_obj_ty.args.get(0).read())
                 return mx_get
             if method == "set":
                 mut mx_sv = "0LL"
                 if args.len > 0:
                     mx_sv = "(long long)(" + self.gen_expr(args.get(0)) + ")"
-                    if _is_str_type(self.resolve_generic_prim(hir_expr_type(args.get(0)).name)): mx_sv = "(long long)(uintptr_t)(" + self.wrap_voidp_arg(args.get(0)) + ")"
+                    if _is_str_type(self.resolve_generic_prim(hir_expr_type(args.get(0)).name)): return "_tr_mutexbox_set_unlock_str(" + obj_s + ", " + self.chan_str_pack(args.get(0)) + ")"
                 return "_tr_mutexbox_set_unlock(" + obj_s + ", " + mx_sv + ")"
             if method == "unlock": return "_tr_mutexbox_unlock(" + obj_s + ")"
             if method == "free": return "_tr_mutexbox_free(" + obj_s + ")"
@@ -9768,23 +9829,23 @@ pub class CGenerator:
                 mut rw_init_v = "0LL"
                 if args.len > 0:
                     rw_init_v = "(long long)(" + self.gen_expr(args.get(0)) + ")"
-                    if _is_str_type(self.resolve_generic_prim(hir_expr_type(args.get(0)).name)): rw_init_v = "(long long)(uintptr_t)(" + self.wrap_voidp_arg(args.get(0)) + ")"
+                    if _is_str_type(self.resolve_generic_prim(hir_expr_type(args.get(0)).name)): rw_init_v = self.chan_str_pack(args.get(0))
                 return "_tr_rwlbox_new(" + rw_init_v + ")"
             mut rw_is_str = false
             if hir_expr_type(obj).args.len > 0: rw_is_str = _is_str_type(self.resolve_generic_prim(hir_expr_type(obj).args.get(0).read().name))
             if method == "read" or method == "read_lock":
-                if rw_is_str: return "_tr_str_unbox((void*)(uintptr_t)_tr_rwlbox_read_get(" + obj_s + "))"
+                if rw_is_str: return "_tr_boxstr_copy(_tr_rwlbox_read_get(" + obj_s + "))"
                 return "_tr_rwlbox_read_get(" + obj_s + ")"
             if method == "read_unlock":
                 return "_tr_rwlbox_read_unlock(" + obj_s + ")"
             if method == "write" or method == "write_lock":
-                if rw_is_str: return "_tr_str_unbox((void*)(uintptr_t)_tr_rwlbox_write_get(" + obj_s + "))"
+                if rw_is_str: return "_tr_boxstr_copy(_tr_rwlbox_write_get(" + obj_s + "))"
                 return "_tr_rwlbox_write_get(" + obj_s + ")"
             if method == "write_set" or method == "set":
                 mut rw_sv = "0LL"
                 if args.len > 0:
                     rw_sv = "(long long)(" + self.gen_expr(args.get(0)) + ")"
-                    if _is_str_type(self.resolve_generic_prim(hir_expr_type(args.get(0)).name)): rw_sv = "(long long)(uintptr_t)(" + self.wrap_voidp_arg(args.get(0)) + ")"
+                    if _is_str_type(self.resolve_generic_prim(hir_expr_type(args.get(0)).name)): return "_tr_rwlbox_set_unlock_str(" + obj_s + ", " + self.chan_str_pack(args.get(0)) + ")"
                 return "_tr_rwlbox_write_set_unlock(" + obj_s + ", " + rw_sv + ")"
             if method == "free": return "_tr_rwlbox_free(" + obj_s + ")"
 
@@ -10462,7 +10523,11 @@ pub class CGenerator:
                     if method == "free" and args.len == 0 and self.user_free_releases_struct(class_name):
                         return "({ __auto_type _fo = " + obj_s + "; " + mono_name + "_" + gmethod_c + "(_fo); _tr_obj_release(_fo, NULL); })"
                     mut ms = mono_name + "_" + gmethod_c + "(" + obj_s
-                    if args.len > 0: ms = ms + ", " + self.gen_args(args)
+                    if args.len > 0:
+                        # keyed by the generic template: only `@keep:` parameters are recorded for it
+                        self.call_fn_args = class_name + "." + method
+                        ms = ms + ", " + self.gen_args(args)
+                        self.call_fn_args = ""
                     return ms + ")"
                 # Recover type args from the parent class field declaration when HIR type args
                 # are absent (bootstrap stores AstType* that can point to freed stack memory).
@@ -11611,15 +11676,15 @@ pub class CGenerator:
             mut slot = tt + ".data[" + ei.to_str() + "]"
             if _is_str_type(etn):
                 # Boxed TrStr slot: quote its .data via _tr_fmt_str.
-                body = body + "{ TrStr* _bx" + ei.to_str() + " = (TrStr*)(uintptr_t)" + slot + "; const char* _sv" + ei.to_str() + " = _bx" + ei.to_str() + " ? _bx" + ei.to_str() + "->data : \"\"; _b = _tr_sb_append(_b, &_bl, &_cap, _tr_fmt_str(&_sv" + ei.to_str() + ")); } "
+                body = body + "{ TrStr* _bx" + ei.to_str() + " = (TrStr*)(uintptr_t)" + slot + "; const char* _sv" + ei.to_str() + " = _bx" + ei.to_str() + " ? _bx" + ei.to_str() + "->data : \"\"; char* _e = _tr_fmt_str(&_sv" + ei.to_str() + "); _b = _tr_sb_append(_b, &_bl, &_cap, _e); _tr_free(_e); } "
             elif _is_float_type(etn):
-                body = body + "_b = _tr_sb_append(_b, &_bl, &_cap, _tr_float_to_str(_tr_ptr_to_f64((void*)(uintptr_t)" + slot + "))); "
+                body = body + "{ char* _e = _tr_float_to_str(_tr_ptr_to_f64((void*)(uintptr_t)" + slot + ")); _b = _tr_sb_append(_b, &_bl, &_cap, _e); _tr_free(_e); } "
             elif etn == "bool":
                 body = body + "_b = _tr_sb_append(_b, &_bl, &_cap, _tr_bool_to_str((_Bool)" + slot + ")); "
             elif etn == "char":
                 body = body + "{ char _cv" + ei.to_str() + " = (char)" + slot + "; char _cb" + ei.to_str() + "[2] = { _cv" + ei.to_str() + ", 0 }; _b = _tr_sb_append(_b, &_bl, &_cap, _cb" + ei.to_str() + "); } "
             else:
-                body = body + "_b = _tr_sb_append(_b, &_bl, &_cap, _tr_int_to_str((long long)" + slot + ")); "
+                body = body + "{ char* _e = _tr_int_to_str((long long)" + slot + "); _b = _tr_sb_append(_b, &_bl, &_cap, _e); _tr_free(_e); } "
             ei = ei + 1
         body = body + "_b = _tr_sb_append(_b, &_bl, &_cap, \")\"); _b; })"
         return body
@@ -13084,11 +13149,22 @@ pub class CGenerator:
                             mut inner_qr_v = self.flush_wraps(self.gen_expr(inner_try), false)
                             self.w(pad + "Result " + tmp_qr + " = (" + inner_qr_v + ");\n")
                             self.p_emit_qr_err_return(pad, tmp_qr)
+                            # `child.wait()?` as a statement: the Ok instance is a reference of its own
+                            # (what `x = f()?` would own and release), and nothing binds it.
+                            mut _dq_drop = self._discarded_try_drop(inner_try)
+                            if _dq_drop != "": self.w(pad + "_tr_obj_release(" + tmp_qr + ".data.Ok.val, " + _dq_drop + ");\n")
                             return
                         case _: pass
                     # `doc.section(name)` as a statement: the call hands back a reference of its own
                     # (an owned / retained instance); nothing binds it, so release it right away.
                     mut _ds_ty = hir_expr_type(e)
+                    # `parser.parse_name()` as a statement: a user method's str result is a reference
+                    # of its own that nothing binds -- release it.
+                    if self._discarded_user_str(e):
+                        mut _dst = "_ds" + self.next_temp()
+                        mut _dsv = self.flush_wraps(self.gen_expr(e), false)
+                        self.w(pad + "{ TrStr " + _dst + " = " + _dsv + "; _tr_str_release(" + _dst + "); }\n")
+                        return
                     mut _ds_call = false
                     match e.read():
                         case HirExpr.ECall(_, _, _): _ds_call = true
@@ -13586,6 +13662,9 @@ pub class CGenerator:
                                         mut slv_oty = hir_expr_type(slv_obj).name
                                         if slv_oty == "Map" or slv_oty == "Dict":
                                             init_s = "_tr_str_unbox(" + init_s + ")"
+                                            # a bare `Dict` keeps its box: the local takes its own reference
+                                            # (it is released at scope exit: without this the box dangled)
+                                            if not self.cur_proven_borrows.contains(n): init_s = "_tr_str_retain(" + init_s + ")"
                                 case _: pass
                         if c_ty == "TrStr":
                             if self.cur_proven_borrows.contains(n):
@@ -15704,6 +15783,7 @@ pub class CGenerator:
                 match cur_st.read():
                     case HirStmt.SLet(pcl_n, _, _, _, _, _, _):
                         self.p_register_class_local(b, pcl_n)
+                        self.p_register_str_local(b, pcl_n)
                     case _: pass
             if track_uw:
                 match cur_st.read():

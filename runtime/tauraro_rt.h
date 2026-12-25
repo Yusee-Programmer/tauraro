@@ -3547,6 +3547,24 @@ _TR_XLINK void _tr_mutexbox_cleanup(_TrMutexBox** bp) {
     if (bp && *bp && _tr_lstack_pop(&_tr_tl_mu_stk, *bp)) _tr_mutex_hunlock((*bp)->mu);
 }
 
+/* Mutex[str] / RwLock[str]: the box owns a PRIVATE copy of the string and every read hands out a
+ * fresh copy (str refcounts are thread-local, as for Chan[str]). set() frees the replaced string.
+ * `v` is a box built by _tr_chan_str_pack. */
+static inline void _tr_boxstr_free(void* p) { if (p) { _tr_str_release(*(TrStr*)p); _tr_free(p); } }
+static inline TrStr _tr_boxstr_copy(long long v) {
+    if (!v) return _tr_str_lit("");
+    TrStr s = *(TrStr*)(uintptr_t)v;
+    TrStr c = _tr_str_new(s.len);
+    if (s.len) memcpy(c.data, s.data, s.len);
+    return c;
+}
+_TR_XLINK void _tr_mutexbox_set_unlock_str(_TrMutexBox* b, long long v) {
+    if (!_tr_lstack_pop(&_tr_tl_mu_stk, b)) _tr_mutex_hlock(b->mu);
+    long long old = b->data; b->data = v; b->cdrop = _tr_boxstr_free;
+    _tr_mutex_hunlock(b->mu);
+    _tr_boxstr_free((void*)(intptr_t)old);
+}
+
 /* ── RwLockBox<T>: reader-writer guarded single value ────────────────── */
 typedef struct { _TrRWL* rw; long long data; _Atomic int rc; } _TrRWLBox;
 _TR_XLINK _TrRWLBox* _tr_rwlbox_new(long long init) {
@@ -3564,6 +3582,12 @@ _TR_XLINK long long _tr_rwlbox_write_get(_TrRWLBox* b) {
 _TR_XLINK void _tr_rwlbox_write_set_unlock(_TrRWLBox* b, long long v) {
     if (_tr_lstack_pop(&_tr_tl_rwl_w_stk, b)) { b->data = v; _tr_rwl_write_unlock(b->rw); }
     else { _tr_rwl_write_lock(b->rw); b->data = v; _tr_rwl_write_unlock(b->rw); }
+}
+_TR_XLINK void _tr_rwlbox_set_unlock_str(_TrRWLBox* b, long long v) {
+    if (!_tr_lstack_pop(&_tr_tl_rwl_w_stk, b)) _tr_rwl_write_lock(b->rw);
+    long long old = b->data; b->data = v;
+    _tr_rwl_write_unlock(b->rw);
+    _tr_boxstr_free((void*)(intptr_t)old);
 }
 _TR_XLINK void _tr_rwlbox_free(_TrRWLBox* b) {
     if (!b) return; _tr_rwl_free(b->rw); TAURARO_FREE(b);

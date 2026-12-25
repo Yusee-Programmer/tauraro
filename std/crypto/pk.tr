@@ -337,6 +337,11 @@ extend PKey:
             raise("PKey: ECDH failed (need an EC private key and a valid peer point)")
         return _cn_take(out, n)
 
+    # Released automatically when the last reference goes away; dispose() is idempotent, so an
+    # explicit early dispose() followed by this is safe.
+    def __del__(self):
+        self.dispose()
+
     pub def dispose(self):
         if self._live:
             unsafe:

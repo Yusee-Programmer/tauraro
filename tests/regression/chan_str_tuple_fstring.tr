@@ -33,6 +33,7 @@ def main():
     th.join()
     t.assert_eq_int(n, 20, "count")
     t.assert_eq_str(last, "m19", "last")
+    c2.free()
     t.section("tuple f-string")
     tp = (1, "a", 2)
     t.assert_eq_str(f"{tp}", "(1, 'a', 2)", "fstring")

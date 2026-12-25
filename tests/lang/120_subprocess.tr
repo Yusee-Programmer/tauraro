@@ -312,14 +312,21 @@ def run_all(t: TestRunner) throws str -> bool:
     test_files_and_shell(t)?
     return true
 
-def main():
+# The child side, up to its exit code (-1 = this is not a child). `_tr_exit` ends the process like C's
+# exit(): no scope is unwound, so the child's locals live here and are released before main exits.
+def child_side() -> int:
     mut e = Env.init()
-    if e.get_arg(1) == "--sp-child":
-        mut r: Result[int, str] = child_main(e)
-        if r.is_err:
-            print("child error: " + r.err)
-            _tr_exit(98)
-        _tr_exit(r.ok)
+    if e.get_arg(1) != "--sp-child": return -1
+    mut r: Result[int, str] = child_main(e)
+    if r.is_err:
+        print("child error: " + r.err)
+        return 98
+    mut code = r.ok
+    return code
+
+def main():
+    mut code = child_side()
+    if code >= 0: _tr_exit(code)
     mut t = TestRunner.init("120_subprocess")
     mut r: Result[bool, str] = run_all(t)
     if r.is_err: t.assert_true(false, "unexpected error: " + r.err)

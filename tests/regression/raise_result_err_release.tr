@@ -1,0 +1,21 @@
+# Regression: `raise(r.err)` of a Result local leaked the local's boxed str: the raise path kept
+# `r` alive because the payload read it. The message is now copied into a temporary first.
+from std.test import TestRunner
+
+def inner(p: str) throws str -> int:
+    raise(f"bad {p}")
+
+def outer(p: str) throws str -> int:
+    mut r: Result[int, str] = inner(p)
+    if r.is_err: raise(r.err)
+    return r.ok
+
+def main():
+    mut t = TestRunner.init("raise_result_err_release")
+    mut i = 0
+    while i < 3:
+        mut a: Result[int, str] = outer("x" + str(i))
+        t.assert_true(a.is_err, "error propagated")
+        t.assert_eq_str(a.err, "bad x" + str(i), "message survives the release")
+        i = i + 1
+    t.summary()

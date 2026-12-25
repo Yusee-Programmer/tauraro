@@ -712,7 +712,11 @@ extend ArgParser:
     # Parse `args` (program arguments without the program name).
     pub def parse(self, args: List[str]) throws str -> Namespace:
         mut toks = self._expand_responses(args)?
-        return self._parse_from(toks, 0)?
+        # bound, not `?`-propagated in place, so `toks` is released on both paths
+        mut r: Result[Namespace, str] = self._parse_from(toks, 0)
+        if r.is_err: raise(r.err)
+        mut ns = r.ok
+        return ns
 
     def _parse_from(self, toks: List[str], start: int) throws str -> Namespace:
         mut ns = Namespace.init()

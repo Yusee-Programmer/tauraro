@@ -1,0 +1,30 @@
+# Regression: a Mutex[str] / RwLock[str] box owns a private copy of its string. get()/read() hand
+# out fresh copies (they aliased the box while the caller released them: use-after-free with a heap
+# str), set()/write_set() free the replaced value, and the mutex frees the last one.
+from std.test import TestRunner
+
+def main():
+    mut t = TestRunner.init("mutex_str_owned_copies")
+    mut m: Mutex[str] = Mutex.init("se" + "ed")
+    a = m.get()
+    m.unlock()
+    b = m.get()
+    m.unlock()
+    t.assert_eq_str(a + b, "seedseed", "two reads of a heap str")
+    mut i = 0
+    while i < 5:
+        mut v = m.get()
+        m.set(v + "!")
+        i = i + 1
+    t.assert_eq_str(m.get(), "seed!!!!!", "set replaces the value")
+    m.unlock()
+    m.set("plain")
+    t.assert_eq_str(a, "seed", "an earlier read is unaffected")
+    mut rw: RwLock[str] = RwLock.init("r" + "w")
+    s = rw.read()
+    rw.read_unlock()
+    rw.write_set(s + "2")
+    t.assert_eq_str(rw.read(), "rw2", "write_set")
+    rw.read_unlock()
+    t.assert_eq_str(s, "rw", "an earlier read is unaffected by write_set")
+    t.summary()

@@ -782,6 +782,8 @@ pub class Sema:
     pub pc_cur_tparams: Vec[str]          # type parameters of the generic function being summarised (empty otherwise)
     pub pc_ret_retained: bool             # the function being summarised gets apply_coll_return_retain (a returned collection parameter is retained, so not consumed); true outside the summary fixpoint
     pub fn_param_consumes_c: Map[str, bool] # same fixpoint computed in collection mode (a bare alias `q = p` consumes p, builtins other than the read-only ones consume): consulted by the borrow-drop pass for List/Dict/Set locals
+    pub dispose_manual_cache: Map[str, bool]   # class -> dispose() frees the instance (or a field) by hand
+    pub dm_cur_class: str
     pub pc_param_frees: Map[str, bool]  # "fnkey#i" -> parameter i is freed raw by the function (`_tr_c_free(p as Pointer[..])` in unsafe)
     pub pc_self_frees: Map[str, bool]   # "Cls.m" -> the method touches `self` inside `unsafe:` (may free it raw)
     pub pc_coll_mode: bool                  # _param_consumed_* is evaluating a collection local / the collection-mode fixpoint
@@ -1035,6 +1037,8 @@ extend Sema:
         s.pc_strict              = false
         s.pc_self_frees = Map[str, bool].init(16)
         s.pc_param_frees = Map[str, bool].init(16)
+        s.dispose_manual_cache = Map[str, bool].init(8)
+        s.dm_cur_class = ""
         s.gen_drop_ok            = Map[str, bool].init(8)
 
         # -- Built-in functions -------------------------------------------------
@@ -1741,13 +1745,13 @@ extend Sema:
                         while self.errors.len > pe0: self.errors.pop()
                         mut tn = hir_expr_type(ph).name
                         if not self.classes.contains(tn) or not self._is_rc_class(tn) or self.classes.get(tn).generics.len > 0: return
-                        if self.class_method_exists(tn, "free") or self.class_method_exists(tn, "dispose"): return
+                        if self.class_has_free(tn): return
                         # (return ownership is not known yet: the local takes whatever reference the call hands out --
                         # codegen owns and releases it when the callee returns +1, else it is a plain borrow)
                         mut ft = hir_expr_type(pf)
                         if ft as usize == 0 as usize or ft.is_borrow: return
                         mut fok = ft.name == "str"
-                        if not fok and ft.args.len == 0 and self.classes.contains(ft.name) and self._is_rc_class(ft.name) and self.classes.get(ft.name).generics.len == 0 and not self.class_method_exists(ft.name, "free") and not self.class_method_exists(ft.name, "dispose"): fok = true
+                        if not fok and ft.args.len == 0 and self.classes.contains(ft.name) and self._is_rc_class(ft.name) and self.classes.get(ft.name).generics.len == 0 and not self.class_has_free(ft.name): fok = true
                         if not fok: return
                         self.do_temp_ctr = self.do_temp_ctr + 1
                         mut rn = "_trrf" + self.do_temp_ctr.to_str()
@@ -4881,8 +4885,109 @@ extend Sema:
         mut hf_i = 0
         while hf_i < hf_cls.methods.len:
             mut hf_n = hf_cls.methods.get(hf_i).name
-            if hf_n == "free" or hf_n == "dispose": return true
+            if hf_n == "free": return true
+            if hf_n == "dispose" and self.dispose_manual(name): return true
             hf_i = hf_i + 1
+        return false
+
+    # A `dispose()` is HAND-MANAGED memory (the class is kept out of ARC) only when its body frees the instance or
+    # something reached through it by hand: a cast of `self` / `self.f` / `self.f[i]` (`_tr_c_free(self as
+    # Pointer[char])`, `_tr_c_free(self.buf as Pointer[char])`) or a `self.free()` call. A dispose() that only
+    # releases a native handle through an FFI call (`trc_pk_free(self._h)`) is an ordinary early-cleanup method:
+    # the class stays refcounted, is released automatically, and may define `__del__` (which can call the
+    # idempotent dispose()). Fail-closed: any statement or expression form the scan does not model counts as
+    # hand-managed.
+    pub def dispose_manual(self, name: str) -> bool:
+        if self.dispose_manual_cache.contains(name): return self.dispose_manual_cache.get(name)
+        mut verdict = false
+        if self.classes.contains(name):
+            self.dm_cur_class = name
+            mut dc = self.classes.get(name)
+            mut di = 0
+            while di < dc.methods.len:
+                if dc.methods.get(di).name == "dispose":
+                    if self._dm_block(dc.methods.get(di).body): verdict = true
+                di = di + 1
+        self.dispose_manual_cache.insert(name, verdict)
+        return verdict
+
+    pub def _dm_mentions_self(self, e: Pointer[Expr]) -> bool:
+        if e as usize == 0 as usize: return false
+        match e.read():
+            case Expr.EIdent(n): return n == "self"
+            case Expr.EPropAccess(o, _): return self._dm_mentions_self(o)
+            case Expr.EIndex(o, ix): return self._dm_mentions_self(o) or self._dm_mentions_self(ix)
+            case Expr.ECast(x, _): return self._dm_mentions_self(x)
+            case Expr.EUnaryOp(_, x): return self._dm_mentions_self(x)
+            case Expr.EBinOp(_, l, r): return self._dm_mentions_self(l) or self._dm_mentions_self(r)
+            case Expr.EMethodCall(o, _, _): return self._dm_mentions_self(o)
+            case _: return false
+
+    # True = hand-managed (or not understood).
+    pub def _dm_expr(self, e: Pointer[Expr]) -> bool:
+        if e as usize == 0 as usize: return false
+        match e.read():
+            case Expr.ELitInt(_): return false
+            case Expr.ELitFloat(_): return false
+            case Expr.ELitStr(_, _): return false
+            case Expr.ELitBool(_): return false
+            case Expr.ELitChar(_): return false
+            case Expr.ELitNone: return false
+            case Expr.EIdent(_): return false
+            case Expr.ECast(x, _): return self._dm_mentions_self(x) or self._dm_expr(x)
+            case Expr.EBinOp(_, l, r): return self._dm_expr(l) or self._dm_expr(r)
+            case Expr.EUnaryOp(_, x): return self._dm_expr(x)
+            case Expr.EPropAccess(o, _): return self._dm_expr(o)
+            case Expr.EIndex(o, ix): return self._dm_expr(o) or self._dm_expr(ix)
+            case Expr.ECall(c, args):
+                if self._dm_expr(c): return true
+                mut i = 0
+                while i < args.len:
+                    if self._dm_expr(args.get(i)): return true
+                    i = i + 1
+                return false
+            case Expr.EMethodCall(o, m, args):
+                match o.read():
+                    case Expr.EIdent(on):
+                        # `self.free()` destroys the instance; another method of self might, too
+                        if on == "self" and (m == "free" or m == "dispose" or self.class_method_exists(self.dm_cur_class, m)): return true
+                    case _: pass
+                if self._dm_expr(o): return true
+                mut j = 0
+                while j < args.len:
+                    if self._dm_expr(args.get(j)): return true
+                    j = j + 1
+                return false
+            case _: return true
+
+    pub def _dm_block(self, b: Block) -> bool:
+        mut i = 0
+        while i < b.stmts.len:
+            mut sp = b.stmts.get(i)
+            if sp as usize != 0 as usize:
+                match sp.read():
+                    case Stmt.SExpr(e): if self._dm_expr(e): return true
+                    case Stmt.SLet(_, _, _, _, _, _, v): if self._dm_expr(v): return true
+                    case Stmt.SAssign(t, v):
+                        if self._dm_expr(t) or self._dm_expr(v): return true
+                    case Stmt.SReturn(v): if self._dm_expr(v): return true
+                    case Stmt.SPass: pass
+                    case Stmt.SLine(_): pass
+                    case Stmt.SBreak(_): pass
+                    case Stmt.SContinue: pass
+                    case Stmt.SUnsafe(ub): if self._dm_block(ub): return true
+                    case Stmt.SIf(c, tb, elifs, eb):
+                        if self._dm_expr(c) or self._dm_block(tb) or self._dm_block(eb): return true
+                        mut k = 0
+                        while k < elifs.len:
+                            if self._dm_expr(elifs.get(k).cond) or self._dm_block(elifs.get(k).body.read()): return true
+                            k = k + 1
+                    case Stmt.SWhile(c, wb, _):
+                        if self._dm_expr(c) or self._dm_block(wb): return true
+                    case Stmt.SFor(_, it, fb, _, _):
+                        if self._dm_expr(it) or self._dm_block(fb): return true
+                    case _: return true
+            i = i + 1
         return false
 
     pub def is_copy_class(self, name: str) -> bool:
@@ -5344,7 +5449,7 @@ extend Sema:
     # so the local still owns its own reference and its scope-exit release stays balanced.
     pub def _alias_moved_only(self, sym: Symbol, tn: str) -> bool:
         if not sym.alias_moved or sym.spawn_moved or sym.is_freed: return false
-        if not self._is_rc_class(tn) or self.class_has_free(tn) or self.class_method_exists(tn, "dispose"): return false
+        if not self._is_rc_class(tn) or self.class_has_free(tn): return false
         return self.classes.get(tn).generics.len == 0
 
     pub def is_droppable_sym(self, sym: Symbol) -> bool:
@@ -5484,7 +5589,7 @@ extend Sema:
                 # (roadmap 1.3) moved on SOME paths: the move zeroes the source (its drop flag)
                 if sym.is_maybe_moved: return self._drop_flag(sym)
                 return true          # user free(): called at scope exit
-            if mnm == "dispose": has_dispose = true
+            if mnm == "dispose" and self.dispose_manual(tn): has_dispose = true
             mi = mi + 1
         # A `dispose()` class self-manages its memory — hands off (no double-free).
         if has_dispose: return false
@@ -5597,7 +5702,7 @@ extend Sema:
                             ei = ei + 1
                         # an owned plain refcounted-class local the return hands out: record it for codegen's live
                         # tracker (its earlier `?` / raise exits must still release it)
-                        if skip and dcl.find("#") < 0 and self.classes.contains(dcl) and self._is_rc_class(dcl) and self.classes.get(dcl).generics.len == 0 and not self.class_method_exists(dcl, "free") and not self.class_method_exists(dcl, "dispose") and self.closure_depth == 0:
+                        if skip and dcl.find("#") < 0 and self.classes.contains(dcl) and self._is_rc_class(dcl) and self.classes.get(dcl).generics.len == 0 and not self.class_has_free(dcl) and self.closure_depth == 0:
                             self.ret_owned_acc.push(self.current_class_name + "." + self.current_func_name + "|" + dn + "|" + dcl)
                     case _: pass
                 if not skip: hb.push(d)
@@ -5830,7 +5935,8 @@ extend Sema:
                             mut lsym = self.resolve(ln)
                             if lsym.name != "" and lsym.ty as usize != 0 as usize:
                                 mut ltn = lsym.ty.read().name
-                                if ltn == "Mutex" or ltn == "RwLock":
+                                # (a str payload is handed out as a fresh copy: the local owns it)
+                                if (ltn == "Mutex" or ltn == "RwLock") and ht != "str":
                                     self.set_borrows_region(name, "@borrowed")
                                     return
                         case _: pass
@@ -6899,7 +7005,7 @@ extend Sema:
     # free() / dispose(), not generic): codegen tracks it as an owning local.
     pub def _local_owning_fresh_init(self, b: HirBlock, nm: str, cn: str) -> bool:
         if not self.classes.contains(cn) or not self._is_rc_class(cn) or self.classes.get(cn).generics.len > 0: return false
-        if self.class_method_exists(cn, "free") or self.class_method_exists(cn, "dispose"): return false
+        if self.class_has_free(cn): return false
         if b as usize == 0 as usize or _is_invalid_ptr(b as usize): return false
         mut i = 0
         while i < b.stmts.len:
@@ -7373,6 +7479,11 @@ extend Sema:
         mut ori = 0
         while ori < orets.len:
             mut orv = orets.get(ori)
+            # the return elaboration's temporary (`_trretN = Some(s)`; drops; `return _trretN`): judge its value
+            match orv.read():
+                case HirExpr.EIdent(rtn, _, _):
+                    if rtn.starts_with("_trret"): orv = self._opt_find_let_init(of.body, rtn)
+                case _: pass
             if not self._opt_none_val(orv) and not self._opt_some_ctor(orv) and not self._opt_bare_some(orv): return
             ori = ori + 1
         self.fn_coll_fresh.insert("@optc:" + key, true)
@@ -8035,7 +8146,7 @@ extend Sema:
                 case HirStmt.SLet(ln, _, _, _, _, _, lv):
                     if lv as usize != 0 as usize and not _is_invalid_ptr(lv as usize) and not ln.starts_with("_"):
                         mut cn = hir_expr_type(lv).name
-                        if self.classes.contains(cn) and self._is_rc_class(cn) and self.classes.get(cn).generics.len == 0 and not self.class_method_exists(cn, "free") and not self.class_method_exists(cn, "dispose"):
+                        if self.classes.contains(cn) and self._is_rc_class(cn) and self.classes.get(cn).generics.len == 0 and not self.class_has_free(cn):
                             # (a `break`/`continue` leaving this block would skip the scope-exit release: not covered)
                             if not self._is_fresh_owned_producer(lv, cn) and self._ident_rebound_fresh(fbody, ln, cn) and not self._blk_has_loop_exit(b): hp.ret_owned_locals.push(key + "|" + ln + "|" + cn)
                 case HirStmt.SIf(_, tb, eb):
@@ -8308,6 +8419,65 @@ extend Sema:
                             bpj3 = bpj3 + 1
                     bmi = bmi + 1
             bci = bci + 1
+        # `@keep:` -- parameters that are only stored with a reference of their own (generic classes
+        # included: the rule is purely about the template's body). Not for overridable methods.
+        mut kci = 0
+        while kci < hp.classes.len:
+            mut kc = hp.classes.get(kci)
+            mut ksub = false
+            mut kcj = 0
+            while kcj < hp.classes.len:
+                mut kbi = 0
+                while kbi < hp.classes.get(kcj).base_classes.len:
+                    if hp.classes.get(kcj).base_classes.get(kbi) == kc.name: ksub = true
+                    kbi = kbi + 1
+                kcj = kcj + 1
+            mut kmi = 0
+            while not ksub and kmi < kc.methods.len:
+                mut km = kc.methods.get(kmi)
+                mut kn = 0
+                mut kmj = 0
+                while kmj < kc.methods.len:
+                    if kc.methods.get(kmj).name == km.name: kn = kn + 1
+                    kmj = kmj + 1
+                if kn == 1 and not km.is_async and not km.is_extern and km.decorators.len == 0 and km.params.len > 1 and km.params.get(0).name == "self":
+                    mut kpj = 1
+                    while kpj < km.params.len:
+                        if self._retain_only_def_param(km, kpj): hp.borrow_params.push("@keep:" + kc.name + "." + km.name + "#" + (kpj - 1).to_str())
+                        kpj = kpj + 1
+                kmi = kmi + 1
+            kci = kci + 1
+
+    # A `def` parameter whose only use is `self.<field>.append(p)` on a `List[def]` field: the list
+    # takes its own reference and nothing else sees the value, so a lambda literal handed to it can be
+    # released by the caller after the statement. Deliberately narrow (a raw store such as `Vec.push`
+    # keeps no reference): any other mention of the parameter rejects it.
+    pub def _retain_only_def_param(self, f: HirFunction, pi: int) -> bool:
+        if f.params.get(pi).ty.name != "def": return false
+        mut pn = f.params.get(pi).name
+        mut appends = 0
+        mut i = 0
+        while i < f.body.stmts.len:
+            mut st = f.body.stmts.get(i)
+            if self._om_stmt_mentions(st, pn):
+                if not self._is_self_fnlist_append(st, pn): return false
+                appends = appends + 1
+            i = i + 1
+        return appends > 0
+
+    pub def _is_self_fnlist_append(self, st: Pointer[HirStmt], pn: str) -> bool:
+        match st.read():
+            case HirStmt.SExpr(e):
+                match e.read():
+                    case HirExpr.EMethodCall(recv, m, args, _):
+                        if m != "append" or args.len != 1 or not self._pc_is_ident(args.get(0), pn): return false
+                        mut rt = hir_expr_type(recv)
+                        if rt.name != "List" or rt.args.len != 1 or rt.args.get(0).read().name != "def": return false
+                        match recv.read():
+                            case HirExpr.EPropAccess(o, _, _): return self._pc_is_ident(o, "self")
+                            case _: return false
+                    case _: return false
+            case _: return false
 
     pub def _pc_fixpoint(self, hp: HirProgram):
         mut keys = Vec[str].init(64)
@@ -8926,7 +9096,7 @@ extend Sema:
                             if not _gd_consumed and self._gen_mark_drops(b, nm, cn) == 0:
                                 add_names.push(nm)
                                 add_cls.push(cn + "#gen")
-                    elif cn == "Thread" and self._thread_spawn_val(val):
+                    elif self._thread_spawn_val(val):
                         # `mut t: Thread = Thread.spawn(..)` used only as a receiver (`t.join()`): the handle
                         # is freed at scope exit once joined (_tr_threadobj_release).
                         if not self._block_has_drop_or_reassign(b, nm) and not self._coll_name_assigned_deep(b, nm, true):
@@ -8937,7 +9107,7 @@ extend Sema:
                             self.pc_strict = false
                             if not _th_consumed:
                                 add_names.push(nm)
-                                add_cls.push(cn)
+                                add_cls.push("Thread")
                     elif cn == "Shared" and self._shared_fresh_val(val):
                         # A local holding the strong handle `Shared[T].init(..)` / `x.clone()` created:
                         # release it at scope exit unless something takes the handle over.
@@ -9917,6 +10087,24 @@ extend Sema:
                     # `raise` in a `throws` function returns `Err` (a function exit): release `nm` first, unless the
                     # raised expression still reads it.
                     if self.cur_fn_throws and rzv as usize != 0 as usize: want_drop = self._term_expr_ok(rzv, nm)
+                    if not want_drop and self.cur_fn_throws and cn == "Result" and self._raise_err_of(rzv, nm):
+                        # `raise(nm.err)`: copy the message first, then release nm and raise the copy
+                        mut ety = hir_expr_type(rzv)
+                        self.do_temp_ctr = self.do_temp_ctr + 1
+                        mut etn = "_trraise" + self.do_temp_ctr.to_str()
+                        b.stmts.remove(k)
+                        mut rtail = Vec[Pointer[HirStmt]].init(2)
+                        while b.stmts.len > k:
+                            rtail.push(b.stmts.get(k))
+                            b.stmts.remove(k)
+                        b.stmts.push(box_hirstmt(HirStmt.SLet(etn, Ownership.Own, false, false, false, ety, rzv)))
+                        b.stmts.push(box_hirstmt(HirStmt.SRaise(box_hirexpr(HirExpr.EIdent(etn, ety, false)))))
+                        mut rti = 0
+                        while rti < rtail.len:
+                            b.stmts.push(rtail.get(rti))
+                            rti = rti + 1
+                        k = k + 1
+                        want_drop = true
                 case HirStmt.SBreak(bv):
                     if loop_depth == 0: want_drop = self._term_expr_ok(bv, nm)
                 case HirStmt.SContinue:
@@ -10004,6 +10192,15 @@ extend Sema:
         if rt.args.len == 0 or not self._is_builtin_coll_ty(rt): return false
         return self._ret_user_call_shape(rv)
 
+    # `return C.from_x(s)?` with a plain refcounted class result.
+    pub def _ret_try_obj_call(self, rv: Pointer[HirExpr]) -> bool:
+        if rv as usize == 0 as usize or _is_invalid_ptr(rv as usize): return false
+        match rv.read():
+            case HirExpr.ETryExpr(inner, ok_ty):
+                if ok_ty as usize == 0 as usize or ok_ty.is_borrow or ok_ty.name == "" or not self._opt_obj_class_ok(ok_ty.name): return false
+                return self._ret_user_call_shape(inner)
+            case _: return false
+
     pub def _ret_user_call_shape(self, rv: Pointer[HirExpr]) -> bool:
         match rv.read():
             case HirExpr.EMethodCall(recv, m, margs, mbt):
@@ -10073,7 +10270,7 @@ extend Sema:
         if t.args.len > 0 and self._is_builtin_coll_ty(t): return true
         if t.args.len != 0 or not self.classes.contains(t.name) or not self._is_rc_class(t.name): return false
         if self.classes.get(t.name).generics.len > 0: return false
-        if self.class_method_exists(t.name, "free") or self.class_method_exists(t.name, "dispose"): return false
+        if self.class_has_free(t.name): return false
         return true
 
     # `(nm, <scalars>)` / `Result.Ok(nm)` / `Err(nm)` for a collection local nm: the tuple / Result
@@ -10104,6 +10301,23 @@ extend Sema:
                     else: return false
                     i = i + 1
                 return true
+            case _: return false
+
+    pub def _ret_str_ctor(self, rv: Pointer[HirExpr]) -> bool:
+        if rv as usize == 0 as usize or _is_invalid_ptr(rv as usize): return false
+        mut arg = Pointer[HirExpr](0)
+        match rv.read():
+            case HirExpr.ECall(rc, ras, _):
+                if ras.len == 1 and (self._pc_is_ident(rc, "Some") or self._pc_is_ident(rc, "Ok") or self._pc_is_ident(rc, "Err")): arg = ras.get(0)
+            case HirExpr.EMethodCall(ro, rm, ras2, _):
+                if ras2.len == 1 and (((rm == "Ok" or rm == "Err") and self._pc_is_ident(ro, "Result")) or (rm == "Some" and self._pc_is_ident(ro, "Option"))): arg = ras2.get(0)
+            case _: pass
+        if arg as usize == 0 as usize: return false
+        mut rn = hir_expr_type(rv).name
+        if rn != "Option" and rn != "Result": return false
+        if hir_expr_type(arg).name != "str" or hir_expr_type(arg).is_borrow: return false
+        match arg.read():
+            case HirExpr.EIdent(_, _, _): return true
             case _: return false
 
     pub def _ret_tuple_scalar_reads(self, rv: Pointer[HirExpr], nm: str) -> bool:
@@ -10163,11 +10377,11 @@ extend Sema:
                     case _: return ""
                 mut ot = hir_expr_type(po)
                 if ot as usize == 0 as usize or ot.is_borrow or ot.args.len != 0: return ""
-                if not self._is_rc_class(ot.name) or self.class_has_free(ot.name) or self.class_method_exists(ot.name, "dispose"): return ""
+                if not self._is_rc_class(ot.name) or self.class_has_free(ot.name): return ""
                 if self.classes.get(ot.name).generics.len > 0: return ""
                 mut pt = hir_expr_type(rv)
                 if pt as usize == 0 as usize or pt.is_borrow or pt.args.len != 0: return ""
-                if not self._is_rc_class(pt.name) or self.class_has_free(pt.name) or self.class_method_exists(pt.name, "dispose"): return ""
+                if not self._is_rc_class(pt.name) or self.class_has_free(pt.name): return ""
                 if self.classes.get(pt.name).generics.len > 0: return ""
                 return rn
             case _: return ""
@@ -10348,12 +10562,26 @@ extend Sema:
 
     # A `return` / `break` value expression that does not read `nm` (dropping first would read freed memory).
     # A `raise` payload that is a freshly built `str`: an f-string, or a call whose `str` result is owned.
+    # `nm.err` where `nm` is a Result local and the field is a str.
+    pub def _raise_err_of(self, rv: Pointer[HirExpr], nm: str) -> bool:
+        if rv as usize == 0 as usize or _is_invalid_ptr(rv as usize): return false
+        if hir_expr_type(rv).name != "str": return false
+        match rv.read():
+            case HirExpr.EPropAccess(ro, rp, _): return rp == "err" and self._pc_is_ident(ro, nm) and hir_expr_type(ro).name == "Result"
+            case _: return false
+
     pub def _raise_fresh_str(self, rv: Pointer[HirExpr]) -> bool:
         if rv as usize == 0 as usize or _is_invalid_ptr(rv as usize): return false
         mut rt = hir_expr_type(rv)
         if rt as usize == 0 as usize or rt.is_borrow or rt.name != "str": return false
         match rv.read():
             case HirExpr.EFString(_, _): return true
+            # `raise(r.err)`: the temporary takes its own reference, so `r` is released on this path too
+            case HirExpr.EPropAccess(ro, rp, _):
+                if rp != "err": return false
+                match ro.read():
+                    case HirExpr.EIdent(_, _, _): return hir_expr_type(ro).name == "Result"
+                    case _: return false
             case HirExpr.ECall(rc, _, _):
                 if rc as usize == 0 as usize: return false
                 match rc.read():
@@ -10530,6 +10758,20 @@ extend Sema:
                 if term_refs.get(tri) == nm: nm_referenced = true
                 tri = tri + 1
             if nm_referenced:
+                # `raise(r.err)`: copy the message (the temporary takes its own reference), release `r`,
+                # raise the copy
+                if cn == "Result" and self._raise_err_of(term_val, nm):
+                    match last.read():
+                        case HirStmt.SRaise(_):
+                            mut ety = hir_expr_type(term_val)
+                            self.do_temp_ctr = self.do_temp_ctr + 1
+                            mut etn = "_trraise" + self.do_temp_ctr.to_str()
+                            b.stmts.remove(n - 1)
+                            b.stmts.push(box_hirstmt(HirStmt.SLet(etn, Ownership.Own, false, false, false, ety, term_val)))
+                            b.stmts.push(drop)
+                            b.stmts.push(box_hirstmt(HirStmt.SRaise(box_hirexpr(HirExpr.EIdent(etn, ety, false)))))
+                        case _: pass
+                    return
                 # `return (nm, k)` / `return Ok(nm)`: the tuple / Result takes its own reference to the
                 # collection, so build it into a temporary, release nm, then return the temporary.
                 if (cn.ends_with("#rc") and (self._ret_elab_coll(term_val, nm) or self._ret_call_borrows(term_val, nm))) or (cn == "Result" and self._ret_call_borrows(term_val, nm)) or self._ret_scalar_ctor(term_val) or self._ret_tuple_scalar_reads(term_val, nm):
@@ -12222,7 +12464,7 @@ extend Sema:
             if not self.classes.get(cn).is_class:
                 self.dtor_error("[D-1] value type '" + cn + "' cannot have a '__del__': a value type is copied, not reference-counted, so there is no single moment it dies.\n      FIX: make it a plain (heap) class, or give it an explicit close() method.")
             elif self.class_has_free(cn):
-                self.dtor_error("[D-1] class '" + cn + "' has both '__del__' and a manual free()/dispose(): a class with free()/dispose() is managed by hand, so '__del__' would never run.\n      FIX: move the cleanup into '__del__' and remove free()/dispose(), or keep the manual method and drop '__del__'.")
+                self.dtor_error("[D-1] class '" + cn + "' has both '__del__' and a manual free() (or a dispose() that frees the instance or one of its fields by hand): such a class is managed by hand, so '__del__' would never run.\n      FIX: move the cleanup into '__del__' and remove the manual method, or make dispose() release only native handles (idempotently) so the class stays refcounted and '__del__' can call it.")
         mut locals = Vec[str].init(8)
         self.dtor_scan_block(f.body, cn, 0, locals)
         self.current_line = sv_line
@@ -13155,12 +13397,16 @@ extend Sema:
                                         # A class result of a compiled user call (`return p.parse()`) is a reference of its own
                                         # (every non-`-> ref` function hands back +1), so it is computed first too.
                                         mut ret_is_obj_val = self._ret_user_obj_call(prim_ret) or self._ret_user_coll_call(prim_ret)
+                                        if not ret_is_obj_val: ret_is_obj_val = self._ret_try_obj_call(prim_ret)
                                         mut ret_res_nm = self._ret_result_payload_name(prim_ret)
                                         if ret_res_nm == "": ret_res_nm = self._ret_obj_field_read_name(prim_ret)
                                         mut ret_scalar_call = self._ret_scalar_arg_call(prim_ret)
                                         # `return (s, n)`: a tuple literal of str locals / scalars takes its own reference to each
                                         # str element (it is retained into the tuple), so the locals are released after it is built
                                         if self._ret_tuple_str_scalar_lit(prim_ret): ret_scalar_call = true
+                                        # `return Some(s)` / `Ok(s)` / `Err(s)` of a str name: the box retains its own
+                                        # reference, so the local is released after the value is built
+                                        if self._ret_str_ctor(prim_ret): ret_scalar_call = true
                                         if ((ret_is_str_val or ret_is_obj_val or ret_res_nm != "" or ret_scalar_call or self.is_primitive_name(prim_ty.name)) and prim_ty.name != "void" and prim_ty.name != "None" and prim_ty.name != "lambda") or self._ret_scalar_ctor(prim_ret):
                                             mut all_drops = HirBlock.init()
                                             self.append_drops_from_excl_multi(all_drops, ret_from, Vec[str].init(1))
@@ -13239,7 +13485,8 @@ extend Sema:
                                             while rzk < rz_excl.len:
                                                 if rz_excl.get(rzk) == rzn: rz_was = true
                                                 rzk = rzk + 1
-                                            if rz_was and not self._early_exit_drop_ok(rzt): rz_keep = false
+                                            # (`raise(r.err)`: `r` is released like on the `return r.ok` path)
+                                            if rz_was and not self._early_exit_drop_ok(rzt) and not self._raise_err_of(rz_expr, rzn): rz_keep = false
                                         case _: pass
                                     if rz_keep: rz_pre.push(rzd)
                                     rzi = rzi + 1
@@ -13665,7 +13912,7 @@ extend Sema:
                         mut pc_cont_sym = self.resolve(pc_cont_nm)
                         mut pc_cont_ty = pc_cont_sym.ty.read()
                         mut pc_ctn = pc_cont_ty.name
-                        if pc_ctn == "Mutex" or pc_ctn == "RwLock":
+                        if (pc_ctn == "Mutex" or pc_ctn == "RwLock") and hir_expr_type(hval).name != "str":
                             # `mut x = mutex.get()` / `rwlock.get()` BORROWS the guarded
                             # value — the lock OWNS it. Auto-dropping x would free the
                             # guarded content (e.g. Dict_free_objval on a Mutex[Map]'s Map,
@@ -14006,6 +14253,10 @@ extend Sema:
                                 # (a `str` local is released at scope exit) on the target's type.
                                 if hir_expr_type(htgt).name == "void" or hir_expr_type(htgt).name == "":
                                     htgt = box_hirexpr(HirExpr.EIdent(sa_decl_name, hir_expr_type(hv), false))
+                                # `t = Thread.spawn(..)` declares `t`: emit the declaration form, so the
+                                # handle gets the same scope-exit release as `mut t = Thread.spawn(..)`
+                                if self._thread_spawn_val(hv):
+                                    return box_hirstmt(HirStmt.SLet(sa_decl_name, Ownership.Own, false, false, false, hir_expr_type(hv), hv))
                             elif self.scopes.len > 0 and self.is_global_not_local(sa_decl_name) and not sa_existing.is_mut:
                                 # Inside a function, assigning to a name that only
                                 # exists as an IMMUTABLE global introduces a fresh

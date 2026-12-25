@@ -382,6 +382,11 @@ extend FftPlan:
     pub def forward(self, z: List[float]) throws str -> List[float]: return self.execute(z, false, 1.0)?
     pub def inverse(self, z: List[float]) throws str -> List[float]: return self.execute(z, true, 1.0 / (self.n as float))?
 
+    # Released automatically when the last reference goes away; dispose() is idempotent, so an
+    # explicit early dispose() followed by this is safe.
+    def __del__(self):
+        self.dispose()
+
     pub def dispose(self):
         if _null_check(self.handle):
             unsafe:
@@ -427,6 +432,11 @@ extend RfftPlan:
             # SAFETY: FFI call; every Pointer argument is a live buffer / str of at least the length passed with it.
             trc_rfft_c2r(self.handle, ip, op, 1.0 / (self.n as float))
         return out
+
+    # Released automatically when the last reference goes away; dispose() is idempotent, so an
+    # explicit early dispose() followed by this is safe.
+    def __del__(self):
+        self.dispose()
 
     pub def dispose(self):
         if _null_check(self.handle):

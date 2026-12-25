@@ -35,6 +35,21 @@ jobs:
       - name: Project metrics (std strict-clean share, leak allowlist size, corpus sizes; a report)
         run: bash scripts/project_metrics.sh
 
+  # G-50: the mechanized core (proof/, Lean 4, core library only) must keep checking with no sorry/admit/axiom.
+  lean-proof:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lean 4.15.0 (release tarball)
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/lean.tar.zst" https://github.com/leanprover/lean4/releases/download/v4.15.0/lean-4.15.0-linux.tar.zst
+          mkdir -p "$RUNNER_TEMP/lean" && tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP/lean"
+          echo "$RUNNER_TEMP/lean/lean-4.15.0-linux/bin" >> "$GITHUB_PATH"
+      - name: Check the proofs (clean build, axioms, no sorry/admit/axiom)
+        run: sh proof/check.sh
+
   bootstrap-fixpoint:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest

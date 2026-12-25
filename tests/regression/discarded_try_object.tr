@@ -1,0 +1,38 @@
+# Regression: `obj.method()?` as a statement leaked the instance in the Ok payload (the call hands
+# back a reference of its own, which `x = f()?` would own and release).
+from std.test import TestRunner
+
+class Info:
+    pub code: int
+
+class Job:
+    pub last: Info
+
+extend Job:
+    pub def wait(self) throws str -> Info:
+        return self.last
+
+    pub def fresh(self) throws str -> Info:
+        mut i = Info()
+        i.code = 9
+        return i
+
+def run(t: TestRunner) throws str -> bool:
+    mut j = Job()
+    mut i = Info()
+    i.code = 7
+    j.last = i
+    mut k = 0
+    while k < 3:
+        j.wait()?
+        j.fresh()?
+        k = k + 1
+    t.assert_eq_int(j.last.code, 7, "the field keeps its own reference")
+    t.assert_eq_int(i.code, 7, "the local keeps its own reference")
+    return true
+
+def main():
+    mut t = TestRunner.init("discarded_try_object")
+    mut r: Result[bool, str] = run(t)
+    t.assert_true(r.is_ok, "no error")
+    t.summary()

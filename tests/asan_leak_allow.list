@@ -17,8 +17,6 @@
 # A test must NOT be added here to hide a regression in a clean test: the clean set is
 # tests/asan_clean.list and is gated in CI.  Remove a line when its test becomes leak-free.
 02_collections
-105_crypto_modern
-106_x509_tls
 107_http2
 110_argparse_shlex
 112_decimal_rational
@@ -26,9 +24,7 @@
 114_image2
 116_mail_dns
 117_pdf
-120_subprocess
 121_tz
-123_mime
 124_email
 125_fft
 128_http_compress
@@ -46,12 +42,9 @@
 142_grpc
 143_mqtt
 146_geo
-147_kv
 148_otel
 151_compiler_fixes3
-30_regex
 33_csv
-34_xml
 37_btree
 46_gzip_tar
 47_text
@@ -59,13 +52,11 @@
 54_async_sched
 57_net_https
 58_cache
-59_events
 71_http_client
 73_protobuf_cron
 84_free_class_move
-chan_str_tuple_fstring
-mutex_inferred_str_payload
 126_compress2
 175_user_free_drops
-334_kat_nist_rfc_ciphers
 option_some_local_alias
+# dict_bare_get_str: the values of a bare `Dict` are untyped boxes nothing frees (the test guards a use-after-free).
+dict_bare_get_str

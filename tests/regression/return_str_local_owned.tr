@@ -1,0 +1,64 @@
+# A str local read by a return: the returned value takes its own reference and the local is released.
+# - `return Option.Some(s)` / `Some(s)` / `Result.Ok(s)` (the box retains; the local leaked before)
+# - a `?` exit after `mut s = f()?` when `s` is later only read by `return C.g(s)?`
+# - `return C.from(s)?` with a class result
+from std.test import TestRunner
+
+class Box:
+    text: str
+
+extend Box:
+    pub def parse(s: str) throws str -> Box:
+        if s.len() == 0: raise("empty")
+        mut b = Box()
+        b.text = s
+        return b
+
+    pub def join(a: str, s: str) throws str -> str:
+        if a.len() > 1: raise("too long")
+        return a + s
+
+def mk(n: int) throws str -> str:
+    return f"v{n}"
+
+def some_local(n: int) -> Option[str]:
+    if n < 0: return Option.None
+    mut p = f"some{n}"
+    return Option.Some(p)
+
+def ok_local(n: int) -> Result[str, str]:
+    mut p = f"ok{n}"
+    return Result.Ok(p)
+
+def joined(a: str) throws str -> str:
+    mut s = mk(7)?
+    return Box.join(a, s)?
+
+def boxed(n: int) throws str -> Box:
+    mut s = mk(n)?
+    return Box.parse(s)?
+
+def main():
+    mut t = TestRunner.init("return_str_local_owned")
+    mut i = 0
+    while i < 3:
+        mut o = some_local(i)
+        match o:
+            case Option.Some(v): t.assert_eq_str(v, f"some{i}", "Some(local)")
+            case Option.None: t.fail("expected Some")
+        match some_local(i):
+            case Option.Some(w): t.assert_eq_str(w, f"some{i}", "match on the call")
+            case Option.None: t.fail("expected Some")
+        mut r = ok_local(i)
+        t.assert_eq_str(r.ok, f"ok{i}", "Ok(local)")
+        match joined("a"):
+            case Result.Ok(j): t.assert_eq_str(j, "av7", "return C.g(s)?")
+            case Result.Err(e): t.fail(e)
+        match joined("long"):
+            case Result.Ok(j2): t.fail("must raise")
+            case Result.Err(e2): t.assert_eq_str(e2, "too long", "? exit releases the str local")
+        match boxed(i):
+            case Result.Ok(b): t.assert_eq_str(b.text, f"v{i}", "return C.from(s)? keeps the value")
+            case Result.Err(e3): t.fail(e3)
+        i = i + 1
+    t.summary()

@@ -710,7 +710,7 @@ The rules:
 | **Exceptions** | A `raise` that escapes `__del__` is `[D-3]` when it is visible in the body. At runtime an exception that escapes `__del__` (from a call) aborts the program with `fatal: exception escaped __del__ of class C`, like a throwing C++ destructor. A `try`/`except` *inside* `__del__` works normally. |
 | **Resurrection** | `__del__` must not store `self` anywhere that outlives the object (`keep.append(self)`, `other.field = self`, `Some(self)` into a field, `spawn f(self)`): `[D-2]`. A case the compiler cannot see is caught at runtime: a `--debug` build aborts with `[D-2] ... resurrected the object`; a release build prints a one-time warning and keeps the object alive forever (never freed, its fields never released), trading a leak for what would otherwise be a dangling reference. Taking a local copy (`me = self`) is fine. |
 | **Value types** | A `@value_type` class cannot have `__del__` (`[D-1]`): it is copied, so there is no single moment it dies. |
-| **`free()` / `dispose()`** | A class with a manual `free()`/`dispose()` is managed by hand and is not released by ARC, so it cannot also have `__del__` (`[D-1]`). Prefer `__del__` plus an idempotent `close()`. |
+| **`free()` / `dispose()`** | A class with a manual `free()` is managed by hand and is not released by ARC, so it cannot also have `__del__` (`[D-1]`). The same holds for a `dispose()` that frees the instance or one of its fields by hand (a cast of `self` / `self.f` to a pointer, or a `self.free()` call). A `dispose()` that only releases native handles (an FFI call on a `Pointer` field) is an ordinary early-cleanup method: the class stays refcounted, is released automatically, and may define `__del__` that calls the idempotent `dispose()` -- the std crypto/TLS/FFT handle classes do exactly that. |
 | **`Shared[T]` / `Weak[T]`** | `__del__` runs when the last strong `Shared[T]` handle drops. While it runs, `Weak[T].upgrade()` on the dying object already returns `None`. |
 | **Cycles** | An object kept alive by a strong reference cycle never reaches zero, so its `__del__` never runs. See below. |
 | **Backends** | C (default), LLVM and native all run `__del__` with the same order. The `--debug` cycle report and the runtime exception/resurrection checks are C-backend features. |
@@ -932,9 +932,15 @@ writing this kind of class yourself.
   `dispose()` (not `free()`) if instances are ever constructed locally,
   mutated, and returned — see [13 — Memory and Ownership] above and [Best
   Practices & Pitfalls #2](../dev/06_best_practices_pitfalls.md).
-- After calling `.free()`/`.dispose()` manually, do not use the value again —
-  the compiler does not track manual frees the way it tracks scope exits, so
-  use-after-free on a manually freed value is your responsibility to avoid.
+- After calling `.free()` (or a hand-managed `dispose()`) manually, do not use
+  the value again — the compiler does not track manual frees the way it tracks
+  scope exits, so use-after-free on a manually freed value is your
+  responsibility to avoid.
+- For a class that owns a native handle, prefer the Drop-style pattern the std
+  uses: an idempotent `dispose()` that frees the handle and nulls it (or clears
+  a `_live` flag), plus `def __del__(self): self.dispose()`. The object is then
+  released automatically when its last reference goes away, and an explicit
+  early `dispose()` is still safe.
 
 ---
 

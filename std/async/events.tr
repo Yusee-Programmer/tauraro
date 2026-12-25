@@ -59,7 +59,7 @@ from std.core.vec import Vec
 
 pub class Emitter[T]:
     pub ids:        Vec[int]            # listener id at index i
-    pub handlers:   Vec[def(T) -> void] # handler at index i
+    pub handlers:   List[def(T) -> void] # handler at index i (the list co-owns each closure)
     pub once_flags: Vec[bool]           # true if handler at index i auto-removes after firing
     pub next_id:    int                  # next listener id to hand out
 
@@ -67,7 +67,7 @@ extend Emitter[T]:
     pub def new() -> Emitter[T]:
         mut e = Emitter[T]()
         e.ids        = Vec[int].init(4)
-        e.handlers   = Vec[def(T) -> void].init(4)
+        e.handlers   = []
         e.once_flags = Vec[bool].init(4)
         e.next_id    = 1
         return e
@@ -77,7 +77,7 @@ extend Emitter[T]:
         mut id = self.next_id
         self.next_id = id + 1
         self.ids.push(id)
-        self.handlers.push(handler)
+        self.handlers.append(handler)
         self.once_flags.push(false)
         return id
 
@@ -89,7 +89,7 @@ extend Emitter[T]:
         mut id = self.next_id
         self.next_id = id + 1
         self.ids.push(id)
-        self.handlers.push(handler)
+        self.handlers.append(handler)
         self.once_flags.push(true)
         return id
 
@@ -114,13 +114,17 @@ extend Emitter[T]:
         # calls made BY a handler during this loop never affect which
         # handlers get called (or how many times) in this same pass.
         mut snap_ids   = self.ids.clone()
-        mut snap_hs    = self.handlers.clone()
+        mut snap_hs: List[def(T) -> void] = []
+        mut j = 0
+        while j < self.handlers.len:
+            snap_hs.append(self.handlers[j])
+            j = j + 1
         mut snap_once  = self.once_flags.clone()
 
         mut i = 0
         while i < snap_ids.len:
             mut id = snap_ids.get(i)
-            mut h  = snap_hs.get(i)
+            mut h  = snap_hs[i]
             mut is_once = snap_once.get(i)
             h(value)
             if is_once:

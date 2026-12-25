@@ -235,6 +235,11 @@ extend Certificate:
         mut d = self.public_key_der()
         return PKey.from_der(d)?
 
+    # Released automatically when the last reference goes away; dispose() is idempotent, so an
+    # explicit early dispose() followed by this is safe.
+    def __del__(self):
+        self.dispose()
+
     pub def dispose(self):
         if self._live:
             unsafe:
@@ -293,6 +298,11 @@ extend TrustStore:
             return trc_x509_store_count(self._h)
 
     pub def _handle(self) -> Pointer[char]: return self._h
+
+    # Released automatically when the last reference goes away; dispose() is idempotent, so an
+    # explicit early dispose() followed by this is safe.
+    def __del__(self):
+        self.dispose()
 
     pub def dispose(self):
         if not self._shared and not _x_null(self._h):

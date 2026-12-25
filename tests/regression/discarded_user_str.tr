@@ -1,0 +1,28 @@
+# Regression: a user method's `str` result used as a statement (`p.parse_name()`) was never
+# released (std Xml.parse leaked every closing-tag name).
+from std.test import TestRunner
+
+class P:
+    pub n: int
+    pub name: str
+
+extend P:
+    pub def next_word(self) -> str:
+        self.n = self.n + 1
+        return "w" + str(self.n)
+
+    pub def current(self) -> str:
+        return self.name
+
+def main():
+    mut t = TestRunner.init("discarded_user_str")
+    mut p = P()
+    p.name = "held" + str(1)
+    mut i = 0
+    while i < 4:
+        p.next_word()
+        p.current()
+        i = i + 1
+    t.assert_eq_int(p.n, 4, "calls ran")
+    t.assert_eq_str(p.name, "held1", "a returned field keeps its own reference")
+    t.summary()
