@@ -213,3 +213,11 @@ tests/lang/334_kat_nist_rfc_ciphers.tr
 tests/lang/30_regex.tr
 tests/regression/return_str_local_owned.tr
 tests/lang/106_x509_tls.tr
+tests/lang/113_tensor.tr
+tests/lang/117_pdf.tr
+tests/lang/121_tz.tr
+tests/lang/126_compress2.tr
+tests/lang/33_csv.tr
+tests/lang/46_gzip_tar.tr
+tests/lang/73_protobuf_cron.tr
+tests/regression/leak_forward_results.tr

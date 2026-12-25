@@ -1,0 +1,113 @@
+# Ownership rules that used to leak (scripts/asan_check.sh with LEAKS=1 keeps this file clean):
+# thin forwarding wrappers, `.ok` read off a temporary Result, a Result local rebound, a `str` / list
+# `?` statement, a `?` nested in a field store, `return rows.get(i)` of a `str` list, and a list lent
+# to C through `xs as Pointer[..]`.
+extern "C":
+    def memcmp(a: Pointer[float], b: Pointer[float], n: int) -> int
+
+class Box:
+    pub data: List[int]
+extend Box:
+    pub def init() -> Box:
+        mut b = Box()
+        b.data = [1, 2, 3]
+        return b
+    pub def free(self):
+        self.data.free()
+
+def pair(b: Box, k: int) -> (int, int): return (b.data.len, k)
+def pair_fwd(b: Box) -> (int, int): return pair(b, 1)
+def keep_free_class():
+    mut b = Box.init()
+    print(pair_fwd(b))
+    mut t = pair_fwd(b)
+    print(t)
+
+class Parser:
+    pub rows: List[List[str]]
+    pub at: int
+    pub name: str
+extend Parser:
+    pub def text(self) throws str -> str:
+        if self.at < 0: raise("negative " + self.at.to_str())
+        return "ok " + self.at.to_str()
+    pub def nums(self) throws str -> List[int]:
+        mut o = [self.at]
+        return o
+    pub def me(self) throws str -> Box:
+        return Box.init()
+    pub def cell(self, i: int) -> str:
+        mut r = self.rows.get(0)
+        if i >= r.len: return ""
+        return r.get(i)
+    pub def width(self) throws str:
+        self.at = self.at + 0 * self.text()?.len()
+        self.text()?
+        self.nums()?
+
+def results(p: Parser) -> int:
+    mut first = p.text().ok
+    mut nums = p.nums().ok
+    mut n = first.len() + nums.len
+    mut s: str = ""
+    s = p.text().ok
+    mut r: Result[str, str] = p.text()
+    p.at = -1
+    mut i = 0
+    while i < 4:
+        r = p.text()
+        n = n + r.err.len()
+        i = i + 1
+    mut held = r.err
+    r = p.text()
+    p.at = 2
+    r = p.text()
+    return n + s.len() + held.len() + r.ok.len()
+
+def field_store(p: Parser) -> int:
+    mut bad: Result[bool, str] = run_width(p)
+    p.at = -1
+    mut worse: Result[bool, str] = run_width(p)
+    p.at = 2
+    return 1
+
+def run_width(p: Parser) throws str -> bool:
+    p.width()?
+    return true
+
+def inner(xs: List[float]) throws str -> List[float]:
+    mut ip = xs as Pointer[float]
+    mut out = [0.0]
+    unsafe:
+        if memcmp(ip, ip, 0) != 0: raise("never")
+    out[0] = xs[0]
+    return out
+
+def outer(xs: List[float]) throws str -> List[float]: return inner(xs)?
+
+def make(n: int) -> List[float]:
+    mut xs = [1.5]
+    xs.append(n as float)
+    return xs
+
+def lend() throws str:
+    print(outer(make(1))?.len)
+    mut a = outer(make(2))?
+    print(a[0])
+
+def main():
+    keep_free_class()
+    mut p = Parser()
+    p.at = 3
+    p.name = "n"
+    mut row = ["a" + 1.to_str(), "b" + 2.to_str()]
+    p.rows = [row]
+    print(p.cell(0) + p.cell(1) + p.cell(9))
+    print(results(p))
+    print(field_store(p))
+    mut l: Result[bool, str] = run_lend()
+    print("done")
+
+def run_lend() throws str -> bool:
+    lend()?
+    return true

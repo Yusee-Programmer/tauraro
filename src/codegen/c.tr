@@ -970,6 +970,12 @@ pub class CGenerator:
             case HirStmt.SAssign(t, v):
                 match t.read():
                     case HirExpr.EIdent(_, _, _): pass
+                    # `obj.f = g(x.h()?)`: the Err exit leaves before the store, so the names are judged by the
+                    # value alone (a `?` nested in a field store used to skip every live local's release)
+                    case HirExpr.EPropAccess(to, _, _):
+                        match to.read():
+                            case HirExpr.EIdent(_, _, _): pass
+                            case _: return false
                     case _: return false
                 return self._qr_scan(v, false, bad)
             case HirStmt.SReturn(v): return self._qr_scan(v, false, bad)
@@ -7712,6 +7718,22 @@ pub class CGenerator:
                     if self._gen_ret_is_coll(call_ty):
                         return "((" + self.type_to_c(call_ty) + ")_tr_coll_retain(" + _gr_v + "))"
                     return _gr_v
+                # `r = f(..)` over an owned Result local (sema rebind_result_locals): release the old payloads
+                if _kl_n == "_tr_res_rebind" and args.len == 2:
+                    match args.get(0).read():
+                        case HirExpr.EIdent(_rrn, _, _):
+                            if self.coll_local_sfx.contains("@res:" + _rrn):
+                                mut _rrk = self.coll_local_sfx.get("@res:" + _rrn)
+                                mut _rrbar = _rrk.find("|")
+                                mut _rrv = _safe_c_varname(_rrn)
+                                mut _rrok = self.payload_free_stmt(_rrv + ".data.Ok.val", _rrk.slice(0, _rrbar))
+                                mut _rrer = self.payload_free_stmt(_rrv + ".data.Err.err", _rrk.slice(_rrbar + 1, _rrk.len()))
+                                if self.coll_local_ty.contains("@res0:" + _rrn): _rrok = self.coll_release_stmt(_rrv + ".data.Ok.val", self.coll_local_ty.get("@res0:" + _rrn))
+                                if self.coll_local_ty.contains("@res1:" + _rrn): _rrer = self.coll_release_stmt(_rrv + ".data.Err.err", self.coll_local_ty.get("@res1:" + _rrn))
+                                mut _rrt = "_rrb" + self.next_temp()
+                                return "({ Result " + _rrt + " = (" + self.gen_expr(args.get(1)) + "); if (" + _rrv + ".tag == Result_Err) { " + _rrer + " } else { " + _rrok + " } " + _rrv + " = " + _rrt + "; })"
+                        case _: pass
+                    return "((void)(" + self.gen_expr(args.get(0)) + " = " + self.gen_expr(args.get(1)) + "))"
                 if _kl_n == "_tr_coll_retain" and args.len == 1:
                     return "((" + self.type_to_c(call_ty) + ")_tr_coll_retain(" + self.gen_expr(args.get(0)) + "))"
                 # OC-MIR Stage 7A, move at last use (sema proved the source is not mentioned afterwards): hand the
@@ -13153,6 +13175,12 @@ pub class CGenerator:
                             # (what `x = f()?` would own and release), and nothing binds it.
                             mut _dq_drop = self._discarded_try_drop(inner_try)
                             if _dq_drop != "": self.w(pad + "_tr_obj_release(" + tmp_qr + ".data.Ok.val, " + _dq_drop + ");\n")
+                            elif self._fresh_throws_result(inner_try):
+                                # `d.feed(x)?` as a statement: a `str` / collection Ok payload is the Result's own
+                                mut _dq_ty = hir_expr_type(e)
+                                if _is_str_type(self.resolve_generic_prim(_dq_ty.name)) or self._is_builtin_coll_tn(_dq_ty.name):
+                                    mut _dq_rel = self._res_payload_drop(tmp_qr + ".data.Ok.val", _dq_ty)
+                                    if _dq_rel != "": self.w(pad + _dq_rel + "\n")
                             return
                         case _: pass
                     # `doc.section(name)` as a statement: the call hands back a reference of its own

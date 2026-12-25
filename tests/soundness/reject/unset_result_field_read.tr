@@ -1,0 +1,11 @@
+# EXPECT: [I-2]
+# A `Result[T, E]` field left unset by a bare `Holder()` is zero-filled, which reads as Ok(NULL) (Result_Ok is
+# tag 0): `.ok.v` would dereference NULL. Reading it before it is set is rejected.
+pub class Node:
+    pub v: int
+pub class Holder:
+    pub r: Result[Node, str]
+def main():
+    mut h = Holder()
+    if h.r.is_ok:
+        print(h.r.ok.v)

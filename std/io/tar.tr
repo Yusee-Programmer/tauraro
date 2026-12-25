@@ -50,20 +50,11 @@ pub def TYPEFLAG_DIR() -> int:      return 53   # '5'
 def _push_octal(buf: mut ref ByteBuf, value: int, width: int):
     # width-1 octal digits + trailing NUL, per USTAR (e.g. 11 digits + '\0' for a 12-byte field).
     mut digits = width - 1
-    mut tmp = _tr_c_malloc(digits + 1)
-    mut v = value
-    mut i = digits - 1
-    unsafe:
-        while i >= 0:
-            mut d = v & 7
-            tmp.offset(i).write((48 + d) as char)   # '0' + d
-            v = v >> 3
-            i = i - 1
     mut j = 0
-    unsafe:
-        while j < digits:
-            buf.push_u8(tmp.offset(j).read() as int)
-            j = j + 1
+    while j < digits:
+        mut d = (value >> (3 * (digits - 1 - j))) & 7
+        buf.push_u8(48 + d)   # '0' + d, most significant digit first
+        j = j + 1
     buf.push_u8(0)   # trailing NUL terminates the octal field
 
 # Parse a NUL/space-terminated octal ASCII field of `width` bytes starting
@@ -223,19 +214,11 @@ extend TarWriter:
         # a NUL and a space (USTAR §"chksum" — NOT the generic NUL-only
         # octal-field terminator other fields use).
         mut digits = 6
-        mut tmp = _tr_c_malloc(digits)
-        mut v = sum
-        mut k = digits - 1
-        unsafe:
-            while k >= 0:
-                mut d = v & 7
-                tmp.offset(k).write((48 + d) as char)
-                v = v >> 3
-                k = k - 1
         unsafe:
             mut j = 0
             while j < digits:
-                hdr.data.offset(148 + j).write(tmp.offset(j).read())
+                mut d = (sum >> (3 * (digits - 1 - j))) & 7
+                hdr.data.offset(148 + j).write((48 + d) as char)
                 j = j + 1
             hdr.data.offset(154).write(0 as char)     # NUL
             hdr.data.offset(155).write(32 as char)     # ' '

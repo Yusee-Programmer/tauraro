@@ -68,7 +68,7 @@ category, with its cause, a triggering example, and the fix.
 | [S-2] | Shared | A strong-ownership **cycle** among reference-counted classes (would leak). Break it with `Pointer[T]` or `Weak[T]` (non-owning edges), or make tree edges `Box[T]` (unique owners). `--strict` only |
 | [S-3] | Shared | A `Box[T]` (unique owner) is given a value that is still owned elsewhere: a field / element read, a `ref` borrow or a `.clone()`. `--strict` only |
 | [I-1] | Interface / Init | (1) `implements` an undefined interface; (2) variable used before assignment |
-| [I-2] | Interface / Init | (1) Class missing an interface method; (2) variable not initialized on all paths; (3) collection / class-typed field used before it is set |
+| [I-2] | Interface / Init | (1) Class missing an interface method; (2) variable not initialized on all paths; (3) collection / class-typed / `Result` field used before it is set (an unset `Result` field would read as `Ok(NULL)`; an unset `Option` field reads as `None`) |
 | [I-3] | Interface | Method signature doesn't match the interface |
 | [L-1] | Lifetime | Local pointer may not outlive its function (returned, or stored into a parameter / field / global / container / out-pointer) |
 | [P-1] | Unsafe | `.write()` on a `Pointer` outside `unsafe:` |

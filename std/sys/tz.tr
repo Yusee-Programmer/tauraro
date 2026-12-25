@@ -163,6 +163,14 @@ pub def tz_format_offset(offset_seconds: int) -> str:
 
 # ── POSIX TZ rule strings ────────────────────────────────────────────────────
 
+# One ",start[/time]" or ",end[/time]" date of a rule.
+class _TzDate:
+    pub kind: int
+    pub a:    int
+    pub b:    int
+    pub c:    int
+    pub time: int
+
 class _TzPx:
     pub s: str
     pub i: int
@@ -231,8 +239,8 @@ extend _TzPx:
                 total = total + sec
         return sign * total
 
-    # One ",start[/time]" or ",end[/time]" date: [kind, a, b, c, time].
-    pub def rule_date(self) throws str -> List[int]:
+    # One ",start[/time]" or ",end[/time]" date.
+    pub def rule_date(self) throws str -> _TzDate:
         mut c = self.peek()
         mut kind = 0
         mut a = 0
@@ -259,7 +267,12 @@ extend _TzPx:
         if self.peek() == 47:   # '/'
             self.i = self.i + 1
             t = self.hms(167)?
-        mut r: List[int] = [kind, a, b, d, t]
+        mut r = _TzDate()
+        r.kind = kind
+        r.a = a
+        r.b = b
+        r.c = d
+        r.time = t
         return r
 
 # A parsed POSIX TZ rule: standard time, optional daylight time and the two
@@ -325,16 +338,16 @@ extend TzRule:
         px.expect(44, "','")?
         mut en = px.rule_date()?
         if px.peek() != -1: raise(f"TZ string '{s}': trailing characters at offset {px.i}")
-        r.s_kind = st[0]
-        r.s_a = st[1]
-        r.s_b = st[2]
-        r.s_c = st[3]
-        r.s_time = st[4]
-        r.e_kind = en[0]
-        r.e_a = en[1]
-        r.e_b = en[2]
-        r.e_c = en[3]
-        r.e_time = en[4]
+        r.s_kind = st.kind
+        r.s_a = st.a
+        r.s_b = st.b
+        r.s_c = st.c
+        r.s_time = st.time
+        r.e_kind = en.kind
+        r.e_a = en.a
+        r.e_b = en.b
+        r.e_c = en.c
+        r.e_time = en.time
         return r
 
     # Naive local seconds (date + rule time, in the zone's wall clock) of a
