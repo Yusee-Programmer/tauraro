@@ -1,0 +1,54 @@
+# Temporaries read through: `f()[i].field`, `f().get(i).field`, `Cls.init().field` in a comparison or
+# a call without a result, `return l[i]` of a local list, and a dict-key str read by the return value.
+from std.test import TestRunner
+
+class It:
+    pub name: str
+    pub n: int
+    pub def init(k: int) -> It:
+        mut x = It()
+        x.name = "item-" + k.to_str()
+        x.n = k
+        return x
+
+class Store:
+    pub index: Dict[str, int]
+    pub items: List[It]
+
+def make() -> List[It]:
+    mut l: List[It] = []
+    l.append(It.init(1))
+    return l
+
+def first() throws str -> It:
+    mut l = make()
+    if len(l) == 0: raise("empty")
+    return l[0]
+
+def key_of(k: int) -> str:
+    return "k" + k.to_str()
+
+def lookup(s: Store, k: int) throws str -> It:
+    mut key = key_of(k)
+    if s.index.contains(key):
+        return s.items.get(s.index.get(key))
+    raise("missing")
+
+def main():
+    mut t = TestRunner.init("fresh_list_elem_field")
+    t.assert_eq_int(make()[0].n, 1, "scalar of an element")
+    t.assert_eq_int(make().get(0).n, 1, "scalar through get")
+    t.assert_true(make()[0].name == "item-1", "str compared")
+    t.assert_eq_str(make().get(0).name, "item-1", "str argument")
+    t.assert_eq_str(It.init(2).name, "item-2", "str of a fresh instance")
+    mut f: Result[It, str] = first()
+    t.assert_true(f.is_ok and f.ok.name == "item-1", "element returned")
+    mut s = Store()
+    s.index = Dict[str, int].init(4)
+    s.items = []
+    mut seven = It.init(7)
+    s.items.append(seven)
+    s.index.insert("k3", 0)
+    mut got: Result[It, str] = lookup(s, 3)
+    t.assert_true(got.is_ok and got.ok.n == 7, "dict-key lookup")
+    t.summary()

@@ -120,13 +120,19 @@ extend BigFloat:
         if k == 0: return BigFloat.make(lm.v, self.prec)
         mut l10 = BigFloat._ln10(wp)?
         mut kk = BigFloat.from_int(k, wp)
-        return BigFloat.make(lm.add(l10.mul(kk)).v, self.prec)
+        # intermediate instances are bound to locals: a temporary read through `.v` is not released
+        mut scaled = l10.mul(kk)
+        mut sum = lm.add(scaled)
+        return BigFloat.make(sum.v, self.prec)
 
     def _ln10(wp: int) throws str -> BigFloat:
         # ln 10 = 3 ln 2 + ln 1.25, both from the atanh series
         mut l2 = BigFloat._ln_small(BigFloat.from_int(2, wp))?
-        mut l125 = BigFloat._ln_small(BigFloat.parse("1.25", wp)?)?
-        return l2.mul(BigFloat.from_int(3, wp)).add(l125)
+        mut q = BigFloat.parse("1.25", wp)?
+        mut l125 = BigFloat._ln_small(q)?
+        mut three = BigFloat.from_int(3, wp)
+        mut l2x3 = l2.mul(three)
+        return l2x3.add(l125)
 
     # ln x for x near 1 (works for any x > 0, converging fastest near 1).
     def _ln_small(x: BigFloat) throws str -> BigFloat:

@@ -428,6 +428,10 @@ extend NetBuf:
         self.len  = 0
         self.cap  = 0
 
+    # The buffer is owned by this object; after release() `data` is null and this frees nothing.
+    pub def __del__(self):
+        self.release()
+
 # Where received body bytes go.
 #   kind 0 = memory (reply.body), 1 = file, 2 = callback, 3 = discard
 pub class BodySink:

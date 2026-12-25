@@ -1,0 +1,33 @@
+# A tuple-returning method of a class nobody extends is judged by its own body, not by every other
+# method of that name: a forwarding function hands the collection on and its caller releases it.
+from std.test import TestRunner
+
+class Fresh:
+    pub def finish(self) -> (str, int):
+        mut out = "ab" + "cd"
+        return (out, 4)
+
+class Other:
+    pub data: str
+    pub def finish(self) -> (str, int):
+        return (self.data, 0)
+
+def forward() -> (str, int):
+    mut f = Fresh()
+    mut a, n = f.finish()
+    return (a, n)
+
+def main():
+    mut t = TestRunner.init("method_tuple_fresh")
+    mut i = 0
+    while i < 3:
+        mut s, n = forward()
+        t.assert_eq_str(s, "abcd", "forwarded")
+        t.assert_eq_int(n, 4, "count")
+        i = i + 1
+    mut o = Other()
+    o.data = "x" + "y"
+    mut b, m = o.finish()
+    t.assert_eq_str(b, "xy", "borrowed slot")
+    t.assert_eq_str(o.data, "xy", "field intact")
+    t.summary()

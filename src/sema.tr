@@ -816,6 +816,7 @@ pub class Sema:
     pub block_stack_base: Vec[int] # auto-drop: block_stack.len at each enter_scope, restored on exit_scope
     pub do_temp_ctr: int           # `do:` block-expression: monotonic counter for synthetic result-capture temps
     pub pc_strict: bool            # _param_consumed_in_*: while true, ANY argument / alias / non-receiver use counts as consuming (generic-class instances are not refcounted on store)
+    pub pc_captures_ok: bool       # a by-value closure capture of the name is not a consumption; what the closure body does with it is
     pub gen_drop_ok: Map[str, bool] # generic class -> its instances may be released by an owning local (rc class, no free(), no method lets `self` escape)
     pub cb_opt_pn: str             # _coll_count_binds: when set, `x = None` / `x = Option.Some(<fresh pn instance>)` is not counted (owned Option[Class] local rebinds)
     pub opt_own: Map[str, str]     # G-07: Option[Class] locals that own their payload: "<body addr>:<name>" -> class
@@ -1047,6 +1048,7 @@ extend Sema:
         s.pc_alias_consumes      = false
         s.cb_opt_pn              = ""
         s.pc_strict              = false
+        s.pc_captures_ok         = false
         s.pc_self_frees = Map[str, bool].init(16)
         s.pc_param_frees = Map[str, bool].init(16)
         s.dispose_manual_cache = Map[str, bool].init(8)
@@ -7262,7 +7264,11 @@ extend Sema:
                         if self.classes.contains(rn): rt = rn
                     case _: pass
                 mut k = rt + "." + m
-                return self.fn_tuple_fresh.contains(k) and self.fn_tuple_fresh.get(k) and self.fn_tuple_fresh.contains("." + m) and self.fn_tuple_fresh.get("." + m)
+                if not (self.fn_tuple_fresh.contains(k) and self.fn_tuple_fresh.get(k)): return false
+                # nothing extends the receiver's class: the call can only reach its own method, whatever
+                # other classes' methods of this name return
+                if not self.fn_tuple_fresh.contains("<" + rt): return true
+                return self.fn_tuple_fresh.contains("." + m) and self.fn_tuple_fresh.get("." + m)
             case HirExpr.EIfElse(_, a, b2, _):
                 return self._ret_yields_fresh_tuple(a) and self._ret_yields_fresh_tuple(b2)
             case _: return false
@@ -8203,6 +8209,15 @@ extend Sema:
                     fns.push(em)
                 emi = emi + 1
             ei = ei + 1
+        # "<B": some class extends B, so a call on a B may dispatch to an override
+        mut bc = 0
+        while bc < hp.classes.len:
+            mut bbs = hp.classes.get(bc).base_classes
+            mut bbi = 0
+            while bbi < bbs.len:
+                self.fn_tuple_fresh.insert("<" + bbs.get(bbi), true)
+                bbi = bbi + 1
+            bc = bc + 1
         # Optimistic start; a duplicate key (overloads) keeps the weaker verdict.
         mut ki = 0
         while ki < keys.len:
@@ -8232,7 +8247,7 @@ extend Sema:
         while pi < fns.len:
             mut hf2 = fns.get(pi)
             hf2.returns_fresh_tuple = self.fn_tuple_fresh.get(keys.get(pi))
-            if hf2.class_name != "":
+            if hf2.class_name != "" and self.fn_tuple_fresh.contains("<" + hf2.class_name):
                 hf2.returns_fresh_tuple = hf2.returns_fresh_tuple and self.fn_tuple_fresh.get("." + hf2.name)
             pi = pi + 1
 
@@ -9652,6 +9667,22 @@ extend Sema:
                             if not _th_consumed:
                                 add_names.push(nm)
                                 add_cls.push("Thread")
+                    elif self._atomic_new_val(val):
+                        # A fresh `Atomic.new(..)` local whose only uses outside receiver position are closure
+                        # captures: Perceus places no drop for it, and a heap closure env holds a reference of
+                        # its own, so the local's is released at scope exit.
+                        if not self._block_has_drop_or_reassign(b, nm) and not self._coll_name_assigned_deep(b, nm, true):
+                            self.pc_strict = true
+                            self.pc_alias_consumes = true
+                            mut _at_captured = self._param_consumed_in_block(nm, b)
+                            self.pc_captures_ok = true
+                            mut _at_consumed = self._param_consumed_in_block(nm, b)
+                            self.pc_captures_ok = false
+                            self.pc_alias_consumes = false
+                            self.pc_strict = false
+                            if _at_captured and not _at_consumed:
+                                add_names.push(nm)
+                                add_cls.push("Atomic")
                     elif cn == "Shared" and self._shared_fresh_val(val):
                         # A local holding the strong handle `Shared[T].init(..)` / `x.clone()` created:
                         # release it at scope exit unless something takes the handle over.
@@ -10076,6 +10107,12 @@ extend Sema:
         if v as usize == 0 as usize: return false
         match v.read():
             case HirExpr.EMethodCall(recv, m, _, _): return m == "spawn" and self._pc_is_ident(recv, "Thread")
+            case _: return false
+
+    pub def _atomic_new_val(self, v: Pointer[HirExpr]) -> bool:
+        if v as usize == 0 as usize: return false
+        match v.read():
+            case HirExpr.EMethodCall(recv, m, _, _): return (m == "new" or m == "init") and self._pc_is_ident(recv, "Atomic") and hir_expr_type(v).name == "Atomic"
             case _: return false
 
     pub def _shared_fresh_val(self, v: Pointer[HirExpr]) -> bool:
@@ -12257,10 +12294,12 @@ extend Sema:
                     return false
                 return self._pc_anyrefs(items, pname)
             case HirExpr.EDict(dks, dvs, _): return self._pc_anyrefs(dks, pname) or self._pc_anyrefs(dvs, pname)
-            case HirExpr.EClosure(_, _, _, _, caps):
+            case HirExpr.EClosure(_, _, c_body, _, caps):
                 mut cj = 0
                 while cj < caps.len:
-                    if caps.get(cj).name == pname: return true                        # captured by a closure
+                    if caps.get(cj).name == pname:                                    # captured by a closure
+                        if not self.pc_captures_ok or not caps.get(cj).by_val: return true
+                        return self._param_consumed_in_block(pname, c_body)
                     cj = cj + 1
                 return false
             case HirExpr.EBinOp(_, l, r, _): return self._param_consumed_in_expr(pname, l) or self._param_consumed_in_expr(pname, r)
@@ -15077,6 +15116,16 @@ extend Sema:
                                 # they remain owned and droppable as usual.)
                                 if pc_elem_ty != "str" and pc_elem_ty != "Vec" and pc_elem_ty != "List" and pc_elem_ty != "Dict" and pc_elem_ty != "Map" and pc_elem_ty != "Set":
                                     self.set_borrows_region(name, "@borrowed")
+                # `x = obj.m.get()`: the lock behind a FIELD owns the guarded value just as a local lock
+                # does (only the bare-local receiver was recognised above), so releasing `x` at scope exit
+                # freed the payload under the lock.
+                if hval as usize != 0 as usize and not _is_invalid_ptr(hval as usize):
+                    match hval.read():
+                        case HirExpr.EMethodCall(lk_recv, lk_m, _, _):
+                            mut lk_tn = hir_expr_type(lk_recv).name
+                            if (lk_tn == "Mutex" or lk_tn == "RwLock") and (lk_m == "get" or lk_m == "lock" or lk_m == "read" or lk_m == "write" or lk_m == "read_lock" or lk_m == "write_lock") and hir_expr_type(hval).name != "str":
+                                self.set_borrows_region(name, "@borrowed")
+                        case _: pass
                 if hval as usize != 0 as usize and not _is_invalid_ptr(hval as usize):
                     match hval.read():
                         case HirExpr.EClosure(_, _, _, _, _):

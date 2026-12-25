@@ -322,6 +322,13 @@ pub class CGenerator:
     pub call_fn_args: str                 # user function whose call arguments gen_args_casts is about to generate (consumed at entry)
     pub ffree_owned: Map[str, bool]       # "Class.field" field of a user-free() class type whose every store in the program is a fresh construction of that class: the owner's _trdrop_T calls its free()
     pub ffree_disq: Map[str, bool]        # bare field NAME whose value is also read into a local / returned / stored elsewhere / handed to a constructor or collection: ownership unproven, never freed by the owner
+    pub sync_disq: Map[str, bool]         # "F:field" / "P:fn#i": a Mutex / RwLock / Thread value that may be kept by a second owner (see _scan_sync_fields)
+    pub sync_pkeys: Map[str, bool]        # "P:fn#i": Mutex / RwLock parameters of plain free functions
+    pub sync_params: Map[str, str]        # scan state: the current function's Mutex / RwLock parameters -> key
+    pub sync_dep_from: Vec[str]           # scan state: from is disqualified if to is
+    pub sync_dep_to: Vec[str]
+    pub sync_strict: bool                 # scan state: inside work that may outlive the frame
+    pub sync_no_release: bool             # a Mutex / RwLock is free()d through a borrowed handle somewhere
     pub coll_field_disq: Map[str, bool]   # bare collection field NAME ever assigned a non-fresh (aliased) collection anywhere — disqualifies freeing that field (collections aren't refcounted, so an alias would double-free)
     pub cur_proven_borrows: Map[str, bool]  # outlives engine: ref-borrow locals whose source provably outlives them — refcount ELIDED (no retain at bind, no release at scope)
     pub cur_ret_is_borrow: bool  # current function's return type is `ref` — returns a BORROW (no retain on return; the caller does not free it)
@@ -475,6 +482,13 @@ pub class CGenerator:
         g.cur_fn_key = ""
         g.call_fn_args = ""
         g.ffree_disq = Map[str, bool].init(32)
+        g.sync_disq = Map[str, bool].init(16)
+        g.sync_pkeys = Map[str, bool].init(16)
+        g.sync_params = Map[str, str].init(8)
+        g.sync_dep_from = Vec[str].init(16)
+        g.sync_dep_to = Vec[str].init(16)
+        g.sync_strict = false
+        g.sync_no_release = false
         g.cur_proven_borrows = Map[str, bool].init(8)
         g.cur_ret_is_borrow = false
         g.cur_ret_ty = AstType.init("void")
@@ -748,6 +762,33 @@ pub class CGenerator:
         mut ct = self.cur_ret_c_type
         return ct == "long long" or ct == "int" or ct == "double" or ct == "float" or ct == "bool" or ct == "char" or ct == "size_t" or ct == "int64_t" or ct == "uint64_t" or ct == "int32_t" or ct == "uint32_t" or ct == "int16_t" or ct == "uint16_t" or ct == "int8_t" or ct == "uint8_t"
 
+    # True when every mention of `nm` in `e` is the key of a dict `get` / `contains` (the runtime
+    # compares the text and keeps nothing). Fail-closed on any other expression form.
+    pub def _only_lookup_key(self, e: Pointer[HirExpr], nm: str) -> bool:
+        if e as usize == 0 as usize: return false
+        match e.read():
+            case HirExpr.EIdent(n, _, _): return n != nm
+            case HirExpr.ELitInt(_, _): return true
+            case HirExpr.ELitStr(_, _, _): return true
+            case HirExpr.EPropAccess(o, _, _): return self._only_lookup_key(o, nm)
+            case HirExpr.EMethodCall(recv, m, args, _):
+                mut rt = hir_expr_type(recv).name
+                mut is_dict = rt == "Dict" or rt == "Map"
+                if not is_dict and not (rt == "List" or rt == "Vec"): return false
+                if m != "get" and not (m == "contains" and is_dict): return false
+                if not self._only_lookup_key(recv, nm): return false
+                mut i = 0
+                while i < args.len:
+                    mut is_key = false
+                    if i == 0 and is_dict:
+                        match args.get(i).read():
+                            case HirExpr.EIdent(an, _, _): is_key = an == nm
+                            case _: pass
+                    if not is_key and not self._only_lookup_key(args.get(i), nm): return false
+                    i = i + 1
+                return true
+            case _: return false
+
     pub def _p_expr_moves_name(self, e: Pointer[HirExpr], nm: str) -> bool:
         if e as usize == 0 as usize: return false
         match e.read():
@@ -820,7 +861,22 @@ pub class CGenerator:
                                 if _mok and (_is_int_type(_mrn) or _is_float_type(_mrn) or _mrn == "bool" or _mrn == "char" or (self.classes.contains(_mrn) and self.is_heap_class_tn(_mrn) and not _mrt.is_borrow)): return false
                         case _: pass
                 if self._p_is_scalar_c_ret(): return false
+                # `return self.points.get(self.index.get(key))`: a str only used as a dict lookup key in
+                # an expression yielding a class instance cannot be reached through the result.
+                if self.str_local_names.contains(nm) and self.classes.contains(hir_expr_type(e).name) and self.is_heap_class_tn(hir_expr_type(e).name) and self._only_lookup_key(e, nm): return false
                 return true
+            case HirExpr.EIndex(iobj, iix, ity):
+                match iobj.read():
+                    case HirExpr.EIdent(ion, iot, _):
+                        if ion == nm and (iot.name == "List" or iot.name == "Vec") and iot.args.len == 1 and iot.args.get(0).read().name == ity.name and not ity.is_borrow and self.classes.contains(ity.name) and self.is_heap_class_tn(ity.name):
+                            mut _ixn = self.resolve_generic_prim(hir_expr_type(iix).name)
+                            if _is_int_type(_ixn) or _ixn == "int":
+                                match iix.read():
+                                    case HirExpr.ELitInt(_, _): return false
+                                    case HirExpr.EIdent(ixv, _, _): return ixv == nm
+                                    case _: pass
+                    case _: pass
+                return not self._p_is_scalar_c_ret()
             case HirExpr.EIfElse(_, t, f, _):
                 return self._p_expr_moves_name(t, nm) or self._p_expr_moves_name(f, nm)
             case HirExpr.EList(items, _):
@@ -4104,6 +4160,9 @@ pub class CGenerator:
                         # the field's reference to its refcounted Atomic box (every store is +1)
                         self.ws("    _tr_atomic_release(self->" + _c_field(_csfld.name) + ");\n")
                         _csf = _csf + 1
+                    elif self._sx_is_sync(_csfld.ty) and self._sx_field_released(_csfld.name, _csfld.ty.name):
+                        self.ws("    " + self._sx_release_stmt("self->" + _c_field(_csfld.name), _csfld.ty.name) + "\n")
+                        _csf = _csf + 1
                     elif self.enum_owning.contains(_csfld.ty.name):
                         self.ws("    " + _csfld.ty.name + "_drop(&self->" + _c_field(_csfld.name) + ");\n")
                         _csf = _csf + 1
@@ -4170,6 +4229,11 @@ pub class CGenerator:
                 self.w("    if (self->" + fcn + ") _tr_weak_drop(self->" + fcn + ");\n")
             elif fty.name == "Shared":
                 self.w("    if (self->" + fcn + ") _tr_shared_drop(self->" + fcn + ");\n")
+            elif f.ty.name == "Atomic" and not self._cls_has_method(c, "free"):
+                # as for a plain class: every store of an Atomic field is a reference of its own
+                self.w("    _tr_atomic_release(self->" + fcn + ");\n")
+            elif self._sx_is_sync(f.ty) and self._sx_field_released(f.name, f.ty.name):
+                self.w("    " + self._sx_release_stmt("self->" + fcn, f.ty.name) + "\n")
             elif fty.name == "Option" and fty.args.len > 0 and self.is_heap_class_tn(self.resolve_generic_tyname(fty.args.get(0).read().name)):
                 mut on = self.resolve_generic_tyname(fty.args.get(0).read().name)
                 self.w("    if (self->" + fcn + ".tag == Option_Some && self->" + fcn + ".data.Some.val) _tr_obj_release(self->" + fcn + ".data.Some.val, " + self.obj_drop_fn(on) + ");\n")
@@ -4548,6 +4612,10 @@ pub class CGenerator:
                             if self._is_fresh_obj_expr(_lo):
                                 return self.gen_prop_access(box_hirexpr(HirExpr.EPropAccess(self.order_operand(_lo, true), _lf, _lfty)), p)
                         case _: pass
+                # `make_list()[i].n` / `obj.items().get(i).n` (a scalar field of an element of a fresh
+                # list): the field is copied out, so the list is bound to a statement temporary.
+                if _is_int_type(_pn) or _is_float_type(_pn) or _pn == "int" or _pn == "float" or _pn == "bool" or _pn == "char":
+                    return self.gen_prop_access(self._hoist_elem_list(o), p)
                 return self.gen_prop_access(o, p)
             case HirExpr.EIndex(o, idx, _): return self.gen_index(o, idx)
             case HirExpr.ESizeOf(target_ty, _):
@@ -5009,6 +5077,29 @@ pub class CGenerator:
         self.buf = old_buf
         self.wrap_leave(me_ws)
         return "({\n" + inner + "})"
+
+    pub def _enter_returns_self(self, cn: str) -> bool:
+        if not self.classes.contains(cn) or not self.is_heap_class_tn(cn) or self.has_method(cn, "free"): return false
+        mut cls = self.classes.get(cn)
+        if cls.generics.len > 0: return false
+        mut i = 0
+        while i < cls.methods.len:
+            mut mt = cls.methods.get(i)
+            if mt.name == "__enter__":
+                if mt.body as usize == 0 as usize: return false
+                mut seen = false
+                for st in mt.body.stmts:
+                    match st.read():
+                        case HirStmt.SLineMarker(_): pass
+                        case HirStmt.SReturn(rv):
+                            if rv as usize == 0 as usize: return false
+                            match rv.read():
+                                case HirExpr.EIdent(rn, _, _): seen = rn == "self"
+                                case _: return false
+                        case _: return false
+                return seen
+            i = i + 1
+        return false
 
     pub def has_method(self, cls_name: str, method: str) -> bool:
         if cls_name == "" or cls_name == "void": return false
@@ -5579,6 +5670,392 @@ pub class CGenerator:
                 self._scan_coll_fields_block(fb2)
             case _: pass
 
+
+    # ---- Mutex / RwLock / Thread class fields ---------------------------------------------------
+    # A field declared with one of these handle types owns one reference (a Thread field: the
+    # handle) and the owner's drop glue releases it, but only when that is provable over the whole
+    # program: every read of the field name is a method receiver, a store into another released
+    # field, or an argument to a free function whose parameter obeys the same rule. A Thread field
+    # is stored from `Thread.spawn(..)` only. Keys: "F:<field name>", "P:<fn>#<i>".
+    pub def _sx_is_sync(self, ty: AstType) -> bool:
+        return ty.name == "Mutex" or ty.name == "RwLock" or ty.name == "Thread"
+
+    pub def _sx_cls_ok(self, c: HirClass) -> bool:
+        return not self.value_types.contains(c.name) and not self._cls_has_method(c, "free")
+
+    # May the drop glue of `c` release field `f`? (The answer also decides whether a store retains.)
+    pub def _sx_field_released(self, fname: str, fty: str) -> bool:
+        if self.sync_disq.contains("F:" + fname): return false
+        return fty == "Thread" or not self.sync_no_release
+
+    # `h.free()`: give up this reference and clear the variable / field, so no later release sees it.
+    pub def _sx_free_call(self, fnm: str, obj: Pointer[HirExpr], obj_s: str) -> str:
+        match obj.read():
+            case HirExpr.EPropAccess(_, _, _): return "({ " + fnm + "(" + obj_s + "); " + obj_s + " = NULL; (void)0; })"
+            case HirExpr.EIdent(_, _, _): return "({ " + fnm + "(" + obj_s + "); " + obj_s + " = NULL; (void)0; })"
+            case _: return fnm + "(" + obj_s + ")"
+
+    pub def _sx_release_stmt(self, fld_c: str, tn: str) -> str:
+        if tn == "Mutex": return "_tr_mutexbox_drop(" + fld_c + ");"
+        if tn == "RwLock": return "_tr_rwlbox_drop(" + fld_c + ");"
+        return "_tr_threadobj_release(" + fld_c + ");"
+
+    pub def _scan_sync_fields(self, prog: HirProgram):
+        mut i = 0
+        while i < prog.classes.len:
+            mut c = prog.classes.get(i)
+            mut fi = 0
+            while fi < c.fields.len:
+                mut f = c.fields.get(fi)
+                if self._sx_is_sync(f.ty) and (not self._sx_cls_ok(c) or f.ty.is_borrow): self.sync_disq.insert("F:" + f.name, true)
+                fi = fi + 1
+            i = i + 1
+        # free-function parameters a field may be lent to
+        i = 0
+        while i < prog.functions.len:
+            mut fn_ = prog.functions.get(i)
+            if fn_.class_name == "" and not fn_.is_async and not fn_.is_extern and fn_.decorators.len == 0:
+                mut pi = 0
+                while pi < fn_.params.len:
+                    mut pt = fn_.params.get(pi).ty
+                    if pt.name == "Mutex" or pt.name == "RwLock": self.sync_pkeys.insert("P:" + fn_.name + "#" + pi.to_str(), true)
+                    pi = pi + 1
+            i = i + 1
+        i = 0
+        while i < prog.functions.len:
+            self._sx_fn(prog.functions.get(i))
+            i = i + 1
+        i = 0
+        while i < prog.classes.len:
+            mut cm = prog.classes.get(i)
+            mut mi = 0
+            while mi < cm.methods.len:
+                self._sx_fn(cm.methods.get(mi))
+                mi = mi + 1
+            i = i + 1
+        i = 0
+        while i < prog.enums.len:
+            mut en = prog.enums.get(i)
+            mut ei = 0
+            while ei < en.methods.len:
+                self._sx_fn(en.methods.get(ei))
+                ei = ei + 1
+            i = i + 1
+        i = 0
+        while i < prog.interfaces.len:
+            mut itf = prog.interfaces.get(i)
+            mut ii = 0
+            while ii < itf.methods.len:
+                self._sx_fn(itf.methods.get(ii))
+                ii = ii + 1
+            i = i + 1
+        i = 0
+        while i < prog.decorator_defs.len:
+            self._sx_fn(prog.decorator_defs.get(i))
+            i = i + 1
+        self.sync_params = Map[str, str].init(8)
+        i = 0
+        while i < prog.top_level_stmts.len:
+            self._sx_stmt(prog.top_level_stmts.get(i))
+            i = i + 1
+        # a subject that feeds a disqualified one is disqualified too
+        mut changed = true
+        while changed:
+            changed = false
+            mut d = 0
+            while d < self.sync_dep_from.len:
+                mut from_k = self.sync_dep_from.get(d)
+                if self.sync_disq.contains(self.sync_dep_to.get(d)) and not self.sync_disq.contains(from_k):
+                    self.sync_disq.insert(from_k, true)
+                    changed = true
+                d = d + 1
+
+    pub def _sx_fn(self, f: HirFunction):
+        self.sync_params = Map[str, str].init(8)
+        mut pi = 0
+        while pi < f.params.len:
+            mut p = f.params.get(pi)
+            if p.ty.name == "Mutex" or p.ty.name == "RwLock":
+                mut key = "P:" + f.name + "#" + pi.to_str()
+                if f.class_name != "": key = "P:" + f.class_name + "." + f.name + "#" + pi.to_str()
+                self.sync_params.insert(p.name, key)
+            pi = pi + 1
+        self._sx_block(f.body)
+
+    # The subject key of `e` (a sync field read or a sync parameter); "" for anything else.
+    pub def _sx_key(self, e: Pointer[HirExpr]) -> str:
+        if _is_invalid_ptr(e as usize): return ""
+        match e.read():
+            case HirExpr.EPropAccess(_, p, ty):
+                if self._sx_is_sync(ty): return "F:" + p
+            case HirExpr.EIdent(n, _, _):
+                if self.sync_params.contains(n): return self.sync_params.get(n)
+            case _: pass
+        return ""
+
+    # A subject used in a position that keeps no second reference: only its base object is walked.
+    pub def _sx_lent(self, e: Pointer[HirExpr]):
+        if self.sync_strict:
+            self._sx_expr(e)
+            return
+        match e.read():
+            case HirExpr.EPropAccess(o, _, ty):
+                if self._sx_is_sync(ty): self._sx_expr(o)
+                else: self._sx_expr(e)
+            case HirExpr.EIdent(_, _, _): pass
+            case _: self._sx_expr(e)
+
+    pub def _sx_block(self, b: HirBlock):
+        if _is_invalid_ptr(b as usize): return
+        mut i = 0
+        while i < b.stmts.len:
+            self._sx_stmt(b.stmts.get(i))
+            i = i + 1
+
+    pub def _sx_exprs(self, es: Vec[Pointer[HirExpr]]):
+        mut i = 0
+        while i < es.len:
+            self._sx_expr(es.get(i))
+            i = i + 1
+
+    # Work handed to another frame that may outlive this one: nothing inside counts as lent.
+    pub def _sx_detached(self, e: Pointer[HirExpr]):
+        mut was = self.sync_strict
+        self.sync_strict = true
+        self._sx_expr(e)
+        self.sync_strict = was
+
+    pub def _sx_stmt(self, sp: Pointer[HirStmt]):
+        if _is_invalid_ptr(sp as usize): return
+        match sp.read():
+            case HirStmt.SExpr(e): self._sx_expr(e)
+            case HirStmt.SLet(_, _, _, _, _, _, v): self._sx_expr(v)
+            case HirStmt.SMultiLet(_, _, v): self._sx_expr(v)
+            case HirStmt.SAssign(t, v):
+                mut done = false
+                match t.read():
+                    case HirExpr.EPropAccess(obj, fname, tty):
+                        if self._sx_is_sync(tty):
+                            done = true
+                            self._sx_expr(obj)
+                            if tty.name == "Thread":
+                                mut is_spawn = false
+                                if not _is_invalid_ptr(v as usize):
+                                    match v.read():
+                                        case HirExpr.EMethodCall(sr, sm, _, _):
+                                            match sr.read():
+                                                case HirExpr.EIdent(srn, _, _): is_spawn = srn == "Thread" and (sm == "spawn" or sm == "new")
+                                                case _: pass
+                                        case HirExpr.ECall(sc, _, _):
+                                            match sc.read():
+                                                case HirExpr.EPropAccess(so, sm2, _):
+                                                    match so.read():
+                                                        case HirExpr.EIdent(son, _, _): is_spawn = son == "Thread" and (sm2 == "spawn" or sm2 == "new")
+                                                        case _: pass
+                                                case _: pass
+                                        case _: pass
+                                if not is_spawn: self.sync_disq.insert("F:" + fname, true)
+                                self._sx_expr(v)
+                            else:
+                                mut src = self._sx_key(v)
+                                if src == "": self._sx_expr(v)
+                                else:
+                                    self.sync_dep_from.push(src)
+                                    self.sync_dep_to.push("F:" + fname)
+                                    self._sx_lent(v)
+                    case _: pass
+                if not done:
+                    self._sx_expr(t)
+                    self._sx_expr(v)
+            case HirStmt.SReturn(v): self._sx_expr(v)
+            case HirStmt.SBreak(v): self._sx_expr(v)
+            case HirStmt.SRaise(v): self._sx_expr(v)
+            case HirStmt.SUnsafe(ub): self._sx_block(ub)
+            case HirStmt.SIf(c, tb, eb):
+                self._sx_expr(c)
+                self._sx_block(tb)
+                self._sx_block(eb)
+            case HirStmt.SWhile(c, wb):
+                self._sx_expr(c)
+                self._sx_block(wb)
+            case HirStmt.SFor(_, it, fb):
+                self._sx_expr(it)
+                self._sx_block(fb)
+            case HirStmt.SForUnpack(_, it, fub):
+                self._sx_expr(it)
+                self._sx_block(fub)
+            case HirStmt.SMatch(me, marms):
+                self._sx_expr(me)
+                mut ai = 0
+                while ai < marms.len:
+                    self._sx_expr(marms.get(ai).guard)
+                    self._sx_block(marms.get(ai).body)
+                    ai = ai + 1
+            case HirStmt.STry(tb2, catches, fb2):
+                self._sx_block(tb2)
+                mut ci = 0
+                while ci < catches.len:
+                    mut cc = catches.get(ci)
+                    if not _is_invalid_ptr(cc as usize): self._sx_block(cc.read().body)
+                    ci = ci + 1
+                self._sx_block(fb2)
+            case HirStmt.SAssert(c, m):
+                self._sx_expr(c)
+                self._sx_expr(m)
+            case HirStmt.SWith(items, _, wb):
+                self._sx_exprs(items)
+                self._sx_block(wb)
+            case HirStmt.SSpawn(e): self._sx_detached(e)
+            case HirStmt.STaskGroup(tgb): self._sx_block(tgb)
+            case HirStmt.SGpuBlock(gb): self._sx_block(gb)
+            case HirStmt.SFree(n):
+                if self.sync_params.contains(n): self.sync_disq.insert(self.sync_params.get(n), true)
+            case HirStmt.SDefer(ds): self._sx_stmt(ds)
+            case HirStmt.SChanSelect(arms2):
+                mut si = 0
+                while si < arms2.len:
+                    mut arm = arms2.get(si)
+                    self._sx_expr(arm.read().chan_expr)
+                    self._sx_expr(arm.read().val_expr)
+                    self._sx_expr(arm.read().timeout_ms)
+                    self._sx_block(arm.read().body)
+                    si = si + 1
+            case _: pass
+
+    pub def _sx_expr(self, e: Pointer[HirExpr]):
+        if _is_invalid_ptr(e as usize): return
+        match e.read():
+            case HirExpr.EIdent(n, _, _):
+                if self.sync_params.contains(n): self.sync_disq.insert(self.sync_params.get(n), true)
+            case HirExpr.EBinOp(_, l, r, _):
+                self._sx_expr(l)
+                self._sx_expr(r)
+            case HirExpr.EUnaryOp(_, x, _): self._sx_expr(x)
+            case HirExpr.ECall(callee, args, _):
+                mut fname = ""
+                match callee.read():
+                    case HirExpr.EIdent(cn, _, _): fname = cn
+                    case _: self._sx_expr(callee)
+                # a construction with arguments may store them without a reference of their own
+                if fname != "" and args.len > 0 and self.classes.contains(fname):
+                    mut cd = self.classes.get(fname)
+                    mut fi = 0
+                    while fi < cd.fields.len:
+                        if self._sx_is_sync(cd.fields.get(fi).ty): self.sync_disq.insert("F:" + cd.fields.get(fi).name, true)
+                        fi = fi + 1
+                mut ai = 0
+                while ai < args.len:
+                    mut a = args.get(ai)
+                    mut src = self._sx_key(a)
+                    mut dst = "P:" + fname + "#" + ai.to_str()
+                    if src != "" and self.sync_pkeys.contains(dst) and not self.sync_params.contains(fname):
+                        self.sync_dep_from.push(src)
+                        self.sync_dep_to.push(dst)
+                        self._sx_lent(a)
+                    else:
+                        self._sx_expr(a)
+                    ai = ai + 1
+            case HirExpr.EMethodCall(obj, m, args, _):
+                mut oty = hir_expr_type(obj)
+                if self._sx_is_sync(oty):
+                    mut releases = m == "free" or m == "drop"
+                    mut is_field = false
+                    match obj.read():
+                        case HirExpr.EPropAccess(_, _, _): is_field = true
+                        case HirExpr.EIdent(on, _, _):
+                            # releasing a borrowed parameter gives up a reference someone else holds
+                            if releases and self.sync_params.contains(on):
+                                self.sync_disq.insert(self.sync_params.get(on), true)
+                                self.sync_no_release = true
+                        case _:
+                            if releases: self.sync_no_release = true
+                    self._sx_lent(obj)
+                else:
+                    self._sx_expr(obj)
+                self._sx_exprs(args)
+            case HirExpr.EPropAccess(obj, p, ty):
+                if self._sx_is_sync(ty): self.sync_disq.insert("F:" + p, true)
+                self._sx_expr(obj)
+            case HirExpr.ESuperPropAccess(_, p, ty):
+                if self._sx_is_sync(ty): self.sync_disq.insert("F:" + p, true)
+            case HirExpr.EIndex(obj, ix, _):
+                self._sx_expr(obj)
+                self._sx_expr(ix)
+            case HirExpr.ECast(x, _): self._sx_expr(x)
+            case HirExpr.EFString(parts, _):
+                mut pi = 0
+                while pi < parts.len:
+                    if parts.get(pi).is_expr: self._sx_expr(parts.get(pi).expr)
+                    pi = pi + 1
+            case HirExpr.ETryExpr(x, _): self._sx_expr(x)
+            case HirExpr.EClosure(_, _, body, _, caps):
+                # the closure may outlive the frame: a captured parameter is kept, and nothing inside is lent
+                mut ki = 0
+                while ki < caps.len:
+                    if self.sync_params.contains(caps.get(ki).name): self.sync_disq.insert(self.sync_params.get(caps.get(ki).name), true)
+                    ki = ki + 1
+                mut was = self.sync_strict
+                self.sync_strict = false
+                self._sx_block(body)
+                self.sync_strict = was
+            case HirExpr.ESuperMethodCall(_, _, args, _): self._sx_exprs(args)
+            case HirExpr.EList(items, _): self._sx_exprs(items)
+            case HirExpr.ESet(items, _): self._sx_exprs(items)
+            case HirExpr.EDict(ks, vs, _):
+                self._sx_exprs(ks)
+                self._sx_exprs(vs)
+            case HirExpr.ETuple(items, _): self._sx_exprs(items)
+            case HirExpr.EListComp(el, gens, _):
+                self._sx_expr(el)
+                mut gi = 0
+                while gi < gens.len:
+                    self._sx_expr(gens.get(gi).read().iter)
+                    self._sx_exprs(gens.get(gi).read().ifs)
+                    gi = gi + 1
+            case HirExpr.EGeneratorExpr(el, gens, _):
+                self._sx_detached(el)
+                mut gi2 = 0
+                while gi2 < gens.len:
+                    self._sx_detached(gens.get(gi2).read().iter)
+                    gi2 = gi2 + 1
+            case HirExpr.ESlice(a, b, c, _):
+                self._sx_expr(a)
+                self._sx_expr(b)
+                self._sx_expr(c)
+            case HirExpr.EAwait(x, _): self._sx_expr(x)
+            case HirExpr.EAwaitTimeout(x, t, _):
+                self._sx_detached(x)
+                self._sx_expr(t)
+            case HirExpr.EYield(x, _): self._sx_expr(x)
+            case HirExpr.ETry(tb, catches, fb, _):
+                self._sx_block(tb)
+                mut ci = 0
+                while ci < catches.len:
+                    mut cc = catches.get(ci)
+                    if not _is_invalid_ptr(cc as usize): self._sx_block(cc.read().body)
+                    ci = ci + 1
+                self._sx_block(fb)
+            case HirExpr.ERange(a, b, _, _):
+                self._sx_expr(a)
+                self._sx_expr(b)
+            case HirExpr.EIfElse(c, t, el, _):
+                self._sx_expr(c)
+                self._sx_expr(t)
+                self._sx_expr(el)
+            case HirExpr.EDo(body, _): self._sx_block(body)
+            case HirExpr.EMatchExpr(sj, arms, _):
+                self._sx_expr(sj)
+                mut ai2 = 0
+                while ai2 < arms.len:
+                    self._sx_expr(arms.get(ai2).guard)
+                    self._sx_block(arms.get(ai2).body)
+                    ai2 = ai2 + 1
+            case HirExpr.ELoop(body, _): self._sx_block(body)
+            case HirExpr.EWhileExpr(c, body, eb, _):
+                self._sx_expr(c)
+                self._sx_block(body)
+                self._sx_block(eb)
+            case _: pass
 
     # ---- user-free() class fields -------------------------------------------------------------
     # A field whose type is a class with an explicit free() (StringBuilder, ...) is not refcounted, so the
@@ -6349,6 +6826,9 @@ pub class CGenerator:
         match e.read():
             case HirExpr.EIdent(nm, _, _):
                 if is_return and self.class_local_names.contains(nm): return s
+                # `return w` of a `shared w = T()` local from a `-> Shared[T]` function: the box
+                # reference moves to the caller (this path does not drop `w`).
+                if is_return and self.cur_ret_c_type == "_TrSharedBox*" and self.shared_vars.contains(nm) and self.shared_vars.contains(nm + "@new"): return s
                 return "_tr_obj_retain(" + s + ")"
             case HirExpr.EPropAccess(_, _, _):
                 return "_tr_obj_retain(" + s + ")"
@@ -7328,7 +7808,12 @@ pub class CGenerator:
         self.wrap_obj_drops = sv_r
         return es
 
-    pub def gen_binop(self, op: str, l: Pointer[HirExpr], r: Pointer[HirExpr]) -> str:
+    pub def gen_binop(self, op: str, l_in: Pointer[HirExpr], r_in: Pointer[HirExpr]) -> str:
+        mut l = l_in
+        mut r = r_in
+        if op == "==" or op == "!=":
+            l = self._hoist_temp_str(l)
+            r = self._hoist_temp_str(r)
         mut ls = ""
         mut rs = ""
         mut ls_was_wrap = false
@@ -7706,6 +8191,47 @@ pub class CGenerator:
                 return obj_s + "->" + p
             return obj_s + "." + p
         return obj_s + "->" + p
+
+    pub def _is_fresh_list_expr(self, e: Pointer[HirExpr]) -> bool:
+        mut t = hir_expr_type(e)
+        return (t.name == "List" or t.name == "Vec") and t.args.len > 0 and self._coll_expr_fresh(e) and self.coll_desc(t) != ""
+
+    # `e` (a fresh list) bound to a temporary released after the statement; the temporary's name.
+    pub def _bind_fresh_list(self, e: Pointer[HirExpr]) -> Pointer[HirExpr]:
+        mut t = hir_expr_type(e)
+        mut tmp = "_rcv" + self.next_temp()
+        self.wrap_temp_decls.push(self.type_to_c(t) + " " + tmp + " = (" + self.gen_expr(e) + ")")
+        self.wrap_obj_names.push(tmp)
+        self.wrap_obj_drops.push("@coll" + self.coll_desc(t))
+        return box_hirexpr(HirExpr.EIdent(tmp, t, false))
+
+    # `o` = `make_list()[i]` / `.get(i)`: the same element read from a temporary holding the list,
+    # which is released after the statement. Any other `o` is returned unchanged. Only valid where
+    # what is read from the element cannot outlive the statement.
+    pub def _hoist_elem_list(self, o: Pointer[HirExpr]) -> Pointer[HirExpr]:
+        match o.read():
+            case HirExpr.EIndex(lst, ix, ety):
+                if self._is_fresh_list_expr(lst): return box_hirexpr(HirExpr.EIndex(self._bind_fresh_list(lst), ix, ety))
+            case HirExpr.EMethodCall(lst, m, args, ety):
+                if (m == "get" or m == "get_index") and args.len == 1 and self._is_fresh_list_expr(lst):
+                    return box_hirexpr(HirExpr.EMethodCall(self._bind_fresh_list(lst), m, args, ety))
+            case _: pass
+        return o
+
+    # A str field of a fresh instance or of an element of a fresh list, used where only its contents are read (a `==`
+    # operand, an argument of a call without a result): release the list after the statement.
+    # A str that flows out (stored, returned) is left alone: its owner retains it only after
+    # the statement's temporaries are gone.
+    pub def _hoist_temp_str(self, e: Pointer[HirExpr]) -> Pointer[HirExpr]:
+        match e.read():
+            case HirExpr.EPropAccess(o, p, pty):
+                if _is_str_type(self.resolve_generic_prim(pty.name)):
+                    mut o2 = o
+                    if self._is_fresh_obj_expr(o): o2 = self.order_operand(o, true)
+                    else: o2 = self._hoist_elem_list(o)
+                    if (o2 as usize) != (o as usize): return box_hirexpr(HirExpr.EPropAccess(o2, p, pty))
+            case _: pass
+        return e
 
     pub def gen_index(self, o_in: Pointer[HirExpr], idx: Pointer[HirExpr]) -> str:
         mut o = o_in
@@ -9651,8 +10177,24 @@ pub class CGenerator:
             return self._result_independent_of_recv(t.args.get(0).read()) and self._result_independent_of_recv(t.args.get(1).read())
         return self.is_heap_class_tn(self.resolve_generic_tyname(n))
 
-    pub def gen_method_call(self, obj_in: Pointer[HirExpr], method: str, args: Vec[Pointer[HirExpr]], call_ty: AstType) -> str:
+    pub def gen_method_call(self, obj_in: Pointer[HirExpr], method: str, args_in: Vec[Pointer[HirExpr]], call_ty: AstType) -> str:
         mut obj = obj_in
+        mut args = args_in
+        # `t.check(f().get(0).path, "x")`: a call without a result on a plain receiver only reads the
+        # str during the statement (a callee that keeps it retains it).
+        if (call_ty.name == "" or call_ty.name == "void" or call_ty.name == "None") and self.classes.contains(hir_expr_type(obj).name):
+            match obj.read():
+                case HirExpr.EIdent(_, _, _):
+                    mut _hs = Vec[Pointer[HirExpr]].init(args_in.len + 1)
+                    mut _hchg = false
+                    mut _hi = 0
+                    while _hi < args_in.len:
+                        mut _ha = self._hoist_temp_str(args_in.get(_hi))
+                        if (_ha as usize) != (args_in.get(_hi) as usize): _hchg = true
+                        _hs.push(_ha)
+                        _hi = _hi + 1
+                    if _hchg: args = _hs
+                case _: pass
         # `make().name.len()` / `make().items.contains(x)`: a scalar result holds no borrow of the receiver, so a
         # fresh instance the receiver field is read from is bound to a statement temporary and released after the
         # statement (it leaked before).
@@ -10128,7 +10670,7 @@ pub class CGenerator:
                     if _is_str_type(self.resolve_generic_prim(hir_expr_type(args.get(0)).name)): return "_tr_mutexbox_set_unlock_str(" + obj_s + ", " + self.chan_str_pack(args.get(0)) + ")"
                 return "_tr_mutexbox_set_unlock(" + obj_s + ", " + mx_sv + ")"
             if method == "unlock": return "_tr_mutexbox_unlock(" + obj_s + ")"
-            if method == "free": return "_tr_mutexbox_free(" + obj_s + ")"
+            if method == "free": return self._sx_free_call("_tr_mutexbox_drop", obj, obj_s)
 
         # RwLock[T] method dispatch - also handles RwLock.init() static constructor
         if t_n == "RwLock" or obj_s == "RwLock":
@@ -10154,7 +10696,7 @@ pub class CGenerator:
                     rw_sv = "(long long)(" + self.gen_expr(args.get(0)) + ")"
                     if _is_str_type(self.resolve_generic_prim(hir_expr_type(args.get(0)).name)): return "_tr_rwlbox_set_unlock_str(" + obj_s + ", " + self.chan_str_pack(args.get(0)) + ")"
                 return "_tr_rwlbox_write_set_unlock(" + obj_s + ", " + rw_sv + ")"
-            if method == "free": return "_tr_rwlbox_free(" + obj_s + ")"
+            if method == "free": return self._sx_free_call("_tr_rwlbox_drop", obj, obj_s)
 
         # ThreadPool method dispatch - also handles ThreadPool.new() / ThreadPool.auto() static constructors
         if t_n == "ThreadPool" or obj_s == "ThreadPool":
@@ -10320,7 +10862,7 @@ pub class CGenerator:
                     return "_tr_threadobj_spawn((void*(*)(void*))(" + self.gen_expr(args.get(0)) + "), NULL)"
             if method == "join": return "_tr_threadobj_join(" + obj_s + ")"
             if method == "detach": return "_tr_threadobj_detach(" + obj_s + ")"
-            if method == "free": return "_tr_threadobj_free(" + obj_s + ")"
+            if method == "free": return self._sx_free_call("_tr_threadobj_free", obj, obj_s)
             if method == "id" or method == "current_id": return "_tr_thread_current_id()"
             if method == "sleep" or method == "sleep_ms":
                 mut th_ms = "0LL"
@@ -12715,6 +13257,8 @@ pub class CGenerator:
                     dsb.append("    if (__env->v_" + dsn + ") _tr_shared_drop(__env->v_" + dsn + ");\n")
                 elif dkp.ty.name == "Weak":
                     dsb.append("    if (__env->v_" + dsn + ") _tr_weak_drop(__env->v_" + dsn + ");\n")
+                elif dkp.ty.name == "Atomic":
+                    dsb.append("    _tr_atomic_release(__env->v_" + dsn + ");\n")
                 elif dkp.ty.name == "Option" and dkp.ty.args.len > 0 and self.is_heap_class_tn(self.resolve_generic_tyname(dkp.ty.args.get(0).read().name)) and not self.has_method(self.resolve_generic_tyname(dkp.ty.args.get(0).read().name), "free"):
                     mut don = self.resolve_generic_tyname(dkp.ty.args.get(0).read().name)
                     dsb.append("    if (__env->v_" + dsn + ".tag == Option_Some && __env->v_" + dsn + ".data.Some.val) _tr_obj_release(__env->v_" + dsn + ".data.Some.val, " + self.obj_drop_fn(don) + ");\n")
@@ -12794,6 +13338,8 @@ pub class CGenerator:
                     crt = crt + " if (__c->v_" + sn2 + ") (void)_tr_shared_clone(__c->v_" + sn2 + ");"
                 elif kp2.ty.name == "Weak":
                     crt = crt + " if (__c->v_" + sn2 + ") __c->v_" + sn2 + " = _tr_weak_clone(__c->v_" + sn2 + ");"
+                elif kp2.ty.name == "Atomic":
+                    crt = crt + " (void)_tr_atomic_retain(__c->v_" + sn2 + ");"
                 elif kp2.ty.name == "Option" and kp2.ty.args.len > 0 and self.is_heap_class_tn(self.resolve_generic_tyname(kp2.ty.args.get(0).read().name)) and not self.has_method(self.resolve_generic_tyname(kp2.ty.args.get(0).read().name), "free"):
                     crt = crt + " if (__c->v_" + sn2 + ".tag == Option_Some && __c->v_" + sn2 + ".data.Some.val) (void)_tr_obj_retain(__c->v_" + sn2 + ".data.Some.val);"
                 elif self.is_heap_class_tn(krn2) and not self.has_method(krn2, "free"):
@@ -13934,6 +14480,8 @@ pub class CGenerator:
                             if self.is_heap_class_tn(sh_type_name) and _sh_ref:
                                 _sh_val = "_tr_obj_retain(" + _sh_val + ")"
                             self.w(" = _tr_shared_new(" + _sh_val + ", " + _sh_drop + ");\n")
+                            self.shared_vars.insert(n + "@new", sh_type_name)
+                        if is_clone and self.shared_vars.contains(n + "@new"): self.shared_vars.remove(n + "@new")
                         self.shared_vars.insert(n, sh_type_name)
                     else:
                         # For empty list literals, propagate annotation type so suffix is correct
@@ -14633,7 +15181,7 @@ pub class CGenerator:
                                 mut _cl_t = self.next_temp()
                                 self.w(pad + "{ void* _cln" + _cl_t + " = (void*)(" + _cl_new + "); void* _clo" + _cl_t + " = (void*)(" + _cl_lv + "); " + _cl_lv + " = (" + self.type_to_c(_cl_ty) + ")_cln" + _cl_t + "; _tr_drop_val(_clo" + _cl_t + ", " + _cl_d + "); }\n")
                                 return
-                    case HirExpr.EPropAccess(_cfs_o, _, _):
+                    case HirExpr.EPropAccess(_cfs_o, _sx_prop, _):
                         if self._is_builtin_coll_tn(hir_expr_type(t).name) and not hir_expr_type(t).is_borrow and not self._store_target_is_borrow_field(t) and self.classes.contains(hir_expr_type(_cfs_o).name):
                             mut _cfs_d = self.coll_desc(hir_expr_type(t))
                             mut _cfs_new = self.coll_store_val(v, _assign_rhs)
@@ -14654,6 +15202,18 @@ pub class CGenerator:
                             mut _afs_l = self.gen_expr(t)
                             mut _afs_t = self.next_temp()
                             self.w(pad + "{ _TrAtomic* _afn" + _afs_t + " = " + _afs_new + "; _TrAtomic* _afo" + _afs_t + " = " + _afs_l + "; " + _afs_l + " = _afn" + _afs_t + "; _tr_atomic_release(_afo" + _afs_t + "); }\n")
+                            return
+                        # A released Mutex / RwLock / Thread field (see _scan_sync_fields): a fresh box /
+                        # spawn moves in, another handle is retained, the old one is released.
+                        mut _sxt = hir_expr_type(t)
+                        if self._sx_is_sync(_sxt) and self.is_heap_class_tn(self.resolve_generic_tyname(hir_expr_type(_cfs_o).name)) and self._sx_field_released(_sx_prop, _sxt.name):
+                            mut _sx_new = _assign_rhs
+                            if _sxt.name == "Mutex" and not _assign_rhs.starts_with("_tr_mutexbox_new"): _sx_new = "_tr_mutexbox_clone(" + _assign_rhs + ")"
+                            if _sxt.name == "RwLock" and not _assign_rhs.starts_with("_tr_rwlbox_new"): _sx_new = "_tr_rwlbox_clone(" + _assign_rhs + ")"
+                            mut _sx_l = self.gen_expr(t)
+                            mut _sx_n = self.next_temp()
+                            mut _sx_c = self.type_to_c(_sxt)
+                            self.w(pad + "{ " + _sx_c + " _sxn" + _sx_n + " = " + _sx_new + "; " + _sx_c + " _sxo" + _sx_n + " = " + _sx_l + "; " + _sx_l + " = _sxn" + _sx_n + "; " + self._sx_release_stmt("_sxo" + _sx_n, _sxt.name) + " }\n")
                             return
                     case _: pass
                 mut _gen_str_field = false
@@ -15080,6 +15640,11 @@ pub class CGenerator:
                     if self.has_method(item_ty_n, "__enter__"):
                         self.w(pad + "__auto_type " + ctx_name + " = " + item_s + ";\n")
                         mut enter_val = self.cls_method_c_call(item_ty_n, "__enter__", ctx_name, "")
+                        # `__enter__` that is `return self` hands over a reference of its own: it is
+                        # held here and released after `__exit__` (an early exit keeps it).
+                        if self._enter_returns_self(item_ty_n):
+                            self.w(pad + "__auto_type " + ctx_name + "e = " + enter_val + ";\n")
+                            enter_val = ctx_name + "e"
                         if alias_n != "":
                             self.w(pad + "__auto_type " + alias_n + " = " + enter_val + ";\n")
                         else:
@@ -15122,6 +15687,8 @@ pub class CGenerator:
                             exit_extra = exit_extra + "_tr_str_lit(\"\")"
                             exit_k = exit_k + 1
                         self.w(pad + self.cls_method_c_call(exit_ty_n, "__exit__", ctx_exit, exit_extra) + ";\n")
+                    if self.has_method(exit_ty_n, "__enter__") and self._enter_returns_self(exit_ty_n):
+                        self.w(pad + "_tr_obj_release(" + with_base + "_ctx" + rei.to_str() + "e, " + self.obj_drop_fn(exit_ty_n) + ");\n")
                     rei = rei - 1
             case HirStmt.SAsm(code, outputs, inputs, clobbers):
                 mut asm_s = pad + "__asm__ volatile(\"" + _escape_str_for_c(code, code.len()) + "\""
@@ -16905,6 +17472,7 @@ pub class CGenerator:
         # Collection-field ownership scan (drives _trdrop_T's collection-field free).
         self._scan_coll_fields(prog)
         self._scan_ffree_fields(prog)
+        self._scan_sync_fields(prog)
         i = 0
         while i < prog.decorator_defs.len:
             mut _dd = prog.decorator_defs.get(i)

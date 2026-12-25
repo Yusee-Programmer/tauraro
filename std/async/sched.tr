@@ -482,16 +482,7 @@ extend Scheduler:
         if not self.started.cas(0, 1):
             return
         self.running.store(1)
-        # NOTE: assigned via a local temp, not `self.thread = Thread.spawn(...)`
-        # directly -- a direct field-assignment target currently makes the
-        # compiler's spawn-wrapper prescan miss this call (confirmed via an
-        # isolated repro: identical RHS assigned to a `mut t: Thread` local
-        # first works; assigned straight to `self.thread` does not emit the
-        # required `_tr_spawn_wrap_*` function, an undeclared-identifier
-        # compile error). Tracked as a pre-existing compiler gap, worked
-        # around here rather than fixed (out of scope for this module).
-        mut t: Thread = Thread.spawn(_sched_dispatch_loop, self)
-        self.thread = t
+        self.thread = Thread.spawn(_sched_dispatch_loop, self)
 
     # Signal the dispatch thread to stop and join it. Blocks until the
     # thread has actually exited. Safe to call even if run() was never

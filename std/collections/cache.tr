@@ -312,7 +312,8 @@ extend Cache[K, V]:
         if Clock.now_ms() >= n.expires_at_ms:
             return Option.None()
         self._touch(i)
-        return Option.Some(n.val)
+        mut found: V = n.val     # `n` is released on return only if the result does not read it
+        return Option.Some(found)
 
     # Insert or update key -> value with a per-entry TTL in milliseconds
     # (callers can mix short-lived and long-lived entries in the same
@@ -535,24 +536,14 @@ def _stale_refresh_worker(job: RefreshJob[K, V]) -> void:
 pub class StaleCache[K, V] implements Sendable, UnsafeSendable:
     pub box:         Mutex[Cache[K, V]]
     pub refreshing:  Atomic[int]   # 0/1 in-flight guard: at most one background refresh at a time
-    # Keeps the most recent background-refresh RefreshJob[K, V] alive for as
-    # long as `self` lives. Thread.spawn(fn, job) hands the spawned thread
-    # the SAME job reference the caller holds, with no extra retain of its
-    # own (confirmed in codegen: the argument is a raw pointer cast, nothing
-    # more) -- so once the calling scope's own `job` local is auto-dropped
-    # at the end of its block (a normal, CORRECT drop: the local itself is
-    # genuinely done being used there), rc can reach 0 and free the job
-    # WHILE the detached background thread is still reading its fields. A
-    # real, timing-dependent use-after-free race -- reproduces under CI's
-    # scheduler but not reliably on every box, which is exactly what a race
-    # looks like. Storing `job` into this field BEFORE spawning gives it a
-    # second counted reference (RefreshJob is a plain heap class, so a
-    # field store retains it like any other), so it survives independent of
-    # the local's own scope-exit drop. `refreshing`'s CAS already guarantees
-    # at most one job in flight at a time, so overwriting this field on the
-    # NEXT refresh never races the previous job (its own worker thread has
-    # already finished and cleared `refreshing` by then).
+    # The most recent background-refresh job. Thread.spawn hands the worker a raw pointer with no
+    # reference of its own, so this field is what keeps the job alive while the worker reads it.
+    # `refreshing`'s CAS guarantees at most one job in flight, and `_worker` is joined before the
+    # field is overwritten.
     pub _inflight_job: RefreshJob[K, V]
+    # The latest refresh thread. It is joined before the next refresh and when the cache is
+    # dropped, so the job, the box and the flag are never released under a running worker.
+    pub _worker: Thread
 
 extend StaleCache[K, V]:
     pub def init(capacity: int) -> StaleCache[K, V]:
@@ -561,6 +552,9 @@ extend StaleCache[K, V]:
         s.refreshing   = Atomic.new(0)
         s._inflight_job = RefreshJob[K, V]()
         return s
+
+    pub def __del__(self):
+        self._worker.join()
 
     # Stale-while-revalidate memoization. See the module-header comment
     # above for the full fresh/stale/miss contract.
@@ -576,18 +570,15 @@ extend StaleCache[K, V]:
             # most one background refresh for this key.
             mut old_val = _stale_box_get_val(self.box, key)
             if self.refreshing.cas(0, 1):
-                mut job = RefreshJob[K, V]()
-                job.box        = self.box
-                job.key         = key
-                job.ttl_ms       = ttl_ms
-                job.fn           = fn
-                job.refreshing  = self.refreshing
-                # Keep `job` referenced via `self` (see field comment above)
-                # BEFORE spawning, so the detached thread's use of it can
-                # never race the local `job`'s own scope-exit drop below.
-                self._inflight_job = job
-                mut t: Thread = Thread.spawn(_stale_refresh_worker, job)
-                t.detach()
+                self._worker.join()     # the previous refresh: it has cleared `refreshing`, so this is brief
+                # Built in place: `self` holds the only reference the job needs.
+                self._inflight_job = RefreshJob[K, V]()
+                self._inflight_job.box        = self.box
+                self._inflight_job.key        = key
+                self._inflight_job.ttl_ms     = ttl_ms
+                self._inflight_job.fn         = fn
+                self._inflight_job.refreshing = self.refreshing
+                self._worker = Thread.spawn(_stale_refresh_worker, self._inflight_job)
             return old_val
 
         # Miss (absent, or expired past the stale window too): nothing

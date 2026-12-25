@@ -20,7 +20,7 @@
 
 from std.image.mod import Image
 from std.image.native import trc_gif_decode, trc_img_free, trc_img_ok, trc_img_nframes, trc_img_delay, trc_img_loop
-from std.image.native import trc_gif_begin, trc_gif_add_frame, trc_gif_finish
+from std.image.native import trc_gif_begin, trc_gif_add_frame, trc_gif_finish, trc_img_buf_free
 from std.image.native import _im_frame, _im_bad, _im_err, _im_take_buf
 
 pub class GifAnimation:
@@ -79,10 +79,9 @@ pub def decode_gif_animation(data: str, len_: int) throws str -> GifAnimation:
 pub def encode_gif(img: Image, dither: bool) -> (str, int):
     mut e = GifEncoder.init(img.width, img.height, -1)
     mut r: Result[bool, str] = e.add_frame(img, 0, dither)
-    if r.is_err:
-        e.finish()
-        return ("", 0)
-    return e.finish()
+    if r.is_err: return ("", 0)     # `e` releases its handle when dropped
+    mut out, n = e.finish()
+    return (out, n)
 
 pub class GifEncoder:
     _h: Pointer[char]
@@ -113,18 +112,29 @@ extend GifEncoder:
             if trc_gif_add_frame(self._h, img.pixels.data, delay_ms, d, self.max_colors) != 0: raise("GIF: encoding failed")
         return true
 
+    # An encoder dropped without finish() still releases its native handle.
+    pub def __del__(self):
+        if (self._h as usize) == (0 as usize): return
+        mut n = 0
+        mut lp: Pointer[int] = &n
+        unsafe:
+            # SAFETY: `_h` is live (checked above), consumed by trc_gif_finish and nulled; the
+            # returned buffer (NULL on failure) is freed once.
+            mut p = trc_gif_finish(self._h, lp)
+            self._h = 0 as Pointer[char]
+            if (p as usize) != (0 as usize): trc_img_buf_free(p)
+
     # The finished file as (bytes, length).
     pub def finish(self) -> (str, int):
         if (self._h as usize) == (0 as usize): return ("", 0)
-        mut lenbox = [0]
-        mut lp = lenbox as Pointer[int]
+        mut n = 0
+        mut lp: Pointer[int] = &n
         unsafe:
             # SAFETY: `_h` is live (checked above) and consumed by trc_gif_finish, so it is
-            # nulled right after; `lp` points at lenbox[0], a live int slot; the returned buffer
-            # holds lenbox[0] bytes and _im_take_buf frees it exactly once.
+            # nulled right after; `lp` points at `n`, a live int slot; the returned buffer
+            # holds `n` bytes and _im_take_buf frees it exactly once.
             mut p = trc_gif_finish(self._h, lp)
             self._h = 0 as Pointer[char]
             if (p as usize) == (0 as usize): return ("", 0)
-            mut n = lenbox[0]
             mut out = _im_take_buf(p, n)
             return (out, n)

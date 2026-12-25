@@ -1,0 +1,26 @@
+# A closure that captures a local Atomic co-owns it: the closure can outlive the function.
+from std.test import TestRunner
+
+def reader(n: Atomic) -> def() -> int:
+    return lambda: n.load()
+
+class Holder:
+    pub a: Atomic
+
+def counter() -> def() -> int:
+    mut h = Holder()
+    h.a = Atomic.new(7)
+    return reader(h.a)
+
+def inline_use() -> int:
+    mut n = Atomic.new(5)
+    mut f = lambda: n.load()
+    return f()
+
+def main():
+    mut t = TestRunner.init("atomic_closure_capture")
+    mut c = counter()
+    t.assert_eq_int(c(), 7, "after the frame is gone")
+    t.assert_eq_int(c(), 7, "again")
+    t.assert_eq_int(inline_use(), 5, "local closure")
+    t.summary()

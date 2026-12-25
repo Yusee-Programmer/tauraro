@@ -1,0 +1,75 @@
+# Mutex / RwLock / Atomic / Thread fields are released with their owner (plain and generic classes),
+# a field read out of a lock borrows, and a finished detached / joined thread handle is freed.
+from std.test import TestRunner
+
+class Guarded:
+    pub lock: Mutex[int]
+    pub rw: RwLock[int]
+    pub hits: Atomic
+    pub worker: Thread
+
+class Box[T]:
+    pub lock: Mutex[int]
+    pub val: T
+
+def work(n: int):
+    pass
+
+class Item:
+    pub n: int
+
+class Holder:
+    pub box: Mutex[Item]
+
+# `get` on a mutex field borrows: releasing the local at scope exit must not free the stored value.
+def peek(h: Holder) -> int:
+    mut it = h.box.get()
+    mut n = it.n
+    h.box.unlock()
+    return n
+
+def detached():
+    mut g = Guarded()
+    g.worker = Thread.spawn(work, 2)
+    g.worker.detach()
+
+def make() -> Guarded:
+    mut g = Guarded()
+    g.lock = Mutex.init(1)
+    g.rw = RwLock.init(2)
+    g.hits = Atomic.new(3)
+    g.worker = Thread.spawn(work, 1)
+    g.worker.join()
+    return g
+
+def use_generic() -> int:
+    mut b: Box[int] = Box[int]()
+    b.lock = Mutex.init(4)
+    b.val = 5
+    mut v = b.lock.lock()
+    b.lock.unlock()
+    return v + b.val
+
+def relock(g: Guarded) -> int:
+    g.lock = Mutex.init(10)
+    mut v = g.lock.get()
+    g.lock.unlock()
+    return v
+
+def main():
+    mut t = TestRunner.init("sync_field_release")
+    mut i = 0
+    while i < 3:
+        mut g = make()
+        t.assert_eq_int(g.hits.load(), 3, "atomic field")
+        t.assert_eq_int(relock(g), 10, "stored over an owned mutex")
+        i = i + 1
+    t.assert_eq_int(use_generic(), 9, "generic class with a mutex field")
+    mut h = Holder()
+    mut first = Item()
+    first.n = 8
+    h.box = Mutex.init(first)
+    t.assert_eq_int(peek(h), 8, "first read")
+    t.assert_eq_int(peek(h), 8, "value still owned by the mutex")
+    detached()
+    t.summary()

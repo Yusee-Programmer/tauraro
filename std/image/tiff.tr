@@ -156,18 +156,29 @@ extend TiffEncoder:
         self.pages = self.pages + 1
         return true
 
+    # An encoder dropped without finish() still releases its native handle.
+    pub def __del__(self):
+        if (self._h as usize) == (0 as usize): return
+        mut n = 0
+        mut lp: Pointer[int] = &n
+        unsafe:
+            # SAFETY: `_h` is live (checked above), consumed by trc_tiff_enc_finish and nulled; the
+            # returned buffer (NULL on failure) is freed once.
+            mut p = trc_tiff_enc_finish(self._h, lp)
+            self._h = 0 as Pointer[char]
+            if (p as usize) != (0 as usize): trc_tiff_buf_free(p)
+
     pub def finish(self) -> (str, int):
         if (self._h as usize) == (0 as usize): return ("", 0)
-        mut lenbox = [0]
-        mut lp = lenbox as Pointer[int]
+        mut n = 0
+        mut lp: Pointer[int] = &n
         unsafe:
             # SAFETY: `_h` is live (checked above) and consumed by trc_tiff_enc_finish, so it is
-            # nulled right after; `lp` points at lenbox[0]; the returned buffer holds lenbox[0]
+            # nulled right after; `lp` points at `n`; the returned buffer holds `n`
             # bytes, is copied into an n+1-byte block (NUL at out[n]) and freed once.
             mut p = trc_tiff_enc_finish(self._h, lp)
             self._h = 0 as Pointer[char]
             if (p as usize) == (0 as usize): return ("", 0)
-            mut n = lenbox[0]
             mut out = _tr_c_malloc(n + 1)
             _tr_c_memcpy(out, p, n)
             out.offset(n).write('\0')
@@ -178,7 +189,6 @@ extend TiffEncoder:
 pub def encode_tiff(img: Image, compression: int) -> (str, int):
     mut e = TiffEncoder.init()
     mut r: Result[bool, str] = e.add_page(img, compression)
-    if r.is_err:
-        e.finish()
-        return ("", 0)
-    return e.finish()
+    if r.is_err: return ("", 0)     # `e` releases its handle when dropped
+    mut out, n = e.finish()
+    return (out, n)

@@ -1,0 +1,27 @@
+# `with` over an `__enter__` that returns self releases that reference; returning a `shared` local
+# moves the box reference to the caller.
+from std.test import TestRunner
+
+class Ctx:
+    pub n: int
+    pub def __enter__(self) -> Ctx: return self
+    pub def __exit__(self) -> void: pass
+
+class W:
+    pub n: int
+
+def mk_shared() -> Shared[W]:
+    shared w = W()
+    w.n = 5
+    return w
+
+def main():
+    mut t = TestRunner.init("with_self_shared_return")
+    mut c = Ctx()
+    c.n = 3
+    with c as x:
+        t.assert_eq_int(x.n, 3, "alias")
+    t.assert_eq_int(c.n, 3, "still alive after the block")
+    shared rs = mk_shared()
+    t.assert_eq_int(rs.n, 5, "returned shared")
+    t.summary()
