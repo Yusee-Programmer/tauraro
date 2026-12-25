@@ -8451,6 +8451,17 @@ extend Sema:
                     if self.fn_param_consumes_c.contains(bk) and not self.fn_param_consumes_c.get(bk):
                         hp.borrow_params.push(bk)
                     bpi = bpi + 1
+            elif bf.class_name != "" and not bf.is_async and not bf.is_extern and bf.decorators.len == 0 and bf.generics.len == 0 and self._extend_method_exportable(hp, bf):
+                # a method from an `extend C:` block (lowered as a free function of class C): same export as the
+                # class-body methods below, keyed `C.m#<call-site index>`
+                mut boff = 0
+                if bf.params.len > 0 and bf.params.get(0).name == "self": boff = 1
+                mut bpe = boff
+                while bpe < bf.params.len:
+                    mut bke = bf.class_name + "." + bf.name + "#" + bpe.to_str()
+                    if self.fn_param_consumes_c.contains(bke) and not self.fn_param_consumes_c.get(bke):
+                        hp.borrow_params.push(bf.class_name + "." + bf.name + "#" + (bpe - boff).to_str())
+                    bpe = bpe + 1
             bi = bi + 1
         # Instance methods of classes nobody extends (no override can change the answer).
         mut bci = 0
@@ -11771,7 +11782,35 @@ extend Sema:
             case _: return false
 
     # Collection mode: the read-only builtins that never keep their argument.
+    # An `extend`-block method whose borrow facts may be exported: its class is not generic and nobody extends
+    # it (no override can change the answer), and no other method of that class has the same name.
+    pub def _extend_method_exportable(self, hp: HirProgram, bf: HirFunction) -> bool:
+        mut cn = bf.class_name
+        if not self.classes.contains(cn) or self.classes.get(cn).generics.len > 0: return false
+        mut ci = 0
+        while ci < hp.classes.len:
+            mut hc = hp.classes.get(ci)
+            mut bi = 0
+            while bi < hc.base_classes.len:
+                if hc.base_classes.get(bi) == cn: return false
+                bi = bi + 1
+            if hc.name == cn:
+                mut mi = 0
+                while mi < hc.methods.len:
+                    if hc.methods.get(mi).name == bf.name: return false
+                    mi = mi + 1
+            ci = ci + 1
+        mut n = 0
+        mut fi = 0
+        while fi < hp.functions.len:
+            mut of = hp.functions.get(fi)
+            if of.class_name == cn and of.name == bf.name: n = n + 1
+            fi = fi + 1
+        return n == 1
+
     pub def _pc_readonly_builtin(self, n: str) -> bool:
+        # runtime join helpers std declares `extern`: they only read the list (Str.join forwards to them)
+        if (n == "_tr_strx_join_trstr" or n == "_tr_strx_join") and self.fn_defs.contains(n) and self.fn_defs.get(n).is_extern: return true
         if self.fn_defs.contains(n): return false
         return n == "len" or n == "print" or n == "println" or n == "str" or n == "sorted" or n == "list" or n == "reversed" or n == "sum" or n == "min" or n == "max"
 

@@ -39,10 +39,14 @@ extend StringObj:
             obj.data.offset(slen).write('\0')
         return obj
 
+    # An owned copy of the contents. (It used to be a view into `data`, which dangled as soon as the object grew
+    # -- append reallocates -- or was freed, while the caller still held it: a use-after-free in safe code.)
     pub def as_str(self) -> str:
-        # SAFETY: self.data holds self.len initialised bytes plus a NUL (kept by init/append).
+        mut out = _tr_checked_alloc(self.len + 1)
+        # SAFETY: out is a fresh block of len + 1 bytes; self.data holds self.len bytes plus the NUL.
         unsafe:
-            return _tr_str_lit_len(self.data, self.len)
+            _tr_c_memcpy(out, self.data, self.len + 1)
+            return _tr_str_wrap_len(out, self.len)
 
     pub def append(self, other: str):
         mut slen = other.len()
@@ -145,8 +149,9 @@ extend StringBuilder:
             _tr_c_memcpy(out, self.buf.data, sz)
             return _tr_str_wrap_len(out, self.buf.len)
 
+    # An owned copy of the current contents (see StringObj.as_str: a view would dangle after the next append).
     pub def as_str(self) -> str:
-        return self.buf.as_str()
+        return self.to_owned()
 
     pub def clear(self):
         self.buf.len = 0

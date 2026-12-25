@@ -1,6 +1,9 @@
 import Tauraro.Core
 import Tauraro.Count
+import Tauraro.Base
+import Tauraro.Call
 import Tauraro.Safety
 import Tauraro.Elision
 import Tauraro.Leak
+import Tauraro.Cycle
 import Tauraro.Examples

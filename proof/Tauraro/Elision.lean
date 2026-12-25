@@ -1,13 +1,19 @@
 /-
   THM-ELISION / THM-3: eliding the retain/release of region-checked borrows
-  does not change observable behaviour.
+  and of borrowed parameters does not change observable behaviour.
 
-  `arcL P` is the `--no-elide` (pure ARC) version of `P`: every borrow
-  `borrow b x … endb b` becomes `dup b x … drop b` (retain/release). We prove a
-  lock-step simulation: for a well-typed `P`, after every number of steps the
-  two machines have the same observable trace and status, and neither has a
-  memory error. The only difference between the two heaps is that the ARC
-  machine's count on each cell is larger by the number of live borrows of it.
+  `arcL P` / `arcF F` is the `--no-elide` (pure ARC) version of the program:
+  every local borrow `borrow b x … endb b` becomes `dup b x … drop b`
+  (retain/release), and every borrowed parameter (`bor`) becomes a by-value
+  ARC parameter (`cpy`): the call retains the argument and the callee's
+  cleanup chain releases it at `ret`. We prove a lock-step simulation: for a
+  well-typed program, after every number of steps the two machines have the
+  same observable trace and status, and neither has a memory error. The only
+  difference between the two heaps is that the ARC machine's count on each
+  cell is larger by its number of non-owning references in the elided
+  machine (live borrows and borrowed parameters of every frame, and the
+  pending no-op markers of the cleanup chain, which are real releases in the
+  ARC machine).
 -/
 import Tauraro.Safety
 
@@ -30,8 +36,15 @@ theorem arcL_append (a b : List Stmt) : arcL (a ++ b) = arcL a ++ arcL b := by
   | nil => simp [arcL]
   | cons s ss ih => simp [arcL, ih]
 
-theorem arcL_nil_iff (k : List Stmt) : arcL k = [] ↔ k = [] := by
-  cases k <;> simp [arcL]
+def arcMode : Mode → Mode
+  | .bor => .cpy
+  | m => m
+
+def arcPM (pm : Var × Mode) : Var × Mode := (pm.1, arcMode pm.2)
+
+def arcFn (fd : FnDef) : FnDef := ⟨fd.params.map arcPM, arcL fd.body⟩
+
+def arcF (F : FnTab) : FnTab := fun f => (F f).map arcFn
 
 /-- Observable behaviour of a configuration: the trace so far and whether the
     run has finished, or abort, or memory error. -/
@@ -46,77 +59,127 @@ def Conf.obs : Conf → Obs
   | .abort => .abort
   | .err => .err
 
-/-- The ARC machine `s'` is the elided machine `s` with every borrow slot made
-    owning and every cell's count raised by its number of borrows. -/
+/-! ## The simulation relation -/
+
+def tr (p : Slot) : Slot := (p.1, true)
+
+def trR (R : Var → Option Slot) : Var → Option Slot := fun x => (R x).map tr
+
+def trF (f : Frame) : Frame := ⟨trR f.R, arcL f.k, f.dst⟩
+
+/-- Excess count of a cell in the ARC machine: the non-owning references to it
+    in the elided machine (running frame, suspended frames, pending markers). -/
+def exc (N : Nat) (s : St) (a : Addr) : Nat :=
+  bors N s.R a + stkBors N s.stk a + s.pend.count (a, false)
+
 structure SimSt (N : Nat) (s s' : St) : Prop where
   next : s'.next = s.next
   out  : s'.out = s.out
-  pend : s'.pend = s.pend
-  R    : ∀ x, s'.R x = (s.R x).map (fun p => (p.1, true))
-  H    : ∀ a, s'.H a = (s.H a).map (fun c => { c with rc := c.rc + bors N s.R a })
+  pend : s'.pend = s.pend.map tr
+  R    : ∀ x, s'.R x = (s.R x).map tr
+  stk  : s'.stk = s.stk.map trF
+  H    : ∀ a, s'.H a = (s.H a).map (fun c => { c with rc := c.rc + exc N s a })
 
-def Rel (N : Nat) (Γf : Ctx) : Conf → Conf → Prop
-  | .run s k, .run s' k' => Good N Γf (.run s k) ∧ k' = arcL k ∧ SimSt N s s'
+def Rel (F : FnTab) (N : Nat) (Γf : Ctx) : Conf → Conf → Prop
+  | .run s k, .run s' k' => Good F N Γf (.run s k) ∧ k' = arcL k ∧ SimSt N s s'
   | .abort, .abort => True
   | _, _ => False
 
 /-! ## Helper lemmas -/
 
-theorem bors_upd_same {N : Nat} {y : Var} (hy : y < N) {R : Var → Option (Addr × Bool)}
-    {v : Option (Addr × Bool)} (h1 : ∀ a, R y ≠ some (a, false)) (h2 : ∀ a, v ≠ some (a, false))
+theorem bors_upd_same {N : Nat} {y : Var} (hy : y < N) {R : Var → Option Slot}
+    {v : Option Slot} (h1 : ∀ a, R y ≠ some (a, false)) (h2 : ∀ a, v ≠ some (a, false))
     (a : Addr) : bors N (upd R y v) a = bors N R a := by
   have := bors_upd hy R v a
   simp only [if_neg (h1 a), if_neg (h2 a)] at this
   omega
 
-theorem R_upd_sim {R R' : Var → Option (Addr × Bool)}
-    (hR : ∀ x, R' x = (R x).map (fun p => (p.1, true))) (y : Var) (v : Option (Addr × Bool)) :
-    ∀ x, upd R' y (v.map (fun p => (p.1, true))) x = (upd R y v x).map (fun p => (p.1, true)) := by
+theorem R_upd_sim {R R' : Var → Option Slot}
+    (hR : ∀ x, R' x = (R x).map tr) (y : Var) (v : Option Slot) :
+    ∀ x, upd R' y (v.map tr) x = (upd R y v x).map tr := by
   intro x
   by_cases e : x = y
   · subst e; simp
   · rw [upd_other _ _ e, upd_other _ _ e]; exact hR x
 
-/-- No local (owning or borrowed) points at a freed address. -/
-theorem Inv.bors_dead {N Γ s} (hI : Inv N Γ s) {a : Addr} (ha : s.H a = none) :
-    bors N s.R a = 0 := by
-  unfold bors
-  rw [List.countP_eq_zero]
-  intro x _ hx
-  simp at hx
-  obtain ⟨c, hc⟩ := hI.live_slot hx
-  rw [hc] at ha; cases ha
+theorem trR_upd (R : Var → Option Slot) (y : Var) (v : Option Slot) :
+    upd (trR R) y (v.map tr) = trR (upd R y v) := by
+  funext x; exact R_upd_sim (fun _ => rfl) y v x
 
-/-- A cell with no owning local has no borrows either (every borrow's lender
-    is an owning local of the same cell). -/
-theorem CtxOK.bors_zero {N Γ R} (h : CtxOK N Γ R) {a : Addr} (ho : owners N R a = 0) :
-    bors N R a = 0 := by
-  unfold bors
-  rw [List.countP_eq_zero]
-  intro b _ hb
-  simp at hb
-  cases hg : Γ b with
-  | none => rw [h.ctxNone b hg] at hb; cases hb
-  | some t =>
-    cases t with
-    | own =>
-      obtain ⟨a', ha'⟩ := h.ctxOwn b hg
-      rw [ha'] at hb; cases hb
-    | bor l =>
-      obtain ⟨a', h1, _, h3⟩ := h.ctxBor b l hg
-      rw [h1] at hb; cases hb
-      have := owners_pos (h.lt h3) h3
-      omega
+theorem gluePend_tr (c : Cell) : (gluePend c).map tr = gluePend c := by
+  unfold gluePend; cases c.fld <;> rfl
+
+theorem exc_eq {N : Nat} {s t : St} (hR : ∀ a, bors N t.R a = bors N s.R a)
+    (hstk : t.stk = s.stk) (hp : ∀ a, t.pend.count (a, false) = s.pend.count (a, false))
+    (a : Addr) : exc N t a = exc N s a := by
+  unfold exc; rw [hR, hstk, hp]
+
+theorem stkBors_pos {N : Nat} : ∀ {stk : List Frame} {a : Addr}, 1 ≤ stkBors N stk a →
+    ∃ f ∈ stk, ∃ x, f.R x = some (a, false)
+  | [], _, h => by simp [stkBors] at h
+  | f :: fs, a, h => by
+    simp only [stkBors] at h
+    by_cases hb : 1 ≤ bors N f.R a
+    · obtain ⟨x, _, hx⟩ := List.countP_pos_iff.mp (show 0 < bors N f.R a by omega)
+      exact ⟨f, List.Mem.head _, x, by simpa using hx⟩
+    · obtain ⟨g, hg, x, hx⟩ := stkBors_pos (stk := fs) (a := a) (show 1 ≤ stkBors N fs a by omega)
+      exact ⟨g, List.Mem.tail _ hg, x, hx⟩
+
+/-- A cell with no owning local in any frame has no non-owning reference
+    either: every borrow has a live lender in its own frame, every borrowed
+    parameter a live owner in a frame below, every pending marker an owner. -/
+theorem exc_zero {F N Γf Γ} {s : St} {a : Addr} (hctx : CtxOK N Γ s.R)
+    (hpar : ParOK N Γ s.R s.stk)
+    (hmark : ∀ a, (a, false) ∈ s.pend → 1 ≤ owners N s.R a + stkOwners N s.stk a)
+    (hfr : FramesOK F N Γf s.stk) (h0 : owners N s.R a + stkOwners N s.stk a = 0) :
+    exc N s a = 0 := by
+  have hb : bors N s.R a = 0 := by
+    unfold bors
+    rw [List.countP_eq_zero]
+    intro b _ hb
+    simp at hb
+    cases hg : Γ b with
+    | none => rw [hctx.ctxNone b hg] at hb; cases hb
+    | some t =>
+      cases t with
+      | own => obtain ⟨a', ha'⟩ := hctx.ctxOwn b hg; rw [ha'] at hb; cases hb
+      | bor l =>
+        obtain ⟨a', h1, _, h3⟩ := hctx.ctxBor b l hg
+        rw [h1] at hb; cases hb
+        have := owners_pos (hctx.lt h3) h3
+        omega
+      | par =>
+        obtain ⟨a', h1, h2⟩ := hpar b hg
+        rw [h1] at hb; cases hb; omega
+      | may => rcases hctx.ctxMay b hg with h' | ⟨a', h'⟩ <;> rw [h'] at hb <;> cases hb
+  have hs : stkBors N s.stk a = 0 := by
+    apply Classical.byContradiction; intro hn
+    obtain ⟨f, hf, x, hx⟩ := stkBors_pos (N := N) (stk := s.stk) (a := a) (show 1 ≤ stkBors N s.stk a by omega)
+    have := hfr.slot_owned f hf x a false hx
+    omega
+  have hp : s.pend.count (a, false) = 0 := by
+    apply Classical.byContradiction; intro hn
+    have := hmark a (List.count_pos_iff.mp (by omega))
+    omega
+  unfold exc; omega
+
+theorem Inv.exc_dead {F N Γf Γ s} (hI : Inv N Γ s) (hfr : FramesOK F N Γf s.stk) {a : Addr}
+    (ha : s.H a = none) : exc N s a = 0 := by
+  apply exc_zero hI.ctx hI.par hI.mark hfr
+  have := hI.rcEq a
+  simp [rcOf, ha, refs] at this
+  omega
 
 theorem cell_rc_eq {c : Cell} {m n : Nat} (h : m = n) :
     ({ c with rc := m } : Cell) = { c with rc := n } := by rw [h]
 
 /-- Releasing in lock-step: if the elided machine's release does not free a
-    borrowed cell, the ARC machine's release yields a related state. -/
+    cell with non-owning references, the ARC machine's release yields a
+    related state. -/
 theorem release_sim {N : Nat} {s s' t : St} {a : Addr} {c : Cell} (hS : SimSt N s s')
-    (hc : s.H a = some c) (hb : c.rc ≤ 1 → bors N s.R a = 0) (hpos : 1 ≤ c.rc)
+    (hc : s.H a = some c) (hb : c.rc ≤ 1 → exc N s a = 0) (hpos : 1 ≤ c.rc)
     (hr : release s a = some t) : ∃ t', release s' a = some t' ∧ SimSt N t t' := by
-  have hc' : s'.H a = some { c with rc := c.rc + bors N s.R a } := by rw [hS.H a, hc]; rfl
+  have hc' : s'.H a = some { c with rc := c.rc + exc N s a } := by rw [hS.H a, hc]; rfl
   unfold release at hr ⊢
   simp only [hc] at hr
   simp only [hc']
@@ -125,10 +188,13 @@ theorem release_sim {N : Nat} {s s' t : St} {a : Addr} {c : Cell} (hS : SimSt N 
     rw [if_pos hle] at hr
     cases hr
     rw [if_pos (by first | omega | (simp; omega))]
-    refine ⟨_, rfl, hS.next, hS.out, ?_, hS.R, ?_⟩
-    · show c.fld.toList ++ s'.pend = c.fld.toList ++ s.pend
-      rw [hS.pend]
+    have hE : ∀ a', exc N { s with H := upd s.H a none, pend := gluePend c ++ s.pend } a' =
+        exc N s a' := exc_eq (fun _ => rfl) rfl (fun a' => count_gluePend_false c s.pend a')
+    refine ⟨_, rfl, hS.next, hS.out, ?_, hS.R, hS.stk, ?_⟩
+    · show gluePend c ++ s'.pend = (gluePend c ++ s.pend).map tr
+      rw [List.map_append, gluePend_tr, hS.pend]
     · intro a'
+      rw [hE a']
       show upd s'.H a none a' = (upd s.H a none a').map _
       by_cases e : a' = a
       · subst e; simp
@@ -136,68 +202,238 @@ theorem release_sim {N : Nat} {s s' t : St} {a : Addr} {c : Cell} (hS : SimSt N 
   · rw [if_neg hle] at hr
     cases hr
     rw [if_neg (by first | omega | (simp; omega))]
-    refine ⟨_, rfl, hS.next, hS.out, hS.pend, hS.R, ?_⟩
+    refine ⟨_, rfl, hS.next, hS.out, hS.pend, hS.R, hS.stk, ?_⟩
     intro a'
-    show upd s'.H a _ a' = (upd s.H a _ a').map _
+    show upd s'.H a _ a' = (upd s.H a _ a').map (fun c => { c with rc := c.rc + exc N s a' })
     by_cases e : a' = a
     · subst e; simp only [upd_same, Option.map_some', Option.some.injEq]
       apply cell_rc_eq; first | omega | (simp; omega)
     · rw [upd_other _ _ e, upd_other _ _ e]; exact hS.H a'
 
-/-- Updating one heap cell identically in both machines (count adjusted by
-    the borrows) preserves the heap part of the simulation. -/
-theorem H_upd_sim {N : Nat} {R R1 : Var → Option (Addr × Bool)} {H H' : Addr → Option Cell}
-    (hH : ∀ a, H' a = (H a).map (fun c => { c with rc := c.rc + bors N R a }))
-    (hb : ∀ a, bors N R1 a = bors N R a) (p : Addr) (c : Cell) :
-    ∀ a, upd H' p (some { c with rc := c.rc + bors N R p }) a =
-      (upd H p (some c) a).map (fun c => { c with rc := c.rc + bors N R1 a }) := by
+theorem H_sim_E {H H' : Addr → Option Cell} {E E1 : Addr → Nat}
+    (hH : ∀ a, H' a = (H a).map (fun c => { c with rc := c.rc + E a }))
+    (hE : ∀ a, E1 a = E a) :
+    ∀ a, H' a = (H a).map (fun c => { c with rc := c.rc + E1 a }) := by
+  intro a; rw [hH a, hE a]
+
+/-- Updating one heap cell identically in both machines. -/
+theorem H_upd_simE {H H' : Addr → Option Cell} {E E1 : Addr → Nat}
+    (hH : ∀ a, H' a = (H a).map (fun c => { c with rc := c.rc + E a }))
+    (hE : ∀ a, E1 a = E a) (p : Addr) (c : Cell) :
+    ∀ a, upd H' p (some { c with rc := c.rc + E p }) a =
+      (upd H p (some c) a).map (fun c => { c with rc := c.rc + E1 a }) := by
   intro a
   by_cases e : a = p
-  · subst e; simp [hb]
-  · rw [upd_other _ _ e, upd_other _ _ e, hH a, hb a]
+  · subst e; simp [hE]
+  · rw [upd_other _ _ e, upd_other _ _ e, hH a, hE a]
 
-theorem H_sim_R {N : Nat} {R R1 : Var → Option (Addr × Bool)} {H H' : Addr → Option Cell}
-    (hH : ∀ a, H' a = (H a).map (fun c => { c with rc := c.rc + bors N R a }))
-    (hb : ∀ a, bors N R1 a = bors N R a) :
-    ∀ a, H' a = (H a).map (fun c => { c with rc := c.rc + bors N R1 a }) := by
-  intro a; rw [hH a, hb a]
+/-! ## Argument passing in lock-step -/
+
+theorem bind_sim {N : Nat} (C : Addr → Nat) : ∀ (ps : List ((Var × Mode) × Var))
+    (s s' : St) (Rc Rc' : Var → Option Slot) (s1 : St) (Rc1 : Var → Option Slot),
+    bindArgs s Rc ps = some (s1, Rc1) →
+    (∀ x, s'.R x = (s.R x).map tr) → (∀ p, Rc' p = (Rc p).map tr) →
+    (∀ a, s'.H a = (s.H a).map (fun c => { c with rc := c.rc + (bors N s.R a + bors N Rc a + C a) })) →
+    (∀ x p, s.R x = some p → x < N) →
+    (∀ x a β, s.R x = some (a, β) → ∃ c, s.H a = some c) →
+    (∀ q ∈ ps, Rc q.1.1 = none ∧ q.1.1 < N) → (ps.map (·.1.1)).Nodup →
+    ∃ s1' Rc1', bindArgs s' Rc' (ps.map (Prod.map arcPM id)) = some (s1', Rc1') ∧
+      (∀ x, s1'.R x = (s1.R x).map tr) ∧ (∀ p, Rc1' p = (Rc1 p).map tr) ∧
+      (∀ a, s1'.H a = (s1.H a).map
+        (fun c => { c with rc := c.rc + (bors N s1.R a + bors N Rc1 a + C a) })) ∧
+      s1'.next = s'.next ∧ s1'.out = s'.out ∧ s1'.pend = s'.pend ∧ s1'.stk = s'.stk ∧
+      s1.next = s.next ∧ s1.out = s.out ∧ s1.pend = s.pend ∧ s1.stk = s.stk
+  | [], s, s', Rc, Rc', s1, Rc1, h, hR, hRc, hH, _, _, _, _ => by
+    simp only [bindArgs, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨s', Rc', rfl, hR, hRc, hH, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | ((p, m), x) :: rest, s, s', Rc, Rc', s1, Rc1, h, hR, hRc, hH, hlt, hlive, hps, hnd => by
+    obtain ⟨hRcp, hpN⟩ := hps _ (List.Mem.head _)
+    have hps' : ∀ q ∈ rest, q.1.1 ≠ p := by
+      intro q hq e
+      simp only [List.map_cons, List.nodup_cons] at hnd
+      exact hnd.1 (List.mem_map.mpr ⟨q, hq, e⟩)
+    have hnd' : (rest.map (·.1.1)).Nodup := by
+      simp only [List.map_cons, List.nodup_cons] at hnd; exact hnd.2
+    have hpsr : ∀ q ∈ rest, ∀ v, upd Rc p v q.1.1 = none ∧ q.1.1 < N := by
+      intro q hq v
+      rw [upd_other _ _ (hps' q hq)]; exact hps q (List.Mem.tail _ hq)
+    simp only [List.map_cons, Prod.map, id, arcPM]
+    cases m with
+    | mov =>
+      cases hRx : s.R x with
+      | none => simp [bindArgs, hRx] at h
+      | some sl =>
+      obtain ⟨a, β⟩ := sl
+      cases β with
+      | false => simp [bindArgs, hRx] at h
+      | true =>
+        simp only [bindArgs, hRx] at h
+        have hxN := hlt x _ hRx
+        have hRx' : s'.R x = some (a, true) := by rw [hR x, hRx]; rfl
+        have hb1 := bors_upd_same (v := none) hxN (R := s.R) (by simp [hRx]) (by simp)
+        have hb2 := bors_upd_same (v := some (a, true)) hpN (R := Rc) (by simp [hRcp]) (by simp)
+        obtain ⟨s1', Rc1', hbind, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11⟩ :=
+          bind_sim C rest { s with R := upd s.R x none } { s' with R := upd s'.R x none }
+            (upd Rc p (some (a, true))) (upd Rc' p (some (a, true))) s1 Rc1 h
+            (R_upd_sim hR x none) (R_upd_sim hRc p (some (a, true)))
+            (by intro a'; rw [hb1, hb2]; exact hH a')
+            (by
+              intro y q hy
+              by_cases e : y = x
+              · subst e; simp at hy
+              · change upd s.R x none y = some q at hy
+                rw [upd_other _ _ e] at hy
+                exact hlt y q hy)
+            (by
+              intro y a' β hy
+              by_cases e : y = x
+              · subst e; simp at hy
+              · change upd s.R x none y = some (a', β) at hy
+                rw [upd_other _ _ e] at hy
+                exact hlive y a' β hy)
+            (fun q hq => hpsr q hq _) hnd'
+        refine ⟨s1', Rc1', ?_, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11⟩
+        simp only [bindArgs, arcMode, hRx']
+        exact hbind
+    | cpy =>
+      cases hRx : s.R x with
+      | none => simp [bindArgs, hRx] at h
+      | some sl =>
+        obtain ⟨a, β⟩ := sl
+        cases hc : s.H a with
+        | none => simp [bindArgs, hRx, hc] at h
+        | some c =>
+          simp only [bindArgs, hRx, hc] at h
+          have hRx' : s'.R x = some (a, true) := by rw [hR x, hRx]; rfl
+          have hc' : s'.H a = some { c with rc := c.rc + (bors N s.R a + bors N Rc a + C a) } := by
+            rw [hH a, hc]; rfl
+          have hb2 := bors_upd_same (v := some (a, true)) hpN (R := Rc) (by simp [hRcp]) (by simp)
+          obtain ⟨s1', Rc1', hbind, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11⟩ :=
+            bind_sim C rest { s with H := upd s.H a (some { c with rc := c.rc + 1 }) }
+              { s' with H := upd s'.H a (some { c with rc := c.rc + (bors N s.R a + bors N Rc a + C a) + 1 }) }
+              (upd Rc p (some (a, true))) (upd Rc' p (some (a, true))) s1 Rc1 h
+              hR (R_upd_sim hRc p (some (a, true)))
+              (by
+                intro a'
+                show upd s'.H a _ a' = (upd s.H a _ a').map _
+                by_cases e : a' = a
+                · subst e; simp only [upd_same, Option.map_some', Option.some.injEq]
+                  apply cell_rc_eq; rw [hb2]; omega
+                · rw [upd_other _ _ e, upd_other _ _ e, hH a', hb2])
+              hlt
+              (by
+                intro y a' β' hy
+                show ∃ c', upd s.H a _ a' = some c'
+                by_cases e : a' = a
+                · subst e; exact ⟨_, upd_same _ _ _⟩
+                · rw [upd_other _ _ e]; exact hlive y a' β' hy)
+              (fun q hq => hpsr q hq _) hnd'
+          refine ⟨s1', Rc1', ?_, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11⟩
+          simp only [bindArgs, arcMode, hRx', hc']
+          exact hbind
+    | bor =>
+      cases hRx : s.R x with
+      | none => simp [bindArgs, hRx] at h
+      | some sl =>
+        obtain ⟨a, β⟩ := sl
+        simp only [bindArgs, hRx] at h
+        obtain ⟨c, hc⟩ := hlive x a β hRx
+        have hRx' : s'.R x = some (a, true) := by rw [hR x, hRx]; rfl
+        have hc' : s'.H a = some { c with rc := c.rc + (bors N s.R a + bors N Rc a + C a) } := by
+          rw [hH a, hc]; rfl
+        have hbu := bors_upd hpN Rc (some (a, false))
+        obtain ⟨s1', Rc1', hbind, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11⟩ :=
+          bind_sim C rest s
+            { s' with H := upd s'.H a (some { c with rc := c.rc + (bors N s.R a + bors N Rc a + C a) + 1 }) }
+            (upd Rc p (some (a, false))) (upd Rc' p (some (a, true))) s1 Rc1 h
+            hR (R_upd_sim hRc p (some (a, false)))
+            (by
+              intro a'
+              show upd s'.H a _ a' = _
+              have h2 := hbu a'
+              rw [hRcp] at h2
+              by_cases e : a' = a
+              · subst e; simp at h2; rw [hc]; simp only [upd_same, Option.map_some']
+                congr 1; apply cell_rc_eq; omega
+              · rw [upd_other _ _ e, hH a']
+                simp [Ne.symm e] at h2; rw [h2])
+            hlt hlive (fun q hq => hpsr q hq _) hnd'
+        refine ⟨s1', Rc1', ?_, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11⟩
+        simp only [bindArgs, arcMode, hRx', hc']
+        exact hbind
+
 
 /-! ## The simulation step -/
 
-theorem sim_exec {N Γ Γf s s' i k} (hk : WT N Γ (i :: k) Γf) (hI : Inv N Γ s)
+theorem SimSt.of_exc {N : Nat} {t t' : St} (E : Addr → Nat) (hE : ∀ a, exc N t a = E a)
+    (h1 : t'.next = t.next) (h2 : t'.out = t.out) (h3 : t'.pend = t.pend.map tr)
+    (h4 : ∀ x, t'.R x = (t.R x).map tr) (h5 : t'.stk = t.stk.map trF)
+    (h6 : ∀ a, t'.H a = (t.H a).map (fun c => { c with rc := c.rc + E a })) : SimSt N t t' :=
+  ⟨h1, h2, h3, h4, h5, H_sim_E h6 hE⟩
+
+theorem slots_trR (N : Nat) (R : Var → Option Slot) : slots N (trR R) = (slots N R).map tr :=
+  filterMap_map_opt _ _ _
+
+/-- Dropping an owning, not-lent local in lock-step. -/
+theorem drop_sim {F N Γf Γ} {s s' : St} (hI : Inv N Γ s) (hfr : FramesOK F N Γf s.stk)
+    (hp : s.pend = []) (hS : SimSt N s s') {x : Var} {a : Addr}
+    (hRx : s.R x = some (a, true)) (hnb : NoBor Γ x) {t : St}
+    (hrel : release { s with R := upd s.R x none } a = some t) :
+    ∃ t', release { s' with R := upd s'.R x none } a = some t' ∧ SimSt N t t' := by
+  have hxN := hI.ctx.lt hRx
+  obtain ⟨c, hc⟩ := hI.live_owner hRx
+  have hb1 := bors_upd_same (v := none) hxN (R := s.R) (by simp [hRx]) (by simp)
+  have hS1 : SimSt N { s with R := upd s.R x none } { s' with R := upd s'.R x none } :=
+    SimSt.of_exc (exc N s) (exc_eq hb1 rfl (fun _ => rfl)) hS.next hS.out hS.pend
+      (R_upd_sim hS.R x none) hS.stk hS.H
+  refine release_sim hS1 (c := c) hc ?_ (hI.rcPos a c hc) hrel
+  intro hle
+  apply exc_zero (s := { s with R := upd s.R x none }) (hI.ctx.upd_none hnb) (hI.par.upd (by simp) _) (fun _ h => (nomark hp h).elim) hfr
+  have ho := owners_upd hxN s.R none a
+  rw [hRx, ind_some_pair] at ho
+  simp at ho
+  have h1 := hI.rcEq a
+  simp [rcOf, hc, refs] at h1
+  have := hI.rcPos a c hc
+  show owners N (upd s.R x none) a + stkOwners N s.stk a = 0
+  omega
+
+theorem sim_exec {F N Γf Γ Γe s s' i k} (hF : FnsOK F N) (hk : WT F N Γ (i :: k) Γe)
+    (ht : tgt Γf s.stk Γe) (hI : Inv N Γ s) (hfr : FramesOK F N Γf s.stk) (hp : s.pend = [])
     (hS : SimSt N s s') :
-    Rel N Γf (exec s i k) (exec s' (arcS i) (arcL k)) := by
-  have hgood := exec_good hk hI
-  -- lookups in the ARC machine
+    Rel F N Γf (exec F N s i k) (exec (arcF F) N s' (arcS i) (arcL k)) := by
+  have hgood := exec_good hF hk ht hI hfr hp
   have lookR : ∀ {x a β}, s.R x = some (a, β) → s'.R x = some (a, true) := by
     intro x a β h; rw [hS.R x, h]; rfl
-  have lookH : ∀ {a c}, s.H a = some c → s'.H a = some { c with rc := c.rc + bors N s.R a } := by
+  have lookH : ∀ {a c}, s.H a = some c → s'.H a = some { c with rc := c.rc + exc N s a } := by
     intro a c h; rw [hS.H a, h]; rfl
   cases hk with
   | @alloc _ _ x n _ hx hΓx hk =>
     simp only [exec, arcS] at hgood ⊢
-    refine ⟨hgood, rfl, ?_, ?_, hS.pend, ?_, ?_⟩
+    have hRx := hI.ctx.ctxNone x hΓx
+    have hb := bors_upd_same (v := some (s.next, true)) hx (R := s.R) (by simp [hRx]) (by simp)
+    have h0 : exc N s s.next = 0 := hI.exc_dead hfr (hI.heapBnd _ (Nat.le_refl _))
+    refine ⟨hgood, rfl, SimSt.of_exc (exc N s) (exc_eq hb rfl (fun _ => rfl)) ?_ hS.out hS.pend
+      ?_ hS.stk ?_⟩
     · show s'.next + 1 = s.next + 1; rw [hS.next]
-    · exact hS.out
-    · show ∀ x', upd s'.R x (some (s'.next, true)) x' = (upd s.R x (some (s.next, true)) x').map _
+    · show ∀ x', upd s'.R x (some (s'.next, true)) x' = (upd s.R x (some (s.next, true)) x').map tr
       rw [hS.next]; exact R_upd_sim hS.R x (some (s.next, true))
-    · show ∀ a, upd s'.H s'.next _ a = (upd s.H s.next _ a).map _
-      have hRx := hI.ctx.ctxNone x hΓx
-      have hb := bors_upd_same (v := some (s.next, true)) hx (R := s.R) (by simp [hRx]) (by simp)
-      have h0 : bors N s.R s.next = 0 := hI.bors_dead (hI.heapBnd _ (Nat.le_refl _))
-      intro a
+    · intro a
+      show upd s'.H s'.next _ a = (upd s.H s.next _ a).map _
       rw [hS.next]
       by_cases e : a = s.next
-      · subst e; simp [hb, h0]
-      · rw [upd_other _ _ e, upd_other _ _ e, hS.H a, hb a]
+      · subst e; simp [h0]
+      · rw [upd_other _ _ e, upd_other _ _ e]; exact hS.H a
   | @dup _ _ x y _ hy hΓy hΓx hk =>
     obtain ⟨a, β, c, hRx, hc⟩ := hI.slot hΓx
     have hRy := hI.ctx.ctxNone y hΓy
     simp only [exec, arcS, hRx, hc, lookR hRx, lookH hc] at hgood ⊢
     have hb := bors_upd_same (v := some (a, true)) hy (R := s.R) (by simp [hRy]) (by simp)
-    refine ⟨hgood, rfl, hS.next, hS.out, hS.pend, R_upd_sim hS.R y (some (a, true)), ?_⟩
-    show ∀ a', upd s'.H a (some { c with rc := c.rc + bors N s.R a + 1 }) a' = _
-    have := H_upd_sim hS.H hb a { c with rc := c.rc + 1 }
+    refine ⟨hgood, rfl, SimSt.of_exc (exc N s) (exc_eq hb rfl (fun _ => rfl)) hS.next hS.out
+      hS.pend (R_upd_sim hS.R y (some (a, true))) hS.stk ?_⟩
+    show ∀ a', upd s'.H a (some { c with rc := c.rc + exc N s a + 1 }) a' = _
+    have := H_upd_simE hS.H (fun _ => rfl) a { c with rc := c.rc + 1 }
     simp only [Nat.add_right_comm c.rc 1] at this
     exact this
   | @mov _ _ x y _ hy hΓy hΓx hnb hk =>
@@ -208,34 +444,17 @@ theorem sim_exec {N Γ Γf s s' i k} (hk : WT N Γ (i :: k) Γf) (hI : Inv N Γ 
     have hb1 := bors_upd_same (v := none) hxN (R := s.R) (by simp [hRx]) (by simp)
     have hb2 := bors_upd_same (v := some (a, true)) hy (R := upd s.R x none)
       (by simp [upd_none_at hRy]) (by simp)
-    refine ⟨hgood, rfl, hS.next, hS.out, hS.pend, ?_, ?_⟩
-    · show ∀ x', upd (upd s'.R x none) y (some (a, true)) x' = _
-      exact R_upd_sim (R_upd_sim hS.R x none) y (some (a, true))
-    · exact H_sim_R hS.H (fun a' => by rw [hb2, hb1])
+    refine ⟨hgood, rfl, SimSt.of_exc (exc N s) (exc_eq (fun a' => by rw [hb2, hb1]) rfl
+      (fun _ => rfl)) hS.next hS.out hS.pend ?_ hS.stk hS.H⟩
+    show ∀ x', upd (upd s'.R x none) y (some (a, true)) x' = _
+    exact R_upd_sim (R_upd_sim hS.R x none) y (some (a, true))
   | @drop _ _ x _ hΓx hnb hk =>
     obtain ⟨a, hRx⟩ := hI.ctx.ctxOwn x hΓx
-    have hxN := hI.ctx.lt hRx
-    obtain ⟨c, hc⟩ := hI.live_owner hRx
-    have hb1 := bors_upd_same (v := none) hxN (R := s.R) (by simp [hRx]) (by simp)
-    have ctx1 := hI.ctx.upd_none hnb
-    -- the elided release
-    have ho := owners_upd hxN s.R none a
-    rw [hRx, ind_some_pair] at ho
-    simp at ho
-    have h1 := hI.rcEq a
-    simp [rcOf, hc, refs] at h1
     cases hrel : release { s with R := upd s.R x none } a with
     | none =>
       simp only [exec, hRx, hrel] at hgood; exact absurd hgood id
     | some t =>
-      have hS1 : SimSt N { s with R := upd s.R x none } { s' with R := upd s'.R x none } :=
-        ⟨hS.next, hS.out, hS.pend, R_upd_sim hS.R x none, H_sim_R hS.H hb1⟩
-      obtain ⟨t', hrel', hSt⟩ := release_sim hS1 (c := c) hc (by
-          intro hle
-          apply ctx1.bors_zero
-          have := hI.rcPos a c hc
-          show owners N (upd s.R x none) a = 0
-          omega) (hI.rcPos a c hc) hrel
+      obtain ⟨t', hrel', hSt⟩ := drop_sim hI hfr hp hS hRx hnb hrel
       simp only [exec, arcS, hRx, lookR hRx, hrel, hrel'] at hgood ⊢
       exact ⟨hgood, rfl, hSt⟩
   | @borrow _ _ b x _ hb hΓb hΓx hk =>
@@ -243,16 +462,23 @@ theorem sim_exec {N Γ Γf s s' i k} (hk : WT N Γ (i :: k) Γf) (hI : Inv N Γ 
     obtain ⟨c, hc⟩ := hI.live_owner hRx
     have hRb := hI.ctx.ctxNone b hΓb
     simp only [exec, arcS, hRx, hc, lookR hRx, lookH hc] at hgood ⊢
-    refine ⟨hgood, rfl, hS.next, hS.out, hS.pend, R_upd_sim hS.R b (some (a, false)), ?_⟩
     have hbu := bors_upd hb s.R (some (a, false))
-    intro a'
-    show upd s'.H a _ a' = _
-    have h2 := hbu a'
-    rw [hRb] at h2
-    by_cases e : a' = a
-    · subst e; simp at h2; simp [hc, h2] <;> omega
-    · rw [upd_other _ _ e, hS.H a']
-      simp [Ne.symm e] at h2; rw [h2]
+    refine ⟨hgood, rfl, SimSt.of_exc (fun a' => exc N s a' + if a' = a then 1 else 0) ?_
+      hS.next hS.out hS.pend (R_upd_sim hS.R b (some (a, false))) hS.stk ?_⟩
+    · intro a'
+      have h2 := hbu a'
+      rw [hRb] at h2
+      show bors N (upd s.R b (some (a, false))) a' + stkBors N s.stk a' + s.pend.count (a', false) =
+        exc N s a' + _
+      unfold exc
+      by_cases e : a' = a
+      · subst e; simp at h2 ⊢; omega
+      · simp [Ne.symm e, e] at h2 ⊢; omega
+    · intro a'
+      show upd s'.H a _ a' = _
+      by_cases e : a' = a
+      · subst e; simp [hc]; omega
+      · rw [upd_other _ _ e, hS.H a']; simp [e]
   | @endb _ _ b l _ hΓb hk =>
     obtain ⟨a, hRb, hΓl, hRl⟩ := hI.ctx.ctxBor b l hΓb
     have hbN := hI.ctx.lt hRb
@@ -261,33 +487,41 @@ theorem sim_exec {N Γ Γf s s' i k} (hk : WT N Γ (i :: k) Γf) (hI : Inv N Γ 
     have hcpos := hI.rcPos a c hc
     have hbu := bors_upd hbN s.R none
     simp only [exec, arcS, hRb, lookR hRb] at hgood ⊢
-    have hc' : s'.H a = some { c with rc := c.rc + bors N s.R a } := lookH hc
+    have hc' : s'.H a = some { c with rc := c.rc + exc N s a } := lookH hc
+    have hexc : 1 ≤ exc N s a := by unfold exc; omega
     have : release { s' with R := upd s'.R b none } a =
         some { s' with R := upd s'.R b none,
-                       H := upd s'.H a (some { c with rc := c.rc + bors N s.R a - 1 }) } := by
+                       H := upd s'.H a (some { c with rc := c.rc + exc N s a - 1 }) } := by
       unfold release; simp only [hc']; rw [if_neg (by first | omega | (simp; omega))]
     simp only [this]
-    refine ⟨hgood, rfl, hS.next, hS.out, hS.pend, R_upd_sim hS.R b none, ?_⟩
-    intro a'
-    show upd s'.H a _ a' = _
-    have h2 := hbu a'
-    rw [hRb] at h2
-    by_cases e : a' = a
-    · subst e; simp at h2; simp [hc]; omega
-    · rw [upd_other _ _ e, hS.H a']
-      simp [Ne.symm e] at h2; rw [h2]
+    refine ⟨hgood, rfl, SimSt.of_exc (fun a' => exc N s a' - if a' = a then 1 else 0) ?_
+      hS.next hS.out hS.pend (R_upd_sim hS.R b none) hS.stk ?_⟩
+    · intro a'
+      have h2 := hbu a'
+      rw [hRb] at h2
+      show bors N (upd s.R b none) a' + stkBors N s.stk a' + s.pend.count (a', false) =
+        exc N s a' - _
+      unfold exc
+      by_cases e : a' = a
+      · subst e; simp at h2 ⊢; omega
+      · simp [Ne.symm e, e] at h2 ⊢ <;> omega
+    · intro a'
+      show upd s'.H a _ a' = _
+      by_cases e : a' = a
+      · subst e; simp [hc] <;> omega
+      · rw [upd_other _ _ e, hS.H a']; simp [e]
   | print hΓx hk =>
     obtain ⟨a, β, c, hRx, hc⟩ := hI.slot hΓx
     simp only [exec, arcS, hRx, hc, lookR hRx, lookH hc] at hgood ⊢
-    refine ⟨hgood, rfl, hS.next, ?_, hS.pend, hS.R, hS.H⟩
+    refine ⟨hgood, rfl, hS.next, ?_, hS.pend, hS.R, hS.stk, hS.H⟩
     show c.val :: s'.out = c.val :: s.out
     rw [hS.out]
   | @write _ _ x n _ hΓx _ hk =>
     obtain ⟨a, hRx⟩ := hI.ctx.ctxOwn x hΓx
     obtain ⟨c, hc⟩ := hI.live_owner hRx
     simp only [exec, arcS, hRx, hc, lookR hRx, lookH hc] at hgood ⊢
-    refine ⟨hgood, rfl, hS.next, hS.out, hS.pend, hS.R, ?_⟩
-    exact H_upd_sim hS.H (fun _ => rfl) a { c with val := n }
+    refine ⟨hgood, rfl, SimSt.of_exc (exc N s) (fun _ => rfl) hS.next hS.out hS.pend hS.R hS.stk ?_⟩
+    exact H_upd_simE hS.H (fun _ => rfl) a { c with val := n }
   | @store _ _ x y _ hΓx _ hΓy hnby hk =>
     obtain ⟨a, hRx⟩ := hI.ctx.ctxOwn x hΓx
     obtain ⟨b, hRy⟩ := hI.ctx.ctxOwn y hΓy
@@ -295,10 +529,12 @@ theorem sim_exec {N Γ Γf s s' i k} (hk : WT N Γ (i :: k) Γf) (hI : Inv N Γ 
     have hyN := hI.ctx.lt hRy
     simp only [exec, arcS, hRx, hRy, hc, lookR hRx, lookR hRy, lookH hc] at hgood ⊢
     have hb := bors_upd_same (v := none) hyN (R := s.R) (by simp [hRy]) (by simp)
-    refine ⟨hgood, rfl, hS.next, hS.out, ?_, R_upd_sim hS.R y none, ?_⟩
-    · show c.fld.toList ++ s'.pend = c.fld.toList ++ s.pend
-      rw [hS.pend]
-    · exact H_upd_sim hS.H hb a { c with fld := some b }
+    refine ⟨hgood, rfl, SimSt.of_exc (exc N s)
+      (exc_eq hb rfl (fun a' => count_gluePend_false c s.pend a')) hS.next hS.out ?_
+      (R_upd_sim hS.R y none) hS.stk ?_⟩
+    · show gluePend c ++ s'.pend = (gluePend c ++ s.pend).map tr
+      rw [List.map_append, gluePend_tr, hS.pend]
+    · exact H_upd_simE hS.H (fun _ => rfl) a { c with fld := some b }
   | @load _ _ x y _ hy hΓy hΓx hk =>
     obtain ⟨a, β, c, hRx, hc⟩ := hI.slot hΓx
     have hRy := hI.ctx.ctxNone y hΓy
@@ -310,29 +546,147 @@ theorem sim_exec {N Γ Γf s s' i k} (hk : WT N Γ (i :: k) Γf) (hI : Inv N Γ 
       obtain ⟨cb, hcb⟩ := hI.live_fld hc hfl
       simp only [exec, arcS, hRx, hc, hfl, hcb, lookR hRx, lookH hc, lookH hcb] at hgood ⊢
       have hb := bors_upd_same (v := some (b, true)) hy (R := s.R) (by simp [hRy]) (by simp)
-      refine ⟨hgood, rfl, hS.next, hS.out, hS.pend, R_upd_sim hS.R y (some (b, true)), ?_⟩
-      show ∀ a', upd s'.H b (some { cb with rc := cb.rc + bors N s.R b + 1 }) a' = _
-      have := H_upd_sim hS.H hb b { cb with rc := cb.rc + 1 }
+      refine ⟨hgood, rfl, SimSt.of_exc (exc N s) (exc_eq hb rfl (fun _ => rfl)) hS.next hS.out
+        hS.pend (R_upd_sim hS.R y (some (b, true))) hS.stk ?_⟩
+      show ∀ a', upd s'.H b (some { cb with rc := cb.rc + exc N s b + 1 }) a' = _
+      have := H_upd_simE hS.H (fun _ => rfl) b { cb with rc := cb.rc + 1 }
       simp only [Nat.add_right_comm cb.rc 1] at this
       exact this
-  | @ite _ _ _ x s1 s2 _ hΓx h1 h2 hk =>
+  | @ite _ _ _ _ _ x s1 s2 _ hΓx h1 h2 hs1 hs2 hm hk =>
     obtain ⟨a, β, c, hRx, hc⟩ := hI.slot hΓx
     simp only [exec, arcS, hRx, hc, lookR hRx, lookH hc]
+    have e1 : arcL s1 ++ Stmt.nop :: arcL k = arcL (s1 ++ Stmt.nop :: k) := by
+      rw [arcL_append]; rfl
+    have e2 : arcL s2 ++ Stmt.nop :: arcL k = arcL (s2 ++ Stmt.nop :: k) := by
+      rw [arcL_append]; rfl
     split <;> first
       | (exfalso; simp_all; done)
-      | exact ⟨⟨_, WT.append h1 hk, hI⟩, (arcL_append s1 k).symm, hS⟩
-      | exact ⟨⟨_, WT.append h2 hk, hI⟩, (arcL_append s2 k).symm, hS⟩
-  | @loop _ _ x body _ hΓx hb hk =>
-    obtain ⟨a, β, c, hRx, hc⟩ := hI.slot hΓx
+      | exact ⟨⟨_, _, WT.append h1 (WT.nop hs1 hm hk), ht, hI, hfr⟩, e1, hS⟩
+      | exact ⟨⟨_, _, WT.append h2 (WT.nop hs2 hm hk), ht, hI, hfr⟩, e2, hS⟩
+  | @loop _ _ _ _ x body _ hs hm hΓx hb hsb hk =>
+    have hI2 := hI.sub hs hm
+    obtain ⟨a, β, c, hRx, hc⟩ := hI2.slot hΓx
     simp only [exec, arcS, hRx, hc, lookR hRx, lookH hc]
-    have e : arcL body ++ Stmt.loop x (arcL body) :: arcL k = arcL (body ++ Stmt.loop x body :: k) := by
+    have e : arcL body ++ Stmt.loop x (arcL body) :: arcL k =
+        arcL (body ++ Stmt.loop x body :: k) := by
       rw [arcL_append]; simp [arcL, arcS]
     split <;> first
       | (exfalso; simp_all; done)
-      | exact ⟨⟨_, WT.append hb (WT.loop hΓx hb hk), hI⟩, e, hS⟩
-      | exact ⟨⟨_, hk, hI⟩, rfl, hS⟩
+      | exact ⟨⟨_, _, WT.append hb (WT.loop hsb hm hΓx hb hsb hk), ht, hI2, hfr⟩, e, hS⟩
+      | exact ⟨⟨_, _, hk, ht, hI2, hfr⟩, rfl, hS⟩
+  | @dropf _ _ x _ hcase hnb hk =>
+    cases hRx : s.R x with
+    | none =>
+      have hRx' : s'.R x = none := by rw [hS.R x, hRx]; rfl
+      simp only [exec, arcS, hRx, hRx'] at hgood ⊢
+      exact ⟨hgood, rfl, hS⟩
+    | some sl =>
+      obtain ⟨a, β⟩ := sl
+      cases β with
+      | false =>
+        simp only [exec, hRx] at hgood; exact absurd hgood id
+      | true =>
+        cases hrel : release { s with R := upd s.R x none } a with
+        | none =>
+          simp only [exec, hRx, hrel] at hgood; exact absurd hgood id
+        | some t =>
+          obtain ⟨t', hrel', hSt⟩ := drop_sim hI hfr hp hS hRx hnb hrel
+          simp only [exec, arcS, hRx, lookR hRx, hrel, hrel'] at hgood ⊢
+          exact ⟨hgood, rfl, hSt⟩
+  | nop _ _ _ =>
+    simp only [exec, arcS] at hgood ⊢
+    exact ⟨hgood, rfl, hS⟩
+  | @call _ _ dst f args _ fd hf hlen hargs hdst hΓd hk' =>
+    obtain ⟨hnd, hpN, _⟩ := hF f fd hf
+    have hfA : arcF F f = some (arcFn fd) := by simp [arcF, hf]
+    have hlenA : (arcFn fd).params.length = args.length := by simp [arcFn, hlen]
+    have hzip : (arcFn fd).params.zip args = (fd.params.zip args).map (Prod.map arcPM id) := by
+      simp only [arcFn]; rw [List.zip_map_left]
+    have hmap1 : (fd.params.zip args).map (·.1.1) = fd.params.map Prod.fst := by
+      calc (fd.params.zip args).map (·.1.1) = ((fd.params.zip args).map (·.1)).map Prod.fst := by
+            rw [List.map_map]; rfl
+        _ = _ := by rw [List.map_fst_zip _ _ (by omega)]
+    cases hbind : bindArgs s (fun _ => none) (fd.params.zip args) with
+    | none =>
+      simp only [exec, hf, hlen, if_true, hbind] at hgood; exact absurd hgood id
+    | some r =>
+      obtain ⟨s1, Rc1⟩ := r
+      obtain ⟨s1', Rc1', hbind', r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11⟩ :=
+        bind_sim (N := N) (fun a => stkBors N s.stk a + s.pend.count (a, false))
+          (fd.params.zip args) s s' (fun _ => none) (fun _ => none) s1 Rc1 hbind hS.R
+          (fun _ => rfl)
+          (by
+            intro a
+            have h0 : bors N (fun _ => none) a = 0 := by simp [bors]
+            rw [hS.H a, h0]
+            unfold exc
+            congr 1; funext c; congr 1; dsimp only; omega)
+          (fun x p h => hI.ctx.lt h) (fun x a β h => hI.live_slot h)
+          (fun q hq => ⟨rfl, hpN q.1 (List.of_mem_zip hq).1⟩) (by rw [hmap1]; exact hnd)
+      have hA : arcS (Stmt.call dst f args) = Stmt.call dst f args := rfl
+      rw [hA]
+      simp only [exec, hf, hfA, hlen, hlenA, if_true, hbind, hzip, hbind'] at hgood ⊢
+      refine ⟨hgood, rfl, SimSt.of_exc
+        (fun a => bors N s1.R a + bors N Rc1 a + (stkBors N s.stk a + s.pend.count (a, false)))
+        ?_ ?_ ?_ ?_ r2 ?_ r3⟩
+      · intro a
+        show bors N Rc1 a + stkBors N (⟨s1.R, k, dst⟩ :: s1.stk) a + s1.pend.count (a, false) = _
+        simp only [stkBors, r11, r10]; omega
+      · show s1'.next = s1.next; rw [r4, r8, hS.next]
+      · show s1'.out = s1.out; rw [r5, r9, hS.out]
+      · show s1'.pend = s1.pend.map tr; rw [r6, r10, hS.pend]
+      · show ⟨s1'.R, arcL k, dst⟩ :: s1'.stk = (⟨s1.R, k, dst⟩ :: s1.stk).map trF
+        rw [r7, r11, hS.stk]
+        have : s1'.R = trR s1.R := funext r1
+        rw [this]; rfl
+  | @ret _ _ x _ hown hnb =>
+    obtain ⟨a, hRx⟩ := hI.ctx.ctxOwn x hown
+    have hxN := hI.ctx.lt hRx
+    have hbx := bors_upd_same (v := none) hxN (R := s.R) (by simp [hRx]) (by simp)
+    have hupd : upd s'.R x none = trR (upd s.R x none) := by
+      funext y; exact R_upd_sim hS.R x none y
+    have hA : arcS (Stmt.ret x) = Stmt.ret x := rfl
+    rw [hA]
+    simp only [exec, hRx, lookR hRx] at hgood ⊢
+    cases hst : s.stk with
+    | cons f fs =>
+      have hst' : s'.stk = trF f :: fs.map trF := by rw [hS.stk, hst]; rfl
+      have hfr' := hfr
+      rw [hst] at hfr'
+      obtain ⟨⟨Γc, _, hdN, hΓcd, _, _, hctxf, _⟩, _⟩ := hfr'
+      have hRd := hctxf.ctxNone _ hΓcd
+      have hbd := bors_upd_same (v := some (a, true)) hdN (R := f.R) (by simp [hRd]) (by simp)
+      simp only [hst, hst'] at hgood ⊢
+      refine ⟨hgood, rfl, SimSt.of_exc (exc N s) ?_ hS.next hS.out ?_ ?_ rfl hS.H⟩
+      · intro a'
+        show bors N (upd f.R f.dst (some (a, true))) a' + stkBors N fs a' +
+          (slots N (upd s.R x none) ++ s.pend).count (a', false) = exc N s a'
+        unfold exc
+        rw [List.count_append, count_slots_false, hbd, hbx, hst]
+        simp only [stkBors]; omega
+      · show slots N (upd s'.R x none) ++ s'.pend = (slots N (upd s.R x none) ++ s.pend).map tr
+        rw [hupd, slots_trR, hS.pend, List.map_append]
+      · show ∀ y, upd (trR f.R) f.dst (some (a, true)) y = (upd f.R f.dst (some (a, true)) y).map tr
+        exact R_upd_sim (fun _ => rfl) f.dst (some (a, true))
+    | nil =>
+      have hst' : s'.stk = [] := by rw [hS.stk, hst]; rfl
+      simp only [hst, hst'] at hgood ⊢
+      refine ⟨hgood, rfl, SimSt.of_exc (exc N s) ?_ hS.next hS.out ?_ (fun _ => rfl) ?_ hS.H⟩
+      · intro a'
+        show bors N (fun _ => none) a' + stkBors N [] a' +
+          (slots N s.R ++ s.pend).count (a', false) = exc N s a'
+        unfold exc
+        have h0 : bors N (fun _ => none) a' = 0 := by simp [bors]
+        rw [List.count_append, count_slots_false, h0, hst]
+        simp only [stkBors]; omega
+      · show slots N s'.R ++ s'.pend = (slots N s.R ++ s.pend).map tr
+        have : s'.R = trR s.R := funext hS.R
+        rw [this, slots_trR, hS.pend, List.map_append]
+      · rfl
 
-theorem sim_step {N Γf c c'} (h : Rel N Γf c c') : Rel N Γf (step c) (step c') := by
+
+theorem sim_step {F N Γf c c'} (hF : FnsOK F N) (h : Rel F N Γf c c') :
+    Rel F N Γf (step F N c) (step (arcF F) N c') := by
   cases c with
   | err => cases c' <;> exact h.elim
   | abort =>
@@ -346,53 +700,94 @@ theorem sim_step {N Γf c c'} (h : Rel N Γf c c') : Rel N Γf (step c) (step c'
     | run s' k' =>
       obtain ⟨hg, hk', hS⟩ := h
       subst hk'
-      have hg' := good_step hg
-      obtain ⟨Γ, hk, hI⟩ := hg
+      have hg' := good_step hF hg
+      obtain ⟨Γ, Γe, hk, ht, hI, hfr⟩ := hg
       cases hp : s.pend with
-      | cons a ps =>
-        have hp' : s'.pend = a :: ps := by rw [hS.pend, hp]
-        cases hrel : release { s with pend := ps } a with
-        | none =>
-          simp only [step, hp, hrel] at hg'; exact absurd hg' id
-        | some t =>
-          have h1 := hI.rcEq a
-          unfold refs at h1
-          rw [hp] at h1
-          obtain ⟨c, hc⟩ : ∃ c, s.H a = some c := by
-            cases e : s.H a with
-            | none => simp [rcOf, e, List.count_cons] at h1; exfalso; omega
-            | some c => exact ⟨c, rfl⟩
-          have hS1 : SimSt N { s with pend := ps } { s' with pend := ps } :=
-            ⟨hS.next, hS.out, rfl, hS.R, hS.H⟩
-          obtain ⟨t', hrel', hSt⟩ := release_sim hS1 (c := c) hc (by
-              intro hle
-              apply hI.ctx.bors_zero
-              simp [rcOf, hc, List.count_cons] at h1
-              show owners N s.R a = 0
-              omega) (hI.rcPos a c hc) hrel
-          simp only [step, hp, hp', hrel, hrel'] at hg' ⊢
-          exact ⟨hg', rfl, hSt⟩
+      | cons e ps =>
+        obtain ⟨a, β⟩ := e
+        have hp' : s'.pend = (a, true) :: ps.map tr := by rw [hS.pend, hp]; rfl
+        have h1 := hI.rcEq a
+        unfold refs at h1
+        rw [hp] at h1
+        have hmk : ∀ a', (a', false) ∈ ps → 1 ≤ owners N s.R a' + stkOwners N s.stk a' :=
+          fun a' h' => hI.mark a' (by rw [hp]; exact List.mem_cons_of_mem _ h')
+        cases β with
+        | true =>
+          cases hrel : release { s with pend := ps } a with
+          | none =>
+            simp only [step, hp, hrel] at hg'; exact absurd hg' id
+          | some t =>
+            obtain ⟨c, hc⟩ : ∃ c, s.H a = some c := by
+              cases e : s.H a with
+              | none => simp [rcOf, e, List.count_cons] at h1; exfalso; omega
+              | some c => exact ⟨c, rfl⟩
+            have hS1 : SimSt N { s with pend := ps } { s' with pend := ps.map tr } :=
+              SimSt.of_exc (exc N s) (exc_eq (fun _ => rfl) rfl (fun a' => by
+                  show ps.count (a', false) = s.pend.count (a', false)
+                  rw [hp]; simp [List.count_cons]))
+                hS.next hS.out rfl hS.R hS.stk hS.H
+            obtain ⟨t', hrel', hSt⟩ := release_sim hS1 (c := c) hc (by
+                intro hle
+                apply exc_zero (s := { s with pend := ps }) hI.ctx hI.par hmk hfr
+                simp [rcOf, hc, List.count_cons] at h1
+                have := hI.rcPos a c hc
+                show owners N s.R a + stkOwners N s.stk a = 0
+                omega) (hI.rcPos a c hc) hrel
+            simp only [step, hp, hp', hrel, hrel'] at hg' ⊢
+            exact ⟨hg', rfl, hSt⟩
+        | false =>
+          -- a pending no-op marker: the ARC machine releases the borrowed count
+          have hmk0 := hI.mark a (by rw [hp]; exact List.Mem.head _)
+          obtain ⟨c, hc⟩ := hI.live_of_refs (show 1 ≤ refs N s a by unfold refs; omega)
+          have hcpos := hI.rcPos a c hc
+          have hexc : 1 ≤ exc N s a := by unfold exc; rw [hp]; simp [List.count_cons]; omega
+          have hc' : s'.H a = some { c with rc := c.rc + exc N s a } := by rw [hS.H a, hc]; rfl
+          have hrel' : release { s' with pend := ps.map tr } a =
+              some { s' with pend := ps.map tr,
+                             H := upd s'.H a (some { c with rc := c.rc + exc N s a - 1 }) } := by
+            unfold release; simp only [hc']; rw [if_neg (by first | omega | (simp; omega))]
+          simp only [step, hp, hp', hrel'] at hg' ⊢
+          refine ⟨hg', rfl, SimSt.of_exc (fun a' => exc N s a' - if a' = a then 1 else 0) ?_
+            hS.next hS.out rfl hS.R hS.stk ?_⟩
+          · intro a'
+            show bors N s.R a' + stkBors N s.stk a' + ps.count (a', false) = exc N s a' - _
+            unfold exc
+            rw [hp]
+            by_cases e : a' = a
+            · subst e; simp [List.count_cons]; omega
+            · simp [List.count_cons, Ne.symm e, e]
+          · intro a'
+            show upd s'.H a _ a' = _
+            by_cases e : a' = a
+            · subst e; simp [hc] <;> omega
+            · rw [upd_other _ _ e, hS.H a']; simp [e]
       | nil =>
-        have hp' : s'.pend = [] := by rw [hS.pend, hp]
+        have hp' : s'.pend = [] := by rw [hS.pend, hp]; rfl
         cases k with
         | nil =>
-          simp only [step, hp, hp', arcL] at hg' ⊢
-          exact ⟨hg', rfl, hS⟩
+          cases hst : s.stk with
+          | nil =>
+            have hst' : s'.stk = [] := by rw [hS.stk, hst]; rfl
+            simp only [step, hp, hp', arcL, hst, hst'] at hg' ⊢
+            exact ⟨hg', rfl, hS⟩
+          | cons f fs =>
+            simp only [step, hp, hst] at hg'
+            exact hg'.elim
         | cons i k =>
           simp only [step, hp, hp', arcL]
-          exact sim_exec hk hI hS
+          exact sim_exec hF hk ht hI hfr hp hS
 
-theorem sim_stepN {N Γf} : ∀ (n : Nat) {c c' : Conf}, Rel N Γf c c' →
-    Rel N Γf (stepN n c) (stepN n c')
+theorem sim_stepN {F N Γf} (hF : FnsOK F N) : ∀ (n : Nat) {c c' : Conf}, Rel F N Γf c c' →
+    Rel F N Γf (stepN F N n c) (stepN (arcF F) N n c')
   | 0, _, _, h => h
-  | n + 1, _, _, h => sim_stepN n (sim_step h)
+  | n + 1, _, _, h => sim_stepN hF n (sim_step hF h)
 
-theorem rel_init {N Γf P} (hP : WT N Ctx.empty P Γf) :
-    Rel N Γf (Conf.init P) (Conf.init (arcL P)) := by
-  refine ⟨good_init hP, rfl, rfl, rfl, rfl, fun x => rfl, ?_⟩
+theorem rel_init {F N Γf P} (hP : WT F N Ctx.empty P Γf) :
+    Rel F N Γf (Conf.init P) (Conf.init (arcL P)) := by
+  refine ⟨good_init hP, rfl, rfl, rfl, rfl, fun x => rfl, rfl, ?_⟩
   intro a; rfl
 
-theorem rel_obs {N Γf c c'} (h : Rel N Γf c c') : c.obs = c'.obs := by
+theorem rel_obs {F N Γf c c'} (h : Rel F N Γf c c') : c.obs = c'.obs := by
   cases c with
   | err => cases c' <;> exact h.elim
   | abort =>
@@ -405,22 +800,24 @@ theorem rel_obs {N Γf c c'} (h : Rel N Γf c c') : c.obs = c'.obs := by
       obtain ⟨_, hk, hS⟩ := h
       subst hk
       simp only [Conf.obs, hS.out, hS.pend]
-      cases k <;> simp [arcL]
+      cases k <;> cases s.pend <;> simp [arcL]
     | _ => exact h.elim
 
 /-- **THM-ELISION / THM-3.** For a program accepted by the ownership judgment,
-    the elided program `P` and its pure-ARC version `arcL P` (every borrow
-    replaced by a retain/release pair) have the same observable trace and
-    status after every number of steps, and the ARC version has no memory
-    error either. -/
-theorem elision_sound {N : Nat} {Γf : Ctx} {P : List Stmt} (hP : WT N Ctx.empty P Γf)
-    (n : Nat) :
-    (stepN n (Conf.init P)).obs = (stepN n (Conf.init (arcL P))).obs ∧
-    stepN n (Conf.init (arcL P)) ≠ Conf.err := by
-  have h := sim_stepN n (rel_init hP)
+    with well-formed functions, the elided program (`F`, `P`) and its pure-ARC
+    version (`arcF F`, `arcL P`: every local borrow replaced by a
+    retain/release pair, every borrowed parameter by a retained by-value
+    parameter released by the callee's cleanup chain) have the same observable
+    trace and status after every number of steps, and the ARC version has no
+    memory error either. -/
+theorem elision_sound {F : FnTab} {N : Nat} {Γf : Ctx} {P : List Stmt}
+    (hF : FnsOK F N) (hP : WT F N Ctx.empty P Γf) (n : Nat) :
+    (stepN F N n (Conf.init P)).obs = (stepN (arcF F) N n (Conf.init (arcL P))).obs ∧
+    stepN (arcF F) N n (Conf.init (arcL P)) ≠ Conf.err := by
+  have h := sim_stepN hF n (rel_init hP)
   refine ⟨rel_obs h, ?_⟩
   intro he
   rw [he] at h
-  cases e : stepN n (Conf.init P) <;> rw [e] at h <;> exact h.elim
+  cases e : stepN F N n (Conf.init P) <;> rw [e] at h <;> exact h.elim
 
 end Tauraro

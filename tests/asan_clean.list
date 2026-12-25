@@ -237,3 +237,4 @@ tests/regression/return_borrowed_element.tr
 tests/regression/user_free_field_factory.tr
 tests/regression/user_free_field_shared_not_owned.tr
 tests/lang/140_font.tr
+tests/regression/chain_temporaries.tr

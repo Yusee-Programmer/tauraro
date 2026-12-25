@@ -1,0 +1,52 @@
+from std.string.str import Str
+# Fresh values used in a chain and never bound: `R.make(2).name.len()` (a scalar method result on a field of a
+# fresh instance), `R.make(2).errors().len`, `r.errors()[0].len()`. Each temporary is released after the statement.
+pub class R:
+    pub errs: List[str]
+    pub name: str
+extend R:
+    pub def make(n: int) -> R:
+        mut r = R()
+        r.errs = []
+        mut i = 0
+        while i < n:
+            r.errs.append("e" + i.to_string())
+            i = i + 1
+        r.name = "r" + n.to_string()
+        return r
+    pub def errors(self) -> List[str]:
+        mut out: List[str] = []
+        for e in self.errs: out.append(e)
+        return out
+pub class Doc:
+    pub title: str
+extend Doc:
+    pub def make(t: str) -> Doc:
+        mut d = Doc()
+        d.title = t
+        return d
+    pub def describe(self) -> str:
+        return "doc:" + self.title
+
+def main():
+    mut tot = 0
+    mut k = 0
+    while k < 3:
+        mut r = R.make(k + 1)
+        tot = tot + r.errors().len
+        tot = tot + len(r.errors())
+        tot = tot + r.errors()[0].len()
+        tot = tot + R.make(2).name.len()
+        tot = tot + R.make(2).errors().len
+        k = k + 1
+    assert tot == 30
+    mut j = 0
+    mut n = 0
+    while j < 3:
+        mut d = Doc.make("t" + j.to_string()).describe()
+        n = n + d.len()
+        j = j + 1
+    assert n == 18
+    mut joined = Str.join(["a", "b", "c"], "-")
+    assert joined == "a-b-c"
+    print("chain_temporaries: ok")

@@ -5727,6 +5727,26 @@ pub class CGenerator:
                 case _: pass
             i = i + 1
 
+    # `e` builds a fresh instance of user-free class `tn`: a construction / provably fresh static factory
+    # (_ff_fresh_depth), or an instance method whose every return is fresh (`sb.to_string()`).
+    pub def _uf_fresh_any(self, e: Pointer[HirExpr], tn: str) -> bool:
+        if self._ff_fresh_depth(e, tn, 0): return true
+        match e.read():
+            case HirExpr.EMethodCall(recv, m, _, _):
+                mut rcn = self.resolve_generic_tyname(hir_expr_type(recv).name)
+                if rcn != "" and self.classes.contains(rcn): return self._ff_method_fresh(rcn, m, tn, 0)
+                return false
+            case _: return false
+
+    # The C code that destroys the user-free instance in `v` (the scope-exit SAutoDrop emission, captured).
+    pub def _uf_drop_code(self, v: str, tn: str) -> str:
+        mut saved = self.buf
+        self.buf = StringBuilder.init(256)
+        self.gen_stmt(box_hirstmt(HirStmt.SAutoDrop(v, tn)), 0)
+        mut code = self.buf.to_owned()
+        self.buf = saved
+        return code.replace("\n", " ")
+
     # A direct read of a field used where a second owner could form.
     pub def _ff_note_read(self, v: Pointer[HirExpr]):
         if _is_invalid_ptr(v as usize): return
@@ -9611,6 +9631,37 @@ pub class CGenerator:
 
     pub def gen_method_call(self, obj_in: Pointer[HirExpr], method: str, args: Vec[Pointer[HirExpr]], call_ty: AstType) -> str:
         mut obj = obj_in
+        # `make().name.len()` / `make().items.contains(x)`: a scalar result holds no borrow of the receiver, so a
+        # fresh instance the receiver field is read from is bound to a statement temporary and released after the
+        # statement (it leaked before).
+        if call_ty as usize != 0 as usize and method != "free" and method != "dispose":
+            mut _mrn = self.resolve_generic_prim(call_ty.name)
+            if _is_int_type(_mrn) or _is_float_type(_mrn) or _mrn == "int" or _mrn == "float" or _mrn == "bool" or _mrn == "char":
+                match obj.read():
+                    case HirExpr.EPropAccess(_mlo, _mlf, _mlfty):
+                        if self._is_fresh_obj_expr(_mlo):
+                            obj = box_hirexpr(HirExpr.EPropAccess(self.order_operand(_mlo, true), _mlf, _mlfty))
+                    case _: pass
+        # `make().describe()`: a compiled user method of a refcounted class returns its str with a reference of its own
+        # (never a view of the receiver, unless declared `-> ref str`), so a fresh receiver is a statement temporary.
+        if call_ty as usize != 0 as usize and not call_ty.is_borrow and call_ty.from_param == "" and _is_str_type(self.resolve_generic_prim(call_ty.name)):
+            mut _srt = self.resolve_generic_tyname(hir_expr_type(obj).name)
+            if self.classes.contains(_srt) and self.is_heap_class_tn(_srt) and self.has_method(_srt, method) and not self.has_method(_srt, "free") and (self._is_fresh_obj_expr(obj) or self._uf_fresh_any(obj, _srt)):
+                obj = self.order_operand(obj, true)
+        # `sb.to_string().as_str()` / `Img.make(2).width()`: a str or scalar result of a method called on a FRESH
+        # instance of a user-free() class (a construction or a provably fresh factory) holds no reference to it, so
+        # the instance is bound to a statement temporary and destroyed after the statement, exactly as a local of
+        # that class is at scope exit (it leaked before).
+        if call_ty as usize != 0 as usize and method != "free" and method != "dispose":
+            mut _ufr = self.resolve_generic_prim(call_ty.name)
+            if _is_str_type(_ufr) or _is_int_type(_ufr) or _is_float_type(_ufr) or _ufr == "int" or _ufr == "float" or _ufr == "bool" or _ufr == "char":
+                mut _uft = hir_expr_type(obj)
+                if _uft as usize != 0 as usize and _uft.args.len == 0 and self._ffree_cls_ok(_uft.name) and _uft.name != "StringBuilder" and self._uf_fresh_any(obj, _uft.name):
+                    mut _uf = "_uf" + self.next_temp()
+                    self.wrap_temp_decls.push(self.type_to_c(_uft) + " " + _uf + " = (" + self.gen_expr(obj) + ")")
+                    self.wrap_obj_names.push(_uf)
+                    self.wrap_obj_drops.push("@raw:{ " + self._uf_drop_code(_uf, _uft.name) + " }")
+                    obj = box_hirexpr(HirExpr.EIdent(_uf, _uft, false))
         # `obj.items.free()` on a collection FIELD releases the field's reference and clears the
         # field, so the owner's drop (or the next store, which releases the displaced value) does
         # not release it a second time.
@@ -9889,9 +9940,17 @@ pub class CGenerator:
             return "Option_" + method + "(" + obj_s + opt_extra + ")"
 
         # Str.join static call: Str.join(parts, sep) -> _tr_trstr_join((List_TrStr*)parts, sep)
-        if obj_s == "Str" and method == "join":
-            if args.len >= 2: return "_tr_trstr_join((List_TrStr*)" + self.gen_expr(args.get(0)) + ", " + self.strz(self.gen_intr_str(args.get(1))) + ")"
-            if args.len == 1: return "_tr_trstr_join((List_TrStr*)" + self.gen_expr(args.get(0)) + ", \"\")"
+        if obj_s == "Str" and method == "join" and args.len >= 1:
+            # (a fresh list argument -- `Str.join(["a", "b"], "-")` -- is joined and then released: the join only reads it)
+            mut _sj_l = self.gen_expr(args.get(0))
+            mut _sj_ty = hir_expr_type(args.get(0))
+            mut _sj_fresh = self._is_builtin_coll_tn(_sj_ty.name) and self._coll_expr_fresh(args.get(0)) and self.coll_desc(_sj_ty) != ""
+            mut _sj_sep = "\"\""
+            if args.len >= 2: _sj_sep = self.strz(self.gen_intr_str(args.get(1)))
+            if _sj_fresh:
+                mut _sj_t = "_sjl" + self.next_temp()
+                return "({ List_TrStr* " + _sj_t + " = (List_TrStr*)" + _sj_l + "; TrStr " + _sj_t + "r = _tr_trstr_join(" + _sj_t + ", " + _sj_sep + "); " + self.coll_release_stmt(_sj_t, _sj_ty) + " " + _sj_t + "r; })"
+            return "_tr_trstr_join((List_TrStr*)" + _sj_l + ", " + _sj_sep + ")"
 
         # str primitive method dispatch - "hello".trim() -> _tr_str_strip("hello")
         # See note above _is_str_type(t_n) block re: TrStr interim semantics.

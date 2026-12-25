@@ -40,9 +40,22 @@ theorem NoFldH.upd_none {H : Addr → Option Cell} (h : NoFldH H) (p : Addr) :
   · subst e; simp at hq
   · rw [upd_other _ _ e] at hq; exact h q c' hq
 
+/-- Every function body in the table is store-free. -/
+def SFtab (F : FnTab) : Prop := ∀ f fd, F f = some fd → sfL fd.body = true
+
 def SF : Conf → Prop
-  | .run s k => sfL k = true ∧ NoFldH s.H
+  | .run s k => sfL k = true ∧ (∀ fr ∈ s.stk, sfL fr.k = true) ∧ NoFldH s.H
   | _ => True
+
+theorem release_stk {s t : St} {a : Addr} (hr : release s a = some t) : t.stk = s.stk := by
+  unfold release at hr
+  cases hc : s.H a with
+  | none => simp [hc] at hr
+  | some c =>
+    simp only [hc] at hr
+    by_cases hle : c.rc ≤ 1
+    · rw [if_pos hle] at hr; cases hr; rfl
+    · rw [if_neg hle] at hr; cases hr; rfl
 
 theorem release_nofld {s t : St} {a : Addr} (hr : release s a = some t) (h : NoFldH s.H) :
     NoFldH t.H := by
@@ -55,45 +68,63 @@ theorem release_nofld {s t : St} {a : Addr} (hr : release s a = some t) (h : NoF
     · rw [if_pos hle] at hr; cases hr; exact h.upd_none a
     · rw [if_neg hle] at hr; cases hr; exact h.upd_some (h a c hc)
 
-theorem exec_sf {s : St} {i : Stmt} {k : List Stmt} (hi : sfS i = true) (hk : sfL k = true)
-    (h : NoFldH s.H) : SF (exec s i k) := by
+theorem bindArgs_nofld : ∀ (ps : List ((Var × Mode) × Var)) (s : St) {Rc s1 Rc1},
+    bindArgs s Rc ps = some (s1, Rc1) → NoFldH s.H → NoFldH s1.H ∧ s1.stk = s.stk
+  | [], s, Rc, s1, Rc1, h, hH => by
+    simp only [bindArgs, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h; exact ⟨hH, rfl⟩
+  | ((p, m), x) :: rest, s, Rc, s1, Rc1, h, hH => by
+    simp only [bindArgs] at h
+    split at h
+    · have hh := bindArgs_nofld rest _ h hH; exact hh
+    · split at h
+      · rename_i c hc
+        have hh := bindArgs_nofld rest _ h (hH.upd_some (hH _ c hc)); exact hh
+      · cases h
+    · have hh := bindArgs_nofld rest _ h hH; exact hh
+    · cases h
+
+theorem exec_sf {F N} (hF : SFtab F) {s : St} {i : Stmt} {k : List Stmt} (hi : sfS i = true)
+    (hk : sfL k = true) (hs : ∀ fr ∈ s.stk, sfL fr.k = true) (h : NoFldH s.H) :
+    SF (exec F N s i k) := by
   cases i with
-  | alloc x n => exact ⟨hk, h.upd_some rfl⟩
+  | alloc x n => exact ⟨hk, hs, h.upd_some rfl⟩
   | dup y x =>
     simp only [exec]
     split <;> try trivial
     split <;> try trivial
     rename_i c hc
-    exact ⟨hk, h.upd_some (h _ c hc)⟩
+    exact ⟨hk, hs, h.upd_some (h _ c hc)⟩
   | mov y x =>
     simp only [exec]
     split <;> try trivial
-    all_goals exact ⟨hk, h⟩
+    all_goals exact ⟨hk, hs, h⟩
   | drop x =>
     simp only [exec]
     split <;> try trivial
     split <;> try trivial
     rename_i hr
-    exact ⟨hk, release_nofld hr h⟩
+    have := release_stk hr
+    exact ⟨hk, by rw [this]; exact hs, release_nofld hr h⟩
   | borrow b x =>
     simp only [exec]
     split <;> try trivial
-    all_goals exact ⟨hk, h⟩
+    all_goals exact ⟨hk, hs, h⟩
   | endb b =>
     simp only [exec]
     split <;> try trivial
-    all_goals exact ⟨hk, h⟩
+    all_goals exact ⟨hk, hs, h⟩
   | print x =>
     simp only [exec]
     split <;> try trivial
     split <;> try trivial
-    all_goals exact ⟨hk, h⟩
+    all_goals exact ⟨hk, hs, h⟩
   | write x n =>
     simp only [exec]
     split <;> try trivial
     split <;> try trivial
     rename_i c hc
-    exact ⟨hk, h.upd_some (h _ c hc)⟩
+    exact ⟨hk, hs, h.upd_some (h _ c hc)⟩
   | store x y => simp [sfS] at hi
   | load y x =>
     simp only [exec]
@@ -108,50 +139,86 @@ theorem exec_sf {s : St} {i : Stmt} {k : List Stmt} (hi : sfS i = true) (hk : sf
     split <;> try trivial
     split <;> try trivial
     split
-    · exact ⟨by rw [sfL_append, hi.1, hk]; rfl, h⟩
-    · exact ⟨by rw [sfL_append, hi.2, hk]; rfl, h⟩
+    · exact ⟨by rw [sfL_append, hi.1]; simp [sfL, sfS, hk], hs, h⟩
+    · exact ⟨by rw [sfL_append, hi.2]; simp [sfL, sfS, hk], hs, h⟩
   | loop x body =>
     simp only [sfS] at hi
     simp only [exec]
     split <;> try trivial
     split <;> try trivial
     split
-    · refine ⟨?_, h⟩
+    · refine ⟨?_, hs, h⟩
       rw [sfL_append, hi]
       simp [sfL, sfS, hi, hk]
-    · exact ⟨hk, h⟩
+    · exact ⟨hk, hs, h⟩
+  | dropf x =>
+    simp only [exec]
+    split <;> try trivial
+    split <;> try trivial
+    rename_i hr
+    have := release_stk hr
+    exact ⟨hk, by rw [this]; exact hs, release_nofld hr h⟩
+  | nop => exact ⟨hk, hs, h⟩
+  | call dst f args =>
+    simp only [exec]
+    split <;> try trivial
+    rename_i fd hf
+    split <;> try trivial
+    split <;> try trivial
+    rename_i s1 Rc hb
+    obtain ⟨hH1, hst⟩ := bindArgs_nofld _ _ hb h
+    refine ⟨hF f fd hf, ?_, hH1⟩
+    intro fr hfr
+    cases hfr with
+    | head => exact hk
+    | tail _ hm => rw [hst] at hm; exact hs fr hm
+  | ret x =>
+    simp only [exec]
+    split <;> try trivial
+    split
+    · rename_i f fs hst
+      exact ⟨hs f (by rw [hst]; exact List.Mem.head _),
+        fun fr hfr => hs fr (by rw [hst]; exact List.Mem.tail _ hfr), h⟩
+    · exact ⟨rfl, by assumption, h⟩
 
-theorem sf_step {c : Conf} (h : SF c) : SF (step c) := by
+theorem sf_step {F N} (hF : SFtab F) {c : Conf} (h : SF c) : SF (step F N c) := by
   cases c with
   | err => trivial
   | abort => trivial
   | run s k =>
-    obtain ⟨hk, hH⟩ := h
+    obtain ⟨hk, hs, hH⟩ := h
     simp only [step]
     split
     · split
       · rename_i hr
-        exact ⟨hk, release_nofld hr hH⟩
+        have := release_stk hr
+        exact ⟨hk, by rw [this]; exact hs, release_nofld hr hH⟩
       · trivial
+    · exact ⟨hk, hs, hH⟩
     · split
-      · exact ⟨hk, hH⟩
+      · split
+        · exact ⟨hk, hs, hH⟩
+        · trivial
       · rename_i i k' _
         simp only [sfL, Bool.and_eq_true] at hk
-        exact exec_sf hk.1 hk.2 hH
+        exact exec_sf hF hk.1 hk.2 hs hH
 
-theorem sf_stepN : ∀ (n : Nat) {c : Conf}, SF c → SF (stepN n c)
+theorem sf_stepN {F N} (hF : SFtab F) : ∀ (n : Nat) {c : Conf}, SF c → SF (stepN F N n c)
   | 0, _, h => h
-  | n + 1, _, h => sf_stepN n (sf_step h)
+  | n + 1, _, h => sf_stepN hF n (sf_step hF h)
 
 /-- **INV-2 (no leaks), store-free programs.** A well-typed program with no
-    field stores whose final ownership context is empty (every local dropped)
-    has freed every cell when it completes normally. -/
-theorem no_leak_store_free {N : Nat} {P : List Stmt}
-    (hP : WT N Ctx.empty P Ctx.empty) (hsf : sfL P = true) (n : Nat) {s : St} {k : List Stmt}
-    (h : stepN n (Conf.init P) = Conf.run s k) (hfin : k = [] ∧ s.pend = []) :
+    field stores (in its main body and in every function body) whose final
+    ownership context is empty (every local dropped) has freed every cell when
+    it completes normally. -/
+theorem no_leak_store_free {F : FnTab} {N : Nat} {P : List Stmt}
+    (hF : FnsOK F N) (hFs : SFtab F) (hP : WT F N Ctx.empty P Ctx.empty) (hsf : sfL P = true)
+    (n : Nat) {s : St} {k : List Stmt}
+    (h : stepN F N n (Conf.init P) = Conf.run s k) (hfin : k = [] ∧ s.pend = []) :
     ∀ a, s.H a = none := by
-  have hs := sf_stepN n (c := Conf.init P) ⟨hsf, fun _ _ h => by cases h⟩
+  have hs := sf_stepN (N := N) hFs n (c := Conf.init P)
+    ⟨hsf, (by intro _ h; cases h), (by intro _ _ h; cases h)⟩
   rw [h] at hs
-  exact no_leak_without_fields hP n h hfin (fun p cp hp => hs.2 p cp hp)
+  exact no_leak_without_fields hF hP n h hfin (fun p cp hp => hs.2.2 p cp hp)
 
 end Tauraro

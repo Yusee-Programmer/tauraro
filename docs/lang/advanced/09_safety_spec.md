@@ -327,7 +327,7 @@ is supported, add an `accept/` test (it is automatically differential-checked).
 
 ## 7. Honest gaps (0.x)
 
-- **Partly mechanized.** A paper specification with proof sketches is in [12 — Formal Core](12_formal_core.md) (with an executable model). A Lean 4 development in `proof/` (checked in CI) machine-checks INV-1, the refcount invariant, INV-2 for store-free programs and THM-ELISION for a small first-order core with shared borrows. The compiler link, calls, drop flags, `mut ref` borrows, regions/outlives and threads are not mechanized; for the full language INV-1..INV-3 and THM-ELISION remain *tested* and sketched.
+- **Partly mechanized.** A paper specification with proof sketches is in [12 — Formal Core](12_formal_core.md) (with an executable model). A Lean 4 development in `proof/` (checked in CI) machine-checks INV-1, the refcount invariant, INV-2 for store-free programs, INV-2′ (survivors only on field cycles) and THM-ELISION for a first-order core with shared borrows, calls (borrow / copy / move parameters), return cleanup chains and drop flags. The compiler link, `break`/`raise`/`?` exits, `mut ref` borrows, regions/outlives and threads are not mechanized; for the full language INV-1..INV-3 and THM-ELISION remain *tested* and sketched.
 - **Partial compile-time data-race freedom** (§5): the common shapes are caught
   (`[T-1]`/`[T-2]`-transitive/`[T-6]`), but detached-thread lifetimes for owned
   refcounted values, an `Rc`/`Arc` string split, and deeply-nested aliasing remain

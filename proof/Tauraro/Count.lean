@@ -112,12 +112,60 @@ theorem hasFld_iff {H : Addr → Option Cell} {a p : Addr} :
 
 /-! ### pending list -/
 
-theorem count_toList_append (o : Option Addr) (l : List Addr) (a : Addr) :
-    (o.toList ++ l).count a = l.count a + (if o = some a then 1 else 0) := by
-  cases o with
+theorem count_gluePend_true (c : Cell) (l : List Slot) (a : Addr) :
+    (gluePend c ++ l).count (a, true) = l.count (a, true) + (if c.fld = some a then 1 else 0) := by
+  unfold gluePend
+  cases h : c.fld with
   | none => simp
   | some b =>
-    simp only [Option.toList, List.singleton_append, List.count_cons]
-    by_cases h : b = a <;> simp [h]
+    simp only [Option.toList, List.map_cons, List.map_nil, List.singleton_append, List.count_cons]
+    by_cases e : b = a <;> simp [e]
+
+theorem count_gluePend_false (c : Cell) (l : List Slot) (a : Addr) :
+    (gluePend c ++ l).count (a, false) = l.count (a, false) := by
+  unfold gluePend
+  cases h : c.fld with
+  | none => simp
+  | some b => simp [List.count_cons]
+
+theorem mem_gluePend_false {c : Cell} {l : List Slot} {a : Addr} :
+    (a, false) ∈ gluePend c ++ l ↔ (a, false) ∈ l := by
+  unfold gluePend
+  cases h : c.fld <;> simp
+
+theorem count_filterMap {α β : Type} [BEq β] [LawfulBEq β] [DecidableEq β] (L : List α) (g : α → Option β) (v : β) :
+    (L.filterMap g).count v = L.countP (fun y => decide (g y = some v)) := by
+  induction L with
+  | nil => simp
+  | cons y L ih =>
+    rw [List.filterMap_cons, List.countP_cons]
+    cases h : g y with
+    | none => simp [ih]
+    | some w =>
+      simp only [List.count_cons, ih, Option.some.injEq]
+      by_cases e : w = v <;> simp [e]
+
+theorem count_slots (N : Nat) (R : Var → Option Slot) (v : Slot) :
+    (slots N R).count v = (List.range N).countP (fun y => decide (R y = some v)) :=
+  count_filterMap _ _ _
+
+theorem count_slots_true (N : Nat) (R : Var → Option Slot) (a : Addr) :
+    (slots N R).count (a, true) = owners N R a := count_slots N R _
+
+theorem count_slots_false (N : Nat) (R : Var → Option Slot) (a : Addr) :
+    (slots N R).count (a, false) = bors N R a := count_slots N R _
+
+theorem mem_slots {N : Nat} {R : Var → Option Slot} {v : Slot} :
+    v ∈ slots N R ↔ ∃ y, y < N ∧ R y = some v := by
+  unfold slots
+  simp [List.mem_filterMap]
+
+theorem filterMap_map_opt {α β γ : Type} (L : List α) (g : α → Option β) (h : β → γ) :
+    L.filterMap (fun y => (g y).map h) = (L.filterMap g).map h := by
+  induction L with
+  | nil => rfl
+  | cons y L ih =>
+    rw [List.filterMap_cons, List.filterMap_cons]
+    cases g y <;> simp [ih]
 
 end Tauraro

@@ -78,7 +78,7 @@ because every unproven borrow falls back to refcounting.
 
 | ID | Gap | Mode | Status | Guarded by / notes |
 |---|---|---|---|---|
-| G-50 | INV-1..INV-3 and THM-ELISION are tested (ASan/UBSan, leak gate, `elide ≡ arc` differential) and proven only for a small mechanized core, not for the full language or the compiler. Single implementation. | — | partial: paper spec + proof sketches ([12](12_formal_core.md)), an executable model, and a mechanized core (Lean 4, `proof/`, CI job `lean-proof`): INV-1, the refcount invariant, INV-2 (store-free programs) and THM-ELISION for a first-order calculus with shared borrows; the compiler link (12 §8 A1), calls, drop flags, `mut ref`, regions and threads are not mechanized | spec §6, 12; `proof/` |
+| G-50 | INV-1..INV-3 and THM-ELISION are tested (ASan/UBSan, leak gate, `elide ≡ arc` differential) and proven only for a small mechanized core, not for the full language or the compiler. Single implementation. | — | partial: paper spec + proof sketches ([12](12_formal_core.md)), an executable model, and a mechanized core (Lean 4, `proof/`, CI job `lean-proof`): INV-1, the refcount invariant, INV-2 (store-free programs), INV-2′ (survivors only on field cycles) and THM-ELISION for a first-order calculus with shared borrows, calls, return cleanup chains and drop flags; the compiler link (12 §8 A1), `break`/`raise`/`?` exits, `mut ref`, regions and threads are not mechanized | spec §6, 12; `proof/` |
 | G-51 | `--strict` is not purely check-only: it also turns on release-build raw-pointer checks (`--checked-pointers`), so the emitted C differs. Harmless, and now stated in the spec. | docs | fixed (docs) | spec §3 |
 
 ## How to use this page

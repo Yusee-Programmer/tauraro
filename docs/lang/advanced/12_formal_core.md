@@ -8,16 +8,17 @@
 > **Status: paper specification with proof sketches, plus a mechanized core.** A Lean 4
 > development in [`proof/`](../../../proof/README.md) (core library only, checked in CI by
 > the `lean-proof` job, no `sorry`/`admit`/axioms beyond Lean's standard three) proves,
-> for a small first-order fragment of §1-§4 -- heap cells with refcounts and one owning
-> field, owned locals, shared borrows, explicit dup/drop/move/store/load, `if`, loops --
+> for a first-order fragment of §1-§4 -- heap cells with refcounts and one owning field,
+> owned locals, shared borrows, explicit dup/drop/move/store/load, `if`, loops, function
+> calls whose parameters borrow / copy (retain) / move, returned owned values, `return`
+> from any depth with its cleanup chain, and drop flags for maybe-moved locals --
 > THM-1/INV-1 (a well-typed program never touches a freed cell or frees twice), the
-> refcount invariant (every live cell's count equals its owning references), INV-2 for
-> programs without field stores (and that any survivor is held only by a heap field),
-> and THM-3/THM-ELISION (eliding the dup/drop around a proven borrow gives the same
-> observable trace as the pure-ARC program). Calls, `return`/`raise`/`?` cleanup, drop
-> flags, `mut ref` borrows, regions/outlives, collections, closures, threads and the
-> link to the compiler (§8 A1) are **not** mechanized; the rest of this page remains a
-> paper argument.
+> refcount invariant across all stack frames, INV-2 for programs without field stores,
+> INV-2′ (every survivor is reachable from a cycle of field references, so a heap with no
+> field cycle leaks nothing), and THM-3/THM-ELISION (the borrowed program and its pure-ARC
+> translation produce the same observable trace). `break`/`continue`/`raise`/`?`, `mut ref`
+> borrows, regions/outlives, collections, closures, threads and the link to the compiler
+> (§8 A1) are **not** mechanized; the rest of this page remains a paper argument.
 > The model is a *faithful abstraction* of the compiler, not the compiler: where the
 > implementation is weaker, the divergence is listed in §8 and in
 > [Known Soundness Gaps](10_known_soundness_gaps.md) (G-50). An executable model of
@@ -280,9 +281,9 @@ specification bugs in earlier drafts (e.g. a self-borrow `a := &a`, moving out o
 borrow), which is why those rules appear in §3.2. It is *not* cross-checked against
 `tauraroc` automatically; the relation to the compiler is the one in §8 A1.
 
-Mechanized so far (roadmap 5.3): the first-order core above, in `proof/` (Lean 4). Future
-work, in order of value: translation validation (check the compiler's refcount-annotated MIR
-against a decidable version of the typing judgment), function calls with per-argument
-consume effects and cleanup chains, drop flags, `mut ref` borrows and the region/outlives
-core, the INV-2′ cycle lemma with `[S-2]`, collections with recursive drop glue; and
+Mechanized so far (roadmap 5.3): the first-order core above, in `proof/` (Lean 4), including
+calls, return cleanup chains, drop flags and the INV-2′ cycle lemma. Future work, in order of
+value: translation validation (check the compiler's refcount-annotated MIR against a decidable
+version of the typing judgment), `break`/`continue`/`raise`/`?` exits, `mut ref` borrows and the
+region/outlives core, collections with recursive drop glue, threads; and
 differential-testing the model against `tauraroc` on the reject/accept corpora.
