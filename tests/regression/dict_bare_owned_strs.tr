@@ -1,0 +1,26 @@
+# A bare `Dict` built from str values that only strs are stored into, read through `x: str = d.get(..)`, has its
+# value boxes released with it; the strs read out keep their own references (also when returned).
+from std.test import TestRunner
+
+def lookup(k: str) -> str:
+    mut d: Dict = {"host": "local" + k, "port": "80" + "80"}
+    d.set("extra", "x" + k)
+    v: str = d.get("host")
+    return v
+
+def has_port(n: int) -> bool:
+    mut d: Dict = {"port": "80" + "80"}
+    mut r = false
+    if n > 0:
+        r = d.has("port")
+    else:
+        w: str = d.get("port")
+        r = w.len() == 0
+    return r
+
+def main():
+    mut t = TestRunner.init("dict_bare_owned_strs")
+    t.assert_eq_str(lookup("host"), "localhost", "a value outlives its dict")
+    t.assert_true(has_port(1), "has")
+    t.assert_true(not has_port(0), "get")
+    t.summary()

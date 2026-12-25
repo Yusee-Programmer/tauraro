@@ -2377,6 +2377,8 @@ def _gen_ret_unwrap(m: LModule, e: Pointer[HirExpr]) -> Pointer[HirExpr]:
     match e.read():
         case HirExpr.ECall(gc, gargs, gty):
             if _ident_name(gc) == "_tr_gen_ret_retain" and gargs.len == 1 and not _gen_ret_is_coll(m, gty): return gargs.get(0)
+            # G-07: this backend releases no Option local, so it takes no reference for one either
+            if _ident_name(gc) == "_tr_opt_retain" and gargs.len == 1: return gargs.get(0)
         case _: pass
     return e
 

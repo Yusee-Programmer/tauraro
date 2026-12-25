@@ -16,7 +16,6 @@
 # wrapper temporaries) and 35_ini (discarded owned results; class locals read by a returned call).
 # A test must NOT be added here to hide a regression in a clean test: the clean set is
 # tests/asan_clean.list and is gated in CI.  Remove a line when its test becomes leak-free.
-02_collections
 112_decimal_rational
 114_image2
 124_email
@@ -39,6 +38,6 @@
 71_http_client
 84_free_class_move
 175_user_free_drops
-option_some_local_alias
-# dict_bare_get_str: the values of a bare `Dict` are untyped boxes nothing frees (the test guards a use-after-free).
-dict_bare_get_str
+# opt_class_local_escape: an Option[Class] local handed somewhere that takes no reference is left alone (the test
+# guards against releasing it too early).
+opt_class_local_escape

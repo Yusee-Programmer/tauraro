@@ -1,0 +1,42 @@
+# G-07: an `Option[Class]` local whose payload is handed somewhere that takes no reference of its own (an enum
+# variant, a returned payload, a callee that stores the Option) is NOT released -- it leaks, so this
+# test is on the leak allow-list; the ASan memory-error sweep guards against releasing it too early.
+pub class Node:
+    pub v: int
+    pub next: Option[Node]
+
+pub enum Kept:
+    Held(n: Option[Node])
+    Nothing
+
+def node(v: int) -> Node:
+    mut c = Node()
+    c.v = v
+    return c
+
+def in_enum() -> Kept:
+    mut head: Option[Node] = Option.Some(node(7))
+    return Kept.Held(head)
+
+def keep_enum(p: Option[Node]) -> Kept:
+    return Kept.Held(p)
+
+def through_callee() -> Kept:
+    mut head: Option[Node] = Option.Some(node(8))
+    mut k = keep_enum(head)
+    return k
+
+def payload_out() -> Node:
+    mut head: Option[Node] = Option.Some(node(9))
+    return head.value
+
+def main():
+    match in_enum():
+        case Kept.Held(p): assert p.value.v == 7
+        case Kept.Nothing: assert false
+    match through_callee():
+        case Kept.Held(p): assert p.value.v == 8
+        case Kept.Nothing: assert false
+    mut x = payload_out()
+    assert x.v == 9
+    print("opt_class_local_escape: ok")

@@ -238,3 +238,8 @@ tests/regression/user_free_field_factory.tr
 tests/regression/user_free_field_shared_not_owned.tr
 tests/lang/140_font.tr
 tests/regression/chain_temporaries.tr
+tests/lang/02_collections.tr
+tests/regression/option_some_local_alias.tr
+tests/regression/dict_bare_get_str.tr
+tests/regression/dict_bare_owned_strs.tr
+tests/regression/opt_class_local_owns.tr

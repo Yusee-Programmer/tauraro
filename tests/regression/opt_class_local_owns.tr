@@ -1,0 +1,119 @@
+# G-07: an `Option[Class]` local owns its payload: a borrowed value bound to it takes a reference, a rebind
+# releases the old payload, every exit releases the last one and `return head` hands it to the caller.
+# `live` counts instances through __init__ / __del__, so a leak or an early release fails an assert.
+mut live: int = 0
+
+pub class Node:
+    pub v: int
+    pub name: str
+    pub next: Option[Node]
+    def __del__(self):
+        live = live - 1
+
+pub class Holder:
+    pub h: Option[Node]
+
+def node(v: int) -> Node:
+    mut c = Node()
+    c.v = v
+    c.name = "n" + v.to_str()
+    live = live + 1
+    return c
+
+def build(n: int) -> Option[Node]:
+    mut head: Option[Node] = None
+    mut i = 0
+    while i < n:
+        mut c = node(i)
+        c.next = head
+        head = Option.Some(c)
+        i = i + 1
+    return head
+
+def total(p: Option[Node]) -> int:
+    mut n = 0
+    mut cur = p
+    while cur.is_some:
+        n = n + cur.value.v
+        cur = cur.value.next
+    return n
+
+def walk():
+    mut head: Option[Node] = build(5)
+    assert total(head) == 10
+    mut cur = head
+    mut seen = 0
+    while cur.is_some:
+        seen = seen + 1
+        cur = cur.value.next
+    assert seen == 5
+    assert live == 5
+
+# the tail read out of a list whose head is released on the same exit
+def second_name() -> str:
+    mut head = build(3)
+    mut cur = head.value.next
+    return cur.value.name
+
+def early(k: int) -> int:
+    mut head = build(4)
+    mut i = 0
+    while i < 4:
+        mut cur = head.value.next
+        i = i + 1
+        if i < k: continue
+        if i == k: break
+        return head.value.v + cur.value.v
+    return i
+
+def may_fail(k: int) -> Result[int, str]:
+    if k > 0: return Result.Err("no")
+    return Result.Ok(1)
+
+def question(k: int) -> Result[int, str]:
+    mut head = build(3)
+    mut cur = head.value.next
+    mut x = may_fail(k)?
+    cur = cur.value.next
+    return Result.Ok(x + cur.value.v + head.value.v)
+
+# a popped head: the rest of the chain outlives the node in front of it
+def pop_all() -> int:
+    mut head = build(4)
+    mut n = 0
+    while head.is_some:
+        n = n + head.value.v
+        head = head.value.next
+    return n
+
+# the node the local holds is kept by a field after the local is gone
+def keep(h: Holder):
+    mut head = build(2)
+    h.h = head
+
+def scenarios():
+    walk()
+    assert live == 0
+    assert second_name() == "n1"
+    assert live == 0
+    assert early(2) == 2
+    assert early(9) == 4
+    assert early(0) == 5
+    assert live == 0
+    mut r0 = question(0)
+    assert r0.is_ok
+    mut r1 = question(1)
+    assert r1.is_err
+    assert live == 0
+    assert pop_all() == 6
+    assert live == 0
+    mut h = Holder()
+    keep(h)
+    assert live == 2
+    assert total(h.h) == 1
+    h.h = None
+    assert live == 0
+
+def main():
+    scenarios()
+    print("opt_class_local_owns: ok")

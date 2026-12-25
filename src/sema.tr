@@ -818,6 +818,11 @@ pub class Sema:
     pub pc_strict: bool            # _param_consumed_in_*: while true, ANY argument / alias / non-receiver use counts as consuming (generic-class instances are not refcounted on store)
     pub gen_drop_ok: Map[str, bool] # generic class -> its instances may be released by an owning local (rc class, no free(), no method lets `self` escape)
     pub cb_opt_pn: str             # _coll_count_binds: when set, `x = None` / `x = Option.Some(<fresh pn instance>)` is not counted (owned Option[Class] local rebinds)
+    pub opt_own: Map[str, str]     # G-07: Option[Class] locals that own their payload: "<body addr>:<name>" -> class
+    pub oo_cur: str                # G-07: body address of the function being elaborated
+    pub oo_fns: Map[str, HirFunction]   # G-07: top-level functions by name (callee bodies for _oo_param_borrows)
+    pub oo_depth: int
+    pub opt_own_last_local: bool   # G-07: the last _opt_obj_call_owned hit is owned only because the callee returns such a local
     pub pc_rc_store_ok: bool       # apply_borrow_drops, refcounted plain class local: a field store `o.f = x` / `o.f = Some(x)` retains its own reference (codegen), so it does not consume `x`
     pub pc_alias_consumes: bool    # apply_borrow_drops: while true, `x = y` / `mut x = y` (a bare-ident alias/move of the tracked local `y`) counts as CONSUMING y (set only for user-`free()` classes, whose owner must be unique)
 
@@ -1007,6 +1012,11 @@ extend Sema:
         s.pc_ret_retained        = true
         s.pc_cur_tparams         = Vec[str].init(0)
         s.ret_retain_fn          = "_tr_coll_retain"
+        s.opt_own = Map[str, str].init(8)
+        s.opt_own_last_local = false
+        s.oo_cur = ""
+        s.oo_fns = Map[str, HirFunction].init(64)
+        s.oo_depth = 0
         s.fn_clo_fresh           = Map[str, bool].init(16)
         s.pc_extern_fns          = Map[str, bool].init(64)
         s.pc_coll_mode           = false
@@ -7505,6 +7515,11 @@ extend Sema:
                     self.fn_coll_fresh.insert(gcl.name + "." + gm.name, true)
                 gmi = gmi + 1
             gci = gci + 1
+        mut ofi = 0
+        while ofi < hp.functions.len:
+            if hp.functions.get(ofi).class_name == "": self.oo_fns.insert(hp.functions.get(ofi).name, hp.functions.get(ofi))
+            ofi = ofi + 1
+        self._oo_prepass(hp)
         # `-> Option[List[..]]` (any builtin collection payload): when every return is `None` or
         # `Option.Some(<fresh collection>)`, a call hands the caller the payload's only reference,
         # so a local bound to the call owns it like `mut o = Option.Some([..])` (key "@opt:<fn>").
@@ -7554,6 +7569,419 @@ extend Sema:
             if not self._opt_none_val(orv) and not self._opt_some_ctor(orv) and not self._opt_bare_some(orv): return
             ori = ori + 1
         self.fn_coll_fresh.insert("@optc:" + key, true)
+
+    # --- G-07: owning Option[Class] locals --------------------------------------------------------------
+    # Such a local holds exactly one reference of its payload from bind to scope exit. That is only sound when
+    # nothing keeps a second, unretained copy of the payload, so every use must be on the list below (a read
+    # through `.value`, a bind to another owning local / a str or class local, a field store, `return`, a call
+    # argument the callee provably only reads). Anything else keeps the old behaviour (the payload leaks).
+
+    # Name -> payload class for the locals of `f` that may own.
+    pub def _oo_analyze(self, f: HirFunction) -> Map[str, str]:
+        mut res = Map[str, str].init(4)
+        if f.is_extern or f.is_async or f.generics.len > 0: return res
+        mut counts = Map[str, int].init(16)
+        mut names = Vec[str].init(2)
+        mut pns = Vec[str].init(2)
+        mut pi = 0
+        while pi < f.params.len:
+            counts.insert(f.params.get(pi).name, 1)
+            pi = pi + 1
+        self._oo_collect(f.body, counts, names, pns)
+        mut i = 0
+        while i < names.len:
+            if counts.get(names.get(i)) == 1 and not self._coll_name_dropped_deep(f.body, names.get(i)): res.insert(names.get(i), pns.get(i))
+            i = i + 1
+        mut changed = true
+        while changed:
+            changed = false
+            i = 0
+            while i < names.len:
+                if res.contains(names.get(i)) and not self._oo_block(f.body, names.get(i), res, false):
+                    res.remove(names.get(i))
+                    changed = true
+                i = i + 1
+        return res
+
+    # Decide every function's owning locals once, before any body is rewritten: the return classification
+    # (_opt_obj_fn_scan) and the drop pass must see the same answer.
+    pub def _oo_prepass(self, hp: HirProgram):
+        mut i = 0
+        while i < hp.functions.len:
+            self._oo_record(hp.functions.get(i))
+            i = i + 1
+        mut ci = 0
+        while ci < hp.classes.len:
+            mut mi = 0
+            while mi < hp.classes.get(ci).methods.len:
+                self._oo_record(hp.classes.get(ci).methods.get(mi))
+                mi = mi + 1
+            ci = ci + 1
+        mut ei = 0
+        while ei < hp.enums.len:
+            mut emi = 0
+            while emi < hp.enums.get(ei).methods.len:
+                self._oo_record(hp.enums.get(ei).methods.get(emi))
+                emi = emi + 1
+            ei = ei + 1
+
+    pub def _oo_record(self, f: HirFunction):
+        mut own = self._oo_analyze(f)
+        if own.len == 0: return
+        mut pre = (f.body as usize).to_str() + ":"
+        mut ks = own.keys()
+        mut k = 0
+        while k < ks.len:
+            self.opt_own.insert(pre + ks.get(k), own.get(ks.get(k)))
+            k = k + 1
+
+    pub def _oo_count(self, counts: Map[str, int], nm: str):
+        if counts.contains(nm): counts.insert(nm, counts.get(nm) + 1)
+        else: counts.insert(nm, 1)
+
+    pub def _oo_collect(self, b: HirBlock, counts: Map[str, int], names: Vec[str], pns: Vec[str]):
+        if b as usize == 0 as usize: return
+        mut i = 0
+        while i < b.stmts.len:
+            match b.stmts.get(i).read():
+                case HirStmt.SLet(ln, _, _, _, shr, lty, _):
+                    self._oo_count(counts, ln)
+                    if not shr and lty.name == "Option" and lty.args.len > 0 and not lty.is_borrow and not lty.args.get(0).read().is_borrow and lty.args.get(0).read().args.len == 0 and self._opt_obj_class_ok(lty.args.get(0).read().name):
+                        names.push(ln)
+                        pns.push(lty.args.get(0).read().name)
+                case HirStmt.SMultiLet(mns, _, _):
+                    mut k = 0
+                    while k < mns.len:
+                        self._oo_count(counts, mns.get(k))
+                        k = k + 1
+                case HirStmt.SIf(_, tb, eb):
+                    self._oo_collect(tb, counts, names, pns)
+                    self._oo_collect(eb, counts, names, pns)
+                case HirStmt.SWhile(_, wb): self._oo_collect(wb, counts, names, pns)
+                case HirStmt.SFor(fv, _, fb):
+                    self._oo_count(counts, fv)
+                    self._oo_collect(fb, counts, names, pns)
+                case HirStmt.SForUnpack(fvs, _, fub):
+                    mut k2 = 0
+                    while k2 < fvs.len:
+                        self._oo_count(counts, fvs.get(k2))
+                        k2 = k2 + 1
+                    self._oo_collect(fub, counts, names, pns)
+                case HirStmt.SMatch(_, arms):
+                    mut ai = 0
+                    while ai < arms.len:
+                        mut pnm = Map[str, bool].init(2)
+                        self._coll_pat_names(arms.get(ai).pat, pnm)
+                        mut ks = pnm.keys()
+                        mut k3 = 0
+                        while k3 < ks.len:
+                            self._oo_count(counts, ks.get(k3))
+                            k3 = k3 + 1
+                        self._oo_collect(arms.get(ai).body, counts, names, pns)
+                        ai = ai + 1
+                case HirStmt.SUnsafe(ub): self._oo_collect(ub, counts, names, pns)
+                case HirStmt.SWith(_, wal, wb2):
+                    mut k4 = 0
+                    while k4 < wal.len:
+                        self._oo_count(counts, wal.get(k4))
+                        k4 = k4 + 1
+                    self._oo_collect(wb2, counts, names, pns)
+                case HirStmt.STaskGroup(tgb): self._oo_collect(tgb, counts, names, pns)
+                case HirStmt.STry(tb2, catches, fb2):
+                    self._oo_collect(tb2, counts, names, pns)
+                    self._oo_collect(fb2, counts, names, pns)
+                    mut ci = 0
+                    while ci < catches.len:
+                        self._oo_count(counts, catches.get(ci).read().err_name)
+                        self._oo_collect(catches.get(ci).read().body, counts, names, pns)
+                        ci = ci + 1
+                case _: pass
+            i = i + 1
+
+    # May `e` mention `nm`? (Unknown expression kinds count as a mention.)
+    pub def _oo_mentions(self, e: Pointer[HirExpr], nm: str) -> bool:
+        if e as usize == 0 as usize: return false
+        if _is_invalid_ptr(e as usize): return false
+        match e.read():
+            case HirExpr.ELitInt(_, _): return false
+            case HirExpr.ELitFloat(_, _): return false
+            case HirExpr.ELitStr(_, _, _): return false
+            case HirExpr.ELitBytes(_, _, _): return false
+            case HirExpr.ERawStr(_, _, _): return false
+            case HirExpr.ELitChar(_, _): return false
+            case HirExpr.ELitBool(_, _): return false
+            case HirExpr.ELitNone(_): return false
+            case HirExpr.ESizeOf(_, _): return false
+            case HirExpr.EIdent(n, _, _): return n == nm
+            case HirExpr.EBinOp(_, l, r, _): return self._oo_mentions(l, nm) or self._oo_mentions(r, nm)
+            case HirExpr.EUnaryOp(_, x, _): return self._oo_mentions(x, nm)
+            case HirExpr.ECall(c, args, _): return self._oo_mentions(c, nm) or self._oo_any_mentions(args, nm)
+            case HirExpr.EMethodCall(o, _, args2, _): return self._oo_mentions(o, nm) or self._oo_any_mentions(args2, nm)
+            case HirExpr.EPropAccess(o2, _, _): return self._oo_mentions(o2, nm)
+            case HirExpr.EIndex(o3, ix, _): return self._oo_mentions(o3, nm) or self._oo_mentions(ix, nm)
+            case HirExpr.ECast(x2, _): return self._oo_mentions(x2, nm)
+            case HirExpr.ETryExpr(x3, _): return self._oo_mentions(x3, nm)
+            case HirExpr.EIfElse(c2, t, f, _): return self._oo_mentions(c2, nm) or self._oo_mentions(t, nm) or self._oo_mentions(f, nm)
+            case HirExpr.EList(items, _): return self._oo_any_mentions(items, nm)
+            case HirExpr.ESet(items2, _): return self._oo_any_mentions(items2, nm)
+            case HirExpr.ETuple(items3, _): return self._oo_any_mentions(items3, nm)
+            case HirExpr.EDict(ks, vs, _): return self._oo_any_mentions(ks, nm) or self._oo_any_mentions(vs, nm)
+            case HirExpr.ERange(rs, re, _, _): return self._oo_mentions(rs, nm) or self._oo_mentions(re, nm)
+            case HirExpr.EFString(parts, _):
+                mut i = 0
+                while i < parts.len:
+                    if parts.get(i).is_expr:
+                        if self._oo_mentions(parts.get(i).expr, nm) or self._oo_any_mentions(parts.get(i).spec_args, nm): return true
+                    i = i + 1
+                return false
+            case HirExpr.EClosure(_, _, _, _, caps):
+                mut ci = 0
+                while ci < caps.len:
+                    if caps.get(ci).name == nm: return true
+                    ci = ci + 1
+                return false
+            case _: return true
+
+    pub def _oo_any_mentions(self, v: Vec[Pointer[HirExpr]], nm: str) -> bool:
+        mut i = 0
+        while i < v.len:
+            if self._oo_mentions(v.get(i), nm): return true
+            i = i + 1
+        return false
+
+    # A read path rooted at `nm` (`nm.value.next.value.v`, with element indexing).
+    pub def _oo_chain(self, e: Pointer[HirExpr], nm: str) -> bool:
+        if e as usize == 0 as usize: return false
+        match e.read():
+            case HirExpr.EIdent(n, _, _): return n == nm
+            case HirExpr.EPropAccess(o, _, _): return self._oo_chain(o, nm)
+            case HirExpr.EIndex(o2, _, _): return self._oo_chain(o2, nm)
+            case _: return false
+
+    # The links of a read path are plain field reads; true also tells whether it goes through an element.
+    pub def _oo_links_ok(self, e: Pointer[HirExpr], nm: str, cands: Map[str, str]) -> bool:
+        match e.read():
+            case HirExpr.EIdent(_, _, _): return true
+            case HirExpr.EPropAccess(o, p, _):
+                if hir_expr_type(o).name == "Option" and p != "value" and p != "is_some" and p != "is_none": return false
+                return self._oo_links_ok(o, nm, cands)
+            case HirExpr.EIndex(o2, ix, _): return self._oo_expr(ix, nm, 5, cands) and self._oo_links_ok(o2, nm, cands)
+            case _: return false
+
+    pub def _oo_has_index(self, e: Pointer[HirExpr]) -> bool:
+        match e.read():
+            case HirExpr.EPropAccess(o, _, _): return self._oo_has_index(o)
+            case HirExpr.EIndex(_, _, _): return true
+            case _: return false
+
+    pub def _oo_scalar_ty(self, tn: str) -> bool:
+        return tn != "str" and tn != "lambda" and tn != "" and self.is_primitive_name(tn)
+
+    # Is this use of `nm` inside `e` safe? ctx: 0 operand, 1 bound to a str / class local, 2 stored in a field,
+    # 5 only a scalar may come out.
+    pub def _oo_expr(self, e: Pointer[HirExpr], nm: str, ctx: int, cands: Map[str, str]) -> bool:
+        if not self._oo_mentions(e, nm): return true
+        if self._oo_chain(e, nm):
+            if not self._oo_links_ok(e, nm, cands): return false
+            match e.read():
+                case HirExpr.EIdent(_, _, _): return ctx == 2     # bare `nm`: an Option field store retains
+                case _: pass
+            mut t = hir_expr_type(e)
+            if self._oo_scalar_ty(t.name): return true
+            if self._oo_has_index(e) or ctx == 5: return false
+            if t.name == "str": return true
+            if t.name == "Option": return ctx == 2
+            if self._is_builtin_coll_ty(t): return ctx == 1 or ctx == 2
+            if self.classes.contains(t.name) and self._is_rc_class(t.name) and not self.class_method_exists(t.name, "free"): return ctx == 1 or ctx == 2
+            return false
+        match e.read():
+            case HirExpr.EBinOp(_, l, r, _): return self._oo_expr(l, nm, 0, cands) and self._oo_expr(r, nm, 0, cands)
+            case HirExpr.EUnaryOp(_, x, _): return self._oo_expr(x, nm, 0, cands)
+            case HirExpr.ECast(x2, ct): return self._oo_expr(x2, nm, 5, cands)
+            case HirExpr.ETryExpr(x3, _): return self._oo_expr(x3, nm, ctx, cands)
+            case HirExpr.EPropAccess(o, _, _): return self._oo_expr(o, nm, 0, cands)
+            case HirExpr.EIndex(o2, ix, _): return self._oo_expr(o2, nm, 0, cands) and self._oo_expr(ix, nm, 5, cands)
+            case HirExpr.EIfElse(c, a, b2, _): return self._oo_expr(c, nm, 0, cands) and self._oo_expr(a, nm, 5, cands) and self._oo_expr(b2, nm, 5, cands)
+            case HirExpr.EList(items, _): return self._oo_all(items, nm, 5, cands)
+            case HirExpr.ESet(items2, _): return self._oo_all(items2, nm, 5, cands)
+            case HirExpr.ETuple(items3, _): return self._oo_all(items3, nm, 5, cands)
+            case HirExpr.EDict(ks, vs, _): return self._oo_all(ks, nm, 5, cands) and self._oo_all(vs, nm, 5, cands)
+            case HirExpr.ERange(rs, re, _, _): return self._oo_expr(rs, nm, 5, cands) and self._oo_expr(re, nm, 5, cands)
+            case HirExpr.EFString(parts, _):
+                mut i = 0
+                while i < parts.len:
+                    if parts.get(i).is_expr:
+                        if not self._oo_expr(parts.get(i).expr, nm, 0, cands) or not self._oo_all(parts.get(i).spec_args, nm, 5, cands): return false
+                    i = i + 1
+                return true
+            case HirExpr.ECall(callee, args, _):
+                mut fname = ""
+                match callee.read():
+                    case HirExpr.EIdent(cn, _, _): fname = cn
+                    case _: return false
+                if fname == nm: return false
+                if fname == "Some" and args.len == 1: return ctx == 2 and self._oo_some_payload(args.get(0), nm, cands)
+                mut j = 0
+                while j < args.len:
+                    mut a = args.get(j)
+                    if self._oo_mentions(a, nm):
+                        if fname == "print" or fname == "str" or fname == "len":
+                            if not self._oo_expr(a, nm, 0, cands): return false
+                        elif hir_expr_type(a).name == "Option" and self._oo_chain(a, nm):
+                            if not self._oo_links_ok(a, nm, cands) or not self._oo_param_borrows(fname, j): return false
+                        elif not self._oo_expr(a, nm, 5, cands): return false
+                    j = j + 1
+                return true
+            case HirExpr.EMethodCall(obj, m, margs, mt):
+                if (m == "Some" or m == "some") and margs.len == 1 and self._pc_is_ident(obj, "Option"):
+                    return ctx == 2 and self._oo_some_payload(margs.get(0), nm, cands)
+                if self._oo_chain(obj, nm):
+                    match obj.read():
+                        case HirExpr.EIdent(_, _, _): return margs.len == 0 and (m == "is_some" or m == "is_none")
+                        case _: pass
+                    if not self._oo_links_ok(obj, nm, cands): return false
+                    if not (mt.name == "" or mt.name == "void" or mt.name == "None" or self._oo_scalar_ty(mt.name) or (mt.name == "str" and ctx != 5)): return false
+                    return self._oo_all(margs, nm, 5, cands)
+                return self._oo_expr(obj, nm, 0, cands) and self._oo_all(margs, nm, 5, cands)
+            case _: return false
+
+    pub def _oo_all(self, v: Vec[Pointer[HirExpr]], nm: str, ctx: int, cands: Map[str, str]) -> bool:
+        mut i = 0
+        while i < v.len:
+            if not self._oo_expr(v.get(i), nm, ctx, cands): return false
+            i = i + 1
+        return true
+
+    # `Some(x)` whose result is retained by whoever takes it: x is a class read through nm.
+    pub def _oo_some_payload(self, a: Pointer[HirExpr], nm: str, cands: Map[str, str]) -> bool:
+        if not self._oo_mentions(a, nm): return true
+        match a.read():
+            case HirExpr.EIdent(_, _, _): return false
+            case _: pass
+        return self._oo_chain(a, nm) and self._oo_expr(a, nm, 2, cands)
+
+    # Parameter `j` of the user function `fname` is an Option the callee only reads (same rules, and it may
+    # not be returned or rebound).
+    pub def _oo_param_borrows(self, fname: str, j: int) -> bool:
+        if not self.oo_fns.contains(fname): return false
+        mut f = self.oo_fns.get(fname)
+        if f.is_extern or f.is_async or f.generics.len > 0 or j >= f.params.len: return false
+        mut k = "@oop:" + fname + "#" + j.to_str()
+        if self.fn_coll_fresh.contains(k): return self.fn_coll_fresh.get(k)
+        self.fn_coll_fresh.insert(k, true)     # a recursive call is judged by the rest of the body
+        self.oo_depth = self.oo_depth + 1
+        mut pnm = f.params.get(j).name
+        mut own = self._oo_analyze(f)
+        mut ok = self._oo_block(f.body, pnm, own, true)
+        self.oo_depth = self.oo_depth - 1
+        # a `true` reached under another function's open assumption is not kept (the assumption may fail)
+        if not ok or self.oo_depth == 0: self.fn_coll_fresh.insert(k, ok)
+        else: self.fn_coll_fresh.remove(k)
+        return ok
+
+    # The value of a bind / rebind of an owning local: the new reference is taken on the spot, so reads
+    # through nm only have to be well formed.
+    pub def _oo_bind_value(self, v: Pointer[HirExpr], nm: str, cands: Map[str, str]) -> bool:
+        if not self._oo_mentions(v, nm): return true
+        if self._oo_chain(v, nm): return self._oo_links_ok(v, nm, cands)
+        mut arg = self._opt_some_arg(v)
+        if arg as usize != 0 as usize:
+            if self._oo_chain(arg, nm): return self._oo_links_ok(arg, nm, cands)
+            return false
+        return self._oo_expr(v, nm, 0, cands)
+
+    pub def _oo_block(self, b: HirBlock, nm: str, cands: Map[str, str], param_mode: bool) -> bool:
+        if b as usize == 0 as usize: return true
+        mut i = 0
+        while i < b.stmts.len:
+            if not self._oo_stmt(b.stmts.get(i), nm, cands, param_mode): return false
+            i = i + 1
+        return true
+
+    pub def _oo_stmt(self, sp: Pointer[HirStmt], nm: str, cands: Map[str, str], param_mode: bool) -> bool:
+        if sp as usize == 0 as usize: return true
+        match sp.read():
+            case HirStmt.SExpr(e): return self._oo_expr(e, nm, 0, cands)
+            case HirStmt.SLet(x, _, _, _, shr, lty, v):
+                if x == nm: return self._oo_bind_value(v, nm, cands)
+                if not self._oo_mentions(v, nm): return true
+                if shr: return false
+                if lty.name == "Option" or hir_expr_type(v).name == "Option": return cands.contains(x) and self._oo_bind_value(v, nm, cands)
+                return self._oo_expr(v, nm, 1, cands)
+            case HirStmt.SAssign(t, v2):
+                match t.read():
+                    case HirExpr.EIdent(x2, _, _):
+                        if x2 == nm: return not param_mode and self._oo_bind_value(v2, nm, cands)
+                        if cands.contains(x2): return self._oo_bind_value(v2, nm, cands)
+                        if not self._oo_mentions(v2, nm): return true
+                        mut vt = hir_expr_type(v2)
+                        if vt.name == "Option" or self._is_builtin_coll_ty(vt): return false
+                        return self._oo_expr(v2, nm, 1, cands)
+                    case HirExpr.EPropAccess(to, _, _):
+                        if self._oo_chain(t, nm):
+                            if not self._oo_links_ok(t, nm, cands): return false
+                        elif not self._oo_expr(to, nm, 0, cands): return false
+                        if not self._oo_mentions(v2, nm): return true
+                        if hir_expr_type(t).is_borrow: return false
+                        match v2.read():
+                            case HirExpr.EIdent(_, _, _): return hir_expr_type(t).name == "Option" and self._oo_expr(v2, nm, 2, cands)
+                            case _: pass
+                        return self._oo_expr(v2, nm, 2, cands)
+                    case _: return self._oo_expr(t, nm, 5, cands) and self._oo_expr(v2, nm, 5, cands)
+            case HirStmt.SReturn(rv):
+                # a returned expression that mentions nm keeps nm alive (no drop is placed before it)
+                if param_mode: return self._oo_expr(rv, nm, 5, cands)
+                return true
+            case HirStmt.SBreak(bv): return self._oo_expr(bv, nm, 5, cands)
+            case HirStmt.SRaise(zv): return self._oo_expr(zv, nm, 0, cands)
+            case HirStmt.SContinue: return true
+            case HirStmt.SPass: return true
+            case HirStmt.SLineMarker(_): return true
+            case HirStmt.SUnsafe(ub): return self._oo_block(ub, nm, cands, param_mode)
+            case HirStmt.SIf(c, tb, eb): return self._oo_expr(c, nm, 0, cands) and self._oo_block(tb, nm, cands, param_mode) and self._oo_block(eb, nm, cands, param_mode)
+            case HirStmt.SWhile(wc, wb): return self._oo_expr(wc, nm, 0, cands) and self._oo_block(wb, nm, cands, param_mode)
+            case HirStmt.SFor(_, it, fb): return self._oo_expr(it, nm, 5, cands) and self._oo_block(fb, nm, cands, param_mode)
+            case HirStmt.SForUnpack(_, it2, fub): return self._oo_expr(it2, nm, 5, cands) and self._oo_block(fub, nm, cands, param_mode)
+            case HirStmt.SMatch(subj, arms):
+                if not self._oo_expr(subj, nm, 5, cands): return false
+                mut ai = 0
+                while ai < arms.len:
+                    if not self._oo_expr(arms.get(ai).guard, nm, 0, cands) or not self._oo_block(arms.get(ai).body, nm, cands, param_mode): return false
+                    ai = ai + 1
+                return true
+            case HirStmt.STry(tb2, catches, fb2):
+                if not self._oo_block(tb2, nm, cands, param_mode) or not self._oo_block(fb2, nm, cands, param_mode): return false
+                mut ci = 0
+                while ci < catches.len:
+                    if not self._oo_block(catches.get(ci).read().body, nm, cands, param_mode): return false
+                    ci = ci + 1
+                return true
+            case HirStmt.SAssert(ac, am): return self._oo_expr(ac, nm, 0, cands) and self._oo_expr(am, nm, 0, cands)
+            case HirStmt.SWith(wis, _, wb3): return self._oo_all(wis, nm, 5, cands) and self._oo_block(wb3, nm, cands, param_mode)
+            case HirStmt.STaskGroup(tgb): return self._oo_block(tgb, nm, cands, param_mode)
+            case HirStmt.SSpawn(se): return not self._oo_mentions(se, nm)
+            case HirStmt.SMultiLet(_, _, mv): return self._oo_expr(mv, nm, 5, cands)
+            case HirStmt.SFree(fnm): return fnm != nm
+            case HirStmt.SAutoDrop(dnm, _): return dnm != nm
+            case _: return false
+
+    # `return nm.value.name` for an owning Option local nm: the str is read (with its own reference) into a
+    # temporary before nm is released.
+    pub def _oo_ret_str_read(self, rv: Pointer[HirExpr], nm: str) -> bool:
+        if rv as usize == 0 as usize or not self.opt_own.contains(self.oo_cur + ":" + nm): return false
+        match rv.read():
+            case HirExpr.EPropAccess(_, _, _):
+                return hir_expr_type(rv).name == "str" and self._oo_chain(rv, nm) and not self._oo_has_index(rv)
+            case _: return false
+
+    # A value bound to an owning Option[pn] local: take a reference unless it already carries one.
+    pub def _oo_wrap(self, v: Pointer[HirExpr], pn: str, ty: AstType):
+        if v as usize == 0 as usize: return
+        if self._opt_none_val(v) or self._opt_obj_owned_val(v, pn) or self._opt_obj_call_owned(v, pn): return
+        mut args = Vec[Pointer[HirExpr]].init(1)
+        args.push(box_hirexpr(v.read()))
+        unsafe:
+            v.write(HirExpr.ECall(box_hirexpr(HirExpr.EIdent("_tr_opt_retain", ty, false)), args, ty))
 
     # A refcounted class an owning `Option[C]` local may release (no user free(), not generic).
     pub def _opt_obj_class_ok(self, pn: str) -> bool:
@@ -7614,10 +8042,19 @@ extend Sema:
         mut orets = Vec[Pointer[HirExpr]].init(4)
         self._collect_returns(of.body, orets)
         if orets.len == 0: ok = false
+        mut ownk = (of.body as usize).to_str() + ":"
         mut ori = 0
         while ori < orets.len and ok:
             mut orv = orets.get(ori)
-            if not self._opt_none_val(orv):
+            mut own_ret = false
+            match orv.read():
+                case HirExpr.EIdent(orn, _, _):
+                    # `return nm` of an owning Option local hands over the local's reference
+                    if self.opt_own.contains(ownk + orn) and self.opt_own.get(ownk + orn) == pn:
+                        own_ret = true
+                        self.fn_coll_fresh.insert("@optobjl:" + key, true)
+                case _: pass
+            if not own_ret and not self._opt_none_val(orv):
                 mut arg = self._opt_some_arg(orv)
                 if arg as usize == 0 as usize: ok = false
                 elif self._is_fresh_owned_producer(arg, pn): pass
@@ -7655,6 +8092,7 @@ extend Sema:
                     case _: pass
                 k = "@optobj:" + rt + "." + mm
             case _: return false
+        self.opt_own_last_local = self.fn_coll_fresh.contains("@optobjl:" + k.slice(8, k.len()))
         return self.fn_coll_fresh.contains(k) and self.fn_coll_fresh.get(k)
 
     pub def _opt_bare_some(self, v: Pointer[HirExpr]) -> bool:
@@ -8709,6 +9147,7 @@ extend Sema:
         mut fi = 0
         while fi < hp.functions.len:
             self.cur_fn_throws = self._hf_throws(hp.functions.get(fi))
+            self.oo_cur = (hp.functions.get(fi).body as usize).to_str()
             self._borrow_drops_block(hp.functions.get(fi).body)
             self.cur_fn_throws = false
             fi = fi + 1
@@ -8718,6 +9157,7 @@ extend Sema:
             mut mi = 0
             while mi < c.methods.len:
                 self.cur_fn_throws = self._hf_throws(c.methods.get(mi))
+                self.oo_cur = (c.methods.get(mi).body as usize).to_str()
                 self._borrow_drops_block(c.methods.get(mi).body)
                 self.cur_fn_throws = false
                 mi = mi + 1
@@ -8728,6 +9168,7 @@ extend Sema:
             mut emi = 0
             while emi < en.methods.len:
                 self.cur_fn_throws = self._hf_throws(en.methods.get(emi))
+                self.oo_cur = (en.methods.get(emi).body as usize).to_str()
                 self._borrow_drops_block(en.methods.get(emi).body)
                 self.cur_fn_throws = false
                 emi = emi + 1
@@ -9079,12 +9520,21 @@ extend Sema:
                             if not self._def_unsafe_to_drop(nm, b):
                                 add_names.push(nm)
                                 add_cls.push("def")
+                    elif cn == "Option" and self.opt_own.contains(self.oo_cur + ":" + nm):
+                        # G-07: the local owns its payload. Every bind / rebind takes a reference of its own unless
+                        # the value already carries one, a rebind releases the old payload, every exit releases
+                        # the last (a `return nm` hands it to the caller). See _oo_analyze.
+                        mut _oo_pn = self.opt_own.get(self.oo_cur + ":" + nm)
+                        self._oo_wrap(val, _oo_pn, _ty)
+                        self._opt_obj_rewrite_rebinds(b, nm, _ty, _oo_pn)
+                        add_names.push(nm)
+                        add_cls.push("Option")
                     elif cn == "Option" and _ty.args.len > 0 and self._opt_obj_owned_val(val, _ty.args.get(0).read().name) and self._opt_obj_rebinds_ok(b, nm, _ty.args.get(0).read().name):
                         # `mut o: Option[C] = None / Some(<fresh C>)`, rebound only to None / Some(<fresh C>)
                         # (any depth): the local owns its payload. Each rebind computes the new value into a
                         # temporary, releases the old payload, then stores; the scope exit releases the last.
                         if not self._coll_name_dropped_deep(b, nm) and not self._pc_coll_consumed(nm, b):
-                            self._opt_obj_rewrite_rebinds(b, nm, _ty)
+                            self._opt_obj_rewrite_rebinds(b, nm, _ty, "")
                             add_names.push(nm)
                             add_cls.push(cn)
                     elif cn == "Option" and _ty.args.len > 0 and self._opt_some_ctor(val) and (self._opt_boxed_payload(_ty.args.get(0).read().name) or (self._is_builtin_coll_ty(_ty.args.get(0).read()) and self._opt_some_fresh_arg(val)) or self._opt_some_fresh_obj(val, _ty.args.get(0).read().name)):
@@ -9101,7 +9551,7 @@ extend Sema:
                             if not self._pc_coll_consumed(nm, b):
                                 add_names.push(nm)
                                 add_cls.push(cn)
-                    elif cn == "Option" and _ty.args.len > 0 and self._opt_obj_call_owned(val, _ty.args.get(0).read().name):
+                    elif cn == "Option" and _ty.args.len > 0 and self._opt_obj_call_owned(val, _ty.args.get(0).read().name) and not self.opt_own_last_local:
                         # `mut o = find_obj(..)` where every return of the callee is None / Some(<owned instance>):
                         # the local holds the payload's only reference; release it when it is only borrowed.
                         if not self._block_has_drop_or_reassign(b, nm):
@@ -9314,6 +9764,117 @@ extend Sema:
                     break
                 mk = mk + 1
             mvi = mvi + 1
+        self._bare_str_dicts(b)
+
+    # A bare `Dict` built from a literal of str values, that only ever has strs stored into it and whose values
+    # only leave it into `x: str = d.get(..)` (which takes its own reference), owns the boxes it holds: its
+    # drops release them ("#strbox"). Any other use keeps the untyped drop (the boxes leak, never dangle).
+    pub def _bare_str_dicts(self, b: HirBlock):
+        mut i = 0
+        while i < b.stmts.len:
+            match b.stmts.get(i).read():
+                case HirStmt.SLet(nm, _, _, _, shr, lty, val):
+                    if not shr and (lty.name == "Dict" or lty.name == "Map") and lty.args.len == 0 and self._str_dict_literal(val):
+                        if self._coll_count_binds(b, nm) == 1 and self._bsd_block(b, nm):
+                            self._bsd_mark(b, nm)
+                case _: pass
+            i = i + 1
+
+    pub def _str_dict_literal(self, v: Pointer[HirExpr]) -> bool:
+        if v as usize == 0 as usize or _is_invalid_ptr(v as usize): return false
+        match v.read():
+            case HirExpr.EDict(_, vals, _):
+                mut i = 0
+                while i < vals.len:
+                    if hir_expr_type(vals.get(i)).name != "str": return false
+                    i = i + 1
+                return vals.len > 0
+            case _: return false
+
+    pub def _bsd_expr(self, e: Pointer[HirExpr], nm: str) -> bool:
+        if not self._oo_mentions(e, nm): return true
+        match e.read():
+            case HirExpr.EMethodCall(o, m, args, _):
+                if self._pc_is_ident(o, nm):
+                    if m == "set": return args.len == 2 and hir_expr_type(args.get(1)).name == "str" and self._bsd_all(args, nm)
+                    return (m == "has" or m == "contains" or m == "len" or m == "remove") and self._bsd_all(args, nm)
+                return self._bsd_expr(o, nm) and self._bsd_all(args, nm)
+            case HirExpr.ECall(callee, args2, _):
+                if args2.len == 1 and self._pc_is_ident(callee, "len") and self._pc_is_ident(args2.get(0), nm): return true
+                return self._bsd_expr(callee, nm) and self._bsd_all(args2, nm)
+            case HirExpr.EBinOp(_, l, r, _): return self._bsd_expr(l, nm) and self._bsd_expr(r, nm)
+            case HirExpr.EUnaryOp(_, x, _): return self._bsd_expr(x, nm)
+            case _: return false
+
+    pub def _bsd_all(self, v: Vec[Pointer[HirExpr]], nm: str) -> bool:
+        mut i = 0
+        while i < v.len:
+            if not self._bsd_expr(v.get(i), nm): return false
+            i = i + 1
+        return true
+
+    pub def _bsd_block(self, b: HirBlock, nm: str) -> bool:
+        if b as usize == 0 as usize: return true
+        mut i = 0
+        while i < b.stmts.len:
+            if not self._bsd_stmt(b.stmts.get(i), nm): return false
+            i = i + 1
+        return true
+
+    pub def _bsd_stmt(self, sp: Pointer[HirStmt], nm: str) -> bool:
+        match sp.read():
+            case HirStmt.SExpr(e): return self._bsd_expr(e, nm)
+            case HirStmt.SLet(x, _, _, _, _, lty, v):
+                if x == nm: return true
+                if not self._oo_mentions(v, nm): return true
+                if lty.name == "str":
+                    match v.read():
+                        case HirExpr.EMethodCall(o, m, args, _):
+                            if self._pc_is_ident(o, nm) and (m == "get" or m == "get_or"): return self._bsd_all(args, nm)
+                        case _: pass
+                return self._bsd_expr(v, nm)
+            case HirStmt.SAssign(t, v2): return self._bsd_expr(t, nm) and self._bsd_expr(v2, nm)
+            case HirStmt.SReturn(rv): return self._bsd_expr(rv, nm)
+            case HirStmt.SBreak(bv): return self._bsd_expr(bv, nm)
+            case HirStmt.SRaise(zv): return self._bsd_expr(zv, nm)
+            case HirStmt.SContinue: return true
+            case HirStmt.SPass: return true
+            case HirStmt.SLineMarker(_): return true
+            case HirStmt.SAutoDrop(_, _): return true
+            case HirStmt.SUnsafe(ub): return self._bsd_block(ub, nm)
+            case HirStmt.SIf(c, tb, eb): return self._bsd_expr(c, nm) and self._bsd_block(tb, nm) and self._bsd_block(eb, nm)
+            case HirStmt.SWhile(wc, wb): return self._bsd_expr(wc, nm) and self._bsd_block(wb, nm)
+            case HirStmt.SFor(_, it, fb): return self._bsd_expr(it, nm) and self._bsd_block(fb, nm)
+            case HirStmt.SAssert(ac, am): return self._bsd_expr(ac, nm) and self._bsd_expr(am, nm)
+            case HirStmt.SMultiLet(_, _, mv): return self._bsd_expr(mv, nm)
+            case HirStmt.SForUnpack(_, uit, ufb): return self._bsd_expr(uit, nm) and self._bsd_block(ufb, nm)
+            case HirStmt.SMatch(subj, arms):
+                if not self._bsd_expr(subj, nm): return false
+                mut ai = 0
+                while ai < arms.len:
+                    if not self._bsd_expr(arms.get(ai).guard, nm) or not self._bsd_block(arms.get(ai).body, nm): return false
+                    ai = ai + 1
+                return true
+            case _: return false
+
+    pub def _bsd_mark(self, b: HirBlock, nm: str):
+        if b as usize == 0 as usize: return
+        mut i = 0
+        while i < b.stmts.len:
+            mut st = b.stmts.get(i)
+            match st.read():
+                case HirStmt.SAutoDrop(dn, dc):
+                    if dn == nm and (dc == "Dict" or dc == "Map" or dc == "Dict#rc" or dc == "Map#rc"):
+                        unsafe:
+                            st.write(HirStmt.SAutoDrop(dn, "Dict#strbox"))
+                case HirStmt.SIf(_, tb, eb):
+                    self._bsd_mark(tb, nm)
+                    self._bsd_mark(eb, nm)
+                case HirStmt.SWhile(_, wb): self._bsd_mark(wb, nm)
+                case HirStmt.SFor(_, _, fb): self._bsd_mark(fb, nm)
+                case HirStmt.SUnsafe(ub): self._bsd_mark(ub, nm)
+                case _: pass
+            i = i + 1
 
     pub def _fresh_closure_call(self, v: Pointer[HirExpr]) -> bool:
         if v as usize == 0 as usize: return false
@@ -9443,7 +10004,7 @@ extend Sema:
         return n == 1
 
     # `nm = v` (any depth) -> `mut _tropt = v; <release nm's payload>; nm = _tropt`.
-    pub def _opt_obj_rewrite_rebinds(self, b: HirBlock, nm: str, oty: AstType):
+    pub def _opt_obj_rewrite_rebinds(self, b: HirBlock, nm: str, oty: AstType, retain_pn: str):
         if b as usize == 0 as usize: return
         mut i = 0
         while i < b.stmts.len:
@@ -9459,7 +10020,8 @@ extend Sema:
                             tail.push(b.stmts.get(i))
                             b.stmts.remove(i)
                         b.stmts.push(box_hirstmt(HirStmt.SLet(tn, Ownership.Own, true, false, false, oty, v)))
-                        b.stmts.push(box_hirstmt(HirStmt.SAutoDrop(nm, "Option")))
+                        if retain_pn != "": self._oo_wrap(v, retain_pn, oty)
+                        b.stmts.push(box_hirstmt(HirStmt.SAutoDrop(nm, "Option#reb")))
                         b.stmts.push(box_hirstmt(HirStmt.SAssign(t, box_hirexpr(HirExpr.EIdent(tn, oty, false)))))
                         mut ti = 0
                         while ti < tail.len:
@@ -9467,25 +10029,25 @@ extend Sema:
                             ti = ti + 1
                         i = i + 2
                 case HirStmt.SIf(_, tb, eb):
-                    self._opt_obj_rewrite_rebinds(tb, nm, oty)
-                    self._opt_obj_rewrite_rebinds(eb, nm, oty)
-                case HirStmt.SWhile(_, wb): self._opt_obj_rewrite_rebinds(wb, nm, oty)
-                case HirStmt.SFor(_, _, fb): self._opt_obj_rewrite_rebinds(fb, nm, oty)
-                case HirStmt.SForUnpack(_, _, fub): self._opt_obj_rewrite_rebinds(fub, nm, oty)
+                    self._opt_obj_rewrite_rebinds(tb, nm, oty, retain_pn)
+                    self._opt_obj_rewrite_rebinds(eb, nm, oty, retain_pn)
+                case HirStmt.SWhile(_, wb): self._opt_obj_rewrite_rebinds(wb, nm, oty, retain_pn)
+                case HirStmt.SFor(_, _, fb): self._opt_obj_rewrite_rebinds(fb, nm, oty, retain_pn)
+                case HirStmt.SForUnpack(_, _, fub): self._opt_obj_rewrite_rebinds(fub, nm, oty, retain_pn)
                 case HirStmt.SMatch(_, arms):
                     mut ai = 0
                     while ai < arms.len:
-                        self._opt_obj_rewrite_rebinds(arms.get(ai).body, nm, oty)
+                        self._opt_obj_rewrite_rebinds(arms.get(ai).body, nm, oty, retain_pn)
                         ai = ai + 1
-                case HirStmt.SUnsafe(ub): self._opt_obj_rewrite_rebinds(ub, nm, oty)
-                case HirStmt.SWith(_, _, wb2): self._opt_obj_rewrite_rebinds(wb2, nm, oty)
-                case HirStmt.STaskGroup(tgb): self._opt_obj_rewrite_rebinds(tgb, nm, oty)
+                case HirStmt.SUnsafe(ub): self._opt_obj_rewrite_rebinds(ub, nm, oty, retain_pn)
+                case HirStmt.SWith(_, _, wb2): self._opt_obj_rewrite_rebinds(wb2, nm, oty, retain_pn)
+                case HirStmt.STaskGroup(tgb): self._opt_obj_rewrite_rebinds(tgb, nm, oty, retain_pn)
                 case HirStmt.STry(tb2, catches, fb2):
-                    self._opt_obj_rewrite_rebinds(tb2, nm, oty)
-                    self._opt_obj_rewrite_rebinds(fb2, nm, oty)
+                    self._opt_obj_rewrite_rebinds(tb2, nm, oty, retain_pn)
+                    self._opt_obj_rewrite_rebinds(fb2, nm, oty, retain_pn)
                     mut ci = 0
                     while ci < catches.len:
-                        self._opt_obj_rewrite_rebinds(catches.get(ci).read().body, nm, oty)
+                        self._opt_obj_rewrite_rebinds(catches.get(ci).read().body, nm, oty, retain_pn)
                         ci = ci + 1
                 case _: pass
             i = i + 1
@@ -9998,7 +10560,7 @@ extend Sema:
             case HirExpr.ELitNone(_): return true
             case HirExpr.ECall(cal, _, _):
                 match cal.read():
-                    case HirExpr.EIdent(cn, _, _): return cn == "_tr_coll_retain" or cn == "_tr_gen_ret_retain" or cn == "_tr_move_from" or cn == "_tr_move_try" or cn == "_tr_coll_park" or cn == "_tr_coll_park_retain"
+                    case HirExpr.EIdent(cn, _, _): return cn == "_tr_coll_retain" or cn == "_tr_opt_retain" or cn == "_tr_gen_ret_retain" or cn == "_tr_move_from" or cn == "_tr_move_try" or cn == "_tr_coll_park" or cn == "_tr_coll_park_retain"
                     case _: return false
             case HirExpr.EIdent(nm, _, _):
                 mut pi = 0
@@ -10057,7 +10619,7 @@ extend Sema:
         match v.read():
             case HirExpr.ECall(cal, _, _):
                 match cal.read():
-                    case HirExpr.EIdent(cn, _, _): return cn == "_tr_coll_retain" or cn == "_tr_gen_ret_retain" or cn == "_tr_move_from" or cn == "_tr_move_try" or cn == "_tr_coll_park" or cn == "_tr_coll_park_retain"
+                    case HirExpr.EIdent(cn, _, _): return cn == "_tr_coll_retain" or cn == "_tr_opt_retain" or cn == "_tr_gen_ret_retain" or cn == "_tr_move_from" or cn == "_tr_move_try" or cn == "_tr_coll_park" or cn == "_tr_coll_park_retain"
                     case _: return false
             case _: return false
 
@@ -10149,7 +10711,7 @@ extend Sema:
                         # `return f(nm) + 1`: a scalar result cannot alias nm, so compute it into a
                         # temporary first, release nm, then return the temporary (drop elaboration).
                         mut ert = hir_expr_type(rv)
-                        if (self.is_primitive_name(ert.name) and ert.name != "str" and ert.name != "void" and ert.name != "None" and ert.name != "lambda" and ert.name != "") or (cn.ends_with("#rc") and (self._ret_elab_coll(rv, nm) or self._ret_call_borrows(rv, nm))) or (cn == "Result" and self._ret_call_borrows(rv, nm)) or self._ret_scalar_ctor(rv) or self._ret_tuple_scalar_reads(rv, nm):
+                        if (self.is_primitive_name(ert.name) and ert.name != "str" and ert.name != "void" and ert.name != "None" and ert.name != "lambda" and ert.name != "") or (cn.ends_with("#rc") and (self._ret_elab_coll(rv, nm) or self._ret_call_borrows(rv, nm))) or (cn == "Result" and self._ret_call_borrows(rv, nm)) or self._ret_scalar_ctor(rv) or self._ret_tuple_scalar_reads(rv, nm) or self._oo_ret_str_read(rv, nm):
                             self.do_temp_ctr = self.do_temp_ctr + 1
                             mut ert_n = "_trret" + self.do_temp_ctr.to_str()
                             b.stmts.remove(k)
@@ -11191,7 +11753,7 @@ extend Sema:
                     return
                 # `return (nm, k)` / `return Ok(nm)`: the tuple / Result takes its own reference to the
                 # collection, so build it into a temporary, release nm, then return the temporary.
-                if (cn.ends_with("#rc") and (self._ret_elab_coll(term_val, nm) or self._ret_call_borrows(term_val, nm))) or (cn == "Result" and self._ret_call_borrows(term_val, nm)) or self._ret_scalar_ctor(term_val) or self._ret_tuple_scalar_reads(term_val, nm):
+                if (cn.ends_with("#rc") and (self._ret_elab_coll(term_val, nm) or self._ret_call_borrows(term_val, nm))) or (cn == "Result" and self._ret_call_borrows(term_val, nm)) or self._ret_scalar_ctor(term_val) or self._ret_tuple_scalar_reads(term_val, nm) or self._oo_ret_str_read(term_val, nm):
                     match last.read():
                         case HirStmt.SReturn(_):
                             mut rty = hir_expr_type(term_val)
@@ -11614,7 +12176,7 @@ extend Sema:
         match ep.read():
             case HirExpr.ECall(callee, args, _):
                 mut gname = self._pc_callee_name(callee)
-                if gname == "_tr_coll_retain" or gname == "_tr_gen_ret_retain" or gname == "_tr_coll_park" or gname == "_tr_coll_park_retain": return false
+                if gname == "_tr_coll_retain" or gname == "_tr_opt_retain" or gname == "_tr_gen_ret_retain" or gname == "_tr_coll_park" or gname == "_tr_coll_park_retain": return false
                 if self.pc_coll_mode and self._res_ctor_of(ep, pname): return false     # the Result retains it (wrap_res_arg)
                 mut j = 0
                 while j < args.len:

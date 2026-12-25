@@ -655,6 +655,24 @@ pub class CGenerator:
         if not self.is_heap_class_tn(dcls) or self.has_method(dcls, "free"): return
         self.p_register(n, "_tr_obj_release(" + _safe_c_varname(n) + ", " + self.obj_drop_fn(dcls) + ");")
 
+    # An Option[Class] local that owns its payload (sema releases it at the end of its own block) joins the live
+    # tracker too, so a `?` early exit releases it.
+    pub def p_register_opt_local(self, b: HirBlock, n: str):
+        if n.starts_with("__") or self.cur_perceus_fn.borrowed_params.has(n) or self.cur_perceus_fn.raii_pinned.has(n): return
+        if self.shared_vars.contains(n) or not self.coll_local_ty.contains("@opt:" + n) or self.p_is_live_undropped(n): return
+        mut pty = self.coll_local_ty.get("@opt:" + n)
+        if self._is_builtin_coll_tn(pty.name): return
+        mut k = 0
+        while k < b.stmts.len:
+            match b.stmts.get(k).read():
+                case HirStmt.SAutoDrop(dn, dc):
+                    if dn == n and dc == "Option":
+                        mut _ov = _safe_c_varname(n)
+                        self.p_register(n, "if (" + _ov + ".tag == Option_Some) { _tr_obj_release(" + _ov + ".data.Some.val, " + self.obj_drop_fn(self.resolve_generic_tyname(pty.name)) + "); }")
+                        return
+                case _: pass
+            k = k + 1
+
     # A str local sema releases at the end of its own block joins the live tracker too: without it a `?`
     # exit after it (`mut s = f()?` then `return g(s)?`) leaked it when Perceus placed no drop of its own.
     pub def p_register_str_local(self, b: HirBlock, n: str):
@@ -6150,7 +6168,7 @@ pub class CGenerator:
                 match callee.read():
                     case HirExpr.EIdent(cn, _, _):
                         # sema's collection-ARC intrinsics already hand over a +1 reference
-                        if cn == "_tr_coll_retain" or cn == "_tr_gen_ret_retain" or cn == "_tr_move_from" or cn == "_tr_move_try": return true
+                        if cn == "_tr_coll_retain" or cn == "_tr_opt_retain" or cn == "_tr_gen_ret_retain" or cn == "_tr_move_from" or cn == "_tr_move_try": return true
                         if self.functions.contains(cn) or self.decl_vars.contains(cn):
                             if self.coll_fresh.contains(cn): return self.coll_fresh.get(cn)
                         # an explicit / inferred generic call names its mono (`f__MONO_T`): the template's verdict
@@ -7930,6 +7948,10 @@ pub class CGenerator:
                                 return "({ Result " + _rrt + " = (" + self.gen_expr(args.get(1)) + "); if (" + _rrv + ".tag == Result_Err) { " + _rrer + " } else { " + _rrok + " } " + _rrv + " = " + _rrt + "; })"
                         case _: pass
                     return "((void)(" + self.gen_expr(args.get(0)) + " = " + self.gen_expr(args.get(1)) + "))"
+                # G-07: an owning Option[Class] local takes its own reference of the value bound to it
+                if _kl_n == "_tr_opt_retain" and args.len == 1:
+                    mut _or_t = "_orv" + self.next_temp()
+                    return "({ Option " + _or_t + " = " + self.gen_expr(args.get(0)) + "; if (" + _or_t + ".tag == Option_Some && " + _or_t + ".data.Some.val) _tr_obj_retain(" + _or_t + ".data.Some.val); " + _or_t + "; })"
                 if _kl_n == "_tr_coll_retain" and args.len == 1:
                     return "((" + self.type_to_c(call_ty) + ")_tr_coll_retain(" + self.gen_expr(args.get(0)) + "))"
                 # OC-MIR Stage 7A, move at last use (sema proved the source is not mentioned afterwards): hand the
@@ -15213,7 +15235,12 @@ pub class CGenerator:
             case HirStmt.SChanSelect(cs_arms):
                 self.gen_chan_select(cs_arms, indent)
             case HirStmt.SAutoDrop(adn, adc_in):
-                if self.cur_perceus_active: self.p_mark_dropped(adn)
+                # "#reb": the release of an owning Option local's old payload on a rebind; the local stays live
+                if self.cur_perceus_active and not adc_in.ends_with("#reb"): self.p_mark_dropped(adn)
+                # a bare `Dict` whose values sema proved to be str boxes it owns (_bare_str_dicts)
+                if adc_in == "Dict#strbox":
+                    self.w(pad + "Dict_free_strval(" + _safe_c_varname(adn) + ");\n")
+                    return
                 if adc_in.ends_with("#df"):
                     # drop flag (roadmap 1.3): the local was zeroed if it moved on this path
                     mut _df_v = _safe_c_varname(adn)
@@ -15227,6 +15254,7 @@ pub class CGenerator:
                 # inlined refcount RMW on a header makes GCC treat it as escaping and give up
                 # vectorising loops over its buffer.
                 mut adc = adc_in
+                if adc.ends_with("#reb"): adc = adc.slice(0, adc.len() - 4)
                 mut _ad_rc = false
                 if adc.ends_with("#rc"):
                     adc = adc.slice(0, adc.len() - 3)
@@ -16151,8 +16179,8 @@ pub class CGenerator:
                 case _: pass
             if track_uw:
                 match cur_st.read():
-                    case HirStmt.SAutoDrop(dn, _):
-                        if live_names.len > 0 and live_names.get(live_names.len - 1) == dn:
+                    case HirStmt.SAutoDrop(dn, dc_uw):
+                        if not dc_uw.ends_with("#reb") and live_names.len > 0 and live_names.get(live_names.len - 1) == dn:
                             self.uw_pad_active.remove(dn)
                             live_names.len = live_names.len - 1
                             live_labels.len = live_labels.len - 1
@@ -16167,6 +16195,7 @@ pub class CGenerator:
                     case HirStmt.SLet(pcl_n, _, _, _, _, _, _):
                         self.p_register_class_local(b, pcl_n)
                         self.p_register_str_local(b, pcl_n)
+                        self.p_register_opt_local(b, pcl_n)
                     case _: pass
             if track_uw:
                 match cur_st.read():

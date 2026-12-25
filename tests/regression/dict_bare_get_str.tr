@@ -1,6 +1,6 @@
 # Regression: reading a str out of a bare `Dict` bound it without a reference of its own, while the
 # local was still released at scope exit: a second read of a heap str was a use-after-free.
-# (The bare Dict's value boxes themselves are never freed: it does not know their type.)
+# (This dict only ever holds strs, so its value boxes are now released with it.)
 from std.test import TestRunner
 
 def main():
