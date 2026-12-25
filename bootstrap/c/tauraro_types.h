@@ -6198,6 +6198,7 @@ __attribute__((hot)) bool Sema__fresh_value_result(Sema* self, TrStr gname, Func
 __attribute__((hot)) bool Sema__pc_is_call_of(Sema* self, HirExpr* e, TrStr pname);
 __attribute__((hot)) bool Sema__pc_result_payload_of(Sema* self, HirExpr* e, TrStr pname);
 __attribute__((hot)) bool Sema__pc_call_args_ref(Sema* self, HirExpr* e, TrStr pname);
+__attribute__((hot)) bool Sema__extend_method_exportable(Sema* self, HirProgram* hp, HirFunction* bf);
 __attribute__((hot)) bool Sema__pc_readonly_builtin(Sema* self, TrStr n);
 __attribute__((hot)) bool Sema__pc_coll_complex(Sema* self, TrStr pname, HirExpr* ep);
 __attribute__((hot)) bool Sema__enum_owns_payload(Sema* self, TrStr en);
@@ -7351,6 +7352,8 @@ __attribute__((hot)) HirExpr* CGenerator__ff_single_let(CGenerator* self, HirBlo
 __attribute__((hot)) void CGenerator__ff_scan_binds(CGenerator* self, HirBlock* b, TrStr nm, List_i64* cnt);
 __attribute__((hot)) HirExpr* CGenerator__ff_let_init(CGenerator* self, HirBlock* b, TrStr nm);
 __attribute__((hot)) void CGenerator__ff_collect_returns(CGenerator* self, HirBlock* b, List_ptr* out);
+__attribute__((hot)) bool CGenerator__uf_fresh_any(CGenerator* self, HirExpr* e, TrStr tn);
+__attribute__((hot)) TrStr CGenerator__uf_drop_code(CGenerator* self, TrStr v, TrStr tn);
 __attribute__((hot)) void CGenerator__ff_note_read(CGenerator* self, HirExpr* v);
 __attribute__((hot)) void CGenerator__ff_disq(CGenerator* self, TrStr cn, TrStr fname);
 __attribute__((hot)) void CGenerator__ff_block(CGenerator* self, HirBlock* b);
