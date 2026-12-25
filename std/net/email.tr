@@ -479,7 +479,9 @@ def _decode_header_impl(s: str, strict: bool) throws str -> str:
                 i = r.end
                 last_ew_end = i
                 continue
-            if r.err.len() > 0 and strict: raise(r.err)
+            if r.err.len() > 0 and strict:
+                sb.free()
+                raise(f"{r.err}")
         if _is_wsp(c) or c == 13 or c == 10:
             mut ws = i
             while i < n and (_is_wsp(_eb(s, i)) or _eb(s, i) == 13 or _eb(s, i) == 10): i = i + 1

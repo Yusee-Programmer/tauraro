@@ -980,7 +980,8 @@ extend HttpSession:
     # the callback to abort -> reply.error == "aborted by callback").
     pub def stream_get(self, url: str, on_chunk: def(str) -> bool) -> HttpReply:
         mut req = ClientRequest.init("GET", url)
-        return self._run(req, 2, "", on_chunk)
+        mut reply: HttpReply = self._run(req, 2, "", on_chunk)
+        return reply
 
     pub def send_streaming(self, req: ClientRequest, on_chunk: def(str) -> bool) -> HttpReply:
         return self._run(req, 2, "", on_chunk)

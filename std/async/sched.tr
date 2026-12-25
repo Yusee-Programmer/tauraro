@@ -107,10 +107,6 @@ pub class Job:
     pub cron_last_min: int   # minute-of-epoch last fired on, -1 = never
                               # (prevents re-firing twice inside the same minute)
 
-extend Job:
-    pub def free(self):
-        self.running.free()
-
 # ─── Cron field parsing ─────────────────────────────────────────────────────
 #
 # Standard 5-field cron: minute hour day-of-month month day-of-week.
@@ -325,13 +321,14 @@ def _jobsbox_count(mbox: Mutex[JobsBox]) -> int:
 # cancelled job as "skip and continue", never a crash).
 def _jobsbox_get_at(mbox: Mutex[JobsBox], i: int) -> Job:
     mut b = mbox.get()
-    mut out = Job()
     if i < b.jobs.len:
-        out = b.jobs.get(i)
-    else:
-        out.cancelled = true
-        out.kind = -1
+        mut found = b.jobs.get(i)
+        mbox.set(b)
+        return found
     mbox.set(b)
+    mut out = Job()
+    out.cancelled = true
+    out.kind = -1
     return out
 
 # Check-and-cancel for a single job, called with the Vec element passed

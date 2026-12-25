@@ -4957,6 +4957,8 @@ extend Sema:
                         # `self.free()` destroys the instance; another method of self might, too
                         if on == "self" and (m == "free" or m == "dispose" or self.class_method_exists(self.dm_cur_class, m)): return true
                     case _: pass
+                # `self.buf.free()` frees a field by hand: the drop glue would release it a second time
+                if m == "free" and self._dm_mentions_self(o): return true
                 if self._dm_expr(o): return true
                 mut j = 0
                 while j < args.len:
@@ -6505,7 +6507,9 @@ extend Sema:
                     while pos < self.block_stack.len:
                         if self.block_stack.get(pos) == sym.decl_block_id: inside = true
                         pos = pos + 1
-                    if inside and self.is_droppable_sym(sym) and self._early_exit_drop_ok(sym.ty.read().name):
+                    # (a Result declared in the loop body: whatever this iteration's instance was handed to
+                    # happened textually before the jump, so the flags are complete for it)
+                    if inside and self.is_droppable_sym(sym) and (self._early_exit_drop_ok(sym.ty.read().name) or sym.ty.read().name == "Result"):
                         hb.push(box_hirstmt(HirStmt.SAutoDrop(nm, sym.ty.read().name)))
             ki = ki + 1
 
@@ -7023,6 +7027,58 @@ extend Sema:
             i = i + 1
         return false
 
+    # A value that is positively a reference somebody else holds: an element, a field (not the payload of a
+    # Result / Option / tuple, which is handed over), another name, or a call proven to return a borrow.
+    pub def _is_borrow_shape(self, v: Pointer[HirExpr], cn: str) -> bool:
+        if v as usize == 0 as usize or _is_invalid_ptr(v as usize): return false
+        match v.read():
+            case HirExpr.EIndex(_, _, _): return true
+            case HirExpr.EIdent(_, _, _): return true
+            case HirExpr.EPropAccess(o, _, _):
+                mut on = hir_expr_type(o).name
+                return on != "Result" and on != "Option" and on != "Tuple" and on != "tuple"
+            case HirExpr.ECall(_, _, _): return not self._ret_yields_owned(v) and not self._is_fresh_owned_producer(v, cn)
+            case HirExpr.EMethodCall(_, _, _, _): return not self._ret_yields_owned(v) and not self._is_fresh_owned_producer(v, cn)
+            case _: return false
+
+    pub def _ret_free_class_borrow(self, body: HirBlock, rv: Pointer[HirExpr]) -> bool:
+        if rv as usize == 0 as usize or _is_invalid_ptr(rv as usize): return false
+        mut cn = hir_expr_type(rv).name
+        if not self.classes.contains(cn) or not self.class_has_free(cn): return false
+        match rv.read():
+            case HirExpr.EPropAccess(_, _, _): return self._is_borrow_shape(rv, cn)
+            case HirExpr.EIdent(nm, _, _): return self._ident_bound_unfresh(body, nm, cn)
+            case _: return false
+
+    # Some `nm = ...` / `mut nm = ...` in `b` binds something other than a fresh instance of `cn`.
+    pub def _ident_bound_unfresh(self, b: HirBlock, nm: str, cn: str) -> bool:
+        if b as usize == 0 as usize or _is_invalid_ptr(b as usize): return false
+        mut i = 0
+        while i < b.stmts.len:
+            mut hit = false
+            match b.stmts.get(i).read():
+                case HirStmt.SLet(ln, _, _, _, _, _, lv):
+                    if ln == nm and self._is_borrow_shape(lv, cn): hit = true
+                case HirStmt.SAssign(t, v):
+                    match t.read():
+                        case HirExpr.EIdent(tn, _, _):
+                            if tn == nm and self._is_borrow_shape(v, cn): hit = true
+                        case _: pass
+                case HirStmt.SIf(_, tb, eb): hit = self._ident_bound_unfresh(tb, nm, cn) or self._ident_bound_unfresh(eb, nm, cn)
+                case HirStmt.SWhile(_, wb): hit = self._ident_bound_unfresh(wb, nm, cn)
+                case HirStmt.SFor(_, _, fb): hit = self._ident_bound_unfresh(fb, nm, cn)
+                case HirStmt.SForUnpack(_, _, fub): hit = self._ident_bound_unfresh(fub, nm, cn)
+                case HirStmt.SUnsafe(ub): hit = self._ident_bound_unfresh(ub, nm, cn)
+                case HirStmt.SMatch(_, arms):
+                    mut ai = 0
+                    while ai < arms.len and not hit:
+                        hit = self._ident_bound_unfresh(arms.get(ai).body, nm, cn)
+                        ai = ai + 1
+                case _: pass
+            if hit: return true
+            i = i + 1
+        return false
+
     pub def _ident_rebound_unfresh(self, b: HirBlock, nm: str, cn: str) -> bool:
         if b as usize == 0 as usize or _is_invalid_ptr(b as usize): return false
         mut i = 0
@@ -7141,6 +7197,10 @@ extend Sema:
                                     mut _rin_cn = hir_expr_type(rets.get(ri)).name
                                     if self._ident_rebound_unfresh(fns.get(xi).body, rin, _rin_cn) and not self._local_owning_fresh_init(fns.get(xi).body, rin, _rin_cn): all_owned = false
                                 case _: pass
+                        # A user-free() class is not retained at `return`: handing out a field, or a local bound to
+                        # anything but a fresh instance (`x = jobs.get(i)`), hands out a BORROW. Called owned, the
+                        # caller ran free() on an object its holder still used.
+                        if all_owned and self._ret_free_class_borrow(fns.get(xi).body, rets.get(ri)): all_owned = false
                         ri = ri + 1
                     if not all_owned:
                         self.fn_ret_owned.insert(k, false)
@@ -7152,7 +7212,7 @@ extend Sema:
             mut hf2 = fns.get(wi)
             hf2.returns_owned = self.fn_ret_owned.get(keys.get(wi))
             hf2.returns_plus1 = false
-            if not hf2.returns_owned and hf2.ret_ty as usize != 0 as usize and not (hf2.ret_ty.is_borrow or hf2.ret_ty.from_param != "" or hf2.ret_ty.from_regions.len > 0) and not self.enums.contains(hf2.ret_ty.name):
+            if not hf2.returns_owned and hf2.ret_ty as usize != 0 as usize and not (hf2.ret_ty.is_borrow or hf2.ret_ty.from_param != "" or hf2.ret_ty.from_regions.len > 0) and not self.enums.contains(hf2.ret_ty.name) and not (self.classes.contains(hf2.ret_ty.name) and self.class_has_free(hf2.ret_ty.name)):
                 hf2.returns_plus1 = self._ret_all_plus1(hf2)
             wi = wi + 1
 
@@ -10397,6 +10457,59 @@ extend Sema:
                 return rn
             case _: return ""
 
+    # The Result locals `r` of `return f(.., r.ok, ..)` / `return p.parse(r.ok)` when the call returns a Result and each
+    # such `r` is mentioned only as a `r.ok` argument whose type is `str` or a List of str / int (error type str).
+    pub def _ret_payload_call_names(self, rv: Pointer[HirExpr]) -> Vec[str]:
+        mut out = Vec[str].init(1)
+        if rv as usize == 0 as usize or _is_invalid_ptr(rv as usize): return out
+        mut rt = hir_expr_type(rv)
+        if rt as usize == 0 as usize or rt.is_borrow or rt.name != "Result": return out
+        mut args = Vec[Pointer[HirExpr]].init(0)
+        mut others = Vec[str].init(2)
+        match rv.read():
+            case HirExpr.ECall(callee, a1, _):
+                match callee.read():
+                    case HirExpr.EIdent(cn, _, _):
+                        if self.is_local_var(cn) or not self.fn_defs.contains(cn): return out
+                    case _: return out
+                args = a1
+            case HirExpr.EMethodCall(obj, m, a2, _):
+                if not self.classes.contains(hir_expr_type(obj).name) or not self.class_method_exists(hir_expr_type(obj).name, m):
+                    match obj.read():
+                        case HirExpr.EIdent(on, _, _):
+                            if not self.classes.contains(on) or not self.class_method_exists(on, m): return out
+                        case _: return out
+                self.collect_idents(obj, others)
+                args = a2
+            case _: return out
+        mut i = 0
+        while i < args.len:
+            mut pn = ""
+            match args.get(i).read():
+                case HirExpr.EPropAccess(po, pp, _):
+                    match po.read():
+                        case HirExpr.EIdent(en, _, _):
+                            mut ot = hir_expr_type(po)
+                            if pp == "ok" and ot.name == "Result" and not ot.is_borrow and ot.args.len >= 2 and ot.args.get(1).read().name == "str":
+                                mut okt = ot.args.get(0).read()
+                                mut fine = okt.name == "str"
+                                if (okt.name == "List" or okt.name == "Vec") and okt.args.len == 1:
+                                    mut en2 = okt.args.get(0).read().name
+                                    fine = en2 == "str" or en2 == "int"
+                                if fine: pn = en
+                        case _: pass
+                case _: pass
+            if pn != "":
+                if not out.contains(pn): out.push(pn)
+            else: self.collect_idents(args.get(i), others)
+            i = i + 1
+        mut k = 0
+        while k < out.len:
+            if self.vec_str_contains(others, out.get(k)): return Vec[str].init(0)
+            k = k + 1
+        return out
+
+
     # `return f(x, k.n)` / `return C.make(a, b)`: a call to a user function / static method whose every argument is a
     # primitive and whose result is a `Result` or `str`. Handing the callee scalars only, the result cannot alias
     # any class local the arguments were read from, so it is computed into a temporary first, the locals released,
@@ -10867,6 +10980,8 @@ extend Sema:
         if rt as usize == 0 as usize or rt.is_borrow or rt.name != "str": return false
         match rv.read():
             case HirExpr.EFString(_, _): return true
+            # `raise("bad " + line)`: a str concatenation is a reference of its own
+            case HirExpr.EBinOp(rop, rl, _, _): return rop == "+" and hir_expr_type(rl).name == "str"
             # `raise(r.err)`: the temporary takes its own reference, so `r` is released on this path too
             case HirExpr.EPropAccess(ro, rp, _):
                 if rp != "err": return false
@@ -13814,7 +13929,10 @@ extend Sema:
                                         # `return Some(s)` / `Ok(s)` / `Err(s)` of a str name: the box retains its own
                                         # reference, so the local is released after the value is built
                                         if self._ret_str_ctor(prim_ret): ret_scalar_call = true
-                                        if ((ret_is_str_val or ret_is_obj_val or ret_res_nm != "" or ret_scalar_call or self.is_primitive_name(prim_ty.name)) and prim_ty.name != "void" and prim_ty.name != "None" and prim_ty.name != "lambda") or self._ret_scalar_ctor(prim_ret):
+                                        # `return p.parse(r.ok)`: a Result-returning user call handed only `r`'s str / list-of-scalar
+                                        # payload (which it retains if it keeps it): compute it first, then release `r`
+                                        mut ret_pay = self._ret_payload_call_names(prim_ret)
+                                        if ((ret_is_str_val or ret_is_obj_val or ret_res_nm != "" or ret_scalar_call or ret_pay.len > 0 or self.is_primitive_name(prim_ty.name)) and prim_ty.name != "void" and prim_ty.name != "None" and prim_ty.name != "lambda") or self._ret_scalar_ctor(prim_ret):
                                             mut all_drops = HirBlock.init()
                                             self.append_drops_from_excl_multi(all_drops, ret_from, Vec[str].init(1))
                                             # Drops that were NOT excluded before behave exactly as they
@@ -13846,6 +13964,11 @@ extend Sema:
                                                         # whatever it kept and the result is an owned value, computed first
                                                         if adt == "Result" and ret_is_obj_val and self._ret_call_result_payload(prim_ret, adn): ret_res_read_ok = true
                                                         if was_excl and not self._early_exit_drop_ok(adt) and not ret_free_ok and not (adt == "Result" and adn == ret_res_nm) and not ret_res_read_ok: keep_d = false
+                                                        # (a Result-returning call: only the payload-argument Results are newly released; a local
+                                                        # the call read any other way may be borrowed by the returned value)
+                                                        if ret_pay.len > 0:
+                                                            if adt == "Result" and self.vec_str_contains(ret_pay, adn): keep_d = true
+                                                            elif was_excl: keep_d = false
                                                     case _: pass
                                                 if keep_d: pre_drops.push(ad)
                                                 adi = adi + 1

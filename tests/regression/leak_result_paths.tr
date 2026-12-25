@@ -1,0 +1,80 @@
+# Ownership paths that used to leak (each is checked leak-free by scripts/asan_check.sh LEAKS=1):
+#   a loop-body Result on the `break` path; `raise("x" + local)`; a discarded `call()?` str; a discarded
+#   Result-returning call; `call().ok` as an argument; `return p.parse(r.ok)`; `list[i].f = v` of a str field;
+#   a discarded `pop()`.
+from std.test import TestRunner
+
+def mk(i: int) throws str -> str:
+    if i > 2: raise("end " + str(i))
+    return "val" + str(i)
+
+def loop_local() -> str:
+    mut acc = ""
+    mut i = 0
+    while true:
+        mut r: Result[str, str] = mk(i)
+        if r.is_err: break
+        acc = acc + r.ok
+        i = i + 1
+    return acc
+
+class Item:
+    text: str
+
+class Client:
+    last: str
+    items: List[Item]
+
+    def status(self, s: str) throws str -> str:
+        mut line = s + "!"
+        self.last = line
+        if line.starts_with("+OK"): return line.slice(3, line.len()).trim()
+        raise("bad " + line)
+
+    pub def send_all(self) throws str:
+        self.status("+OK a")?
+        self.status("+OK b")?
+
+    pub def count(self, parts: List[str]) throws str -> int:
+        return len(parts)
+
+    def set_text(self, i: int, v: str):
+        self.items[i].text = v
+
+def split_two(s: str) throws str -> List[str]:
+    mut out: List[str] = []
+    out.append(s + "1")
+    out.append(s + "2")
+    return out
+
+def parse(c: Client, s: str) -> Result[int, str]:
+    mut r: Result[List[str], str] = split_two(s)
+    return c.count(r.ok)
+
+def main():
+    mut t = TestRunner.init("leak_result_paths")
+    t.assert_eq_str(loop_local(), "val0val1val2", "result local on the break path")
+    mut c = Client()
+    c.last = ""
+    c.items = []
+    mut r: Result[str, str] = c.send_all()
+    t.assert_true(r.is_ok, "discarded call()? str")
+    mut bad: Result[str, str] = c.status("NO")
+    t.assert_eq_str(bad.err, "bad NO!", "raise reading a str local")
+    c.status("+OK dropped")
+    c.status("nope")
+    t.assert_eq_str(mk(1).ok, "val1", "call().ok as an argument")
+    mut n: Result[int, str] = parse(c, "x")
+    t.assert_eq_int(n.ok, 2, "return p.parse(r.ok)")
+    mut it = Item()
+    it.text = "a" + str(1)
+    c.items.append(it)
+    c.set_text(0, "b" + str(2))
+    c.set_text(0, "c" + str(3))
+    t.assert_eq_str(c.items[0].text, "c3", "str field of a list element")
+    mut stack: List[str] = []
+    stack.append("p" + str(1))
+    stack.append("q" + str(2))
+    stack.pop()
+    t.assert_eq_int(len(stack), 1, "discarded pop")
+    t.summary()

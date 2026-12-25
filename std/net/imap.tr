@@ -324,11 +324,13 @@ extend ImapClient:
     # Message sequence numbers matching an IMAP search key (e.g. "UNSEEN").
     pub def search(self, criteria: str) throws str -> List[int]:
         mut cmd = "SEARCH " + criteria
-        return self._search(cmd)?
+        mut hits: List[int] = self._search(cmd)?
+        return hits
 
     pub def uid_search(self, criteria: str) throws str -> List[int]:
         mut cmd = "UID SEARCH " + criteria
-        return self._search(cmd)?
+        mut hits: List[int] = self._search(cmd)?
+        return hits
 
     # FETCH (or UID FETCH) with an item list such as "(UID FLAGS RFC822.SIZE)".
     pub def fetch(self, set: str, items: str, by_uid: bool) throws str -> List[ImapMessage]:

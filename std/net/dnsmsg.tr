@@ -105,6 +105,20 @@ def _put16(sb: ref StringBuilder, v: int):
     sb.append_char((v >> 8) & 255)
     sb.append_char(v & 255)
 
+# The label rules _put_name enforces, checked before a builder is allocated (a raise between
+# StringBuilder.init and free() would leak it).
+def _check_name(name: str) throws str:
+    mut n = name
+    if n.ends_with("."): n = n.slice(0, n.len() - 1)
+    if n.starts_with(".") or n.find("..") >= 0: raise(f"DNS: empty label in '{name}'")
+    if n.len() > 0:
+        mut labels = n.split(".")
+        mut i = 0
+        while i < labels.len:
+            mut l = labels.get(i)
+            if l.len() == 0 or l.len() > 63: raise(f"DNS: bad label in '{name}'")
+            i = i + 1
+
 def _put_name(sb: mut ref StringBuilder, name: str) throws str:
     mut n = name
     if n.ends_with("."): n = n.slice(0, n.len() - 1)
@@ -253,6 +267,7 @@ extend DnsMessage:
     # A standard query for one name and type (with an EDNS0 OPT record so
     # answers up to 4 KB fit in one UDP datagram).
     pub def query(id: int, name: str, qtype: int, recursion: bool) throws str -> str:
+        _check_name(name)?
         mut sb = StringBuilder.init(64)
         _put16(sb, id & 0xFFFF)
         if recursion: _put16(sb, 0x0100)
@@ -278,6 +293,10 @@ extend DnsMessage:
     # Several questions in one message (mDNS asks many at once). unicast_response
     # sets the QU bit (RFC 6762 section 5.4).
     pub def multi_query(id: int, names: List[str], qtypes: List[int], unicast_response: bool) throws str -> str:
+        mut k = 0
+        while k < len(names):
+            _check_name(names[k])?
+            k = k + 1
         mut sb = StringBuilder.init(128)
         _put16(sb, id & 0xFFFF)
         _put16(sb, 0)

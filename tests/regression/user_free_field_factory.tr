@@ -1,0 +1,36 @@
+# A user-free() class stored in a field through a static factory that provably returns a fresh instance
+# (Img.make) is owned by the field: the owner's drop glue frees it. It leaked before (only a direct
+# Img() / Img.init(..) construction counted). Gated by scripts/asan_check.sh (LEAKS=1).
+extern "C":
+    def _tr_c_malloc(size: int) -> Pointer[char]
+    def _tr_c_free(p: Pointer[char])
+pub class Img:
+    pub w: int
+    pub buf: Pointer[char]
+extend Img:
+    pub def make(w: int) -> Img:
+        mut i = Img()
+        i.w = w
+        i.buf = _tr_c_malloc(w)
+        return i
+    pub def free(self):
+        unsafe:
+            _tr_c_free(self.buf)
+            _tr_c_free(self as Pointer[char])
+pub class Glyph:
+    pub code: int
+    pub image: Img
+def mk(c: int) -> Glyph:
+    mut g = Glyph()
+    g.code = c
+    g.image = Img.make(8)
+    return g
+def main():
+    mut i = 0
+    mut tot = 0
+    while i < 3:
+        mut g = mk(i)
+        tot = tot + g.image.w
+        i = i + 1
+    assert tot == 24
+    print("user_free_field_factory: ok")

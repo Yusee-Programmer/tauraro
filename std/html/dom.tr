@@ -2913,7 +2913,7 @@ extend HtmlSelector:
     # Compile a selector list; raises a message for invalid syntax.
     pub def parse(css: str) throws str -> HtmlSelector:
         mut sel = HtmlSelector.parse_lenient(css)
-        if not sel.ok: raise(sel.error)
+        if not sel.ok: raise(f"{sel.error}")
         return sel
 
     # Compile; an invalid selector gives ok == false and matches nothing.

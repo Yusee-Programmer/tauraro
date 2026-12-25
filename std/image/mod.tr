@@ -102,8 +102,6 @@ extend Image:
             self.pixels.set(i * 4 + 3, a as u8)
             i = i + 1
 
-    pub def free(self):
-        self.pixels.free()
 
 from std.image.bmp import decode_bmp, encode_bmp
 from std.image.qoi import decode_qoi, encode_qoi

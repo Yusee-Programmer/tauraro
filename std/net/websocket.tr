@@ -432,6 +432,7 @@ extend WsConn:
             while tries < 100:
                 mut m = self.recv_raw()
                 if not m.ok:
+                    m.free()
                     break
                 if m.is_close():
                     m.free()

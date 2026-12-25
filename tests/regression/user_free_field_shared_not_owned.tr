@@ -1,0 +1,36 @@
+# A factory that hands out a SHARED instance of a user-free() class (get_held returns a field) must not make
+# the receiving field its owner: a user-free class has no refcount, so the owner's drop glue would free the
+# shared instance a second time. The test frees the shared instance itself at the end.
+extern "C":
+    def _tr_c_malloc(size: int) -> Pointer[char]
+    def _tr_c_free(p: Pointer[char])
+pub class Img:
+    pub w: int
+    pub buf: Pointer[char]
+extend Img:
+    pub def make(w: int) -> Img:
+        mut i = Img()
+        i.w = w
+        i.buf = _tr_c_malloc(w)
+        return i
+    pub def free(self):
+        unsafe:
+            _tr_c_free(self.buf)
+            _tr_c_free(self as Pointer[char])
+pub class Cache:
+    pub held: Img
+pub class Glyph:
+    pub image: Img
+def get_held(c: Cache) -> Img:
+    return c.held
+def main():
+    mut c = Cache()
+    c.held = Img.make(4)
+    mut i = 0
+    while i < 3:
+        mut g = Glyph()
+        g.image = get_held(c)
+        i = i + g.image.w
+    c.held.free()
+    assert i == 4
+    print("user_free_field_shared_not_owned: ok")

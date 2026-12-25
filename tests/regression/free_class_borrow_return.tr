@@ -1,0 +1,40 @@
+# A user-free() class is not retained at `return`: a method / function handing out a field, or a local
+# bound to a collection element, hands out a BORROW. It used to be judged "owned", so the caller ran
+# free() on an object its holder was still using (heap-use-after-free).
+from std.core.vec import Vec
+
+class J:
+    name: str
+    pub def free(self):
+        pass
+
+class H:
+    j: J
+    jobs: Vec[J]
+    pub def peek(self) -> J:
+        return self.j
+    pub def at(self, i: int) -> J:
+        mut found = self.jobs.get(i)
+        return found
+
+def main():
+    mut h = H()
+    mut j = J()
+    j.name = "one" + str(1)
+    h.j = j
+    h.jobs = Vec[J].init(2)
+    mut k = J()
+    k.name = "two" + str(2)
+    h.jobs.push(k)
+    mut i = 0
+    while i < 3:
+        mut x = h.peek()
+        print(x.name)
+        mut y = h.at(0)
+        print(y.name)
+        i = i + 1
+    print(h.j.name)
+    h.j.free()
+    mut last = h.at(0)
+    print(last.name)
+    last.free()

@@ -1,0 +1,38 @@
+# `mut x = l[0]` / `l.get(0)` then `return x`, where `l` is a local released on the same exit: the returned
+# reference is now taken BEFORE `l` is released (it was taken after: heap-use-after-free).
+from std.test import TestRunner
+
+class A:
+    name: str
+
+def make() -> List[A]:
+    mut l: List[A] = []
+    mut a = A()
+    a.name = "x" + str(1)
+    l.append(a)
+    return l
+
+def pick_index() -> A:
+    mut l = make()
+    mut first: A = l[0]
+    return first
+
+def pick_get() -> A:
+    mut l = make()
+    mut first: A = l.get(0)
+    return first
+
+def pick_throws() throws str -> A:
+    mut l = make()
+    mut first: A = l[0]
+    return first
+
+def main():
+    mut t = TestRunner.init("return_borrowed_element")
+    mut p = pick_index()
+    t.assert_eq_str(p.name, "x1", "element by index")
+    mut q = pick_get()
+    t.assert_eq_str(q.name, "x1", "element by get")
+    mut r: Result[A, str] = pick_throws()
+    t.assert_eq_str(r.ok.name, "x1", "element from a throws function")
+    t.summary()
