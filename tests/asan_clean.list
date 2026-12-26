@@ -285,3 +285,4 @@ tests/regression/52_54_str_collections.tr
 tests/lang/47_text.tr
 tests/lang/151_compiler_fixes3.tr
 tests/lang/148_otel.tr
+tests/regression/btree_value_kinds.tr

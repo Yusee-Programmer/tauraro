@@ -6235,6 +6235,31 @@ extend Sema:
     # name may now hold/alias the same raw pointer. Auto-freeing it would
     # risk a use-after-free or double-free, so it's excluded from auto-drop
     # entirely (becomes a leak instead, same trade-off as str_escaped).
+    # True when obj.method(k, v) is BTreeMap.insert/set and v is a value kind whose
+    # BTreeNode store retains/clones its own copy (owning enum, non-generic @value_type,
+    # or a Tuple whose slots are scalars/str/heap-class/Shared/Weak).
+    pub def _is_btree_retain_insert(self, obj: Pointer[HirExpr], method: str, arg_idx: int, arg_e: Pointer[HirExpr]) -> bool:
+        if arg_idx != 1: return false
+        if method != "insert" and method != "set": return false
+        if hir_expr_type(obj).name != "BTreeMap": return false
+        if not self.classes.contains("BTreeMap"): return false
+        if self.classes.get("BTreeMap").generics.len != 2: return false
+        if not self.class_method_exists("BTreeMap", "_insert_node"): return false
+        mut vt = hir_expr_type(arg_e)
+        if self.enums.contains(vt.name) and not self.classes.contains(vt.name) and self.enums.get(vt.name).generics.len == 0:
+            return self._enum_owns_payload(vt.name)
+        if self.classes.contains(vt.name) and not self.classes.get(vt.name).is_class and self.classes.get(vt.name).generics.len == 0:
+            return true
+        if vt.name == "Tuple" or vt.name == "tuple":
+            mut ti = 0
+            while ti < vt.args.len:
+                mut ta = vt.args.get(ti).read()
+                if ta.name == "List" or ta.name == "Vec" or ta.name == "Dict" or ta.name == "Map" or ta.name == "Set" or ta.name == "def" or ta.name == "lambda" or ta.name == "Tuple" or ta.name == "tuple":
+                    return false
+                ti = ti + 1
+            return true
+        return false
+
     pub def mark_coll_arg(self, e: Pointer[HirExpr]):
         if e as usize == 0 as usize: return
         if _is_invalid_ptr(e as usize): return
@@ -6320,7 +6345,7 @@ extend Sema:
                     if method == "extend" or method == "update":
                         mut _cot = hir_expr_type(obj).name
                         if _cot == "List" or _cot == "Vec" or _cot == "Dict" or _cot == "Map": _copy_arg = true
-                    if not _coll_static_call and not _copy_arg: self.mark_coll_arg(args.get(i))
+                    if not _coll_static_call and not _copy_arg and not self._is_btree_retain_insert(obj, method, i, args.get(i)): self.mark_coll_arg(args.get(i))
                     self.mark_escaped_coll_args(args.get(i))
                     i = i + 1
             case HirExpr.EPropAccess(obj, _, _): self.mark_escaped_coll_args(obj)
@@ -12416,6 +12441,9 @@ extend Sema:
                         j2 = j2 + 1
                         continue
                     if self._pc_is_ident(args.get(j2), pname):
+                        if self._is_btree_retain_insert(obj, method, j2, args.get(j2)):
+                            j2 = j2 + 1
+                            continue
                         # a user-class method whose summary proves this parameter only borrowed keeps the caller's reference
                         mut _mk = ""
                         if not self.pc_strict: _mk = self._pc_method_param_key(obj, method, j2)

@@ -301,6 +301,7 @@ pub class CGenerator:
     pub str_local_names: Map[str, bool]  # TrStr-typed locals declared via SLet in current function (retain/release tracked)
     pub enum_owning: Map[str, bool]       # user enums whose payload fields are owned (str / heap class): have an E_drop glue
     pub enum_local_names: Map[str, bool]  # enum-typed locals in the current function that OWN a fresh enum value (dropped at scope exit)
+    pub vt_local_names: Map[str, bool]    # @value_type locals owning a fresh value with owning fields (dropped at scope exit)
     pub class_local_names: Map[str, bool]  # heap-class-typed locals in current function that OWN a refcount (released at scope exit; reset in seed_params)
     pub class_local_mono: Map[str, str]    # heap-class local name -> its monomorphized C prefix (e.g. "Buffer_f64") so SAutoDrop's free()/drop call uses the mono name, not the bare generic ("Buffer")
     pub coll_local_ty: Map[str, AstType]  # collection local -> its declared type (deep drop of nested collections at scope exit)
@@ -462,6 +463,7 @@ pub class CGenerator:
         g.class_local_names = Map[str, bool].init(16)
         g.enum_owning = Map[str, bool].init(16)
         g.enum_local_names = Map[str, bool].init(16)
+        g.vt_local_names = Map[str, bool].init(16)
         g.class_local_mono = Map[str, str].init(16)
         g.fn_owned = Map[str, bool].init(64)
         g.coll_fresh = Map[str, bool].init(64)
@@ -1254,6 +1256,7 @@ pub class CGenerator:
         self.class_local_names = Map[str, bool].init(16)
         self.coll_owned_locals = Map[str, bool].init(16)
         self.enum_local_names = Map[str, bool].init(16)
+        self.vt_local_names = Map[str, bool].init(16)
         self.class_local_mono = Map[str, str].init(16)
         # A `-> ref` function returns a BORROW: it does NOT retain on return, and its
         # callers must NOT free the result (see _is_fresh_str_expr / _expr_is_borrow_call).
@@ -1275,7 +1278,7 @@ pub class CGenerator:
         self.list_type_done.insert(n, true)
         self.wlt("typedef struct List_" + n + " { " + n + "* data; size_t len; size_t capacity; size_t __rc; } List_" + n + ";\n")
         self.wlt("static inline List_" + n + "* List_" + n + "_new(void) { List_" + n + "* l=(List_" + n + "*)malloc(sizeof(List_" + n + ")); l->__rc=0; l->data=(" + n + "*)malloc(sizeof(" + n + ")*8); l->len=0; l->capacity=8; return l; }\n")
-        if self.enum_owning.contains(n):
+        if self.enum_owning.contains(n) or self._enum_is_owning(n) or self._vt_has_owning(n):
             self.wlt("static inline void List_" + n + "_append(List_" + n + "* l, " + n + " val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(" + n + "*)realloc(l->data,sizeof(" + n + ")*l->capacity); } " + n + "_retain(&val); l->data[l->len++]=val; }\n")
             self.wlt("static inline void List_" + n + "_append_owned(List_" + n + "* l, " + n + " val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(" + n + "*)realloc(l->data,sizeof(" + n + ")*l->capacity); } l->data[l->len++]=val; }\n")
             self.wlt("static inline void List_" + n + "_set(List_" + n + "* l, long long i, " + n + " val) { _tr_bounds_check(i, l->len); " + n + " _old=l->data[i]; " + n + "_retain(&val); l->data[i]=val; " + n + "_drop(&_old); }\n")
@@ -1285,7 +1288,7 @@ pub class CGenerator:
         self.wlt("static inline void List_" + n + "_reserve(List_" + n + "* l, long long cap) { if(l && (size_t)cap > l->capacity){ l->data=(" + n + "*)realloc(l->data,sizeof(" + n + ")*(size_t)cap); l->capacity=(size_t)cap; } }\n")
         self.wlt("static inline " + n + " List_" + n + "_get(List_" + n + "* l, long long i) { _tr_bounds_check(i, l->len); return l->data[i]; }\n")
         self.wlt("static inline " + n + " List_" + n + "_pop(List_" + n + "* l) { if(!l||l->len==0) return (" + n + "){0}; l->len--; return l->data[l->len]; }\n")
-        if self.enum_owning.contains(n):
+        if self.enum_owning.contains(n) or self._enum_is_owning(n) or self._vt_has_owning(n):
             self.wlt("static inline void List_" + n + "_free(List_" + n + "* l) { if(l && _tr_coll_last_ref(&l->__rc)){ for(size_t _i=0;_i<l->len;_i++) " + n + "_drop(&l->data[_i]); free(l->data); free(l); } }\n")
         else:
             self.wlt("static inline void List_" + n + "_free(List_" + n + "* l) { if(l && _tr_coll_last_ref(&l->__rc)){ free(l->data); free(l); } }\n")
@@ -1814,6 +1817,135 @@ pub class CGenerator:
             gi = gi + 1
         return sfx
 
+    # Order-independent check matching gen_enum_struct's drop/retain glue emission.
+    pub def _enum_is_owning(self, n: str) -> bool:
+        if not self.enums.contains(n): return false
+        mut e = self.enums.get(n)
+        if e.generics.len != 0: return false
+        mut i = 0
+        while i < e.variants.len:
+            mut dv = e.variants.get(i)
+            mut dj = 0
+            while dj < dv.fields.len:
+                mut df = dv.fields.get(dj)
+                if _is_str_type(self.resolve_generic_prim(df.ty.name)): return true
+                if self.is_heap_class_tn(df.ty.name): return true
+                if self._is_builtin_coll_tn(df.ty.name) and self.coll_desc(df.ty) != "": return true
+                dj = dj + 1
+            i = i + 1
+        return false
+
+    # True when a concrete non-generic @value_type struct has fields requiring retain/drop glue.
+    pub def _vt_has_owning(self, n: str) -> bool:
+        if not self.value_types.contains(n) or not self.classes.contains(n): return false
+        mut c = self.classes.get(n)
+        if c.generics.len != 0: return false
+        mut i = 0
+        while i < c.fields.len:
+            mut f = c.fields.get(i)
+            mut fn = self.resolve_generic_prim(f.ty.name)
+            if _is_str_type(fn): return true
+            if self.is_heap_class_tn(f.ty.name): return true
+            if f.ty.name == "Shared" or f.ty.name == "Weak": return true
+            if f.ty.name == "def" or f.ty.name == "lambda": return true
+            if self._enum_is_owning(f.ty.name): return true
+            if self._is_builtin_coll_tn(f.ty.name) and self.coll_desc(f.ty) != "": return true
+            i = i + 1
+        return false
+
+    pub def _emit_vt_glue(self, c: HirClass):
+        if not self._vt_has_owning(c.name): return
+        mut dg = ""
+        mut rg = ""
+        mut i = 0
+        while i < c.fields.len:
+            mut f = c.fields.get(i)
+            mut fcn = _c_field(f.name)
+            mut fprim = self.resolve_generic_prim(f.ty.name)
+            if _is_str_type(fprim):
+                dg = dg + "_tr_str_release(_v->" + fcn + "); "
+                rg = rg + "_tr_str_retain(_v->" + fcn + "); "
+            elif f.ty.name == "Shared":
+                dg = dg + "if (_v->" + fcn + ") _tr_shared_drop(_v->" + fcn + "); "
+                rg = rg + "if (_v->" + fcn + ") (void)_tr_shared_clone(_v->" + fcn + "); "
+            elif f.ty.name == "Weak":
+                dg = dg + "if (_v->" + fcn + ") _tr_weak_drop(_v->" + fcn + "); "
+                rg = rg + "if (_v->" + fcn + ") _v->" + fcn + " = _tr_weak_clone(_v->" + fcn + "); "
+            elif f.ty.name == "def" or f.ty.name == "lambda":
+                dg = dg + "_tr_fnval_release(_v->" + fcn + "); "
+                rg = rg + "(void)_tr_fnval_retain(_v->" + fcn + "); "
+            elif self.is_heap_class_tn(f.ty.name):
+                dg = dg + "_tr_obj_release(_v->" + fcn + ", " + self.obj_drop_fn(f.ty.name) + "); "
+                rg = rg + "_tr_obj_retain(_v->" + fcn + "); "
+            elif self._enum_is_owning(f.ty.name):
+                dg = dg + f.ty.name + "_drop(&_v->" + fcn + "); "
+                rg = rg + f.ty.name + "_retain(&_v->" + fcn + "); "
+            elif self._is_builtin_coll_tn(f.ty.name) and self.coll_desc(f.ty) != "":
+                dg = dg + self.coll_release_stmt("_v->" + fcn, f.ty) + " "
+                rg = rg + "_tr_coll_retain((void*)_v->" + fcn + "); "
+            i = i + 1
+        if dg != "":
+            self.ws("#ifndef " + c.name + "_DROP_DEFINED\n")
+            self.ws("#define " + c.name + "_DROP_DEFINED\n")
+            self.ws("static inline void " + c.name + "_drop(" + c.name + "* _v) { " + dg + "}\n")
+            self.ws("static inline void " + c.name + "_retain(" + c.name + "* _v) { " + rg + "}\n")
+            self.ws("#endif\n")
+
+    pub def _is_fresh_vt_expr(self, e: Pointer[HirExpr]) -> bool:
+        if _is_invalid_ptr(e as usize): return false
+        match e.read():
+            case HirExpr.ECall(ce, _, cty):
+                if not self._vt_has_owning(cty.name): return false
+                match ce.read():
+                    case HirExpr.EIdent(cn, _, _):
+                        return cn == cty.name or cn == cty.name + "_init"
+                    case _: return false
+            case HirExpr.EMethodCall(obj, m, _, mty):
+                if not self._vt_has_owning(mty.name): return false
+                if m != "init" and m != "new": return false
+                match obj.read():
+                    case HirExpr.EIdent(on, _, _): return on == mty.name
+                    case _: return false
+            case _: return false
+
+    pub def _resolve_mono_ast_ty(self, ty: AstType) -> AstType:
+        if self.mono_env.contains(ty.name): return self.mono_env.get(ty.name)
+        return ty
+
+    pub def _tuple_has_owning(self, ty: AstType) -> bool:
+        if ty.name != "Tuple" and ty.name != "tuple": return false
+        mut i = 0
+        while i < ty.args.len:
+            mut at = ty.args.get(i).read()
+            mut en = self.resolve_generic_prim(at.name)
+            if _is_str_type(en): return true
+            if self.is_heap_class_tn(self.resolve_generic_tyname(at.name)): return true
+            if at.name == "Shared" or at.name == "Weak" or at.name == "def" or at.name == "lambda": return true
+            if self._is_builtin_coll_tn(at.name) and self.coll_desc(at) != "": return true
+            i = i + 1
+        return false
+
+    pub def _tuple_clone_expr(self, expr_s: str, ty: AstType) -> str:
+        mut stmts = ""
+        mut i = 0
+        while i < ty.args.len:
+            mut at = ty.args.get(i).read()
+            mut en = self.resolve_generic_prim(at.name)
+            mut slot = "_tcr.data[" + i.to_str() + "]"
+            if _is_str_type(en):
+                stmts = stmts + " if (" + slot + ") " + slot + " = (long long)(uintptr_t)_tr_str_box(_tr_str_retain(*(TrStr*)(void*)(uintptr_t)" + slot + "));"
+            elif self.is_heap_class_tn(self.resolve_generic_tyname(at.name)):
+                stmts = stmts + " if (" + slot + ") _tr_obj_retain((void*)(uintptr_t)" + slot + ");"
+            elif at.name == "Shared":
+                stmts = stmts + " if (" + slot + ") (void)_tr_shared_clone((_TrSharedBox*)(void*)(uintptr_t)" + slot + ");"
+            elif at.name == "Weak":
+                stmts = stmts + " if (" + slot + ") " + slot + " = (long long)(uintptr_t)_tr_weak_clone((_TrWeakBox*)(void*)(uintptr_t)" + slot + ");"
+            elif self._is_builtin_coll_tn(at.name) and self.coll_desc(at) != "":
+                stmts = stmts + " if (" + slot + ") (void)_tr_coll_retain((void*)(uintptr_t)" + slot + ");"
+            i = i + 1
+        if stmts == "": return expr_s
+        return "({ TrTuple _tcr = (" + expr_s + ");" + stmts + " _tcr; })"
+
     # Emit the definition of enum / @value_type struct `n` into the current (mono) buffer, its by-value
     # members first. Both definitions are guarded, so the later ordinary emission is a no-op.
     pub def _ensure_byval_def(self, n: str):
@@ -1830,6 +1962,10 @@ pub class CGenerator:
                     j = j + 1
                 i = i + 1
             self.gen_enum_type(e)
+            if self._enum_is_owning(n):
+                self.enum_owning.insert(n, true)
+                self.w("static inline void " + n + "_drop(" + n + "* _e);\n")
+                self.w("static inline void " + n + "_retain(" + n + "* _e);\n")
             self.w("typedef struct List_" + n + " List_" + n + ";\n")
             self.value_list_elems.push(n)
         elif self.value_types.contains(n) and self.classes.contains(n) and self.classes.get(n).generics.len == 0:
@@ -1841,6 +1977,9 @@ pub class CGenerator:
                 self._ensure_byval_def(c.fields.get(fi).ty.name)
                 fi = fi + 1
             self.gen_class_struct(c)
+            if self._vt_has_owning(n):
+                self.w("static inline void " + n + "_drop(" + n + "* _v);\n")
+                self.w("static inline void " + n + "_retain(" + n + "* _v);\n")
             self.w("typedef struct List_" + n + " List_" + n + ";\n")
             self.value_list_elems.push(n)
 
@@ -4336,6 +4475,12 @@ pub class CGenerator:
                 self.w("    _tr_atomic_release(self->" + fcn + ");\n")
             elif self._sx_is_sync(f.ty) and self._sx_field_released(f.name, f.ty.name):
                 self.w("    " + self._sx_release_stmt("self->" + fcn, f.ty.name) + "\n")
+            elif self._enum_is_owning(rn):
+                self.w("    " + rn + "_drop(&self->" + fcn + ");\n")
+            elif self._vt_has_owning(rn):
+                self.w("    " + rn + "_drop(&self->" + fcn + ");\n")
+            elif (fty.name == "Tuple" or fty.name == "tuple") and self._tuple_has_owning(fty):
+                self.w("    " + self._tuple_release_stmt("self->" + fcn, fty) + "\n")
             elif fty.name == "Option" and fty.args.len > 0 and self.is_heap_class_tn(self.resolve_generic_tyname(fty.args.get(0).read().name)):
                 mut on = self.resolve_generic_tyname(fty.args.get(0).read().name)
                 self.w("    if (self->" + fcn + ".tag == Option_Some && self->" + fcn + ".data.Some.val) _tr_obj_release(self->" + fcn + ".data.Some.val, " + self.obj_drop_fn(on) + ");\n")
@@ -6870,9 +7015,20 @@ pub class CGenerator:
             mut g = cls.generics.get(i)
             if not self.type_subst.contains(g): return false
             mut c = self.type_subst.get(g)
-            mut ok = c == "long long" or c == "double" or c == "bool" or c == "char" or c == "TrStr"
+            mut ok = c == "long long" or c == "double" or c == "bool" or c == "char" or c == "TrStr" or c == "_TrSharedBox*" or c == "_TrWeakBox*" or c == "TrFnVal"
+            if not ok and self._enum_is_owning(c): ok = true
+            if not ok and self.value_types.contains(c) and self.classes.contains(c) and self.classes.get(c).generics.len == 0: ok = true
+            if not ok and c == "TrTuple" and self.mono_env.contains(g):
+                mut _tma = self.mono_env.get(g)
+                if _tma.name == "Tuple" or _tma.name == "tuple":
+                    ok = true
+                    mut _ti = 0
+                    while _ti < _tma.args.len:
+                        mut _ta = _tma.args.get(_ti).read()
+                        if _ta.name == "def" or _ta.name == "lambda" or _ta.name == "Tuple" or _ta.name == "tuple": ok = false
+                        _ti = _ti + 1
             if not ok and c.ends_with("*"):
-                ok = c.starts_with("List_") or c.starts_with("Dict_") or c.starts_with("Set_") or c == "TrMap*" or c == "TrIDict*" or c == "_TrSet*" or c == "_TrISet*" or c == "_TrPtrSet*" or self.classes.contains(c.slice(0, c.len() - 1))
+                ok = c.starts_with("List_") or c.starts_with("Dict_") or c.starts_with("Set_") or c == "TrMap*" or c == "TrIDict*" or c == "_TrSet*" or c == "_TrISet*" or c == "_TrPtrSet*" or self.classes.contains(c.slice(0, c.len() - 1)) or self.mono_tmpl.contains(c.slice(0, c.len() - 1))
             if not ok: return false
             i = i + 1
         return true
@@ -7326,8 +7482,9 @@ pub class CGenerator:
             case HirExpr.EPropAccess(o, _, _):
                 if not self._pure_path(o): return false
                 mut on = self.resolve_generic_tyname(hir_expr_type(o).name)
-                if not self.is_heap_class_tn(on): return false
-                return not self.value_types.contains(on)
+                if self.is_heap_class_tn(on): return not self.value_types.contains(on)
+                if self.classes.contains(on) and self.classes.get(on).generics.len > 0 and not self.value_types.contains(on) and not self.has_method(on, "free"): return true
+                return false
             case _: return false
 
     # `list[i].f = <str>`: a plain refcounted instance held in a List/Vec, reached through a side-effect-free
@@ -7956,6 +8113,7 @@ pub class CGenerator:
             self.ubo_kind.remove(n)
             self.ubo_site.remove(n)
         if self.enum_local_names.contains(n): self.enum_local_names.remove(n)
+        if self.vt_local_names.contains(n): self.vt_local_names.remove(n)
         if self.coll_local_idict.contains(n): self.coll_local_idict.remove(n)
         if self.coll_local_strval.contains(n): self.coll_local_strval.remove(n)
         if self.class_local_mono.contains(n): self.class_local_mono.remove(n)
@@ -12040,14 +12198,17 @@ pub class CGenerator:
                     return "List_" + lsfx + "_append(" + obj_s + ", " + _ael + ")"
                 # List[Weak[T]]: each slot owns ONE weak handle - a fresh `x.downgrade()` transfers
                 # its handle, any other Weak (local / field / element) is cloned.
-                if args.len > 0 and hir_expr_type(args.get(0)).name == "Weak":
+                mut _arg0_rt = ""
+                if args.len > 0:
+                    _arg0_rt = self._resolve_mono_ast_ty(hir_expr_type(args.get(0))).name
+                if args.len > 0 and _arg0_rt == "Weak":
                     if self._is_downgrade_call(args.get(0)):
                         return "List_" + lsfx + "_append(" + obj_s + ", " + self.gen_expr(args.get(0)) + ")"
                     return "List_" + lsfx + "_append(" + obj_s + ", _tr_weak_clone(" + self.gen_expr(args.get(0)) + "))"
                 # List[Shared[T]]: each slot owns ONE strong handle - a fresh call result (`Shared[T].init(..)`,
                 # `x.clone()`, a function returning Shared) transfers its +1, any other handle (local /
                 # field / element / borrowed `.get()`) is cloned.
-                if args.len > 0 and hir_expr_type(args.get(0)).name == "Shared":
+                if args.len > 0 and _arg0_rt == "Shared":
                     if self._shared_needs_clone(args.get(0)):
                         return "List_" + lsfx + "_append(" + obj_s + ", _tr_shared_clone(" + self.gen_expr(args.get(0)) + "))"
                     return "List_" + lsfx + "_append(" + obj_s + ", " + self.gen_expr(args.get(0)) + ")"
@@ -12075,8 +12236,14 @@ pub class CGenerator:
                 # string it stored.
                 if lsfx == "TrFnVal" and args.len > 0 and self._is_fresh_fnval_expr(args.get(0)):
                     return "List_TrFnVal_append_owned(" + obj_s + ", " + self.gen_expr(args.get(0)) + ")"
-                if self.enum_owning.contains(lsfx) and args.len > 0 and self._enum_expr_fresh(args.get(0)):
+                if (self.enum_owning.contains(lsfx) or self._enum_is_owning(lsfx)) and args.len > 0 and self._enum_expr_fresh(args.get(0)):
                     return "List_" + lsfx + "_append_owned(" + obj_s + ", " + self.gen_expr(args.get(0)) + ")"
+                if self._vt_has_owning(lsfx) and args.len > 0 and self._is_fresh_vt_expr(args.get(0)):
+                    return "List_" + lsfx + "_append_owned(" + obj_s + ", " + self.gen_expr(args.get(0)) + ")"
+                if lsfx == "TrTuple" and args.len > 0:
+                    mut _tup_at = self._resolve_mono_ast_ty(hir_expr_type(args.get(0)))
+                    if self._tuple_has_owning(_tup_at) and not self._tuple_expr_fresh(args.get(0)):
+                        return "List_TrTuple_append(" + obj_s + ", " + self._tuple_clone_expr(self.gen_expr(args.get(0)), _tup_at) + ")"
                 mut append_args = ""
                 if lsfx == "TrStr":
                     append_args = self.gen_args(args)
@@ -12844,6 +13011,10 @@ pub class CGenerator:
                 out = out + "{ void* _tb = (void*)(uintptr_t)" + slot + "; if (_tb) { _tr_str_release(*(TrStr*)_tb); _tr_free(_tb); } } "
             elif self.is_heap_class_tn(self.resolve_generic_tyname(ty.args.get(i).read().name)):
                 out = out + "_tr_obj_release((void*)(uintptr_t)" + slot + ", " + self.obj_drop_fn(self.resolve_generic_tyname(ty.args.get(i).read().name)) + "); "
+            elif ty.args.get(i).read().name == "Shared":
+                out = out + "if (" + slot + ") _tr_shared_drop((_TrSharedBox*)(void*)(uintptr_t)" + slot + "); "
+            elif ty.args.get(i).read().name == "Weak":
+                out = out + "if (" + slot + ") _tr_weak_drop((_TrWeakBox*)(void*)(uintptr_t)" + slot + "); "
             elif self._is_builtin_coll_tn(ty.args.get(i).read().name):
                 mut _tcr = self.coll_release_stmt("(uintptr_t)" + slot, ty.args.get(i).read())
                 if _tcr != "": out = out + _tcr + " "
@@ -14693,6 +14864,7 @@ pub class CGenerator:
                 self.capture_local_mono(n, ty, v)
                 # Enum local owning a fresh payload-carrying value: dropped at scope exit (E_drop glue).
                 if v as usize != 0 as usize and self._enum_expr_fresh(v): self.enum_local_names.insert(n, true)
+                if v as usize != 0 as usize and self._vt_has_owning(ty.name) and self._is_fresh_vt_expr(v): self.vt_local_names.insert(n, true)
                 # Result local: remember its Ok / Err payload types for the
                 # scope-exit drop (see SAutoDrop "Result").
                 mut _rl_ty = ty
@@ -14766,6 +14938,8 @@ pub class CGenerator:
                         if _elt == "Weak": _lsfx = "weak@"
                         if _elt == "Shared": _lsfx = "shared@"
                         if self.interfaces.contains(_elt): _lsfx = "iface@"
+                    elif _lsfx == "TrTuple" and ty.args.len > 0 and self._tuple_has_owning(ty.args.get(0).read()):
+                        self.coll_local_ty.insert("@tlist:" + n, ty.args.get(0).read())
                     self.coll_local_sfx.insert(n, _lsfx)
                 elif (not _init_is_borrow) and (ty.name == "Dict" or ty.name == "Map" or ty.name == "Set") and (c_ty == "TrIDict*" or c_ty == "_TrISet*"):
                     self.coll_local_idict.insert(n, true)
@@ -15911,13 +16085,13 @@ pub class CGenerator:
                     mut _rf_drp = self._res_drop_stmt(_rf_old, _rf_ty)
                     if _rf_drp != "": self.w(pad + _rf_drp + "\n")
                     return
-                elif self.enum_owning.contains(hir_expr_type(t).name):
+                elif self.enum_owning.contains(self.resolve_generic_tyname(hir_expr_type(t).name)) or self._enum_is_owning(self.resolve_generic_tyname(hir_expr_type(t).name)):
                     mut _en_is_prop = false
                     match t.read():
                         case HirExpr.EPropAccess(_, _, _): _en_is_prop = true
                         case _: pass
                     if _en_is_prop:
-                        mut _en_tn = hir_expr_type(t).name
+                        mut _en_tn = self.resolve_generic_tyname(hir_expr_type(t).name)
                         mut _en_new = "_ennew" + self.next_temp()
                         mut _en_old = "_enold" + self.next_temp()
                         mut _en_f = self.gen_expr(t)
@@ -15927,6 +16101,41 @@ pub class CGenerator:
                         self.w(pad + _en_tn + " " + _en_old + " = " + _en_f + ";\n")
                         self.w(pad + _en_f + " = " + _en_new + ";\n")
                         self.w(pad + _en_tn + "_drop(&" + _en_old + ");\n")
+                        return
+                elif self._vt_has_owning(self.resolve_generic_tyname(hir_expr_type(t).name)):
+                    mut _vt_is_prop = false
+                    match t.read():
+                        case HirExpr.EPropAccess(_, _, _): _vt_is_prop = true
+                        case _: pass
+                    if _vt_is_prop:
+                        mut _vt_tn = self.resolve_generic_tyname(hir_expr_type(t).name)
+                        mut _vt_new = "_vtnew" + self.next_temp()
+                        mut _vt_old = "_vtold" + self.next_temp()
+                        mut _vt_f = self.gen_expr(t)
+                        self.w(pad + _vt_tn + " " + _vt_new + " = " + _assign_rhs + ";\n")
+                        if not self._is_fresh_vt_expr(v):
+                            self.w(pad + _vt_tn + "_retain(&" + _vt_new + ");\n")
+                        self.w(pad + _vt_tn + " " + _vt_old + " = " + _vt_f + ";\n")
+                        self.w(pad + _vt_f + " = " + _vt_new + ";\n")
+                        self.w(pad + _vt_tn + "_drop(&" + _vt_old + ");\n")
+                        return
+                elif self._tuple_has_owning(self._resolve_mono_ast_ty(hir_expr_type(t))):
+                    mut _tp_is_prop = false
+                    match t.read():
+                        case HirExpr.EPropAccess(_, _, _): _tp_is_prop = true
+                        case _: pass
+                    if _tp_is_prop:
+                        mut _tp_ty = self._resolve_mono_ast_ty(hir_expr_type(t))
+                        mut _tp_rhs = _assign_rhs
+                        if not self._tuple_expr_fresh(v):
+                            _tp_rhs = self._tuple_clone_expr(_tp_rhs, _tp_ty)
+                        mut _tp_new = "_tpnew" + self.next_temp()
+                        mut _tp_old = "_tpold" + self.next_temp()
+                        mut _tp_f = self.gen_expr(t)
+                        self.w(pad + "TrTuple " + _tp_new + " = " + _tp_rhs + ";\n")
+                        self.w(pad + "TrTuple " + _tp_old + " = " + _tp_f + ";\n")
+                        self.w(pad + _tp_f + " = " + _tp_new + ";\n")
+                        self.w(pad + self._tuple_release_stmt(_tp_old, _tp_ty) + "\n")
                         return
                 elif self.is_heap_class_tn(self.resolve_generic_tyname(hir_expr_type(t).name)) and not self.has_method(self.resolve_generic_tyname(hir_expr_type(t).name), "free"):
                     # `ref T` (borrow) field store: no co-ownership — plain store, no
@@ -16412,9 +16621,8 @@ pub class CGenerator:
                     if self.enum_local_names.contains(adn):
                         self.w(pad + adc + "_drop(&" + _safe_c_varname(adn) + ");\n")
                 elif self.value_types.contains(adc):
-                    # Value type (@value_type): lives on the stack, holds no owned
-                    # heap, no refcount — nothing to drop.
-                    pass
+                    if self._vt_has_owning(adc) and self.vt_local_names.contains(adn):
+                        self.w(pad + adc + "_drop(&" + _safe_c_varname(adn) + ");\n")
                 elif adc == "str":
                     if self.str_local_names.contains(adn):
                         self.w(pad + "_tr_str_release(" + _safe_c_varname(adn) + ");\n")
@@ -16430,6 +16638,12 @@ pub class CGenerator:
                         elif _ad_sfx.len() > 4 and _ad_sfx.slice(0, 4) == "ptr@":
                             # Heap-class-element list: release each owned element.
                             self.w(pad + "List_ptr_free_obj(" + _safe_c_varname(adn) + ", " + self.obj_drop_fn(_ad_sfx.slice(4, _ad_sfx.len())) + ");\n")
+                        elif _ad_sfx == "TrTuple" and self.coll_local_ty.contains("@tlist:" + adn):
+                            mut _tl_v = _safe_c_varname(adn)
+                            mut _tl_ty = self.coll_local_ty.get("@tlist:" + adn)
+                            mut _tl_i = "_tli" + self.next_temp()
+                            self.w(pad + "if (" + _tl_v + " && " + _tl_v + "->__rc <= 1) { for (size_t " + _tl_i + " = 0; " + _tl_i + " < " + _tl_v + "->len; " + _tl_i + "++) { " + self._tuple_release_stmt(_tl_v + "->data[" + _tl_i + "]", _tl_ty) + "} }\n")
+                            self.w(pad + "List_TrTuple_free(" + _tl_v + ");\n")
                         else:
                             self.w(pad + "List_" + _ad_sfx + "_free(" + _safe_c_varname(adn) + ");\n")
                 # `not self.class_local_mono.contains(adn)`: a local recorded here is a REAL
@@ -18957,6 +19171,7 @@ pub class CGenerator:
             if not _is_invalid_ptr(c3 as usize):
                 if c3.generics.len == 0:
                     self.gen_class_struct(c3)
+                    self._emit_vt_glue(c3)
             i = i + 1
         i = 0
         while i < prog.interfaces.len:

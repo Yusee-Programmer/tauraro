@@ -23,5 +23,3 @@
 # opt_class_local_escape: an Option[Class] local handed somewhere that takes no reference is left alone (the test
 # guards against releasing it too early).
 opt_class_local_escape
-# BTreeMap with tuple/enum/value-class values still leaks their payloads; kept here so the error-only ASan sweep guards the new value kinds
-btree_value_kinds
