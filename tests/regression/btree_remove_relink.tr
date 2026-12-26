@@ -1,5 +1,5 @@
-# BTreeMap.remove of a node with two children copied the successor's key and value out of a node it then
-# freed; it now relinks the nodes.
+# BTreeMap.remove of a node with two children now relinks the nodes instead of copying the successor's key
+# and value out of a node it then frees (found by reading the code; the old path was not reproduced failing).
 from std.collections.btree import BTreeMap
 
 class P:

@@ -14486,7 +14486,10 @@ pub class CGenerator:
                             # a returned local transfers (no retain — excluded from drops).
                             self.p_emit_return_with_drops(pad, e, self.iface_wrap_return(e, self.obj_retain_wrap(e, self.str_retain_wrap(e, ret_s2, true), true)))
             case HirStmt.SLet(n, _, sl_is_mut, is_const, is_shared, ty0, v):
-                mut _wdv = self._weak_read_dup(v)
+                # Take a handle of the local's own only when the local is dropped at scope exit; an
+                # untracked alias (`w0 = ws[0]`, never dropped) stays a borrow of the slot (it leaked).
+                mut _wdv = v
+                if perceus_drops_place(self.cur_perceus_fn, n): _wdv = self._weak_read_dup(v)
                 if _wdv as usize != v as usize:
                     self.gen_stmt(box_hirstmt(HirStmt.SLet(n, Ownership.Own, sl_is_mut, is_const, is_shared, ty0, _wdv)), indent)
                     return
@@ -14976,8 +14979,9 @@ pub class CGenerator:
                 self.decl_vars.insert(n, true)
             case HirStmt.SAssign(t, v):
                 match t.read():
-                    case HirExpr.EIdent(_, _, _):
-                        mut _wdv2 = self._weak_read_dup(v)
+                    case HirExpr.EIdent(_wdn, _, _):
+                        mut _wdv2 = v
+                        if perceus_drops_place(self.cur_perceus_fn, _wdn): _wdv2 = self._weak_read_dup(v)
                         if _wdv2 as usize != v as usize:
                             self.gen_stmt(box_hirstmt(HirStmt.SAssign(t, _wdv2)), indent)
                             return
