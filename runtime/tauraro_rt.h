@@ -1774,6 +1774,11 @@ static inline void _tr_str_release(TrStr s) {
     if (s.rc) {
         if (_TR_RC_DEC1((size_t*)s.rc) == 0) {
             _TR_MEMCOUNT_STR_DEC();
+            /* Keep debug/ub-oracle registries in sync with _tr_free(): _tr_str_append()
+             * grows s.data via _tr_c_realloc() (which calls _tr_pt_add), and elided borrows
+             * snapshot s.rc via _tr_ubo_snap(). Both macros compile to ((void)0) in release. */
+            _tr_pt_del(s.data);
+            _TR_UBO_KILL(s.rc);
             _tr_rz_free(s.data);
             _tr_rc_free1(s.rc);
         }
