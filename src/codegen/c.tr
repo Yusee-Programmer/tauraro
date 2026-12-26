@@ -11418,6 +11418,13 @@ pub class CGenerator:
                                 return "_tr_owned_spawn_tramp, _tr_owned_spawn_pack(" + fnref + ", " + arg_s + ", " + self.obj_drop_fn(tn) + ")"
                     case _: pass
             case _: pass
+        # A `shared` variable holds a _TrSharedBox* (not a raw heap class), so clone/drop it with
+        # _tr_shared_* instead of _tr_obj_retain / obj_drop_fn (which corrupted the box refcount and freed it wrong).
+        match a.read():
+            case HirExpr.EIdent(snm, _, _):
+                if self.shared_vars.contains(snm) or self.shared_vars.contains(_safe_c_varname(snm)):
+                    return "_tr_owned_spawn_tramp_raw, _tr_owned_spawn_pack(" + fnref + ", _tr_shared_clone((_TrSharedBox*)(" + arg_s + ")), _tr_shared_drop_v)"
+            case _: pass
         # `Thread.spawn(loop, self)` / `Thread.spawn(work, obj)`: a refcounted instance passed by a borrowed place
         # (not moved into the thread) gets a reference of the worker's own, released after it returns, so the
         # spawning scope may drop its handle while the thread still runs (the dispatch thread of a Scheduler

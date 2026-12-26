@@ -1994,6 +1994,7 @@ static inline void _tr_shared_drop(_TrSharedBox* b) {
         _tr_shared_weak_release(b);
     }
 }
+static inline void _tr_shared_drop_v(void* b) { _tr_shared_drop((_TrSharedBox*)b); }
 #if defined(_TR_OBJREG) && defined(_TR_MAIN)
 /* Exit-time trial deletion over the registered instances (see the --debug cycle report
  * note above _tr_obj_alloc). Runs once from atexit, after main's locals were released. */
