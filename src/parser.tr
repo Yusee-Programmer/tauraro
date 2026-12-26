@@ -2169,10 +2169,13 @@ extend Parser:
                     # (e.g. `Vec[def(HttpConn) -> bool].init(4)`) cannot be
                     # parsed as a value expression - `def` doesn't start one.
                     # Parse it as a type and carry it via ETypeArg.
+                    mut _idx_was_lparen = false
                     mut idx: Pointer[Expr] = 0 as Pointer[Expr]
                     if self.peek() == Token.KwDef:
                         idx = box_expr(Expr.ETypeArg(box_asttype(self.parse_type())))
                     else:
+                        if self.peek() == Token.LParen:
+                            _idx_was_lparen = true
                         idx = self.parse_expr()
                     # Collect extra comma-separated type args (e.g. Map[str, T]).
                     # A subsequent arg may itself be a function-pointer type
@@ -2200,6 +2203,15 @@ extend Parser:
                             _ti_all.push(_ti_extra.get(_tj))
                             _tj = _tj + 1
                         idx = box_expr(Expr.ETuple(_ti_all))
+                    elif _idx_was_lparen:
+                        # Distinguish a single tuple type argument `H[(int, str)]` from
+                        # two comma-separated type arguments `H[int, str]`.
+                        match idx.read():
+                            case Expr.ETuple(_):
+                                mut _ti_one = Vec[Pointer[Expr]].init(1)
+                                _ti_one.push(idx)
+                                idx = box_expr(Expr.ETuple(_ti_one))
+                            case _: pass
                     e = box_expr(Expr.EIndex(e, idx))
                 case Token.Question:
                     self.pos = self.pos + 1

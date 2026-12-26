@@ -1,0 +1,30 @@
+# H[(int, str)] used to flatten the tuple into two type arguments and fail with [E-4].
+class H[T]:
+    pub val: T
+    pub def init(v: T) -> H[T]:
+        mut h: H[T] = H[T]()
+        h.val = v
+        return h
+
+class Pair[A, B]:
+    pub a: A
+    pub b: B
+    pub def init(a: A, b: B) -> Pair[A, B]:
+        mut p: Pair[A, B] = Pair[A, B]()
+        p.a = a
+        p.b = b
+        return p
+
+def main() -> int:
+    mut h = H[(int, str)].init((42, "ok"))
+    assert h.val[0] == 42
+    assert h.val[1] == "ok"
+    mut h2: H[(int, str)] = H[(int, str)].init((7, "hi"))
+    assert h2.val[0] == 7
+    assert h2.val[1] == "hi"
+    mut p = Pair[(int, str), int].init((3, "xy"), 9)
+    assert p.a[0] == 3
+    assert p.a[1] == "xy"
+    assert p.b == 9
+    print("tuple targ ok")
+    return 0

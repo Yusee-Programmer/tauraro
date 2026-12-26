@@ -16,6 +16,7 @@ there is no deprecation period.
 
 ### Fixed
 - Use-after-free: `Result[T, E]` fields in plain (and generic) classes now co-own their `Ok`/`Err` payloads — `_trdrop_<Class>` releases owned class, collection, and boxed `str` payloads; non-fresh field stores retain class/collection payloads and copy boxed `str` payloads while releasing the overwritten value; returning a borrowed `Result` (`self.val`, `h.val`, element, borrowed parameter, or a local bound from one) retains/copies its payload; and binding a local from a borrowed `Result` field no longer registers a release for its `Err` `str` box. `tests/regression/result_field_owns.tr`.
+- Generic class expressions parameterized by a single tuple type (such as `H[(int, str)].init((1, "a"))`) are no longer flattened into two type arguments and misdiagnosed as `[E-4]`.
 - `List[Option[..]]`, `List[Result[..]]`, `Vec[Option[..]]`, `Vec[Result[..]]`, and list literals `[Some(..)]` / `[Ok(..)]` now report a clear `[G-1]` error during `--check` instead of failing late in C with `[C-1]`.
 - A generic class whose method takes `List[T]`/`Vec[T]` instantiated with `Option[..]` or `Result[..]` (such as `BTreeMap[int, Option[int]]`) is now rejected in sema with `[G-1]`, so `--check` catches it before code generation.
 - Leaks: a `Weak` read from a field or list element (`w0 = ws[0]`) takes a handle of its own only when the local it binds is released at scope exit; an alias that is never released stays a borrow (the own-handle change had leaked it, caught by the leak gate's `list_handles_gate`).

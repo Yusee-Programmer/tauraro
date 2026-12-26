@@ -274,6 +274,13 @@ extend Formatter:
             case Expr.EPropAccess(obj, p):
                 return self.operand_str(obj) + "." + p
             case Expr.EIndex(obj, idx):
+                match idx.read():
+                    case Expr.ETuple(_ft):
+                        if _ft.len == 1:
+                            match _ft.get(0).read():
+                                case Expr.ETuple(_): return self.operand_str(obj) + "[" + self.expr_str(_ft.get(0)) + "]"
+                                case _: pass
+                    case _: pass
                 return self.operand_str(obj) + "[" + self.expr_str(idx) + "]"
             case Expr.ECast(x, ty):
                 return self.operand_str(x) + " as " + self.type_str(ty)

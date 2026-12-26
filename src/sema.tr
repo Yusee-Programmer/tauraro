@@ -845,7 +845,7 @@ extend Sema:
                             case Expr.ETuple(_bte):
                                 mut _bti = 0
                                 while _bti < _bte.len:
-                                    at.args.push(self.build_ast_type(_bte.get(_bti)))
+                                    at.args.push(self._targ_of(_bte.get(_bti)))
                                     _bti = _bti + 1
                             case _:
                                 at.args.push(self.build_ast_type(idx))
@@ -857,7 +857,7 @@ extend Sema:
     pub def _push_tuple_targs(self, ty: AstType, es: Vec[Pointer[Expr]]):
         mut _pi = 0
         while _pi < es.len:
-            ty.args.push(self.build_ast_type(es.get(_pi)))
+            ty.args.push(self._targ_of(es.get(_pi)))
             _pi = _pi + 1
 
     # Convert a single type-argument expression (as parsed inside `Name[...]`)
@@ -3465,11 +3465,19 @@ extend Sema:
 
     # The subscript of `xs[k] = v` is read, not assigned: an undefined `k` there must still be reported.
     pub def lower_index_operand(self, idx: Pointer[Expr], base: Pointer[HirExpr]) -> Pointer[HirExpr]:
+        mut _lio_idx = idx
+        match idx.read():
+            case Expr.ETuple(_uw):
+                if _uw.len == 1:
+                    match _uw.get(0).read():
+                        case Expr.ETuple(_): _lio_idx = _uw.get(0)
+                        case _: pass
+            case _: pass
         mut sv_a = self.in_assign_target
         mut sv_p = self.in_assign_target_plain
         self.in_assign_target = false
         self.in_assign_target_plain = false
-        mut r = self.lower_expr(idx)
+        mut r = self.lower_expr(_lio_idx)
         self.in_assign_target = sv_a
         self.in_assign_target_plain = sv_p
         if true:
