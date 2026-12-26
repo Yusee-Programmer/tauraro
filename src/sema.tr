@@ -3269,6 +3269,8 @@ extend Sema:
         if t.name == "Box" and t.args.len == 0 and not self.classes.contains("Box") and not self.enums.contains("Box") and not self.type_aliases.contains("Box"):
             self.error("[N-4] Unknown type 'Box' (in " + where_ + "): the builtin Box needs a type argument.\n      FIX: write Box[T], or check the spelling of your own class name (a class named Box must be declared).")
             return
+        if self.classes.contains(t.name) and t.args.len > 0:
+            self.check_generic_class_list_option(t.name, t.args)
         mut ai = 0
         while ai < t.args.len:
             if t.args.get(ai).read().name == "void" and (t.name == "List" or t.name == "Vec" or t.name == "Dict" or t.name == "Map" or t.name == "Set" or t.name == "Option"):
@@ -13043,8 +13045,63 @@ extend Sema:
     # [G-1] Enforce generic bounds when a generic CLASS is instantiated with concrete
     # type args (Box[Cat]): each `T: Iface` constraint requires the arg bound to T to
     # satisfy the interface. arg_tys are positional, aligned with the class's generics.
+    # [G-1] A list/vec of Option or Result values is not supported. A generic class
+    # whose method uses List[T] / Vec[T] (such as BTreeMap._inorder_values) cannot
+    # take Option[..] or Result[..] as that type argument.
+    pub def _resolve_alias_name(self, n: str) -> str:
+        mut cur = n
+        mut steps = 0
+        while self.type_aliases.contains(cur) and steps < 16:
+            mut nxt = self.type_aliases.get(cur)
+            if nxt == "" or nxt == cur: break
+            cur = nxt
+            steps = steps + 1
+        return cur
+
+    pub def _emit_error_once(self, msg: str):
+        mut loc = ""
+        if self.current_file.len() > 0:
+            loc = self.current_file + ":"
+        mut full = msg
+        if self.current_line > 0:
+            full = loc + str(self.current_line) + ": " + msg
+        mut ei = 0
+        while ei < self.errors.len:
+            if self.errors.get(ei) == full: return
+            ei = ei + 1
+        self.errors.push(full)
+
+    pub def check_generic_class_list_option(self, cls_name: str, arg_tys: Vec[Pointer[AstType]]):
+        if self.infer_mode or not self.classes.contains(cls_name): return
+        mut cd = self.classes.get(cls_name)
+        mut gi = 0
+        while gi < cd.generics.len and gi < arg_tys.len:
+            mut gp = cd.generics.get(gi)
+            mut atp = arg_tys.get(gi)
+            if not _is_invalid_ptr(atp as usize):
+                mut an = self._resolve_alias_name(atp.read().name)
+                if an == "Option" or an == "Result":
+                    mut mi = 0
+                    mut reported = false
+                    while mi < cd.methods.len and not reported:
+                        mut m = cd.methods.get(mi)
+                        mut pi = 0
+                        while pi < m.params.len and not reported:
+                            mut ptp = m.params.get(pi).ty
+                            if not _is_invalid_ptr(ptp as usize):
+                                mut pt = ptp.read()
+                                if (pt.name == "mut_ref" or pt.name == "ref") and pt.args.len > 0 and not _is_invalid_ptr(pt.args.get(0) as usize):
+                                    pt = pt.args.get(0).read()
+                                if (pt.name == "List" or pt.name == "Vec") and pt.args.len > 0 and not _is_invalid_ptr(pt.args.get(0) as usize) and pt.args.get(0).read().name == gp:
+                                    self._emit_error_once("[G-1] " + cls_name + " cannot take " + an + "[..] as its type parameter " + gp + ": its method '" + m.name + "' uses List[" + gp + "], and a list of " + an + " values is not supported.\n      FIX: wrap the value in a class (`class Slot: pub v: " + an + "[..]`) and use that class instead.")
+                                    reported = true
+                            pi = pi + 1
+                        mi = mi + 1
+            gi = gi + 1
+
     pub def check_class_bounds(self, cls_name: str, arg_tys: Vec[Pointer[AstType]]):
         if not self.classes.contains(cls_name): return
+        self.check_generic_class_list_option(cls_name, arg_tys)
         mut cd = self.classes.get(cls_name)
         if not self.infer_mode and self.gen_reqs.contains("cls:" + cls_name):
             mut _gi = 0
@@ -18863,6 +18920,7 @@ extend Sema:
                                         case Expr.EIndex(_, _): ret_ty.args.push(self.build_ast_type(idx))
                                         case Expr.ETuple(_tca): self._push_tuple_targs(ret_ty, _tca)
                                         case _: pass
+                                    self.check_generic_class_list_option(gn, ret_ty.args)
                                 elif self.enums.contains(gn):
                                     ret_ty = AstType.init(gn)
                                 elif self.resolve(gn).kind != SymbolKind.SVariable:
@@ -19063,6 +19121,7 @@ extend Sema:
                                                     case Expr.EIndex(_, _): ret_ty.args.push(self.build_ast_type(idx2))
                                                     case Expr.ETuple(_tcb): self._push_tuple_targs(ret_ty, _tcb)
                                                     case _: pass
+                                                self.check_generic_class_list_option(gn2, ret_ty.args)
                                         case _: pass
                             case _: pass
                     case _: pass

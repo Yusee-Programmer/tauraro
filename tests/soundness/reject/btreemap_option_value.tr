@@ -1,0 +1,8 @@
+# EXPECT: [G-1]
+# EXPECT-TEXT: BTreeMap cannot take Option[..]
+# BTreeMap._inorder_values takes mut ref Vec[V], so Option values are rejected by --check.
+from std.collections.btree import BTreeMap
+
+def main() -> int:
+    mut m: BTreeMap[int, Option[int]] = BTreeMap[int, Option[int]]()
+    return 0

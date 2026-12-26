@@ -1,0 +1,13 @@
+# EXPECT: [G-1]
+# EXPECT-TEXT: cannot take Option[..]
+# A generic class whose method uses List[T] cannot be instantiated with Option[..]; caught by --check.
+class Box[T]:
+    pub x: int
+
+    def fill(self, out: mut ref List[T]):
+        pass
+
+def main() -> int:
+    mut b = Box[Option[int]](1)
+    print(b.x)
+    return 0
