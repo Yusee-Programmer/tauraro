@@ -281,3 +281,4 @@ tests/regression/ret_call_str_local.tr
 tests/regression/ret_value_type_method_recv.tr
 tests/regression/option_fresh_arg_release.tr
 tests/regression/result_ctor_arg_release.tr
+tests/regression/52_54_str_collections.tr

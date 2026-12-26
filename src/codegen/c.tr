@@ -10582,6 +10582,12 @@ pub class CGenerator:
                     self.wrap_obj_names.push(_uf)
                     self.wrap_obj_drops.push("@raw:{ " + self._uf_drop_code(_uf, _uft.name) + " }")
                     obj = box_hirexpr(HirExpr.EIdent(_uf, _uft, false))
+                elif _uft as usize != 0 as usize and _uft.name == "StringObj" and method == "as_str" and self._uf_fresh_any(obj, "StringObj"):
+                    mut _uf = "_uf" + self.next_temp()
+                    self.wrap_temp_decls.push(self.type_to_c(_uft) + " " + _uf + " = (" + self.gen_expr(obj) + ")")
+                    self.wrap_obj_names.push(_uf)
+                    self.wrap_obj_drops.push("@raw:{ if (" + _uf + ") { if (" + _uf + "->data) _tr_free(" + _uf + "->data); _tr_free(" + _uf + "); } }")
+                    obj = box_hirexpr(HirExpr.EIdent(_uf, _uft, false))
         # `obj.items.free()` on a collection FIELD releases the field's reference and clears the
         # field, so the owner's drop (or the next store, which releases the displaced value) does
         # not release it a second time.
@@ -15063,7 +15069,7 @@ pub class CGenerator:
                             mut _pcv = _safe_c_varname(n)
                             if self.str_local_names.contains(n) and perceus_drops_place(self.cur_perceus_fn, n):
                                 self.p_register(n, "_tr_str_release(" + _pcv + ");")
-                            elif c_ty == "__auto_type" and init_s.starts_with("_tr_trstr_join("):
+                            elif c_ty == "__auto_type" and (init_s.starts_with("_tr_trstr_join(") or (init_s.starts_with("({ List_TrStr* _sjl") and _tr_str_contains(init_s, "_tr_trstr_join("))):
                                 self.p_register(n, "_tr_str_release(" + _pcv + ");")
                             elif (c_ty == "Result" or (c_ty == "__auto_type" and (ty.name == "Result" or hir_expr_type(v).name == "Result" or _tr_str_contains(init_s, "((Result(*)")))):
                                 if self.coll_local_sfx.contains("@res:" + n) and perceus_drops_place(self.cur_perceus_fn, n):
