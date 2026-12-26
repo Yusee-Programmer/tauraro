@@ -16,6 +16,10 @@ there is no deprecation period.
 
 ### Fixed
 - Threads: an `UnsafeSendable` instance passed to `Thread.spawn` (or `ThreadPool`/`AsyncPool.spawn`) through a parameter such as `self` now gets the worker's own reference, released when the worker returns. Dropping the object while its thread still ran was a use-after-free; std's `Scheduler` dropped without `stop()` hit it. Its dispatch thread now keeps the scheduler alive until `stop()`.
+- A local list of str or numbers is now released when its elements were only passed to other functions (`f(xs[0])`), including inside the returned expression.
+- A method called on an element of a freshly built list (`c.tints(1)[0].luminance()`) releases the list.
+- A temporary object used as the receiver of a method returning a tuple of numbers is released.
+- `Color.parse` (std.color) no longer leaks the normalised input and token list.
 - Appending a method result that is a class object to a list (`line.append(self.cell_at(r, c))`) no longer takes a second reference that was never dropped.
 - `Cell.as_datetime` (std.encoding.xlsx) no longer leaks its intermediate value.
 - Leak: a list of scalars passed to a function that stores a copy of it (`s.window = window.clone()`) was never released by the caller. `tests/regression/scalar_list_clone_borrow.tr`.

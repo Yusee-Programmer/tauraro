@@ -10259,6 +10259,14 @@ pub class CGenerator:
         # a `throws` method's Result is built at its return: its Ok / Err payloads are references of their own
         if n == "Result" and t.args.len == 2:
             return self._result_independent_of_recv(t.args.get(0).read()) and self._result_independent_of_recv(t.args.get(1).read())
+        # a tuple of scalars (`Color.parse(s).to_hsl()`) holds nothing of the receiver
+        if (n == "Tuple" or n == "tuple") and t.args.len > 0:
+            mut _ti = 0
+            while _ti < t.args.len:
+                mut _sn = self.resolve_generic_prim(t.args.get(_ti).read().name)
+                if not (_sn == "bool" or _sn == "char" or _sn == "int" or _is_int_type(_sn) or _is_float_type(_sn)): return false
+                _ti = _ti + 1
+            return true
         return self.is_heap_class_tn(self.resolve_generic_tyname(n))
 
     pub def gen_method_call(self, obj_in: Pointer[HirExpr], method: str, args_in: Vec[Pointer[HirExpr]], call_ty: AstType) -> str:
@@ -10340,6 +10348,10 @@ pub class CGenerator:
         if call_ty.name == "Result" and call_ty.args.len == 2 and self._is_builtin_coll_tn(call_ty.args.get(0).read().name):
             mut _fcr_tk = hir_expr_type(obj).name + "." + method
             _fresh_coll_res = self.coll_fresh.contains(_fcr_tk) and self.coll_fresh.get(_fcr_tk) and self._result_independent_of_recv(call_ty.args.get(1).read())
+        # `make_list()[i].m()`: a method of an element of a fresh list, whose result cannot borrow from it
+        mut _el_cls = hir_expr_type(obj).name
+        if method != "free" and self.classes.contains(_el_cls) and self.is_heap_class_tn(_el_cls) and self._result_independent_of_recv(call_ty):
+            obj = self._hoist_elem_list(obj)
         if self._is_fresh_obj_expr(obj) and (_fresh_coll_res or self._result_independent_of_recv(call_ty) or (call_ty.name == "Option" and self.opt_owned.contains(hir_expr_type(obj).name + "." + method) and self.opt_owned.get(hir_expr_type(obj).name + "." + method))):
             obj = self.order_operand(obj, true)
         elif self._is_builtin_coll_tn(hir_expr_type(obj).name) and self._coll_expr_fresh(obj) and self.coll_desc(hir_expr_type(obj)) != "":

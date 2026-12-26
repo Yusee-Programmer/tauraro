@@ -1,0 +1,42 @@
+# A method called on an element of a freshly built list releases the list; what
+# the method returned stays valid (including `self` and fields of the element).
+class Item:
+    pub name: str
+    pub tag: List[str]
+    pub def init(name: str) -> Item:
+        mut it = Item()
+        it.name = name
+        it.tag = [name + "-tag-long-enough-to-allocate"]
+        return it
+    pub def me(self) -> Item:
+        return self
+    pub def title(self) -> str:
+        return self.name
+    pub def size(self) -> int:
+        return self.name.len()
+    pub def keep(self, out: List[Item]):
+        out.append(self)
+    pub def parts(self) -> (int, float):
+        return (self.name.len(), 1.5)
+
+def make(n: int) -> List[Item]:
+    mut out: List[Item] = []
+    for i in range(n): out.append(Item.init("item-number-" + str(i)))
+    return out
+
+def main():
+    mut kept: List[Item] = []
+    mut a = make(3)[1].me()
+    mut t = make(3)[2].title()
+    print(make(2)[0].size())
+    make(2)[1].keep(kept)
+    print(make(2)[0].me().title())
+    mut n, f = Item.init("tuple-" + str(1)).parts()
+    mut churn = make(5)
+    print(a.name)
+    print(a.tag[0])
+    print(t)
+    print(kept[0].tag[0])
+    print(n)
+    print(f)
+    print(churn.len())

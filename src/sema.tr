@@ -11323,6 +11323,38 @@ extend Sema:
             i = i + 1
         return seen
 
+    # A user call yielding a class instance whose arguments mention `nm` only inside float expressions that do
+    # not themselves hand `nm` on: a float cannot carry a reference.
+    pub def _ret_call_float_reads(self, rv: Pointer[HirExpr], nm: str) -> bool:
+        if rv as usize == 0 as usize or _is_invalid_ptr(rv as usize): return false
+        mut args = Vec[Pointer[HirExpr]].init(0)
+        match rv.read():
+            case HirExpr.ECall(callee, a1, _):
+                match callee.read():
+                    case HirExpr.EIdent(cn, _, _):
+                        # the implicit `Ok(..)` of a `throws` function
+                        if cn == "Ok" and a1.len == 1: return self._ret_call_float_reads(a1.get(0), nm)
+                        if not (self.fn_defs.contains(cn) or self.classes.contains(cn)) or self.is_local_var(cn): return false
+                    case _: return false
+                args = a1
+            case HirExpr.EMethodCall(obj, _, a2, _):
+                match obj.read():
+                    case HirExpr.EIdent(on, _, _):
+                        if not self.classes.contains(on) or self.is_local_var(on): return false
+                    case _: return false
+                args = a2
+            case _: return false
+        mut seen = false
+        mut i = 0
+        while i < args.len:
+            if self._pc_refs(args.get(i), nm):
+                mut tn = hir_expr_type(args.get(i)).name
+                if not (tn == "float" or tn == "f64" or tn == "f32"): return false
+                if self._param_consumed_in_expr(nm, args.get(i)): return false
+                seen = true
+            i = i + 1
+        return seen
+
     # A user call that mentions the Result local `nm` only as a whole argument `nm.ok` / `nm.err` with a `str` or
     # plain refcounted class payload (every store of such a value takes a reference of its own).
     pub def _ret_call_result_payload(self, rv: Pointer[HirExpr], nm: str) -> bool:
@@ -12105,6 +12137,8 @@ extend Sema:
                 if self.pc_coll_mode and self._ret_call_borrows_in_mode(e, pname): return false
                 # `return C.failure(r.err, ..)`: only a payload of the Result is handed on, with a reference of its own
                 if self.pc_coll_mode and self._ret_call_result_payload(e, pname): return false
+                # `return Color.rgb(f(toks[0]), f(toks[1]))`: only floats computed from the local reach the call
+                if self.pc_coll_mode and self._ret_call_float_reads(e, pname): return false
                 if not self.pc_strict and self._ret_fresh_value_call_borrows(e, pname): return false
                 return self._pc_refs(e, pname)
             case HirStmt.SRaise(e):

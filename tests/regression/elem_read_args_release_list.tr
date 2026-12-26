@@ -1,0 +1,59 @@
+# A local list whose str / float elements are passed to other functions is
+# still released by its owner, and whatever those functions kept stays valid.
+class Box:
+    pub name: str
+    pub score: float
+    pub def init(name: str) -> Box:
+        mut b = Box()
+        b.name = name
+        b.score = 0.0
+        return b
+    pub def make(a: float, b: float) -> Box:
+        mut x = Box.init("made")
+        x.score = a + b
+        return x
+
+def keep(t: str, out: List[str]):
+    out.append(t)
+
+def keep_key(t: str, d: Dict[str, str]):
+    d[t] = t
+
+def echo(t: str) -> str:
+    return t
+
+def width(t: str) throws str -> float:
+    if t.len() == 0: raise("empty")
+    return t.len() as float
+
+def build(toks: List[str]) throws str -> Box:
+    if toks.len() < 2: raise("short")
+    return Box.make(width(toks[0])? / 2.0, width(toks[1])?)
+
+def mk(s: str) -> List[str]:
+    mut out: List[str] = []
+    out.append(s + "-first-long-enough-to-allocate")
+    out.append(s + "-second-long-enough-to-allocate")
+    return out
+
+def parse(s: str) throws str -> Box:
+    mut toks = mk(s)
+    return build(toks)
+
+def fill(out: List[str], d: Dict[str, str]) -> Box:
+    mut toks = mk("t" + str(1))
+    keep(toks[0], out)
+    keep_key(toks[1], d)
+    return Box.init(echo(toks[1]))
+
+def main():
+    mut out: List[str] = []
+    mut d: Dict[str, str] = {}
+    mut b = fill(out, d)
+    mut again = mk("zzzzzzzz")
+    print(out[0])
+    print(d["t1-second-long-enough-to-allocate"])
+    print(b.name)
+    mut r = parse("q" + str(2))
+    if r.is_ok: print(r.ok.score)
+    print(again.len())

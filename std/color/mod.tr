@@ -480,16 +480,20 @@ extend Color:
     pub def parse(text: str) throws str -> Color:
         mut s = Str.to_lower(Str.trim(text))
         if s.len() == 0: raise("color: empty string")
-        if Str.char_at(s, 0) == 35: return Color.from_hex(s)
+        if Str.char_at(s, 0) == 35:
+            mut hc = Color.from_hex(s)?
+            return hc
         mut lp = Str.index_of(s, "(")
         if lp < 0:
             mut nm: Result[Color, str] = Color.named(s)
             if nm.is_ok: return nm.ok
-            return Color.from_hex(s)
+            mut hx = Color.from_hex(s)?
+            return hx
         if Str.char_at(s, s.len() - 1) != 41: raise("color: missing ')' in '" + text + "'")
         mut fname = Str.trim(Str.slice(s, 0, lp))
         mut toks = _tokens(Str.slice(s, lp + 1, s.len() - 1))
-        return _parse_function(fname, toks, text)
+        mut parsed = _parse_function(fname, toks, text)?
+        return parsed
 
     # --- alpha and compositing
     pub def with_alpha(self, a: float) -> Color:

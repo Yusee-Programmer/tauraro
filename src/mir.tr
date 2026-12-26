@@ -3194,6 +3194,52 @@ extend MirSummary:
         s.owned_ret_count = 0
         return s
 
+# `nm[ix]` where `nm` is a list of str / scalars and `ix` does not mention `nm`.
+def _mir_is_value_elem_read(e: Pointer[HirExpr], nm: str) -> bool:
+    if e as usize == 0 as usize: return false
+    match e.read():
+        case HirExpr.EIndex(o, ix, ety):
+            mut en = ety.name
+            if not (en == "str" or en == "int" or en == "float" or en == "bool" or en == "char"): return false
+            match o.read():
+                case HirExpr.EIdent(on, oty, _):
+                    if on != nm or not (oty.name == "List" or oty.name == "Vec"): return false
+                case _: return false
+            mut iu = Vec[str].init(2)
+            collect_uses_ex(ix, iu, true)
+            return not set_contains(iu, nm)
+        case _: return false
+
+# Every mention of `nm` in `e` is a str / scalar element read or `nm.len()`: the value of `e` cannot
+# hold the collection itself. Any other form that mentions it answers false.
+def _mir_only_value_reads(e: Pointer[HirExpr], nm: str) -> bool:
+    if e as usize == 0 as usize: return true
+    mut u = Vec[str].init(4)
+    collect_uses_ex(e, u, true)
+    if not set_contains(u, nm): return true
+    if _mir_is_value_elem_read(e, nm): return true
+    match e.read():
+        case HirExpr.ECall(callee, args, _):
+            mut i = 0
+            while i < args.len:
+                if not _mir_only_value_reads(args.get(i), nm): return false
+                i = i + 1
+            return _mir_only_value_reads(callee, nm)
+        case HirExpr.EMethodCall(obj, m, args, _):
+            mut i = 0
+            while i < args.len:
+                if not _mir_only_value_reads(args.get(i), nm): return false
+                i = i + 1
+            match obj.read():
+                case HirExpr.EIdent(on, oty, _):
+                    if on == nm: return m == "len" and args.len == 0 and (oty.name == "List" or oty.name == "Vec")
+                case _: pass
+            return _mir_only_value_reads(obj, nm)
+        case HirExpr.EBinOp(_, l, r, _): return _mir_only_value_reads(l, nm) and _mir_only_value_reads(r, nm)
+        case HirExpr.EUnaryOp(_, x, _): return _mir_only_value_reads(x, nm)
+        case HirExpr.ETryExpr(x, _): return _mir_only_value_reads(x, nm)
+        case _: return false
+
 def _mir_expr_consumes_name(e: Pointer[HirExpr], nm: str, consumes: Map[str, bool]) -> bool:
     if e as usize == 0 as usize: return false
     match e.read():
@@ -3209,6 +3255,10 @@ def _mir_expr_consumes_name(e: Pointer[HirExpr], nm: str, consumes: Map[str, boo
                 mut arg = args.get(ai)
                 mut arg_uses = Vec[str].init(4)
                 collect_uses_ex(arg, arg_uses, true)
+                # `f(xs[i])`, `f(g(xs[0]) / 2.0)`: only str / scalar values of `xs` reach the callee, not `xs`
+                if set_contains(arg_uses, nm) and _mir_only_value_reads(arg, nm):
+                    ai = ai + 1
+                    continue
                 if set_contains(arg_uses, nm):
                     mut ck = cname + "#" + ai.to_str()
                     if cname == "" or not consumes.contains(ck) or consumes.get(ck):
@@ -3304,7 +3354,7 @@ def _mir_fn_consumes_param(f: MirFunction, pname: str, consumes: Map[str, bool])
                 if rv as usize != 0 as usize:
                     mut ru = Vec[str].init(4)
                     collect_uses_ex(rv, ru, true)
-                    if set_contains(ru, pname): return true
+                    if set_contains(ru, pname) and not _mir_only_value_reads(rv, pname): return true
             case MirTerm.TRaise(rv):
                 if rv as usize != 0 as usize:
                     mut ru = Vec[str].init(4)

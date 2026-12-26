@@ -267,3 +267,6 @@ tests/lang/125_fft.tr
 tests/regression/scalar_list_clone_borrow.tr
 tests/lang/139_xlsx.tr
 tests/regression/append_method_result_obj.tr
+tests/lang/137_qr_color.tr
+tests/regression/temp_list_elem_method.tr
+tests/regression/elem_read_args_release_list.tr
