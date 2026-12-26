@@ -230,11 +230,20 @@ def _roll(x: ref List[float], shift: int, width: int) -> List[float]:
     return out
 
 # Move the zero-frequency bin to the centre (real values, like numpy.fft.fftshift).
-pub def fftshift(x: List[float]) -> List[float]: return _roll(x, len(x) / 2, 1)
-pub def ifftshift(x: List[float]) -> List[float]: return _roll(x, 0 - (len(x) / 2), 1)
+# (each binds the result first, so the caller keeps ownership of the argument)
+pub def fftshift(x: List[float]) -> List[float]:
+    mut out = _roll(x, len(x) / 2, 1)
+    return out
+pub def ifftshift(x: List[float]) -> List[float]:
+    mut out = _roll(x, 0 - (len(x) / 2), 1)
+    return out
 # The same for interleaved complex data.
-pub def fftshift_complex(z: List[float]) -> List[float]: return _roll(z, len(z) / 4, 2)
-pub def ifftshift_complex(z: List[float]) -> List[float]: return _roll(z, 0 - (len(z) / 4), 2)
+pub def fftshift_complex(z: List[float]) -> List[float]:
+    mut out = _roll(z, len(z) / 4, 2)
+    return out
+pub def ifftshift_complex(z: List[float]) -> List[float]:
+    mut out = _roll(z, 0 - (len(z) / 4), 2)
+    return out
 
 # ── one-shot transforms (per-thread plan cache) ─────────────────────────────
 
@@ -379,8 +388,14 @@ extend FftPlan:
             # SAFETY: FFI call; every Pointer argument is a live buffer / str of at least the length passed with it.
             trc_fft_c2c(self.handle, ip, ip, inv, scale)
 
-    pub def forward(self, z: List[float]) throws str -> List[float]: return self.execute(z, false, 1.0)?
-    pub def inverse(self, z: List[float]) throws str -> List[float]: return self.execute(z, true, 1.0 / (self.n as float))?
+    pub def forward(self, z: List[float]) throws str -> List[float]:
+        # bound first, so callers keep ownership of `z` (`return self.execute(..)?` kept it)
+        mut out = self.execute(z, false, 1.0)?
+        return out
+    pub def inverse(self, z: List[float]) throws str -> List[float]:
+        # bound first, so callers keep ownership of `z` (`return self.execute(..)?` kept it)
+        mut out = self.execute(z, true, 1.0 / (self.n as float))?
+        return out
 
     # Released automatically when the last reference goes away; dispose() is idempotent, so an
     # explicit early dispose() followed by this is safe.

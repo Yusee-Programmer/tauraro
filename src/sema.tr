@@ -12133,6 +12133,8 @@ extend Sema:
                     # `z.rule = Rule.parse(data)?` / `z.f = make(data)`: the stored value is the call's own owned result;
                     # only the call's own handling of the argument decides whether `data` is handed on.
                     if self._pc_owned_call_result(val): return self._param_consumed_in_expr(pname, val)
+                    # `s.window = window.clone()` of a list of scalars stores an independent copy
+                    if self._pc_scalar_list_clone(val, pname): return false
                     return true   # store into field/index
                 if self.pc_alias_consumes and self._pc_is_ident(val, pname): return true      # `other = pname`: ownership moves to `other`
                 return self._param_consumed_in_expr(pname, val)
@@ -12176,6 +12178,17 @@ extend Sema:
                     if self._param_consumed_in_block(pname, catches.get(ci).read().body): return true
                     ci = ci + 1
                 return false
+            case _: return false
+
+    # `pname.clone()` / `pname.copy()` where `pname` is a list of pure scalars: the result shares nothing with it.
+    pub def _pc_scalar_list_clone(self, val: Pointer[HirExpr], pname: str) -> bool:
+        if val as usize == 0 as usize or _is_invalid_ptr(val as usize): return false
+        match val.read():
+            case HirExpr.EMethodCall(obj, m, args, _):
+                if (m != "clone" and m != "copy") or args.len != 0 or not self._pc_is_ident(obj, pname): return false
+                mut ot = hir_expr_type(obj)
+                if ot as usize == 0 as usize or not (ot.name == "List" or ot.name == "Vec") or ot.args.len != 1: return false
+                return self._is_pure_scalar(ot.args.get(0).read().name)
             case _: return false
 
     # A call of a user function / static method (optionally under `?`) whose result is an owned `str` or

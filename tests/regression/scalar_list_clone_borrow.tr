@@ -1,0 +1,22 @@
+# `s.window = window.clone()` of a list of scalars made `window` count as kept, so a fresh list
+# passed to it was never released.
+class S:
+    pub w: List[float]
+    pub n: List[int]
+
+def mk() -> List[float]:
+    return [5.0, 6.0]
+
+def keep(window: List[float], counts: List[int]) -> S:
+    mut s = S()
+    s.w = window.clone()
+    s.n = counts.copy()
+    return s
+
+def main():
+    mut c: List[int] = [1, 2]
+    mut a: S = keep(mk(), c)
+    mut b: S = keep(mk(), [3])
+    c.append(9)
+    print(a.w[1] + b.w[0])
+    print(a.n.len() + b.n[0])

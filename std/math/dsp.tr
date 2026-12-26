@@ -209,12 +209,18 @@ pub def convolve_method(a: List[float], b: List[float], mode: str, method: str) 
     if method == "direct": m = 1
     elif method == "fft": m = 2
     elif method != "auto": raise(f"convolve: unknown method '{method}' (use auto, direct or fft)")
+    # checked before the product is computed, so the error path holds nothing
+    if mode != "full" and mode != "same" and mode != "valid": raise(f"convolve: unknown mode '{mode}' (use full, same or valid)")
     mut full = _conv_full(a, b, m)?
-    return _conv_mode(full, len(a), len(b), mode)?
+    if mode == "full": return full
+    # bound first, so `full` is released (`return _conv_mode(full, ..)?` keeps it)
+    mut part = _conv_mode(full, len(a), len(b), mode)?
+    return part
 
 # Linear convolution (numpy.convolve modes). FFT-based when that is cheaper.
 pub def convolve(a: List[float], b: List[float], mode: str) throws str -> List[float]:
-    return convolve_method(a, b, mode, "auto")?
+    mut out = convolve_method(a, b, mode, "auto")?
+    return out
 
 pub def reversed_floats(x: List[float]) -> List[float]:
     mut out = fft_zeros(len(x))
@@ -298,7 +304,8 @@ pub def filtfilt_pad(b: ref List[float], a: ref List[float], x: List[float], pad
 
 # filtfilt with SciPy's default padlen = 3 * max(len(a), len(b)).
 pub def filtfilt(b: List[float], a: List[float], x: List[float]) throws str -> List[float]:
-    return filtfilt_pad(b, a, x, 3 * (_state_len(b, a) + 1))?
+    mut y = filtfilt_pad(b, a, x, 3 * (_state_len(b, a) + 1))?
+    return y
 
 # Complex frequency response of b/a at `n` frequencies 0, fs/(2n), ...
 # (scipy.signal.freqz(b, a, worN=n, fs=fs)).
@@ -424,23 +431,30 @@ pub def firwin_window(numtaps: int, cutoffs: List[float], pass_zero: bool, fs: f
 # firwin with a named window ("hamming" is SciPy's default).
 pub def firwin(numtaps: int, cutoffs: List[float], pass_zero: bool, fs: float, window: str) throws str -> List[float]:
     mut w = get_window(window, numtaps, true)?
-    return firwin_window(numtaps, cutoffs, pass_zero, fs, w)?
+    # not `?`: its error exit would keep the window `w`
+    mut r: Result[List[float], str] = firwin_window(numtaps, cutoffs, pass_zero, fs, w)
+    if r.is_err: raise(r.err)
+    return r.ok
 
 pub def fir_lowpass(numtaps: int, cutoff: float, fs: float) throws str -> List[float]:
     mut c: List[float] = [cutoff]
-    return firwin(numtaps, c, true, fs, "hamming")?
+    mut taps = firwin(numtaps, c, true, fs, "hamming")?
+    return taps
 
 pub def fir_highpass(numtaps: int, cutoff: float, fs: float) throws str -> List[float]:
     mut c: List[float] = [cutoff]
-    return firwin(numtaps, c, false, fs, "hamming")?
+    mut taps = firwin(numtaps, c, false, fs, "hamming")?
+    return taps
 
 pub def fir_bandpass(numtaps: int, low: float, high: float, fs: float) throws str -> List[float]:
     mut c: List[float] = [low, high]
-    return firwin(numtaps, c, false, fs, "hamming")?
+    mut taps = firwin(numtaps, c, false, fs, "hamming")?
+    return taps
 
 pub def fir_bandstop(numtaps: int, low: float, high: float, fs: float) throws str -> List[float]:
     mut c: List[float] = [low, high]
-    return firwin(numtaps, c, true, fs, "hamming")?
+    mut taps = firwin(numtaps, c, true, fs, "hamming")?
+    return taps
 
 # ── RBJ biquads ─────────────────────────────────────────────────────────────
 
@@ -548,7 +562,9 @@ extend Biquad:
     pub def filtfilt(self, x: List[float]) throws str -> List[float]:
         mut b = self.coeffs_b()
         mut a = self.coeffs_a()
-        return filtfilt(b, a, x)?
+        # bound first, so `b` and `a` are released (`return filtfilt(b, a, x)?` keeps them)
+        mut y = filtfilt(b, a, x)?
+        return y
 
     # Streaming: filter one block, carrying state between calls.
     pub def process(self, x: List[float]) -> List[float]:

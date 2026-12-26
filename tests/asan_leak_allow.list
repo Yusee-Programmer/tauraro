@@ -16,7 +16,6 @@
 # wrapper temporaries) and 35_ini (discarded owned results; class locals read by a returned call).
 # A test must NOT be added here to hide a regression in a clean test: the clean set is
 # tests/asan_clean.list and is gated in CI.  Remove a line when its test becomes leak-free.
-125_fft
 135_proxy
 137_qr_color
 139_xlsx
