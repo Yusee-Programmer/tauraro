@@ -963,7 +963,19 @@ static inline void* _tr_fl_get(size_t n) {
     if (p) { f->head[c] = *(void**)p; f->n[c]--; f->total -= ((size_t)c << 4); }
     return p;
 }
+static inline int _tr_fl_put_sz(void* p, size_t n) {
+    if (n > _TR_FL_MAXREQ) return 0;
+    unsigned c = _tr_fl_req_cls(n);
+    if (c >= _TR_FL_NCLS) return 0;
+    _TrFl* f = &_tr_fl_tls;
+    if (__builtin_expect(f->state != 1, 0) && !_tr_fl_start(f)) return 0;
+    size_t csz = (size_t)c << 4;
+    if (f->n[c] * csz >= _TR_FL_BUDGET || f->total + csz > _TR_FL_TOTAL_BUDGET) return 0;
+    *(void**)p = f->head[c]; f->head[c] = p; f->n[c]++; f->total += csz;
+    return 1;
+}
 static inline void _tr_rz_free(void* p) { if (!_tr_fl_put(p)) free(p); }
+static inline void _tr_rz_free_sz(void* p, size_t n) { if (!_tr_fl_put_sz(p, n)) free(p); }
 /* calloc(1, n) semantics. Small requests skip calloc (no tcache) for malloc + memset. */
 static inline void* _tr_rz_zalloc(size_t n) {
     void* p = _tr_fl_get(n);
@@ -978,6 +990,7 @@ static inline void* _tr_rz_alloc(size_t n) {
 }
 #else
 #  define _tr_rz_free(p)    TAURARO_FREE(p)
+#  define _tr_rz_free_sz(p, n) TAURARO_FREE(p)
 #  define _tr_rz_zalloc(n)  TAURARO_CALLOC(1, (n))
 #  define _tr_rz_alloc(n)   TAURARO_ALLOC(n)
 #endif
@@ -1256,7 +1269,7 @@ typedef void (*_TrTraceVisit)(void* ctx, void* child, int kind);   /* kind 0 = o
 /* Lazy cycle-collector registration: a generated trace stores the child's type info here right before
  * it visits that child, and the collector's visitor takes it (reads and clears). Codegen emits the
  * store only where the collector is compiled in (_TR_CC). Nothing else reads it. */
-extern const struct TrTypeInfo;
+struct TrTypeInfo;
 #if defined(__GNUC__) || defined(__clang__)
 static __thread const struct TrTypeInfo* _tr_cc_child_ti;
 #  define _TR_CC_CHILD_TI(t) (_tr_cc_child_ti = (t))
@@ -1609,11 +1622,15 @@ static inline TrStr _tr_str_lit_passthrough(TrStr s) { return s; }
  * call (concat/repeat/join/etc.) but keep `.data` independently valid. */
 static inline TrStr _tr_str_new(size_t len) {
     TrStr t;
-    t.data = (char*)_tr_checked_alloc(len + 1);
-    t.data[len] = '\0';
+    char* d = (char*)_tr_rz_alloc(len + 1);
+    if (__builtin_expect(!d, 0)) _TR_OOM_ABORT();
+    d[len] = '\0';
+    t.data = d;
     t.len = len;
-    t.rc = (long*)_tr_checked_alloc(sizeof(long));
-    *t.rc = 1;
+    long* r = (long*)_tr_rz_alloc(sizeof(long));
+    if (__builtin_expect(!r, 0)) _TR_OOM_ABORT();
+    *r = 1;
+    t.rc = r;
     _TR_MEMCOUNT_STR_INC();
     return t;
 }
@@ -1627,8 +1644,8 @@ static inline void _tr_str_release(TrStr s) {
     if (s.rc) {
         if (_TR_RC_DEC1((size_t*)s.rc) == 0) {
             _TR_MEMCOUNT_STR_DEC();
-            _tr_free(s.data);
-            _tr_free((void*)s.rc);
+            _tr_rz_free(s.data);
+            _tr_rz_free_sz((void*)s.rc, sizeof(long));
         }
     }
 }
@@ -3380,73 +3397,376 @@ _TR_XLINK void _tr_threadpool_free(_TrThreadPool* p)      { if(p)TAURARO_FREE(p)
 
 #else /* POSIX ─────────────────────────────────────────────────────────── */
 
+typedef struct { _Atomic size_t seq; long long val; char _pad[48]; } _TrChanSlot;
 typedef struct {
-    long long* buf; long long head,tail,count,cap; volatile int closed;
+    long long* buf; long long head, tail, count, cap;
+    _TrChanSlot* slots; size_t mask; int is_pow2;
+    _Atomic int closed;
+    _Atomic int waiters_empty, waiters_full;
+    _Alignas(64) _Atomic size_t v_tail;
+    _Alignas(64) _Atomic size_t v_head;
     pthread_mutex_t mu; pthread_cond_t not_empty, not_full;
 } _TrChan;
+
+static inline void _tr_cpu_pause(void) {
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__)
+    __builtin_ia32_pause();
+#elif defined(__aarch64__) || defined(__arm__)
+    __asm__ __volatile__("yield");
+#endif
+}
+static inline bool _tr_chan_v_try_send(_TrChan* c, long long val) {
+    size_t pos = atomic_load_explicit(&c->v_tail, memory_order_relaxed);
+    for (;;) {
+        _TrChanSlot* s = &c->slots[pos & c->mask];
+        size_t seq = atomic_load_explicit(&s->seq, memory_order_acquire);
+        intptr_t diff = (intptr_t)seq - (intptr_t)pos;
+        if (diff == 0) {
+            if (atomic_compare_exchange_weak_explicit(&c->v_tail, &pos, pos + 1,
+                    memory_order_relaxed, memory_order_relaxed)) {
+                s->val = val;
+                atomic_store_explicit(&s->seq, pos + 1, memory_order_seq_cst);
+                return true;
+            }
+        } else if (diff < 0) {
+            return false;
+        } else {
+            pos = atomic_load_explicit(&c->v_tail, memory_order_relaxed);
+        }
+    }
+}
+static inline bool _tr_chan_v_try_recv(_TrChan* c, long long* out) {
+    size_t pos = atomic_load_explicit(&c->v_head, memory_order_relaxed);
+    for (;;) {
+        _TrChanSlot* s = &c->slots[pos & c->mask];
+        size_t seq = atomic_load_explicit(&s->seq, memory_order_acquire);
+        intptr_t diff = (intptr_t)seq - (intptr_t)(pos + 1);
+        if (diff == 0) {
+            if (atomic_compare_exchange_weak_explicit(&c->v_head, &pos, pos + 1,
+                    memory_order_relaxed, memory_order_relaxed)) {
+                *out = s->val;
+                atomic_store_explicit(&s->seq, pos + c->mask + 1, memory_order_seq_cst);
+                return true;
+            }
+        } else if (diff < 0) {
+            return false;
+        } else {
+            pos = atomic_load_explicit(&c->v_head, memory_order_relaxed);
+        }
+    }
+}
+static inline void _tr_chan_wake_recv(_TrChan* c) {
+    if (__builtin_expect(atomic_load_explicit(&c->waiters_empty, memory_order_relaxed) > 0, 0)) {
+        pthread_mutex_lock(&c->mu);
+        if (atomic_load_explicit(&c->waiters_empty, memory_order_relaxed) > 0)
+            pthread_cond_signal(&c->not_empty);
+        pthread_mutex_unlock(&c->mu);
+    }
+}
+static inline void _tr_chan_wake_send(_TrChan* c) {
+    if (__builtin_expect(atomic_load_explicit(&c->waiters_full, memory_order_relaxed) > 0, 0)) {
+        pthread_mutex_lock(&c->mu);
+        if (atomic_load_explicit(&c->waiters_full, memory_order_relaxed) > 0)
+            pthread_cond_signal(&c->not_full);
+        pthread_mutex_unlock(&c->mu);
+    }
+}
 _TR_XLINK _TrChan* _tr_chan_new(long long cap) {
-    if(cap<1)cap=1; _TrChan* c=(_TrChan*)calloc(1,sizeof(_TrChan));
-    c->buf=(long long*)TAURARO_CALLOC((size_t)cap,sizeof(long long)); c->cap=cap; _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC();
-    pthread_mutex_init(&c->mu,NULL); pthread_cond_init(&c->not_empty,NULL); pthread_cond_init(&c->not_full,NULL); return c;
+    if (cap < 1) cap = 1;
+    _TrChan* c = (_TrChan*)calloc(1, sizeof(_TrChan));
+    c->cap = cap;
+    _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC();
+    if (((unsigned long long)cap & ((unsigned long long)cap - 1ULL)) == 0ULL && cap >= 2) {
+        c->is_pow2 = 1;
+        c->mask = (size_t)cap - 1;
+        c->slots = (_TrChanSlot*)TAURARO_CALLOC((size_t)cap, sizeof(_TrChanSlot));
+        for (size_t i = 0; i < (size_t)cap; i++) atomic_init(&c->slots[i].seq, i);
+    } else {
+        c->buf = (long long*)TAURARO_CALLOC((size_t)cap, sizeof(long long));
+    }
+    atomic_init(&c->closed, 0);
+    atomic_init(&c->waiters_empty, 0);
+    atomic_init(&c->waiters_full, 0);
+    atomic_init(&c->v_tail, 0);
+    atomic_init(&c->v_head, 0);
+    pthread_mutex_init(&c->mu, NULL);
+    pthread_cond_init(&c->not_empty, NULL);
+    pthread_cond_init(&c->not_full, NULL);
+    return c;
 }
 _TR_XLINK void _tr_chan_send(_TrChan* c, long long val) {
+    if (c->is_pow2) {
+        for (;;) {
+            if (atomic_load_explicit(&c->closed, memory_order_acquire)) return;
+            if (_tr_chan_v_try_send(c, val)) { _tr_chan_wake_recv(c); return; }
+            for (int sp = 0; sp < 256; sp++) {
+                _tr_cpu_pause();
+                if (atomic_load_explicit(&c->closed, memory_order_acquire)) return;
+                if (_tr_chan_v_try_send(c, val)) { _tr_chan_wake_recv(c); return; }
+            }
+            pthread_mutex_lock(&c->mu);
+            atomic_fetch_add_explicit(&c->waiters_full, 1, memory_order_seq_cst);
+            while (!atomic_load_explicit(&c->closed, memory_order_acquire)) {
+                if (_tr_chan_v_try_send(c, val)) {
+                    atomic_fetch_sub_explicit(&c->waiters_full, 1, memory_order_relaxed);
+                    pthread_mutex_unlock(&c->mu);
+                    _tr_chan_wake_recv(c);
+                    return;
+                }
+                pthread_cond_wait(&c->not_full, &c->mu);
+            }
+            atomic_fetch_sub_explicit(&c->waiters_full, 1, memory_order_relaxed);
+            pthread_mutex_unlock(&c->mu);
+            return;
+        }
+    }
     pthread_mutex_lock(&c->mu);
-    while(c->count>=c->cap&&!c->closed) pthread_cond_wait(&c->not_full,&c->mu);
-    if(!c->closed){c->buf[c->tail]=val;c->tail=(c->tail+1)%c->cap;c->count++;pthread_cond_signal(&c->not_empty);}
+    while (c->count >= c->cap && !atomic_load_explicit(&c->closed, memory_order_relaxed)) {
+        atomic_fetch_add_explicit(&c->waiters_full, 1, memory_order_relaxed);
+        pthread_cond_wait(&c->not_full, &c->mu);
+        atomic_fetch_sub_explicit(&c->waiters_full, 1, memory_order_relaxed);
+    }
+    int wake = 0;
+    if (!atomic_load_explicit(&c->closed, memory_order_relaxed)) {
+        c->buf[c->tail] = val; c->tail = (c->tail + 1) % c->cap; c->count++;
+        wake = atomic_load_explicit(&c->waiters_empty, memory_order_relaxed) > 0;
+    }
+    if (wake) pthread_cond_signal(&c->not_empty);
     pthread_mutex_unlock(&c->mu);
 }
 _TR_XLINK long long _tr_chan_recv(_TrChan* c) {
+    if (c->is_pow2) {
+        long long v = 0;
+        for (;;) {
+            if (_tr_chan_v_try_recv(c, &v)) { _tr_chan_wake_send(c); return v; }
+            if (atomic_load_explicit(&c->closed, memory_order_acquire)) {
+                if (_tr_chan_v_try_recv(c, &v)) { _tr_chan_wake_send(c); return v; }
+                return 0;
+            }
+            for (int sp = 0; sp < 256; sp++) {
+                _tr_cpu_pause();
+                if (_tr_chan_v_try_recv(c, &v)) { _tr_chan_wake_send(c); return v; }
+                if (atomic_load_explicit(&c->closed, memory_order_acquire)) {
+                    if (_tr_chan_v_try_recv(c, &v)) { _tr_chan_wake_send(c); return v; }
+                    return 0;
+                }
+            }
+            pthread_mutex_lock(&c->mu);
+            atomic_fetch_add_explicit(&c->waiters_empty, 1, memory_order_seq_cst);
+            for (;;) {
+                if (_tr_chan_v_try_recv(c, &v)) {
+                    atomic_fetch_sub_explicit(&c->waiters_empty, 1, memory_order_relaxed);
+                    pthread_mutex_unlock(&c->mu);
+                    _tr_chan_wake_send(c);
+                    return v;
+                }
+                if (atomic_load_explicit(&c->closed, memory_order_acquire)) {
+                    atomic_fetch_sub_explicit(&c->waiters_empty, 1, memory_order_relaxed);
+                    pthread_mutex_unlock(&c->mu);
+                    return 0;
+                }
+                pthread_cond_wait(&c->not_empty, &c->mu);
+            }
+        }
+    }
     pthread_mutex_lock(&c->mu);
-    while(c->count==0&&!c->closed) pthread_cond_wait(&c->not_empty,&c->mu);
-    long long v=0;
-    if(c->count>0){v=c->buf[c->head];c->head=(c->head+1)%c->cap;c->count--;pthread_cond_signal(&c->not_full);}
+    while (c->count == 0 && !atomic_load_explicit(&c->closed, memory_order_relaxed)) {
+        atomic_fetch_add_explicit(&c->waiters_empty, 1, memory_order_relaxed);
+        pthread_cond_wait(&c->not_empty, &c->mu);
+        atomic_fetch_sub_explicit(&c->waiters_empty, 1, memory_order_relaxed);
+    }
+    long long v = 0; int wake = 0;
+    if (c->count > 0) {
+        v = c->buf[c->head]; c->head = (c->head + 1) % c->cap; c->count--;
+        wake = atomic_load_explicit(&c->waiters_full, memory_order_relaxed) > 0;
+    }
+    if (wake) pthread_cond_signal(&c->not_full);
     pthread_mutex_unlock(&c->mu); return v;
 }
 _TR_XLINK bool _tr_chan_try_send(_TrChan* c, long long val) {
-    pthread_mutex_lock(&c->mu); bool ok=!c->closed&&c->count<c->cap;
-    if(ok){c->buf[c->tail]=val;c->tail=(c->tail+1)%c->cap;c->count++;pthread_cond_signal(&c->not_empty);}
+    if (c->is_pow2) {
+        if (atomic_load_explicit(&c->closed, memory_order_acquire)) return false;
+        if (_tr_chan_v_try_send(c, val)) { _tr_chan_wake_recv(c); return true; }
+        return false;
+    }
+    pthread_mutex_lock(&c->mu);
+    bool ok = !atomic_load_explicit(&c->closed, memory_order_relaxed) && c->count < c->cap;
+    int wake = 0;
+    if (ok) {
+        c->buf[c->tail] = val; c->tail = (c->tail + 1) % c->cap; c->count++;
+        wake = atomic_load_explicit(&c->waiters_empty, memory_order_relaxed) > 0;
+    }
+    if (wake) pthread_cond_signal(&c->not_empty);
     pthread_mutex_unlock(&c->mu); return ok;
 }
 _TR_XLINK long long _tr_chan_try_recv_val(_TrChan* c) {
-    pthread_mutex_lock(&c->mu); long long v=LLONG_MIN;
-    if(c->count>0){v=c->buf[c->head];c->head=(c->head+1)%c->cap;c->count--;pthread_cond_signal(&c->not_full);}
+    if (c->is_pow2) {
+        long long v = LLONG_MIN;
+        if (_tr_chan_v_try_recv(c, &v)) { _tr_chan_wake_send(c); return v; }
+        return LLONG_MIN;
+    }
+    pthread_mutex_lock(&c->mu); long long v = LLONG_MIN; int wake = 0;
+    if (c->count > 0) {
+        v = c->buf[c->head]; c->head = (c->head + 1) % c->cap; c->count--;
+        wake = atomic_load_explicit(&c->waiters_full, memory_order_relaxed) > 0;
+    }
+    if (wake) pthread_cond_signal(&c->not_full);
     pthread_mutex_unlock(&c->mu); return v;
 }
 _TR_XLINK bool _tr_chan_send_timeout(_TrChan* c, long long val, long long ms) {
-    struct timespec ts; clock_gettime(CLOCK_REALTIME,&ts);
-    ts.tv_sec+=ms/1000; ts.tv_nsec+=(ms%1000)*1000000LL;
-    if(ts.tv_nsec>=1000000000LL){ts.tv_sec++;ts.tv_nsec-=1000000000LL;}
-    pthread_mutex_lock(&c->mu); bool ok=true;
-    while(c->count>=c->cap&&!c->closed) if(pthread_cond_timedwait(&c->not_full,&c->mu,&ts)){ok=false;break;}
-    if(ok&&!c->closed&&c->count<c->cap){c->buf[c->tail]=val;c->tail=(c->tail+1)%c->cap;c->count++;pthread_cond_signal(&c->not_empty);}else ok=false;
+    if (c->is_pow2) {
+        if (atomic_load_explicit(&c->closed, memory_order_acquire)) return false;
+        if (_tr_chan_v_try_send(c, val)) { _tr_chan_wake_recv(c); return true; }
+        struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_sec += ms / 1000; ts.tv_nsec += (ms % 1000) * 1000000LL;
+        if (ts.tv_nsec >= 1000000000LL) { ts.tv_sec++; ts.tv_nsec -= 1000000000LL; }
+        pthread_mutex_lock(&c->mu);
+        atomic_fetch_add_explicit(&c->waiters_full, 1, memory_order_seq_cst);
+        bool ok = false;
+        while (!atomic_load_explicit(&c->closed, memory_order_acquire)) {
+            if (_tr_chan_v_try_send(c, val)) { ok = true; break; }
+            if (pthread_cond_timedwait(&c->not_full, &c->mu, &ts)) break;
+        }
+        atomic_fetch_sub_explicit(&c->waiters_full, 1, memory_order_relaxed);
+        pthread_mutex_unlock(&c->mu);
+        if (ok) _tr_chan_wake_recv(c);
+        return ok;
+    }
+    struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_sec += ms / 1000; ts.tv_nsec += (ms % 1000) * 1000000LL;
+    if (ts.tv_nsec >= 1000000000LL) { ts.tv_sec++; ts.tv_nsec -= 1000000000LL; }
+    pthread_mutex_lock(&c->mu); bool ok = true; int wake = 0;
+    while (c->count >= c->cap && !atomic_load_explicit(&c->closed, memory_order_relaxed)) {
+        atomic_fetch_add_explicit(&c->waiters_full, 1, memory_order_relaxed);
+        int rc = pthread_cond_timedwait(&c->not_full, &c->mu, &ts);
+        atomic_fetch_sub_explicit(&c->waiters_full, 1, memory_order_relaxed);
+        if (rc) { ok = false; break; }
+    }
+    if (ok && !atomic_load_explicit(&c->closed, memory_order_relaxed) && c->count < c->cap) {
+        c->buf[c->tail] = val; c->tail = (c->tail + 1) % c->cap; c->count++;
+        wake = atomic_load_explicit(&c->waiters_empty, memory_order_relaxed) > 0;
+    } else ok = false;
+    if (wake) pthread_cond_signal(&c->not_empty);
     pthread_mutex_unlock(&c->mu); return ok;
 }
 _TR_XLINK long long _tr_chan_recv_timeout_val(_TrChan* c, long long ms) {
-    struct timespec ts; clock_gettime(CLOCK_REALTIME,&ts);
-    ts.tv_sec+=ms/1000; ts.tv_nsec+=(ms%1000)*1000000LL;
-    if(ts.tv_nsec>=1000000000LL){ts.tv_sec++;ts.tv_nsec-=1000000000LL;}
+    if (c->is_pow2) {
+        long long v = LLONG_MIN;
+        if (_tr_chan_v_try_recv(c, &v)) { _tr_chan_wake_send(c); return v; }
+        struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_sec += ms / 1000; ts.tv_nsec += (ms % 1000) * 1000000LL;
+        if (ts.tv_nsec >= 1000000000LL) { ts.tv_sec++; ts.tv_nsec -= 1000000000LL; }
+        pthread_mutex_lock(&c->mu);
+        atomic_fetch_add_explicit(&c->waiters_empty, 1, memory_order_seq_cst);
+        bool ok = false;
+        for (;;) {
+            if (_tr_chan_v_try_recv(c, &v)) { ok = true; break; }
+            if (atomic_load_explicit(&c->closed, memory_order_acquire)) break;
+            if (pthread_cond_timedwait(&c->not_empty, &c->mu, &ts)) break;
+        }
+        atomic_fetch_sub_explicit(&c->waiters_empty, 1, memory_order_relaxed);
+        pthread_mutex_unlock(&c->mu);
+        if (ok) _tr_chan_wake_send(c);
+        return ok ? v : LLONG_MIN;
+    }
+    struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_sec += ms / 1000; ts.tv_nsec += (ms % 1000) * 1000000LL;
+    if (ts.tv_nsec >= 1000000000LL) { ts.tv_sec++; ts.tv_nsec -= 1000000000LL; }
     pthread_mutex_lock(&c->mu);
-    while(c->count==0&&!c->closed) if(pthread_cond_timedwait(&c->not_empty,&c->mu,&ts)){pthread_mutex_unlock(&c->mu);return LLONG_MIN;}
-    long long v=LLONG_MIN;
-    if(c->count>0){v=c->buf[c->head];c->head=(c->head+1)%c->cap;c->count--;pthread_cond_signal(&c->not_full);}
+    while (c->count == 0 && !atomic_load_explicit(&c->closed, memory_order_relaxed)) {
+        atomic_fetch_add_explicit(&c->waiters_empty, 1, memory_order_relaxed);
+        int rc = pthread_cond_timedwait(&c->not_empty, &c->mu, &ts);
+        atomic_fetch_sub_explicit(&c->waiters_empty, 1, memory_order_relaxed);
+        if (rc) { pthread_mutex_unlock(&c->mu); return LLONG_MIN; }
+    }
+    long long v = LLONG_MIN; int wake = 0;
+    if (c->count > 0) {
+        v = c->buf[c->head]; c->head = (c->head + 1) % c->cap; c->count--;
+        wake = atomic_load_explicit(&c->waiters_full, memory_order_relaxed) > 0;
+    }
+    if (wake) pthread_cond_signal(&c->not_full);
     pthread_mutex_unlock(&c->mu); return v;
 }
 _TR_XLINK void _tr_chan_close(_TrChan* c) {
-    pthread_mutex_lock(&c->mu); c->closed=1;
-    pthread_cond_broadcast(&c->not_empty); pthread_cond_broadcast(&c->not_full); pthread_mutex_unlock(&c->mu);
-}
-_TR_XLINK bool _tr_chan_is_closed(_TrChan* c) { pthread_mutex_lock(&c->mu); bool r=c->closed!=0; pthread_mutex_unlock(&c->mu); return r; }
-_TR_XLINK long long _tr_chan_len(_TrChan* c)    { pthread_mutex_lock(&c->mu); long long n=c->count; pthread_mutex_unlock(&c->mu); return n; }
-static long long _tr_chan_cap(_TrChan* c)    { return c?c->cap:0; }
-static void   _tr_chan_free(_TrChan* c)      { if(!c)return; pthread_mutex_destroy(&c->mu); pthread_cond_destroy(&c->not_empty); pthread_cond_destroy(&c->not_full); _tr_free(c->buf); _tr_free(c); }
-_TR_XLINK long long _tr_chan_recv_ok(_TrChan* c, int* ok) {
     pthread_mutex_lock(&c->mu);
-    while (c->count == 0 && !c->closed) pthread_cond_wait(&c->not_empty, &c->mu);
-    long long v = 0; *ok = 0;
-    if (c->count > 0) {
-        v = c->buf[c->head]; c->head = (c->head+1)%c->cap; c->count--;
-        pthread_cond_signal(&c->not_full); *ok = 1;
+    atomic_store_explicit(&c->closed, 1, memory_order_seq_cst);
+    pthread_cond_broadcast(&c->not_empty);
+    pthread_cond_broadcast(&c->not_full);
+    pthread_mutex_unlock(&c->mu);
+}
+_TR_XLINK bool _tr_chan_is_closed(_TrChan* c) {
+    return c && atomic_load_explicit(&c->closed, memory_order_acquire) != 0;
+}
+_TR_XLINK long long _tr_chan_len(_TrChan* c) {
+    if (!c) return 0;
+    if (c->is_pow2) {
+        size_t t = atomic_load_explicit(&c->v_tail, memory_order_acquire);
+        size_t h = atomic_load_explicit(&c->v_head, memory_order_acquire);
+        intptr_t d = (intptr_t)(t - h);
+        if (d < 0) return 0;
+        if (d > (intptr_t)c->cap) return c->cap;
+        return (long long)d;
     }
+    pthread_mutex_lock(&c->mu); long long n = c->count; pthread_mutex_unlock(&c->mu); return n;
+}
+static long long _tr_chan_cap(_TrChan* c) { return c ? c->cap : 0; }
+static void _tr_chan_free(_TrChan* c) {
+    if (!c) return;
+    pthread_mutex_destroy(&c->mu);
+    pthread_cond_destroy(&c->not_empty);
+    pthread_cond_destroy(&c->not_full);
+    if (c->slots) _tr_free(c->slots);
+    if (c->buf) _tr_free(c->buf);
+    _tr_free(c);
+}
+_TR_XLINK long long _tr_chan_recv_ok(_TrChan* c, int* ok) {
+    if (c->is_pow2) {
+        long long v = 0; *ok = 0;
+        for (;;) {
+            if (_tr_chan_v_try_recv(c, &v)) { *ok = 1; _tr_chan_wake_send(c); return v; }
+            if (atomic_load_explicit(&c->closed, memory_order_acquire)) {
+                if (_tr_chan_v_try_recv(c, &v)) { *ok = 1; _tr_chan_wake_send(c); return v; }
+                return 0;
+            }
+            for (int sp = 0; sp < 256; sp++) {
+                _tr_cpu_pause();
+                if (_tr_chan_v_try_recv(c, &v)) { *ok = 1; _tr_chan_wake_send(c); return v; }
+                if (atomic_load_explicit(&c->closed, memory_order_acquire)) {
+                    if (_tr_chan_v_try_recv(c, &v)) { *ok = 1; _tr_chan_wake_send(c); return v; }
+                    return 0;
+                }
+            }
+            pthread_mutex_lock(&c->mu);
+            atomic_fetch_add_explicit(&c->waiters_empty, 1, memory_order_seq_cst);
+            for (;;) {
+                if (_tr_chan_v_try_recv(c, &v)) {
+                    atomic_fetch_sub_explicit(&c->waiters_empty, 1, memory_order_relaxed);
+                    pthread_mutex_unlock(&c->mu);
+                    *ok = 1; _tr_chan_wake_send(c);
+                    return v;
+                }
+                if (atomic_load_explicit(&c->closed, memory_order_acquire)) {
+                    atomic_fetch_sub_explicit(&c->waiters_empty, 1, memory_order_relaxed);
+                    pthread_mutex_unlock(&c->mu);
+                    return 0;
+                }
+                pthread_cond_wait(&c->not_empty, &c->mu);
+            }
+        }
+    }
+    pthread_mutex_lock(&c->mu);
+    while (c->count == 0 && !atomic_load_explicit(&c->closed, memory_order_relaxed)) {
+        atomic_fetch_add_explicit(&c->waiters_empty, 1, memory_order_relaxed);
+        pthread_cond_wait(&c->not_empty, &c->mu);
+        atomic_fetch_sub_explicit(&c->waiters_empty, 1, memory_order_relaxed);
+    }
+    long long v = 0; *ok = 0; int wake = 0;
+    if (c->count > 0) {
+        v = c->buf[c->head]; c->head = (c->head + 1) % c->cap; c->count--;
+        wake = atomic_load_explicit(&c->waiters_full, memory_order_relaxed) > 0;
+        *ok = 1;
+    }
+    if (wake) pthread_cond_signal(&c->not_full);
     pthread_mutex_unlock(&c->mu); return v;
 }
 
@@ -6608,7 +6928,6 @@ static int _tr_deque_push(_TrDeque* dq, void* item) {
 static void* _tr_deque_pop(_TrDeque* dq) {
     long long b = atomic_load_explicit(&dq->bottom, memory_order_relaxed) - 1;
     atomic_store_explicit(&dq->bottom, b, memory_order_relaxed);
-    atomic_thread_fence(memory_order_seq_cst);
     long long t = atomic_load_explicit(&dq->top, memory_order_relaxed);
     if (t > b) {
         /* Was already empty (or a thief just took the last element) -
@@ -6636,7 +6955,6 @@ static void* _tr_deque_pop(_TrDeque* dq) {
  * sibling rather than retry this one. */
 static void* _tr_deque_steal(_TrDeque* dq) {
     long long t = atomic_load_explicit(&dq->top, memory_order_acquire);
-    atomic_thread_fence(memory_order_seq_cst);
     long long b = atomic_load_explicit(&dq->bottom, memory_order_acquire);
     if (t >= b) return NULL;
     void* item = atomic_load_explicit(&dq->buf[(size_t)t % _TR_DEQUE_CAP], memory_order_relaxed);
@@ -7938,7 +8256,55 @@ static inline char* _tr__trstr_s(TrStr x)            { return x.data; }
     TrStr:              _tr__trstr_s,\
     default:            _tr__ptr_s  \
 )(x)
-static long long _tr_str_to_int(const char* s) { return s ? strtoll(s,NULL,10) : 0LL; }
+static inline __attribute__((always_inline)) long long _tr_str_to_intv(TrStr s) {
+    if (__builtin_expect(!s.data || s.len == 0, 0)) return 0LL;
+    const unsigned char* p = (const unsigned char*)s.data;
+    const unsigned char* end = p + s.len;
+    while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+    if (__builtin_expect(p >= end, 0)) return 0LL;
+    int neg = 0;
+    if (*p == '-') { neg = 1; p++; } else if (*p == '+') { p++; }
+    if (__builtin_expect(p < end, 1)) {
+        unsigned char d = (unsigned char)(*p - '0');
+        if (__builtin_expect(d <= 9, 1)) {
+            uint64_t val = d; p++;
+            int digits = 1;
+            while (p < end && (d = (unsigned char)(*p - '0')) <= 9) {
+                if (__builtin_expect(++digits > 18, 0)) {
+                    char tmp[64]; size_t n = s.len < 63 ? s.len : 63;
+                    memcpy(tmp, s.data, n); tmp[n] = '\0';
+                    return strtoll(tmp, NULL, 10);
+                }
+                val = val * 10ULL + d; p++;
+            }
+            return neg ? -(long long)val : (long long)val;
+        }
+    }
+    char tmp[64]; size_t n = s.len < 63 ? s.len : 63;
+    memcpy(tmp, s.data, n); tmp[n] = '\0';
+    return strtoll(tmp, NULL, 10);
+}
+static inline long long _tr_str_to_int(const char* s) {
+    if (__builtin_expect(!s, 0)) return 0LL;
+    const unsigned char* p = (const unsigned char*)s;
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+    int neg = 0;
+    if (*p == '-') { neg = 1; p++; }
+    else if (*p == '+') { p++; }
+    unsigned char d = (unsigned char)(*p - '0');
+    if (__builtin_expect(d <= 9, 1)) {
+        uint64_t val = d;
+        p++;
+        int digits = 1;
+        while ((d = (unsigned char)(*p - '0')) <= 9) {
+            if (__builtin_expect(++digits > 18, 0)) return strtoll(s, NULL, 10);
+            val = val * 10ULL + d;
+            p++;
+        }
+        return neg ? -(long long)val : (long long)val;
+    }
+    return strtoll(s, NULL, 10);
+}
 static double    _tr_str_to_float(const char* s){ return s ? strtod(s,NULL) : 0.0; }
 _TR_XLINK long long _tr_strlen(char* s)     { return s ? (long long)strlen(s) : 0LL; }
 /* TrStr-taking variant of the above, for str METHOD dispatch (`s.len()`)
@@ -8542,135 +8908,205 @@ static inline bool _tr_contains(const char* haystack, const char* needle) {
 
 /* ── Dict (hash map: str → void*) ───────────────────────────────────── */
 
-typedef struct _DictNode { char* key; void* value; struct _DictNode* next; } _DictNode;
-typedef struct { _DictNode** buckets; size_t cap; size_t len; size_t __rc; } Dict;
+typedef struct _DictNode { char* key; void* value; struct _DictNode* next; size_t hash; size_t klen; } _DictNode;
+typedef struct { _DictNode** buckets; size_t cap; size_t len; size_t __rc; _DictNode* _last; } Dict;
 
-static size_t _dict_hash(const char* k, size_t cap) {
-    size_t h=5381; unsigned char c;
-    while ((c=(unsigned char)*k++)) h=h*33+c;
-    return h%cap;
+/* Fast word-at-a-time hash with full avalanche (zero collision clustering on
+ * common prefix/suffix keys like "word_0".."word_N"). */
+static inline __attribute__((always_inline)) size_t _dict_hash_bytes(const char* k, size_t n) {
+    uint64_t h = 0x517cc1b727220a95ULL ^ n;
+    if (__builtin_expect(n >= 8, 1)) {
+        uint64_t w0, w1;
+        memcpy(&w0, k, 8);
+        memcpy(&w1, k + n - 8, 8);
+        h = (w0 ^ __builtin_bswap64(w1)) * 0x9e3779b97f4a7c15ULL;
+        if (__builtin_expect(n <= 16, 1)) {
+            h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ULL;
+            return (size_t)(h ^ (h >> 31));
+        }
+        size_t i = 8;
+        while (i + 8 < n) {
+            uint64_t w; memcpy(&w, k + i, 8);
+            h = (h ^ w) * 0x9e3779b97f4a7c15ULL;
+            i += 8;
+        }
+        h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        return (size_t)(h ^ (h >> 31));
+    }
+    uint64_t w = 0;
+    for (size_t i = 0; i < n; i++) w = (w << 8) | (unsigned char)k[i];
+    h = (h ^ w) * 0xbf58476d1ce4e5b9ULL;
+    return (size_t)(h ^ (h >> 31));
+}
+static inline __attribute__((always_inline)) bool _dict_eq_bytes(const char* a, const char* b, size_t n) {
+    if (__builtin_expect(n >= 8 && n <= 16, 1)) {
+        uint64_t x0, y0, x1, y1;
+        memcpy(&x0, a, 8); memcpy(&y0, b, 8);
+        memcpy(&x1, a + n - 8, 8); memcpy(&y1, b + n - 8, 8);
+        return (x0 == y0) & (x1 == y1);
+    }
+    return memcmp(a, b, n) == 0;
+}
+static inline size_t _dict_hash_len(const char* k, size_t* out_len) {
+    size_t n = strlen(k);
+    *out_len = n;
+    return _dict_hash_bytes(k, n);
+}
+static inline size_t _dict_hash(const char* k, size_t cap) {
+    return _dict_hash_bytes(k, strlen(k)) & (cap - 1);
 }
 static Dict* Dict_new(void) {
-    Dict* d=(Dict*)malloc(sizeof(Dict)); d->__rc=0; _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_DICT_INC();
-    /* Lazy buckets: an empty dict allocates no bucket array (cap=0). The 16-slot
-       array is created on first insert. Saves one alloc per dict that stays
-       empty - e.g. an HttpRequest's headers/params maps when a handler reads no
-       headers and the route binds no params. All accessors below guard cap==0. */
-    d->cap=0; d->len=0; d->buckets=NULL;
+    Dict* d = (Dict*)malloc(sizeof(Dict)); d->__rc = 0; _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_DICT_INC();
+    d->cap = 0; d->len = 0; d->buckets = NULL; d->_last = NULL;
     return d;
 }
-/* Grow the bucket array (x2) once the load factor passes 0.75, so lookups stay O(1)
- * on average. Without this the 16 initial buckets never grew and a dict with N keys
- * had chains of N/16 (quadratic bulk inserts). */
 static void _dict_rehash(Dict* d) {
     size_t ncap = d->cap * 2;
+    size_t mask = ncap - 1;
     _DictNode** nb = (_DictNode**)TAURARO_CALLOC(ncap, sizeof(_DictNode*));
     if (!nb) return;
     for (size_t i = 0; i < d->cap; i++) {
         _DictNode* n = d->buckets[i];
         while (n) {
             _DictNode* nx = n->next;
-            size_t j = _dict_hash(n->key, ncap);
+            size_t j = n->hash & mask;
             n->next = nb[j]; nb[j] = n;
             n = nx;
         }
     }
     _tr_free(d->buckets);
-    d->buckets = nb; d->cap = ncap;
+    d->buckets = nb; d->cap = ncap; d->_last = NULL;
 }
-static void Dict_set(Dict* d, char* key, void* val) {
-    if (!d || !key) return;
-    if (d->cap==0) { d->cap=16; d->buckets=(_DictNode**)TAURARO_CALLOC(16,sizeof(_DictNode*)); _TR_MEMCOUNT_INC(); }
-    size_t i=_dict_hash(key,d->cap);
-    _DictNode* n=d->buckets[i];
-    while (n) { if (strcmp(n->key,key)==0) { n->value=val; return; } n=n->next; }
-    _DictNode* nd=(_DictNode*)malloc(sizeof(_DictNode)); _TR_MEMCOUNT_INC();
-    nd->key=strdup(key); _TR_MEMCOUNT_INC(); nd->value=val; nd->next=d->buckets[i]; d->buckets[i]=nd; d->len++;
-    if (d->len > d->cap - (d->cap >> 2)) _dict_rehash(d);
+static __attribute__((noinline)) void _dict_insert_new(Dict* d, const char* key, size_t klen, void* val, size_t h) {
+    if (__builtin_expect(d->cap == 0, 0)) {
+        d->cap = 16;
+        d->buckets = (_DictNode**)TAURARO_CALLOC(16, sizeof(_DictNode*));
+        _TR_MEMCOUNT_INC();
+    }
+    size_t i = h & (d->cap - 1);
+    _DictNode* nd = (_DictNode*)malloc(sizeof(_DictNode) + klen + 1); _TR_MEMCOUNT_INC();
+    char* kbuf = (char*)(nd + 1);
+    memcpy(kbuf, key, klen); kbuf[klen] = '\0';
+    nd->key = kbuf; nd->value = val; nd->next = d->buckets[i]; nd->hash = h; nd->klen = klen;
+    d->buckets[i] = nd; d->_last = nd; d->len++;
+    if (__builtin_expect(d->len > (d->cap >> 1), 0)) _dict_rehash(d);
 }
-static void*     Dict_get(Dict* d, char* key) {
-    if (!d||!key||d->cap==0) return NULL;
-    size_t i=_dict_hash(key,d->cap);
-    _DictNode* n=d->buckets[i];
-    while (n) { if (strcmp(n->key,key)==0) return n->value; n=n->next; }
+static inline __attribute__((always_inline)) void Dict_set_len(Dict* d, const char* key, size_t klen, void* val) {
+    if (__builtin_expect(!d || !key, 0)) return;
+    _DictNode* ln = d->_last;
+    if (__builtin_expect(ln && ln->klen == klen && _dict_eq_bytes(ln->key, key, klen), 1)) {
+        ln->value = val; return;
+    }
+    size_t h = _dict_hash_bytes(key, klen);
+    if (__builtin_expect(d->cap != 0, 1)) {
+        _DictNode* n = d->buckets[h & (d->cap - 1)];
+        while (n) {
+            if (n->hash == h && n->klen == klen && _dict_eq_bytes(n->key, key, klen)) {
+                n->value = val; d->_last = n; return;
+            }
+            n = n->next;
+        }
+    }
+    _dict_insert_new(d, key, klen, val, h);
+}
+static inline __attribute__((always_inline)) void* Dict_get_len(Dict* d, const char* key, size_t klen) {
+    if (__builtin_expect(!d || !key || d->cap == 0, 0)) return NULL;
+    _DictNode* ln = d->_last;
+    if (__builtin_expect(ln && ln->klen == klen && _dict_eq_bytes(ln->key, key, klen), 1)) return ln->value;
+    size_t h = _dict_hash_bytes(key, klen);
+    _DictNode* n = d->buckets[h & (d->cap - 1)];
+    while (n) {
+        if (n->hash == h && n->klen == klen && _dict_eq_bytes(n->key, key, klen)) {
+            d->_last = n; return n->value;
+        }
+        n = n->next;
+    }
     return NULL;
 }
-/* Key PRESENCE — must walk the chain, NOT test the value. A key stored with a
- * value that is NULL / (void*)0 (e.g. a `Dict[K,bool]`/`Map[K,bool]` holding
- * `false`, or a set element) is still present; `Dict_get(...)!=NULL` wrongly
- * reported it absent, silently breaking every false-valued dict (this is what
- * made the compiler's own `consumes(fn,i)` summary invisible). */
-static bool      Dict_has(Dict* d, char* key) {
-    if (!d||!key||d->cap==0) return false;
-    size_t i=_dict_hash(key,d->cap);
-    _DictNode* n=d->buckets[i];
-    while (n) { if (strcmp(n->key,key)==0) return true; n=n->next; }
+static inline __attribute__((always_inline)) bool Dict_has_len(Dict* d, const char* key, size_t klen) {
+    if (__builtin_expect(!d || !key || d->cap == 0, 0)) return false;
+    _DictNode* ln = d->_last;
+    if (__builtin_expect(ln && ln->klen == klen && _dict_eq_bytes(ln->key, key, klen), 0)) return true;
+    size_t h = _dict_hash_bytes(key, klen);
+    _DictNode* n = d->buckets[h & (d->cap - 1)];
+    while (n) {
+        if (n->hash == h && n->klen == klen && _dict_eq_bytes(n->key, key, klen)) {
+            d->_last = n; return true;
+        }
+        n = n->next;
+    }
     return false;
 }
-static long long Dict_len(Dict* d)  { return d?(long long)d->len:0LL; }
-static void      Dict_remove(Dict* d, char* key) {
-    if (!d||!key||d->cap==0) return;
-    size_t i=_dict_hash(key,d->cap);
-    _DictNode* n=d->buckets[i]; _DictNode* prev=NULL;
+static inline void Dict_set(Dict* d, char* key, void* val) {
+    if (!d || !key) return;
+    Dict_set_len(d, key, strlen(key), val);
+}
+static inline void* Dict_get(Dict* d, char* key) {
+    if (!d || !key) return NULL;
+    return Dict_get_len(d, key, strlen(key));
+}
+static inline bool Dict_has(Dict* d, char* key) {
+    if (!d || !key) return false;
+    return Dict_has_len(d, key, strlen(key));
+}
+static long long Dict_len(Dict* d) { return d ? (long long)d->len : 0LL; }
+static void Dict_remove(Dict* d, char* key) {
+    if (!d || !key || d->cap == 0) return;
+    size_t klen = strlen(key);
+    size_t h = _dict_hash_bytes(key, klen);
+    size_t i = h & (d->cap - 1);
+    _DictNode* n = d->buckets[i]; _DictNode* prev = NULL;
     while (n) {
-        if (strcmp(n->key,key)==0) {
-            if (prev) prev->next=n->next; else d->buckets[i]=n->next;
-            if (n->key) _tr_free(n->key); _tr_free(n);
-            if (d->len>0) d->len--;
+        if (n->hash == h && n->klen == klen && _dict_eq_bytes(n->key, key, klen)) {
+            if (prev) prev->next = n->next; else d->buckets[i] = n->next;
+            if (d->_last == n) d->_last = NULL;
+            _tr_free(n);
+            if (d->len > 0) d->len--;
             return;
         }
-        prev=n; n=n->next;
+        prev = n; n = n->next;
     }
 }
-static void      Dict_free(Dict* d) {
+static void Dict_free(Dict* d) {
     if (!d || !_tr_coll_last_ref(&d->__rc)) return;
     _TR_MEMCOUNT_DICT_DEC();
-    for (size_t i=0; i<d->cap; i++) {
-        _DictNode* n=d->buckets[i];
-        while (n) { _DictNode* nx=n->next; if(n->key) _tr_free(n->key); _tr_free(n); n=nx; }
+    for (size_t i = 0; i < d->cap; i++) {
+        _DictNode* n = d->buckets[i];
+        while (n) { _DictNode* nx = n->next; _tr_free(n); n = nx; }
     }
     _tr_free(d->buckets); _tr_free(d);
 }
-/* Like Dict_free(), but for Dict[K,str]/Map[K,str] whose values are
-   _tr_str_box(TrStr)-allocated boxes (#54): unbox+release the TrStr, then
-   free the box itself, before freeing the node/key/buckets/struct. */
-static void      Dict_free_strval(Dict* d) {
+static void Dict_free_strval(Dict* d) {
     if (!d || !_tr_coll_last_ref(&d->__rc)) return;
     _TR_MEMCOUNT_DICT_DEC();
-    for (size_t i=0; i<d->cap; i++) {
-        _DictNode* n=d->buckets[i];
+    for (size_t i = 0; i < d->cap; i++) {
+        _DictNode* n = d->buckets[i];
         while (n) {
-            _DictNode* nx=n->next;
-            if(n->key) _tr_free(n->key);
-            if(n->value) { _tr_str_release(*(TrStr*)n->value); _tr_free(n->value); }
+            _DictNode* nx = n->next;
+            if (n->value) { _tr_str_release(*(TrStr*)n->value); _tr_free(n->value); }
             _tr_free(n);
-            n=nx;
+            n = nx;
         }
     }
     _tr_free(d->buckets); _tr_free(d);
 }
-/* Dict[str, HeapClass]: values are owned refcounted instances (void*); the dict
-   co-owns each (insert-retain), so release each before freeing nodes/keys/struct. */
-static void      Dict_free_objval(Dict* d, void(*drop)(void*)) {
+static void Dict_free_objval(Dict* d, void(*drop)(void*)) {
     if (!d || !_tr_coll_last_ref(&d->__rc)) return;
     _TR_MEMCOUNT_DICT_DEC();
-    for (size_t i=0; i<d->cap; i++) {
-        _DictNode* n=d->buckets[i];
-        while (n) { _DictNode* nx=n->next; if(n->key) _tr_free(n->key); _tr_obj_release(n->value, drop); _tr_free(n); n=nx; }
+    for (size_t i = 0; i < d->cap; i++) {
+        _DictNode* n = d->buckets[i];
+        while (n) { _DictNode* nx = n->next; _tr_obj_release(n->value, drop); _tr_free(n); n = nx; }
     }
     _tr_free(d->buckets); _tr_free(d);
 }
-/* Free all entries (and their key strings) but keep the Dict struct itself
-   alive and reusable - used by clear(), unlike Dict_free() which also frees
-   the struct (would otherwise leave m a dangling pointer after clear()). */
-static void      Dict_clear_entries(Dict* d) {
+static void Dict_clear_entries(Dict* d) {
     if (!d) return;
-    for (size_t i=0; i<d->cap; i++) {
-        _DictNode* n=d->buckets[i];
-        while (n) { _DictNode* nx=n->next; if(n->key) _tr_free(n->key); _tr_free(n); n=nx; }
-        d->buckets[i]=NULL;
+    for (size_t i = 0; i < d->cap; i++) {
+        _DictNode* n = d->buckets[i];
+        while (n) { _DictNode* nx = n->next; _tr_free(n); n = nx; }
+        d->buckets[i] = NULL;
     }
-    d->len=0;
+    d->len = 0; d->_last = NULL;
 }
 
 typedef Dict TrMap;
@@ -8680,6 +9116,10 @@ static inline void   _tr_dict_set_impl(TrMap* d, char* k, void* v) { if(d) Dict_
 #define _tr_dict_set(d, k, v) _tr_dict_set_impl((d), (k), (void*)(uintptr_t)(v))
 static inline void*  _tr_dict_get(TrMap* d, char* k) { return d?Dict_get(d,k):NULL; }
 static inline bool   _tr_dict_contains(TrMap* d, char* k) { return d&&Dict_has(d,k); }
+static inline __attribute__((always_inline)) void* _tr_dict_getv(TrMap* d, TrStr k) { return d ? Dict_get_len(d, k.data, k.len) : NULL; }
+static inline __attribute__((always_inline)) bool  _tr_dict_containsv(TrMap* d, TrStr k) { return d && Dict_has_len(d, k.data, k.len); }
+static inline __attribute__((always_inline)) void  _tr_dict_setv_impl(TrMap* d, TrStr k, void* v) { if (d) Dict_set_len(d, k.data, k.len, v); }
+#define _tr_dict_setv(d, k, v) _tr_dict_setv_impl((d), (k), (void*)(uintptr_t)(v))
 static inline void _tr_dict_remove_fn(TrMap* d, char* k) { if (d) Dict_remove(d, k); }
 #define _tr_dict_remove(d, k) _tr_dict_remove_fn((d), (k))
 static inline long long _tr_dict_len(TrMap* d) { return Dict_len(d); }
@@ -8861,6 +9301,56 @@ static inline TrFnVal List_TrFnVal_pop(List_TrFnVal* l) { if(!l||l->len==0){ TrF
 static inline void List_TrFnVal_set(List_TrFnVal* l, long long i, TrFnVal v) { if(l&&(size_t)i<l->len){ TrFnVal _nv=_tr_fnval_retain(v); _tr_fnval_release(l->data[i]); l->data[i]=_nv; } }
 static inline void List_TrFnVal_set_owned(List_TrFnVal* l, long long i, TrFnVal v) { if(l&&(size_t)i<l->len){ _tr_fnval_release(l->data[i]); l->data[i]=v; } }
 static inline void List_TrFnVal_free(List_TrFnVal* l) { if(l && _tr_coll_last_ref(&l->__rc)){ for(size_t i=0;i<l->len;i++) _tr_fnval_release(l->data[i]); _tr_free(l->data); _tr_free(l); } }
+
+/* Generic value-ops vtable for type-erased Option/Result lists so List_Option
+ * and List_Result can retain/drop/trace payload boxes soundly even across
+ * generic classes, nested collections, and cycle collection. ops == NULL for
+ * non-owning payloads (int/float/bool/char) -> zero per-element overhead. */
+typedef struct _TrValOps {
+    void (*retain)(void* elem);
+    void (*drop)(void* elem);
+    void (*visit)(void* elem, _TrTraceVisit visit, void* ctx);
+} _TrValOps;
+
+typedef struct { Option* data; size_t len; size_t capacity; size_t __rc; const _TrValOps* ops; } List_Option;
+static inline List_Option* List_Option_new_ops(const _TrValOps* ops) { List_Option* l=(List_Option*)malloc(sizeof(List_Option)); l->__rc=0; l->data=(Option*)malloc(sizeof(Option)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; l->ops=ops; return l; }
+static inline List_Option* List_Option_new(void) { return List_Option_new_ops(NULL); }
+static inline List_Option* List_Option_set_ops(List_Option* l, const _TrValOps* ops) { if(l && ops) l->ops=ops; return l; }
+static inline void List_Option_reserve(List_Option* l, long long cap) { if(l && cap>0 && (size_t)cap>l->capacity){ l->data=(Option*)realloc(l->data,sizeof(Option)*(size_t)cap); l->capacity=(size_t)cap; } }
+static inline void List_Option_append(List_Option* l, Option val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(Option*)realloc(l->data,sizeof(Option)*l->capacity); } if(l->ops && l->ops->retain) l->ops->retain(&val); l->data[l->len++]=val; }
+static inline void List_Option_append_owned(List_Option* l, Option val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(Option*)realloc(l->data,sizeof(Option)*l->capacity); } l->data[l->len++]=val; }
+static inline Option List_Option_get(List_Option* l, long long i) { _tr_bounds_check(i, l->len); return l->data[i]; }
+static inline Option List_Option_pop(List_Option* l) { if(!l||l->len==0) return (Option){0}; l->len--; return l->data[l->len]; }
+static inline void List_Option_set(List_Option* l, long long i, Option v) { _tr_bounds_check(i, l->len); Option _old=l->data[i]; if(l->ops && l->ops->retain) l->ops->retain(&v); l->data[i]=v; if(l->ops && l->ops->drop) l->ops->drop(&_old); }
+static inline void List_Option_set_owned(List_Option* l, long long i, Option v) { _tr_bounds_check(i, l->len); Option _old=l->data[i]; l->data[i]=v; if(l->ops && l->ops->drop) l->ops->drop(&_old); }
+static inline void List_Option_insert(List_Option* l, long long i, Option v) { if(!l) return; if(i<0) i=0; if((size_t)i>l->len) i=(long long)l->len; if(l->len==l->capacity){ l->capacity*=2; l->data=(Option*)realloc(l->data,sizeof(Option)*l->capacity); } for(size_t j=l->len;j>(size_t)i;j--) l->data[j]=l->data[j-1]; if(l->ops && l->ops->retain) l->ops->retain(&v); l->data[i]=v; l->len++; }
+static inline void List_Option_insert_owned(List_Option* l, long long i, Option v) { if(!l) return; if(i<0) i=0; if((size_t)i>l->len) i=(long long)l->len; if(l->len==l->capacity){ l->capacity*=2; l->data=(Option*)realloc(l->data,sizeof(Option)*l->capacity); } for(size_t j=l->len;j>(size_t)i;j--) l->data[j]=l->data[j-1]; l->data[i]=v; l->len++; }
+static inline void List_Option_remove(List_Option* l, long long i) { if(!l||(size_t)i>=l->len) return; Option _old=l->data[i]; for(size_t j=(size_t)i;j<l->len-1;j++) l->data[j]=l->data[j+1]; l->len--; if(l->ops && l->ops->drop) l->ops->drop(&_old); }
+static inline void List_Option_swap(List_Option* l, long long a, long long b) { if(!l||(size_t)a>=l->len||(size_t)b>=l->len) return; Option t=l->data[a]; l->data[a]=l->data[b]; l->data[b]=t; }
+static inline void List_Option_clear(List_Option* l) { if(!l) return; if(l->ops && l->ops->drop) for(size_t i=0;i<l->len;i++) l->ops->drop(&l->data[i]); l->len=0; }
+static inline bool List_Option_is_empty(List_Option* l) { return !l||l->len==0; }
+static inline void List_Option_extend(List_Option* l, List_Option* o) { if(!l||!o) return; if(!l->ops && o->ops) l->ops=o->ops; for(size_t i=0;i<o->len;i++) List_Option_append(l,o->data[i]); }
+static inline void List_Option_free(List_Option* l) { if(l && _tr_coll_last_ref(&l->__rc)){ if(l->ops && l->ops->drop) for(size_t i=0;i<l->len;i++) l->ops->drop(&l->data[i]); _tr_free(l->data); _tr_free(l); } }
+
+typedef struct { Result* data; size_t len; size_t capacity; size_t __rc; const _TrValOps* ops; } List_Result;
+static inline List_Result* List_Result_new_ops(const _TrValOps* ops) { List_Result* l=(List_Result*)malloc(sizeof(List_Result)); l->__rc=0; l->data=(Result*)malloc(sizeof(Result)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; l->ops=ops; return l; }
+static inline List_Result* List_Result_new(void) { return List_Result_new_ops(NULL); }
+static inline List_Result* List_Result_set_ops(List_Result* l, const _TrValOps* ops) { if(l && ops) l->ops=ops; return l; }
+static inline void List_Result_reserve(List_Result* l, long long cap) { if(l && cap>0 && (size_t)cap>l->capacity){ l->data=(Result*)realloc(l->data,sizeof(Result)*(size_t)cap); l->capacity=(size_t)cap; } }
+static inline void List_Result_append(List_Result* l, Result val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(Result*)realloc(l->data,sizeof(Result)*l->capacity); } if(l->ops && l->ops->retain) l->ops->retain(&val); l->data[l->len++]=val; }
+static inline void List_Result_append_owned(List_Result* l, Result val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(Result*)realloc(l->data,sizeof(Result)*l->capacity); } l->data[l->len++]=val; }
+static inline Result List_Result_get(List_Result* l, long long i) { _tr_bounds_check(i, l->len); return l->data[i]; }
+static inline Result List_Result_pop(List_Result* l) { if(!l||l->len==0) return (Result){0}; l->len--; return l->data[l->len]; }
+static inline void List_Result_set(List_Result* l, long long i, Result v) { _tr_bounds_check(i, l->len); Result _old=l->data[i]; if(l->ops && l->ops->retain) l->ops->retain(&v); l->data[i]=v; if(l->ops && l->ops->drop) l->ops->drop(&_old); }
+static inline void List_Result_set_owned(List_Result* l, long long i, Result v) { _tr_bounds_check(i, l->len); Result _old=l->data[i]; l->data[i]=v; if(l->ops && l->ops->drop) l->ops->drop(&_old); }
+static inline void List_Result_insert(List_Result* l, long long i, Result v) { if(!l) return; if(i<0) i=0; if((size_t)i>l->len) i=(long long)l->len; if(l->len==l->capacity){ l->capacity*=2; l->data=(Result*)realloc(l->data,sizeof(Result)*l->capacity); } for(size_t j=l->len;j>(size_t)i;j--) l->data[j]=l->data[j-1]; if(l->ops && l->ops->retain) l->ops->retain(&v); l->data[i]=v; l->len++; }
+static inline void List_Result_insert_owned(List_Result* l, long long i, Result v) { if(!l) return; if(i<0) i=0; if((size_t)i>l->len) i=(long long)l->len; if(l->len==l->capacity){ l->capacity*=2; l->data=(Result*)realloc(l->data,sizeof(Result)*l->capacity); } for(size_t j=l->len;j>(size_t)i;j--) l->data[j]=l->data[j-1]; l->data[i]=v; l->len++; }
+static inline void List_Result_remove(List_Result* l, long long i) { if(!l||(size_t)i>=l->len) return; Result _old=l->data[i]; for(size_t j=(size_t)i;j<l->len-1;j++) l->data[j]=l->data[j+1]; l->len--; if(l->ops && l->ops->drop) l->ops->drop(&_old); }
+static inline void List_Result_swap(List_Result* l, long long a, long long b) { if(!l||(size_t)a>=l->len||(size_t)b>=l->len) return; Result t=l->data[a]; l->data[a]=l->data[b]; l->data[b]=t; }
+static inline void List_Result_clear(List_Result* l) { if(!l) return; if(l->ops && l->ops->drop) for(size_t i=0;i<l->len;i++) l->ops->drop(&l->data[i]); l->len=0; }
+static inline bool List_Result_is_empty(List_Result* l) { return !l||l->len==0; }
+static inline void List_Result_extend(List_Result* l, List_Result* o) { if(!l||!o) return; if(!l->ops && o->ops) l->ops=o->ops; for(size_t i=0;i<o->len;i++) List_Result_append(l,o->data[i]); }
+static inline void List_Result_free(List_Result* l) { if(l && _tr_coll_last_ref(&l->__rc)){ if(l->ops && l->ops->drop) for(size_t i=0;i<l->len;i++) l->ops->drop(&l->data[i]); _tr_free(l->data); _tr_free(l); } }
 
 /* ── Built-in Tuple (up to 8 elements, all stored as long long) ────────── */
 typedef struct { long long data[8]; } TrTuple;
@@ -9569,14 +10059,54 @@ static inline List_TrStr* _tr_str_words(const char* s) { return _tr_str_split(s,
 static inline List_TrStr* _tr_str_splitv(TrStr s, TrStr sep) {
     List_TrStr* l = List_TrStr_new();
     if (!s.data || !sep.data || sep.len == 0) return l;
-    size_t sl = s.len, sepl = sep.len, i = 0;
+    size_t sl = s.len, sepl = sep.len;
+    const char* sd = s.data;
+    if (__builtin_expect(sepl == 1, 1)) {
+        char d0 = sep.data[0];
+        const char* p = sd;
+        const char* end = sd + sl;
+        if (sl <= 128) {
+            while (p < end) {
+                while (p < end && *p == d0) p++;
+                if (p >= end) break;
+                const char* st = p;
+                while (p < end && *p != d0) p++;
+                TrStr tok = _tr_str_new((size_t)(p - st));
+                memcpy(tok.data, st, (size_t)(p - st));
+                if (__builtin_expect(l->len == l->capacity, 0)) {
+                    l->capacity *= 2;
+                    l->data = (TrStr*)realloc(l->data, sizeof(TrStr) * l->capacity);
+                }
+                l->data[l->len++] = tok;
+                if (p < end) p++;
+            }
+            return l;
+        }
+        while (p < end) {
+            while (p < end && *p == d0) p++;
+            if (p >= end) break;
+            const char* hit = (const char*)memchr(p, d0, (size_t)(end - p));
+            const char* tok_end = hit ? hit : end;
+            size_t tlen = (size_t)(tok_end - p);
+            TrStr tok = _tr_str_new(tlen);
+            memcpy(tok.data, p, tlen);
+            if (__builtin_expect(l->len == l->capacity, 0)) {
+                l->capacity *= 2;
+                l->data = (TrStr*)realloc(l->data, sizeof(TrStr) * l->capacity);
+            }
+            l->data[l->len++] = tok;
+            p = hit ? hit + 1 : end;
+        }
+        return l;
+    }
+    size_t i = 0;
     while (i < sl) {
-        while (i < sl && memchr(sep.data, s.data[i], sepl)) i++;
+        while (i < sl && memchr(sep.data, sd[i], sepl)) i++;
         if (i >= sl) break;
         size_t start = i;
-        while (i < sl && !memchr(sep.data, s.data[i], sepl)) i++;
+        while (i < sl && !memchr(sep.data, sd[i], sepl)) i++;
         TrStr tok = _tr_str_new(i - start);
-        memcpy(tok.data, s.data + start, i - start);
+        memcpy(tok.data, sd + start, i - start);
         List_TrStr_append_owned(l, tok);
     }
     return l;
@@ -9584,6 +10114,65 @@ static inline List_TrStr* _tr_str_splitv(TrStr s, TrStr sep) {
 /* s.split_exact(sep): Python's str.split(sep) -- `sep` is matched as a whole
  * substring and empty parts are kept ("a,,b" -> ["a", "", "b"], "" -> [""]).
  * (split() treats sep as a SET of delimiter bytes and drops empty parts.) */
+static inline void _tr_list_str_free_view(List_TrStr* l) {
+    if (l && _tr_coll_last_ref(&l->__rc)) { _TR_MEMCOUNT_LIST_DEC(); _tr_free(l->data); _tr_free(l); }
+}
+/* Zero-copy borrowed-slice split: tokens point directly into `s.data` with
+ * `rc == NULL`. Emitted by codegen ONLY when `s` is provably unmutated for
+ * the lifetime of the returned list and every use of the list and its elements
+ * is length-aware (never escaped, never passed to a NUL-terminated C API). */
+static inline List_TrStr* _tr_str_splitv_view(TrStr s, TrStr sep) {
+    List_TrStr* l = List_TrStr_new();
+    if (!s.data || !sep.data || sep.len == 0) return l;
+    size_t sl = s.len, sepl = sep.len;
+    const char* sd = s.data;
+    const char* end = sd + sl;
+    if (__builtin_expect(sepl == 1, 1)) {
+        char d0 = sep.data[0];
+        const char* p = sd;
+        if (sl <= 128) {
+            while (p < end) {
+                while (p < end && *p == d0) p++;
+                if (p >= end) break;
+                const char* st = p;
+                while (p < end && *p != d0) p++;
+                if (__builtin_expect(l->len == l->capacity, 0)) {
+                    l->capacity *= 2;
+                    l->data = (TrStr*)realloc(l->data, sizeof(TrStr) * l->capacity);
+                }
+                l->data[l->len++] = (TrStr){ (char*)st, (size_t)(p - st), NULL };
+                if (p < end) p++;
+            }
+            return l;
+        }
+        while (p < end) {
+            while (p < end && *p == d0) p++;
+            if (p >= end) break;
+            const char* hit = (const char*)memchr(p, d0, (size_t)(end - p));
+            const char* te = hit ? hit : end;
+            if (__builtin_expect(l->len == l->capacity, 0)) {
+                l->capacity *= 2;
+                l->data = (TrStr*)realloc(l->data, sizeof(TrStr) * l->capacity);
+            }
+            l->data[l->len++] = (TrStr){ (char*)p, (size_t)(te - p), NULL };
+            p = hit ? hit + 1 : end;
+        }
+        return l;
+    }
+    size_t i = 0;
+    while (i < sl) {
+        while (i < sl && memchr(sep.data, sd[i], sepl)) i++;
+        if (i >= sl) break;
+        size_t start = i;
+        while (i < sl && !memchr(sep.data, sd[i], sepl)) i++;
+        if (__builtin_expect(l->len == l->capacity, 0)) {
+            l->capacity *= 2;
+            l->data = (TrStr*)realloc(l->data, sizeof(TrStr) * l->capacity);
+        }
+        l->data[l->len++] = (TrStr){ (char*)(sd + start), i - start, NULL };
+    }
+    return l;
+}
 static inline List_TrStr* _tr_str_split_exactv(TrStr s, TrStr sep) {
     List_TrStr* l = List_TrStr_new();
     size_t sl = s.data ? s.len : 0, pl = sep.data ? sep.len : 0, i = 0, start = 0;
@@ -12121,6 +12710,8 @@ enum {
     _TR_DK_LIST_FLAT,    /* list of scalars (any List_<prim>): header + buffer */
     _TR_DK_LIST_STR,     /* List_TrStr */
     _TR_DK_LIST_FNVAL,   /* List_TrFnVal */
+    _TR_DK_LIST_OPTION,  /* List_Option */
+    _TR_DK_LIST_RESULT,  /* List_Result */
     _TR_DK_LIST_PTR,     /* List_ptr: elements are pointers described by e */
     _TR_DK_DICT,         /* Dict/TrMap/_TrSet (str keys): values described by e */
     _TR_DK_IDICT,        /* TrIDict/_TrISet (int keys): values described by e */
@@ -12139,6 +12730,8 @@ static void _tr_drop_val(void* p, const _TrDropDesc* d) {
     case _TR_DK_IFACE_BOX: _tr_iface_box_free(p); return;
     case _TR_DK_LIST_STR: List_TrStr_free((List_TrStr*)p); return;
     case _TR_DK_LIST_FNVAL: List_TrFnVal_free((List_TrFnVal*)p); return;
+    case _TR_DK_LIST_OPTION: List_Option_free((List_Option*)p); return;
+    case _TR_DK_LIST_RESULT: List_Result_free((List_Result*)p); return;
     case _TR_DK_LIST_FLAT: {
         _TrListHdr* l = (_TrListHdr*)p;
         if (!_tr_coll_last_ref(&l->__rc)) return;
@@ -12187,6 +12780,18 @@ static void _tr_ti_list_flat_drop(void* p) {
 }
 static void _tr_ti_list_str_drop(void* p) { if (p) List_TrStr_free((List_TrStr*)p); }
 static void _tr_ti_list_fnval_drop(void* p) { if (p) List_TrFnVal_free((List_TrFnVal*)p); }
+static void _tr_ti_list_option_drop(void* p) { if (p) List_Option_free((List_Option*)p); }
+static void _tr_ti_list_option_trace(void* p, _TrTraceVisit visit, void* ctx) {
+    if (!p || !visit) return;
+    List_Option* l = (List_Option*)p;
+    if (l->ops && l->ops->visit) for (size_t i = 0; i < l->len; i++) l->ops->visit(&l->data[i], visit, ctx);
+}
+static void _tr_ti_list_result_drop(void* p) { if (p) List_Result_free((List_Result*)p); }
+static void _tr_ti_list_result_trace(void* p, _TrTraceVisit visit, void* ctx) {
+    if (!p || !visit) return;
+    List_Result* l = (List_Result*)p;
+    if (l->ops && l->ops->visit) for (size_t i = 0; i < l->len; i++) l->ops->visit(&l->data[i], visit, ctx);
+}
 static void _tr_ti_list_fnval_trace(void* p, _TrTraceVisit visit, void* ctx) {
     if (!p || !visit) return;
     List_TrFnVal* l = (List_TrFnVal*)p;
@@ -12244,6 +12849,8 @@ static const TrTypeInfo _trti_str        = { "str",          _tr_ti_strbox_dup, 
 static const TrTypeInfo _trti_list_flat  = { "List_flat",    _tr_coll_retain,   _tr_ti_list_flat_drop,  NULL, NULL,                    TR_TI_BUILTIN,               (uint32_t)sizeof(_TrListHdr) };
 static const TrTypeInfo _trti_list_str   = { "List_TrStr",   _tr_coll_retain,   _tr_ti_list_str_drop,   NULL, NULL,                    TR_TI_BUILTIN,               (uint32_t)sizeof(List_TrStr) };
 static const TrTypeInfo _trti_list_fnval = { "List_TrFnVal", _tr_coll_retain,   _tr_ti_list_fnval_drop, NULL, _tr_ti_list_fnval_trace, TR_TI_BUILTIN | TR_TI_CYCLIC, (uint32_t)sizeof(List_TrFnVal) };
+static const TrTypeInfo _trti_list_option = { "List_Option", _tr_coll_retain,   _tr_ti_list_option_drop, NULL, _tr_ti_list_option_trace, TR_TI_BUILTIN | TR_TI_CYCLIC, (uint32_t)sizeof(List_Option) };
+static const TrTypeInfo _trti_list_result = { "List_Result", _tr_coll_retain,   _tr_ti_list_result_drop, NULL, _tr_ti_list_result_trace, TR_TI_BUILTIN | TR_TI_CYCLIC, (uint32_t)sizeof(List_Result) };
 static const TrTypeInfo _trti_list_ptr   = { "List_ptr",     _tr_coll_retain,   _tr_ti_list_ptr_drop,   NULL, _tr_ti_list_ptr_trace,   TR_TI_BUILTIN | TR_TI_CYCLIC, (uint32_t)sizeof(List_ptr) };
 static const TrTypeInfo _trti_dict       = { "Dict",         _tr_coll_retain,   _tr_ti_dict_drop,       NULL, _tr_ti_dict_trace,       TR_TI_BUILTIN | TR_TI_CYCLIC, (uint32_t)sizeof(Dict) };
 static const TrTypeInfo _trti_idict      = { "TrIDict",      _tr_coll_retain,   _tr_ti_idict_drop,      NULL, _tr_ti_idict_trace,      TR_TI_BUILTIN | TR_TI_CYCLIC, (uint32_t)sizeof(TrIDict) };
@@ -12261,6 +12868,8 @@ static inline const TrTypeInfo* _tr_ti_for_drop_desc(const _TrDropDesc* d) {
     case _TR_DK_LIST_FLAT:  return &_trti_list_flat;
     case _TR_DK_LIST_STR:   return &_trti_list_str;
     case _TR_DK_LIST_FNVAL: return &_trti_list_fnval;
+    case _TR_DK_LIST_OPTION: return &_trti_list_option;
+    case _TR_DK_LIST_RESULT: return &_trti_list_result;
     case _TR_DK_LIST_PTR:   return &_trti_list_ptr;
     case _TR_DK_DICT:       return &_trti_dict;
     case _TR_DK_IDICT:      return &_trti_idict;
@@ -12466,6 +13075,14 @@ static List_str* _tr_list_clone_str(List_str* l){ List_str* r=List_str_new(); if
 static List_TrStr* _tr_list_clone_TrStr(List_TrStr* l){ List_TrStr* r=List_TrStr_new(); if(l) for(int64_t i=0;i<(int64_t)l->len;i++) List_TrStr_append(r,l->data[i]); return r; }
 static List_bool* _tr_list_clone_bool(List_bool* l){ List_bool* r=List_bool_new(); if(l) for(int64_t i=0;i<(int64_t)l->len;i++) List_bool_append(r,l->data[i]); return r; }
 static List_TrFnVal* _tr_list_clone_TrFnVal(List_TrFnVal* l){ List_TrFnVal* r=List_TrFnVal_new(); if(l) for(int64_t i=0;i<(int64_t)l->len;i++) List_TrFnVal_append(r,l->data[i]); return r; }
+static List_Option* _tr_list_reversed_Option(List_Option* l) { List_Option* r=List_Option_new_ops(l?l->ops:NULL); if(l) for(int64_t i=(int64_t)l->len-1;i>=0;i--) List_Option_append(r,l->data[i]); return r; }
+static List_Result* _tr_list_reversed_Result(List_Result* l) { List_Result* r=List_Result_new_ops(l?l->ops:NULL); if(l) for(int64_t i=(int64_t)l->len-1;i>=0;i--) List_Result_append(r,l->data[i]); return r; }
+static void _tr_list_reverse_Option(List_Option* l){ if(!l)return; for(int64_t i=0,j=(int64_t)l->len-1;i<j;i++,j--){Option t=l->data[i];l->data[i]=l->data[j];l->data[j]=t;} }
+static void _tr_list_reverse_Result(List_Result* l){ if(!l)return; for(int64_t i=0,j=(int64_t)l->len-1;i<j;i++,j--){Result t=l->data[i];l->data[i]=l->data[j];l->data[j]=t;} }
+static List_Option* _tr_list_clone_Option(List_Option* l){ List_Option* r=List_Option_new_ops(l?l->ops:NULL); if(l) for(int64_t i=0;i<(int64_t)l->len;i++) List_Option_append(r,l->data[i]); return r; }
+static List_Result* _tr_list_clone_Result(List_Result* l){ List_Result* r=List_Result_new_ops(l?l->ops:NULL); if(l) for(int64_t i=0;i<(int64_t)l->len;i++) List_Result_append(r,l->data[i]); return r; }
+static List_Option* _tr_list_slice_Option(List_Option* l, long long a, long long b){ if(!l) return List_Option_new(); if(a<0) a=0; if(b>(long long)l->len) b=(long long)l->len; List_Option* r=List_Option_new_ops(l->ops); for(long long i=a;i<b;i++) List_Option_append(r,l->data[i]); return r; }
+static List_Result* _tr_list_slice_Result(List_Result* l, long long a, long long b){ if(!l) return List_Result_new(); if(a<0) a=0; if(b>(long long)l->len) b=(long long)l->len; List_Result* r=List_Result_new_ops(l->ops); for(long long i=a;i<b;i++) List_Result_append(r,l->data[i]); return r; }
 typedef int64_t (*_tr_pred_fn)(void*);
 static int64_t _tr_list_any_ptr(List_ptr* l, _tr_pred_fn p) { if(!l) return 0LL; for(int64_t i=0;i<(int64_t)l->len;i++) if(p(l->data[i])) return 1LL; return 0LL; }
 static int64_t _tr_list_all_ptr(List_ptr* l, _tr_pred_fn p) { if(!l) return 1LL; for(int64_t i=0;i<(int64_t)l->len;i++) if(!p(l->data[i])) return 0LL; return 1LL; }
