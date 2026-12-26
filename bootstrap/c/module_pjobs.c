@@ -161,7 +161,7 @@ __attribute__((hot)) List_i64* pjobs_run(List_TrStr* cmds, long long workers, Tr
 #line 84 "src/pjobs.tr"
     while ((k < workers)) {
 #line 85 "src/pjobs.tr"
-        _TrThreadObj* t = _tr_threadobj_spawn(_tr_owned_spawn_tramp, _tr_owned_spawn_pack(_tr_spawn_wrap_pj_worker, _tr_obj_retain((void*)(job)), _trdrop_PJob));
+        _TrThreadObj* t = _tr_threadobj_spawn(_tr_owned_spawn_tramp_raw, _tr_owned_spawn_pack(_tr_spawn_wrap_pj_worker, _tr_shared_clone((_TrSharedBox*)((void*)(job))), _tr_shared_drop_v));
 #line 86 "src/pjobs.tr"
         k = (k + 1LL);
         _tr_threadobj_release(t);

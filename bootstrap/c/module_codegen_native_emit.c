@@ -24,8 +24,8 @@ __attribute__((hot)) bool emit_lir_object(LModule* m, TrStr out_path) {
         i = (i + 1LL);
     }
 #line 20 "src/codegen/native/emit.tr"
-    bool _trret3209 = write_elf_object(out_path, encoded, m->externs, m->strings, m->string_lens, m->globals->len);
+    bool _trret3210 = write_elf_object(out_path, encoded, m->externs, m->strings, m->string_lens, m->globals->len);
     List_ptr_free_obj(encoded, _trdrop_EncodedFunc);
-    return _trret3209;
+    return _trret3210;
 }
 
