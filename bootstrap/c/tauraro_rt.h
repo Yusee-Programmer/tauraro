@@ -1326,13 +1326,20 @@ static inline size_t _tr_rc_dec1(size_t* p) {
     if (__atomic_load_n(p, __ATOMIC_ACQUIRE) == 1) { __atomic_store_n(p, 0, __ATOMIC_RELAXED); return 0; }
     return __atomic_sub_fetch(p, 1, __ATOMIC_ACQ_REL);
 }
+static inline long _tr_rc_dec1_long(long* p) {
+    if (__builtin_expect(!_TR_MT_IS_ON(), 1)) return --(*p);
+    if (__atomic_load_n(p, __ATOMIC_ACQUIRE) == 1) { __atomic_store_n(p, 0, __ATOMIC_RELAXED); return 0; }
+    return __atomic_sub_fetch(p, 1, __ATOMIC_ACQ_REL);
+}
 #  define _TR_RC_DEC1(p) _tr_rc_dec1(p)
+#  define _TR_RC_DEC1_L(p) _tr_rc_dec1_long(p)
 #else
 static inline int _tr_rc_is_unique(const long* rc) { return *rc == 1; }
 #  define _TR_RC_INC(p) ((*(p))++)
 #  define _TR_RC_DEC(p) (--(*(p)))
 #  define _TR_RC_LOAD(p) (*(p))
 #  define _TR_RC_DEC1(p) (--(*(p)))
+#  define _TR_RC_DEC1_L(p) (--(*(p)))
 #endif
 /* Threads the runtime did not start (a C library's worker calling back into Tauraro, an embedder
  * calling `export def` functions from its own threads) need atomic refcounts too. Codegen calls
@@ -1783,7 +1790,7 @@ static inline TrStr _tr_str_retain(TrStr s) {
 
 static inline void _tr_str_release(TrStr s) {
     if (s.rc) {
-        if (_TR_RC_DEC1((size_t*)s.rc) == 0) {
+        if (_TR_RC_DEC1_L(s.rc) == 0) {
             _TR_MEMCOUNT_STR_DEC();
             /* Keep debug/ub-oracle registries in sync with _tr_free(): _tr_str_append()
              * grows s.data via _tr_c_realloc() (which calls _tr_pt_add), and elided borrows
@@ -8153,12 +8160,12 @@ static inline TrStr _tr_strx_concatv_fresh(TrStr a, TrStr b) {
     /* Reuse: a uniquely owned left operand (a temporary such as int->str) whose block has room for
      * the result takes the right operand in place instead of allocating a new string. The result
      * gets its own reference, so a caller that releases the temporary afterwards leaves one. */
-    if (a.rc && lb && a.data && _TR_RC_LOAD((size_t*)a.rc) == 1 && !(b.data && b.data >= a.data && b.data <= a.data + la)) {
+    if (a.rc && lb && a.data && _TR_RC_LOAD(a.rc) == 1 && !(b.data && b.data >= a.data && b.data <= a.data + la)) {
         if (malloc_usable_size(a.data) >= la + lb + 1) {
             memcpy(a.data + la, b.data, lb);
             a.data[la + lb] = '\0';
             a.len = la + lb;
-            _TR_RC_INC((size_t*)a.rc);
+            _TR_RC_INC(a.rc);
             return a;
         }
     }
