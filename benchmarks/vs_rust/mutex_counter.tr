@@ -1,0 +1,30 @@
+# Expanded vs-Rust benchmark: 4-thread Mutex contention counter.
+# Tests Mutex lock/unlock overhead and thread spawn/join under contention.
+from std.sys.time import Clock
+extern "C":
+    def _tr_int_to_str(n: int) -> str
+
+def worker(counter: Mutex[int], n: int) -> void:
+    mut i = 0
+    while i < n:
+        mut v = counter.get()
+        counter.set(v + (i & 3) + 1)
+        i = i + 1
+
+def main():
+    mut iters = 250000
+    mut clock = Clock.init()
+    mut counter: Mutex[int] = Mutex.init(0)
+    mut t1 = Thread.spawn(worker, counter, iters)
+    mut t2 = Thread.spawn(worker, counter, iters)
+    mut t3 = Thread.spawn(worker, counter, iters)
+    mut t4 = Thread.spawn(worker, counter, iters)
+    t1.join()
+    t2.join()
+    t3.join()
+    t4.join()
+    mut final_v = counter.get()
+    counter.unlock()
+    mut ms = clock.elapsed_ms()
+    print(final_v)
+    print("TIME_MS:" + _tr_int_to_str(ms))

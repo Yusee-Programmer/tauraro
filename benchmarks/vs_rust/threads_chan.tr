@@ -1,0 +1,35 @@
+# Expanded vs-Rust benchmark: multi-threaded producer-consumer over bounded Chan.
+# Tests cross-thread channel send/recv throughput and thread spawn/join.
+from std.sys.time import Clock
+extern "C":
+    def _tr_int_to_str(n: int) -> str
+
+def producer(ch: Chan[int], base: int, n: int) -> void:
+    mut i = 0
+    while i < n:
+        ch.send(base + (i % 1000))
+        i = i + 1
+
+def main():
+    mut per_prod = 200000
+    mut n_prod = 3
+    mut total_msgs = per_prod * n_prod
+
+    mut clock = Clock.init()
+    mut ch: Chan[int] = Chan.init(256)
+    mut t1 = Thread.spawn(producer, ch, 1000, per_prod)
+    mut t2 = Thread.spawn(producer, ch, 2000, per_prod)
+    mut t3 = Thread.spawn(producer, ch, 3000, per_prod)
+
+    mut seen = 0
+    mut sum: i64 = 0
+    while seen < total_msgs:
+        sum = sum + ch.recv()
+        seen = seen + 1
+
+    t1.join()
+    t2.join()
+    t3.join()
+    mut ms = clock.elapsed_ms()
+    print(_tr_int_to_str(seen) + ":" + _tr_int_to_str(sum))
+    print("TIME_MS:" + _tr_int_to_str(ms))

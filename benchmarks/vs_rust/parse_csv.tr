@@ -1,0 +1,57 @@
+# Expanded vs-Rust benchmark: parse and aggregate structured CSV text lines.
+# Tests string splitting, line iteration, comparison, and integer parsing.
+from std.sys.time import Clock
+extern "C":
+    def _tr_int_to_str(n: int) -> str
+
+def main():
+    mut cats: List[str] = ["alpha", "beta", "gamma", "delta"]
+    mut parts: List[str] = List[str].init()
+    mut rows = 600000
+    parts.reserve(rows)
+    mut rng: i64 = 987654321
+    mut ri = 0
+    while ri < rows:
+        rng = rng ^ (rng << 13)
+        rng = rng ^ (rng >> 7)
+        rng = rng ^ (rng << 17)
+        mut r = rng
+        if r < 0:
+            r = -r
+        mut cat = cats[r % 4]
+        mut v1 = r % 10000
+        mut v2 = (r / 10000) % 1000
+        mut fl = r % 2
+        parts.push(_tr_int_to_str(ri) + "," + cat + "," + _tr_int_to_str(v1) + "," + _tr_int_to_str(v2) + "," + _tr_int_to_str(fl))
+        ri = ri + 1
+    mut csv = parts.join("\n")
+
+    mut clock = Clock.init()
+    mut lines = csv.split("\n")
+    mut count: i64 = 0
+    mut alpha_cnt: i64 = 0
+    mut sum_a: i64 = 0
+    mut sum_b: i64 = 0
+    mut li = 0
+    mut nlines = lines.len()
+    while li < nlines:
+        mut line = lines[li]
+        if len(line) > 0:
+            mut fields = line.split(",")
+            if fields.len() == 5:
+                mut cat = fields[1]
+                mut v1 = fields[2].parse_int()
+                mut v2 = fields[3].parse_int()
+                mut fl = fields[4].parse_int()
+                count = count + 1
+                if cat == "alpha":
+                    alpha_cnt = alpha_cnt + 1
+                if fl == 1:
+                    sum_a = sum_a + v1 * 3 + v2
+                else:
+                    sum_b = sum_b + v1 - v2
+        li = li + 1
+
+    mut ms = clock.elapsed_ms()
+    print(_tr_int_to_str(count) + ":" + _tr_int_to_str(alpha_cnt) + ":" + _tr_int_to_str(sum_a) + ":" + _tr_int_to_str(sum_b))
+    print("TIME_MS:" + _tr_int_to_str(ms))

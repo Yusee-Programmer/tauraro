@@ -1,0 +1,49 @@
+# Expanded vs-Rust benchmark: string slicing/building + Dict[str, int] word frequency.
+# Tests hash table insertion/lookup and string key performance.
+from std.sys.time import Clock
+extern "C":
+    def _tr_int_to_str(n: int) -> str
+
+def main():
+    mut vocab_n = 4096
+    mut vocab: List[str] = List[str].init()
+    vocab.reserve(vocab_n)
+    mut vi = 0
+    while vi < vocab_n:
+        vocab.push("word_" + _tr_int_to_str(vi))
+        vi = vi + 1
+
+    mut clock = Clock.init()
+    mut freq: Dict[str, int] = Dict[str, int].init()
+    mut rng: i64 = 123456789
+    mut total_ops = 4000000
+    mut i = 0
+    while i < total_ops:
+        rng = rng ^ (rng << 13)
+        rng = rng ^ (rng >> 7)
+        rng = rng ^ (rng << 17)
+        mut idx: i64 = rng
+        if idx < 0:
+            idx = -idx
+        idx = idx % vocab_n
+        mut k = vocab[idx]
+        if freq.has(k):
+            mut c = freq.get(k)
+            freq.set(k, c + 1)
+        else:
+            freq.set(k, 1)
+        i = i + 1
+
+    mut sum_weighted: i64 = 0
+    mut ki = 0
+    while ki < vocab_n:
+        mut k = vocab[ki]
+        if freq.has(k):
+            mut c = freq.get(k)
+            sum_weighted = sum_weighted + c * (ki % 17 + 1)
+        ki = ki + 1
+
+    mut uniq = freq.len()
+    mut ms = clock.elapsed_ms()
+    print(_tr_int_to_str(uniq) + ":" + _tr_int_to_str(sum_weighted))
+    print("TIME_MS:" + _tr_int_to_str(ms))
