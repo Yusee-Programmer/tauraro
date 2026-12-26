@@ -2923,8 +2923,40 @@ pub class CGenerator:
         return self.is_heap_class_tn(_in) and not self.has_method(_in, "free")
 
     # Order-independent check matching gen_enum_struct's drop/retain glue emission.
+    # Non-generic 2-variant enum with one borrowed ref str payload and one unit variant
+    # packs into a 16-byte { char* data; size_t len; } with NULL marking the unit variant
+    # (no tag word, no rc word, no retain/drop). Returns the payload variant name or "".
+    pub def _enum_niche_str_pv(self, n: str) -> str:
+        if self.no_elide: return ""
+        if not self.enums.contains(n): return ""
+        mut e = self.enums.get(n)
+        if e.generics.len != 0 or e.variants.len != 2: return ""
+        mut v0 = e.variants.get(0)
+        mut v1 = e.variants.get(1)
+        mut pv = ""
+        mut fty = AstType.init("")
+        if v0.fields.len == 1 and v1.fields.len == 0:
+            pv = v0.name
+            fty = v0.fields.get(0).ty
+        elif v1.fields.len == 1 and v0.fields.len == 0:
+            pv = v1.name
+            fty = v1.fields.get(0).ty
+        else:
+            return ""
+        if fty.is_borrow and _is_str_type(self.resolve_generic_prim(fty.name)):
+            return pv
+        return ""
+
+    pub def _enum_tag_cond(self, tn: str, subj: str, vn: str) -> str:
+        mut _npv = self._enum_niche_str_pv(tn)
+        if _npv != "":
+            if vn == _npv: return "(" + subj + ".data != NULL)"
+            return "(" + subj + ".data == NULL)"
+        return subj + ".tag == " + tn + "_" + vn
+
     pub def _enum_is_owning(self, n: str) -> bool:
         if not self.enums.contains(n): return false
+        if self._enum_niche_str_pv(n) != "": return false
         mut e = self.enums.get(n)
         if e.generics.len != 0: return false
         mut i = 0
@@ -6073,6 +6105,13 @@ pub class CGenerator:
     pub def gen_enum_type(self, e: HirEnum):
         self.ws("#ifndef " + e.name + "_STRUCT_DEFINED\n")
         self.ws("#define " + e.name + "_STRUCT_DEFINED\n")
+        if self._enum_niche_str_pv(e.name) != "":
+            self.ws("typedef struct " + e.name + " {\n")
+            self.ws("    char* data;\n")
+            self.ws("    size_t len;\n")
+            self.ws("} " + e.name + ";\n")
+            self.ws("#endif\n\n")
+            return
         # Emit tag constants
         self.ws("typedef enum {\n")
         mut i = 0
@@ -6115,6 +6154,21 @@ pub class CGenerator:
 
     pub def gen_enum_struct(self, e: HirEnum):
         self.gen_enum_type(e)
+        mut _en_pv = self._enum_niche_str_pv(e.name)
+        if _en_pv != "":
+            mut _ei = 0
+            while _ei < e.variants.len:
+                mut _ev = e.variants.get(_ei)
+                if _ev.fields.len == 0:
+                    self.ws("#define " + e.name + "_make_" + _ev.name + "() ((" + e.name + "){.data=NULL,.len=0})\n")
+                else:
+                    mut _efn = _safe_c_varname(_ev.fields.get(0).name)
+                    self.ws("static inline __attribute__((always_inline)) " + e.name + " " + e.name + "_ctor_" + _ev.name + "(TrStr " + _efn + ") { return (" + e.name + "){.data=(" + _efn + ".data ? " + _efn + ".data : (char*)\"\"),.len=" + _efn + ".len}; }\n")
+                _ei = _ei + 1
+            self.ws("\n")
+            if not self.list_type_done.contains(e.name):
+                self.ensure_list_type(e.name)
+            return
 
         # Emit constructor macros for each variant
         mut i = 0
@@ -6805,9 +6859,9 @@ pub class CGenerator:
                 case Pattern.PVariant(tn, vn):
                     mut pv_vn = vn
                     if tn == "Option" and (vn == "" or vn == "none"): pv_vn = "None"
-                    cond = subj_t + ".tag == " + tn + "_" + pv_vn
+                    cond = self._enum_tag_cond(tn, subj_t, pv_vn)
                 case Pattern.PVariantBind(tn, vn, field):
-                    cond = subj_t + ".tag == " + tn + "_" + vn
+                    cond = self._enum_tag_cond(tn, subj_t, vn)
                     mut actual_fld = field
                     if tn == "Option" and vn == "Some": actual_fld = "val"
                     if tn == "Result" and vn == "Ok": actual_fld = "val"
@@ -6820,9 +6874,10 @@ pub class CGenerator:
                             if _ev.name == vn and _ev.fields.len > 0: actual_fld = _ev.fields.get(0).name
                             _vi = _vi + 1
                     self.decl_vars.insert(field, true)
-                    bindings = self.opt_payload_binding(hir_expr_type(subj), tn, vn, _safe_c_varname(field), subj_t + ".data." + vn + "." + _safe_c_varname(actual_fld))
+                    if self._enum_niche_str_pv(tn) != "": bindings = "TrStr " + _safe_c_varname(field) + " = (TrStr){.data=" + subj_t + ".data,.len=" + subj_t + ".len,.rc=NULL};\n"
+                    else: bindings = self.opt_payload_binding(hir_expr_type(subj), tn, vn, _safe_c_varname(field), subj_t + ".data." + vn + "." + _safe_c_varname(actual_fld))
                 case Pattern.PVariantBindMany(tn, vn, fields):
-                    cond = subj_t + ".tag == " + tn + "_" + vn
+                    cond = self._enum_tag_cond(tn, subj_t, vn)
                     mut _bi = 0
                     while _bi < fields.len:
                         mut _bf = fields.get(_bi)
@@ -6853,7 +6908,7 @@ pub class CGenerator:
                             case Pattern.PVariant(tn, vn):
                                 mut or_vn = vn
                                 if tn == "Option" and (vn == "" or vn == "none"): or_vn = "None"
-                                pc = subj_t + ".tag == " + tn + "_" + or_vn
+                                pc = self._enum_tag_cond(tn, subj_t, or_vn)
                             case Pattern.PLitInt(vi): pc = subj_t + " == " + vi.to_str() + "LL"
                             case Pattern.PLitStr(vs, vs_blen): pc = "_tr_str_eqv(" + subj_t + ", _tr_str_lit_len(\"" + _escape_str_for_c(vs, vs_blen) + "\", " + vs_blen.to_str() + "LL))"
                             case Pattern.PLitBool(bv):
@@ -10254,9 +10309,11 @@ pub class CGenerator:
             if self.enums.contains(lt_n):
                 match r.read():
                     case HirExpr.EPropAccess(_, vname, _):
-                        return "((" + ls + ").tag == " + lt_n + "_" + vname + ")"
+                        return "(" + self._enum_tag_cond(lt_n, "(" + ls + ")", vname) + ")"
                     case _: pass
-                if self.enums.contains(rt_n): return "((" + ls + ").tag == (" + rs + ").tag)"
+                if self.enums.contains(rt_n):
+                    if self._enum_niche_str_pv(lt_n) != "": return "(((" + ls + ").data != NULL) == ((" + rs + ").data != NULL))"
+                    return "((" + ls + ").tag == (" + rs + ").tag)"
             return "(" + ls + " == " + rs + ")"
         if op == "in":
             if rt_n == "List" or rt_n == "Vec":
@@ -10355,6 +10412,7 @@ pub class CGenerator:
         if (_is_str_type(lt_n) or _is_str_type(rt_n)) and (op == "<" or op == ">" or op == "<=" or op == ">="):
             return "(strcmp(" + self.strz(ls) + ", " + self.strz(rs) + ") " + op + " 0)"
         if self.enums.contains(lt_n) and (op == "==" or op == "!="):
+            if self._enum_niche_str_pv(lt_n) != "": return "(((" + ls + ").data != NULL) " + op + " ((" + rs + ").data != NULL))"
             return "(" + ls + ".tag " + op + " " + rs + ".tag)"
         if self.overflow_trap and not self.cur_fn_is_lib and (op == "+" or op == "-" or op == "*") and _is_int_type(lt_n) and _is_int_type(rt_n):
             return self.gen_checked_arith(op, l, r, ls, rs, "trap")
@@ -20149,9 +20207,9 @@ pub class CGenerator:
                     case Pattern.PVariant(tn, vn):
                         mut gpv = vn
                         if tn == "Option" and (vn == "" or vn == "none"): gpv = "None"
-                        gcond = subj + ".tag == " + tn + "_" + gpv
+                        gcond = self._enum_tag_cond(tn, subj, gpv)
                     case Pattern.PVariantBind(tn, vn, field):
-                        gcond = subj + ".tag == " + tn + "_" + vn
+                        gcond = self._enum_tag_cond(tn, subj, vn)
                         mut gaf = field
                         if tn == "Option" and vn == "Some": gaf = "val"
                         if tn == "Result" and vn == "Ok": gaf = "val"
@@ -20164,9 +20222,10 @@ pub class CGenerator:
                                 if _gv.name == vn and _gv.fields.len > 0: gaf = _gv.fields.get(0).name
                                 _gvi = _gvi + 1
                         self.decl_vars.insert(field, true)
-                        gbindings = self.opt_payload_binding(hir_expr_type(expr), tn, vn, _safe_c_varname(field), subj + ".data." + vn + "." + _safe_c_varname(gaf))
+                        if self._enum_niche_str_pv(tn) != "": gbindings = "TrStr " + _safe_c_varname(field) + " = (TrStr){.data=" + subj + ".data,.len=" + subj + ".len,.rc=NULL};\n"
+                        else: gbindings = self.opt_payload_binding(hir_expr_type(expr), tn, vn, _safe_c_varname(field), subj + ".data." + vn + "." + _safe_c_varname(gaf))
                     case Pattern.PVariantBindMany(tn, vn, fields):
-                        gcond = subj + ".tag == " + tn + "_" + vn
+                        gcond = self._enum_tag_cond(tn, subj, vn)
                         mut _gbi = 0
                         while _gbi < fields.len:
                             mut _gbf = fields.get(_gbi)
@@ -20218,9 +20277,9 @@ pub class CGenerator:
                 case Pattern.PVariant(tn, vn):
                     mut pv_vn = vn
                     if tn == "Option" and (vn == "" or vn == "none"): pv_vn = "None"
-                    cond = subj + ".tag == " + tn + "_" + pv_vn
+                    cond = self._enum_tag_cond(tn, subj, pv_vn)
                 case Pattern.PVariantBind(tn, vn, field):
-                    cond = subj + ".tag == " + tn + "_" + vn
+                    cond = self._enum_tag_cond(tn, subj, vn)
                     mut actual_fld = field
                     # Built-in Option/Result: use known field names
                     if tn == "Option" and vn == "Some": actual_fld = "val"
@@ -20235,9 +20294,10 @@ pub class CGenerator:
                                 actual_fld = _ev.fields.get(0).name
                             _vi = _vi + 1
                     self.decl_vars.insert(field, true)
-                    bindings = self.opt_payload_binding(hir_expr_type(expr), tn, vn, _safe_c_varname(field), subj + ".data." + vn + "." + _safe_c_varname(actual_fld))
+                    if self._enum_niche_str_pv(tn) != "": bindings = "TrStr " + _safe_c_varname(field) + " = (TrStr){.data=" + subj + ".data,.len=" + subj + ".len,.rc=NULL};\n"
+                    else: bindings = self.opt_payload_binding(hir_expr_type(expr), tn, vn, _safe_c_varname(field), subj + ".data." + vn + "." + _safe_c_varname(actual_fld))
                 case Pattern.PVariantBindMany(tn, vn, fields):
-                    cond = subj + ".tag == " + tn + "_" + vn
+                    cond = self._enum_tag_cond(tn, subj, vn)
                     mut _bi = 0
                     while _bi < fields.len:
                         mut _bf = fields.get(_bi)
@@ -20269,7 +20329,7 @@ pub class CGenerator:
                             case Pattern.PVariant(tn, vn):
                                 mut or_vn = vn
                                 if tn == "Option" and (vn == "" or vn == "none"): or_vn = "None"
-                                pc = subj + ".tag == " + tn + "_" + or_vn
+                                pc = self._enum_tag_cond(tn, subj, or_vn)
                             case Pattern.PLitInt(vi): pc = subj + " == " + vi.to_str() + "LL"
                             case Pattern.PLitStr(vs, vs_blen): pc = "_tr_str_eqv(" + subj + ", _tr_str_lit_len(\"" + _escape_str_for_c(vs, vs_blen) + "\", " + vs_blen.to_str() + "LL))"
                             case Pattern.PLitBool(bv):
@@ -20281,9 +20341,9 @@ pub class CGenerator:
                                 bindings = bindings + "__auto_type " + _safe_c_varname(bn) + " = " + subj + ";\n"
                             # Payload binds inside `|`: tag-only test (see match-stmt site).
                             case Pattern.PVariantBind(tnb, vnb, _):
-                                pc = subj + ".tag == " + tnb + "_" + vnb
+                                pc = self._enum_tag_cond(tnb, subj, vnb)
                             case Pattern.PVariantBindMany(tnm, vnm, _):
-                                pc = subj + ".tag == " + tnm + "_" + vnm
+                                pc = self._enum_tag_cond(tnm, subj, vnm)
                             case _: pc = "1"
                         if oi == 0: or_conds = pc
                         else: or_conds = or_conds + " || " + pc
