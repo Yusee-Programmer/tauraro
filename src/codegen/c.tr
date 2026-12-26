@@ -286,6 +286,9 @@ pub class CGenerator:
     pub fwd_buf:        StringBuilder   # forward declarations
     pub struct_buf:     StringBuilder   # struct definitions
     pub list_types_buf: StringBuilder   # value-type List_T definitions (emitted after structs)
+    pub optres_ops_buf: StringBuilder   # static _TrValOps helpers for List_Option / List_Result
+    pub optres_ops_done: Map[str, bool] # keys already emitted into optres_ops_buf (current output)
+    pub optres_hdr_done: Map[str, bool] # keys already emitted into tauraro_types.h
     pub proto_buf:      StringBuilder   # function prototypes
     pub mono_buf:       StringBuilder   # monomorphized generic class code
     pub mtxcd_emitted:  Map[str, bool]              # F-4: emitted `_mtxcd_*` wrappers (dedup)
@@ -455,6 +458,9 @@ pub class CGenerator:
         g.fwd_buf       = StringBuilder.init(4096)
         g.struct_buf    = StringBuilder.init(16384)
         g.list_types_buf = StringBuilder.init(2048)
+        g.optres_ops_buf  = StringBuilder.init(512)
+        g.optres_ops_done = Map[str, bool].init(16)
+        g.optres_hdr_done = Map[str, bool].init(16)
         g.proto_buf     = StringBuilder.init(8192)
         g.mono_buf      = StringBuilder.init(8192)
         g.mtxcd_emitted = Map[str, bool].init(8)
@@ -1697,6 +1703,8 @@ pub class CGenerator:
             # a struct held by value (tuple, closure, enum, @value_type class): the list of that struct
             elif cv == "TrTuple": return "TrTuple"
             elif cv == "TrFnVal": return "TrFnVal"
+            elif cv == "Option": return "Option"
+            elif cv == "Result": return "Result"
             elif self.enums.contains(cv) or self.value_types.contains(cv): actual_n = cv
         # Builtin tuple as a list element: stored by value as TrTuple.
         # List_TrTuple is predefined in the runtime header, so no ensure here.
@@ -1708,6 +1716,10 @@ pub class CGenerator:
         # elements). List_TrFnVal is predefined in the runtime header.
         if actual_n == "def" or actual_n == "lambda":
             return "TrFnVal"
+        if actual_n == "Option":
+            return "Option"
+        if actual_n == "Result":
+            return "Result"
         mut sfx = self.type_suffix(actual_n)
         if sfx == "i64" or sfx == "f64" or sfx == "str" or sfx == "bool" or sfx == "i8" or sfx == "i32" or sfx == "char" or sfx == "u8" or sfx == "u32" or sfx == "u64" or sfx == "u16" or sfx == "i16" or sfx == "f32":
             return sfx
@@ -4582,6 +4594,9 @@ pub class CGenerator:
             if en == "def" or en == "lambda":
                 return pad + "if (" + expr + " && " + expr + "->__rc == 0) { for (size_t _ti = 0; _ti < " + expr + "->len; _ti++) { _TR_CC_CHILD_TI(NULL); _v(_cx, " + expr + "->data[_ti].env, (int)TR_TI_CLOSURE); } }
 "
+            if en == "Option" or en == "Result":
+                return pad + "if (" + expr + " && " + expr + "->__rc == 0 && " + expr + "->ops && " + expr + "->ops->visit) { for (size_t _ti = 0; _ti < " + expr + "->len; _ti++) " + expr + "->ops->visit(&" + expr + "->data[_ti], _v, _cx); }
+"
             return ""
         if (rn == "Dict" or rn == "Map") and ty.args.len > 1:
             mut kt = ty.args.get(0).read()
@@ -7230,6 +7245,8 @@ pub class CGenerator:
             mut sfx = self.list_elem_suffix(et.name)
             if sfx == "str": return self._dd_mk("_TR_DK_LIST_STR", "0", "0", decls)
             if sfx == "TrFnVal": return self._dd_mk("_TR_DK_LIST_FNVAL", "0", "0", decls)
+            if sfx == "Option": return self._dd_mk("_TR_DK_LIST_OPTION", "0", "0", decls)
+            if sfx == "Result": return self._dd_mk("_TR_DK_LIST_RESULT", "0", "0", decls)
             if sfx == "TrTuple": return ""
             if sfx != "ptr": return self._dd_mk("_TR_DK_LIST_FLAT", "0", "0", decls)
             if self.interfaces.contains(et.name):
@@ -7258,6 +7275,385 @@ pub class CGenerator:
                     return self._dd_mk("_TR_DK_PSET", pe, "0", decls)
             return self._dd_mk("_TR_DK_DICT", "0", "0", decls)
         return ""
+
+    # -- List_Option / List_Result value-ops vtables --
+    # Sanitize a type into a C-identifier fragment for _tr_oro_<key> dedup.
+    pub def _optres_key_ty(self, ty: AstType) -> str:
+        if ty as usize == 0 as usize: return ""
+        mut r = self.resolve_ty_names(ty)
+        mut n = r.name
+        if n == "" or n == "void" or n == "None": return "void"
+        if _is_str_type(n): return "str"
+        if _is_int_type(n) or n == "int" or n == "i64" or n == "usize" or n == "isize": return "i64"
+        if _is_float_type(n) or n == "float" or n == "f64": return "f64"
+        if n == "bool": return "bool"
+        if n == "char": return "char"
+        if n == "Option":
+            if r.args.len > 0:
+                mut ik = self._optres_key_ty(r.args.get(0).read())
+                if ik == "": return ""
+                return "Opt_" + ik
+            return "Opt_void"
+        if n == "Result":
+            if r.args.len >= 2:
+                mut okk = self._optres_key_ty(r.args.get(0).read())
+                mut erk = self._optres_key_ty(r.args.get(1).read())
+                if okk == "" or erk == "": return ""
+                return "Res_" + okk + "_" + erk
+            if r.args.len == 1:
+                mut okk2 = self._optres_key_ty(r.args.get(0).read())
+                if okk2 == "": return ""
+                return "Res_" + okk2 + "_void"
+            return "Res_void_void"
+        if n == "Shared" or n == "Weak":
+            if r.args.len > 0:
+                mut sk = self._optres_key_ty(r.args.get(0).read())
+                if sk == "": return ""
+                return n + "_" + sk
+            return n
+        if self._is_builtin_coll_tn(n):
+            mut ck = n
+            mut ci = 0
+            while ci < r.args.len:
+                mut ak = self._optres_key_ty(r.args.get(ci).read())
+                if ak == "": return ""
+                ck = ck + "_" + ak
+                ci = ci + 1
+            return ck
+        mut cn = self.resolve_generic_tyname(n)
+        if cn.find("#") >= 0: return ""
+        if not self.classes.contains(cn) and not self.enums.contains(cn) and not self.value_types.contains(cn) and not self.interfaces.contains(cn):
+            if self.classes.contains(n) and self.classes.get(n).generics.len > 0 and r.args.len > 0:
+                return _safe_c_varname(n + "_" + self.type_args_suffix(r.args))
+            return ""
+        if self.classes.contains(cn) and self.classes.get(cn).generics.len > 0 and r.args.len > 0:
+            return _safe_c_varname(cn + "_" + self.type_args_suffix(r.args))
+        return _safe_c_varname(cn)
+
+    # Resolve concrete C type name for a heap class / value_type / enum payload.
+    pub def _optres_pay_cname(self, ty: AstType) -> str:
+        mut r = self.resolve_ty_names(ty)
+        if self.classes.contains(r.name) and self.classes.get(r.name).generics.len > 0 and r.args.len > 0:
+            self.ensure_mono(self.classes.get(r.name), r.args)
+            return r.name + "_" + self.type_args_suffix(r.args)
+        return self.resolve_generic_tyname(r.name)
+
+    pub def _optres_slot_retain(self, slot: str, ty: AstType) -> str:
+        if ty as usize == 0 as usize: return ""
+        mut r = self.resolve_ty_names(ty)
+        mut np = self.resolve_generic_prim(r.name)
+        if _is_int_type(np) or _is_float_type(np) or np == "int" or np == "float" or np == "bool" or np == "char" or np == "void" or np == "None":
+            return ""
+        if _is_str_type(np):
+            return "if (" + slot + ") " + slot + " = _tr_str_box(_tr_str_retain(*(TrStr*)(" + slot + "))); "
+        if r.name == "Shared":
+            return "if (" + slot + ") " + slot + " = (void*)_tr_shared_clone((_TrSharedBox*)(" + slot + ")); "
+        if r.name == "Weak":
+            return "if (" + slot + ") " + slot + " = (void*)_tr_weak_clone((_TrWeakBox*)(" + slot + ")); "
+        if r.name == "Option":
+            mut _okt = ""
+            if r.args.len > 0: _okt = self._optres_slot_retain("_nb->data.Some.val", r.args.get(0).read())
+            mut _ob = "{ Option* _nb = (Option*)_tr_checked_alloc(sizeof(Option)); *_nb = *(Option*)(" + slot + "); "
+            if _okt != "": _ob = _ob + "if (_nb->tag == Option_Some) { " + _okt + "} "
+            return "if (" + slot + ") " + _ob + slot + " = (void*)_nb; } "
+        if r.name == "Result":
+            mut _rko = ""
+            mut _rke = ""
+            if r.args.len > 0: _rko = self._optres_slot_retain("_nb->data.Ok.val", r.args.get(0).read())
+            if r.args.len > 1: _rke = self._optres_slot_retain("_nb->data.Err.err", r.args.get(1).read())
+            mut _rb = "{ Result* _nb = (Result*)_tr_checked_alloc(sizeof(Result)); *_nb = *(Result*)(" + slot + "); "
+            if _rko != "" or _rke != "":
+                _rb = _rb + "if (_nb->tag == Result_Err) { " + _rke + "} else { " + _rko + "} "
+            return "if (" + slot + ") " + _rb + slot + " = (void*)_nb; } "
+        if self._is_builtin_coll_tn(r.name) and self.coll_desc(r) != "":
+            return "if (" + slot + ") _tr_coll_retain(" + slot + "); "
+        mut cn = self._optres_pay_cname(r)
+        if cn.find("#") < 0 and self.value_types.contains(cn):
+            mut _vt_r = "{ " + cn + "* _nb = (" + cn + "*)_tr_checked_alloc(sizeof(" + cn + ")); *_nb = *(" + cn + "*)(" + slot + "); "
+            if self._vt_has_owning(cn): _vt_r = _vt_r + cn + "_retain(_nb); "
+            return "if (" + slot + ") " + _vt_r + slot + " = (void*)_nb; } "
+        if cn.find("#") < 0 and self.enums.contains(cn) and not self.classes.contains(cn):
+            mut _en_r = "{ " + cn + "* _nb = (" + cn + "*)_tr_checked_alloc(sizeof(" + cn + ")); *_nb = *(" + cn + "*)(" + slot + "); "
+            if self.enum_owning.contains(cn) or self._enum_is_owning(cn): _en_r = _en_r + cn + "_retain(_nb); "
+            return "if (" + slot + ") " + _en_r + slot + " = (void*)_nb; } "
+        if cn.find("#") < 0 and self.is_heap_class_tn(cn) and not self.has_method(cn, "free") and not self.interfaces.contains(cn):
+            return "if (" + slot + ") _tr_obj_retain(" + slot + "); "
+        return ""
+
+    pub def _optres_slot_drop(self, slot: str, ty: AstType) -> str:
+        if ty as usize == 0 as usize: return ""
+        mut r = self.resolve_ty_names(ty)
+        mut np = self.resolve_generic_prim(r.name)
+        if _is_int_type(np) or _is_float_type(np) or np == "int" or np == "float" or np == "bool" or np == "char" or np == "void" or np == "None":
+            return ""
+        if _is_str_type(np):
+            return "if (" + slot + ") { _tr_str_release(*(TrStr*)(" + slot + ")); _tr_free(" + slot + "); } "
+        if r.name == "Shared":
+            return "if (" + slot + ") _tr_shared_drop((_TrSharedBox*)(" + slot + ")); "
+        if r.name == "Weak":
+            return "if (" + slot + ") _tr_weak_drop((_TrWeakBox*)(" + slot + ")); "
+        if r.name == "Option":
+            mut _okd = ""
+            if r.args.len > 0: _okd = self._optres_slot_drop("_ob->data.Some.val", r.args.get(0).read())
+            mut _od = "{ Option* _ob = (Option*)(" + slot + "); "
+            if _okd != "": _od = _od + "if (_ob->tag == Option_Some) { " + _okd + "} "
+            return "if (" + slot + ") " + _od + "_tr_free(_ob); } "
+        if r.name == "Result":
+            mut _rdo = ""
+            mut _rde = ""
+            if r.args.len > 0: _rdo = self._optres_slot_drop("_rb->data.Ok.val", r.args.get(0).read())
+            if r.args.len > 1: _rde = self._optres_slot_drop("_rb->data.Err.err", r.args.get(1).read())
+            mut _rd = "{ Result* _rb = (Result*)(" + slot + "); "
+            if _rdo != "" or _rde != "":
+                _rd = _rd + "if (_rb->tag == Result_Err) { " + _rde + "} else { " + _rdo + "} "
+            return "if (" + slot + ") " + _rd + "_tr_free(_rb); } "
+        if self._is_builtin_coll_tn(r.name) and self.coll_desc(r) != "":
+            return "if (" + slot + ") { " + self.coll_release_stmt(slot, r) + " } "
+        mut cn = self._optres_pay_cname(r)
+        if cn.find("#") < 0 and self.value_types.contains(cn):
+            mut _vt_d = ""
+            if self._vt_has_owning(cn): _vt_d = cn + "_drop((" + cn + "*)(" + slot + ")); "
+            return "if (" + slot + ") { " + _vt_d + "_tr_free(" + slot + "); } "
+        if cn.find("#") < 0 and self.enums.contains(cn) and not self.classes.contains(cn):
+            mut _en_d = ""
+            if self.enum_owning.contains(cn) or self._enum_is_owning(cn): _en_d = cn + "_drop((" + cn + "*)(" + slot + ")); "
+            return "if (" + slot + ") { " + _en_d + "_tr_free(" + slot + "); } "
+        if cn.find("#") < 0 and self.is_heap_class_tn(cn) and not self.has_method(cn, "free") and not self.interfaces.contains(cn):
+            return "if (" + slot + ") _tr_obj_release(" + slot + ", " + self.obj_drop_fn(cn) + "); "
+        return ""
+
+    pub def _optres_slot_visit(self, slot: str, ty: AstType) -> str:
+        if ty as usize == 0 as usize: return ""
+        mut r = self.resolve_ty_names(ty)
+        if r.name == "Shared":
+            return "if (" + slot + ") _v(_cx, (void*)(" + slot + "), 1); "
+        if r.name == "Option" and r.args.len > 0:
+            mut _ov = self._optres_slot_visit("((Option*)(" + slot + "))->data.Some.val", r.args.get(0).read())
+            if _ov != "":
+                return "if (" + slot + " && ((Option*)(" + slot + "))->tag == Option_Some) { " + _ov + "} "
+            return ""
+        if r.name == "Result" and r.args.len > 0:
+            mut _rvo = self._optres_slot_visit("((Result*)(" + slot + "))->data.Ok.val", r.args.get(0).read())
+            mut _rve = ""
+            if r.args.len > 1: _rve = self._optres_slot_visit("((Result*)(" + slot + "))->data.Err.err", r.args.get(1).read())
+            if _rvo != "" or _rve != "":
+                return "if (" + slot + ") { if (((Result*)(" + slot + "))->tag == Result_Err) { " + _rve + "} else { " + _rvo + "} } "
+            return ""
+        if (r.name == "List" or r.name == "Vec") and r.args.len > 0:
+            mut _et = self.resolve_ty_names(r.args.get(0).read())
+            if _et.name == "Option" or _et.name == "Result":
+                mut _ltc = self.type_to_c(r)
+                return "if (" + slot + ") { " + _ltc + " _lv = (" + _ltc + ")(" + slot + "); if (_lv->__rc == 0 && _lv->ops && _lv->ops->visit) for (size_t _li = 0; _li < _lv->len; _li++) _lv->ops->visit(&_lv->data[_li], _v, _cx); } "
+            mut _en = self._optres_pay_cname(_et)
+            if self.is_heap_class_tn(_en) and not self.interfaces.contains(_en):
+                return "if (" + slot + ") { List_ptr* _lv = (List_ptr*)(" + slot + "); if (_lv->__rc == 0) for (size_t _li = 0; _li < _lv->len; _li++) { _TR_CC_CHILD_TI(" + self._cc_ti_ref(_et) + "); _v(_cx, _lv->data[_li], 0); } } "
+            return ""
+        mut cn = self._optres_pay_cname(r)
+        if cn.find("#") < 0 and self.is_heap_class_tn(cn) and not self.has_method(cn, "free") and not self.interfaces.contains(cn):
+            return "if (" + slot + ") { _TR_CC_CHILD_TI(" + self._cc_ti_ref(r) + "); _v(_cx, (void*)(" + slot + "), 0); } "
+        return ""
+
+    pub def _optres_ops_ref(self, elem_ty: AstType) -> str:
+        mut r = self.resolve_ty_names(elem_ty)
+        if r.name != "Option" and r.name != "Result": return "NULL"
+        mut ret_body = ""
+        mut drp_body = ""
+        mut vis_body = ""
+        if r.name == "Option":
+            if r.args.len == 0: return "NULL"
+            mut ot = r.args.get(0).read()
+            mut r1 = self._optres_slot_retain("_o->data.Some.val", ot)
+            mut d1 = self._optres_slot_drop("_o->data.Some.val", ot)
+            mut v1 = self._optres_slot_visit("_o->data.Some.val", ot)
+            if r1 != "": ret_body = "Option* _o = (Option*)_p; if (_o->tag == Option_Some) { " + r1 + "}"
+            if d1 != "": drp_body = "Option* _o = (Option*)_p; if (_o->tag == Option_Some) { " + d1 + "}"
+            if v1 != "": vis_body = "Option* _o = (Option*)_p; if (_o->tag == Option_Some) { " + v1 + "}"
+        else:
+            if r.args.len == 0: return "NULL"
+            mut okt = r.args.get(0).read()
+            mut ert = AstType.init("void")
+            if r.args.len > 1: ert = r.args.get(1).read()
+            mut r_ok = self._optres_slot_retain("_r->data.Ok.val", okt)
+            mut r_er = self._optres_slot_retain("_r->data.Err.err", ert)
+            mut d_ok = self._optres_slot_drop("_r->data.Ok.val", okt)
+            mut d_er = self._optres_slot_drop("_r->data.Err.err", ert)
+            mut v_ok = self._optres_slot_visit("_r->data.Ok.val", okt)
+            mut v_er = self._optres_slot_visit("_r->data.Err.err", ert)
+            if r_ok != "" or r_er != "":
+                ret_body = "Result* _r = (Result*)_p; if (_r->tag == Result_Err) { " + r_er + "} else { " + r_ok + "}"
+            if d_ok != "" or d_er != "":
+                drp_body = "Result* _r = (Result*)_p; if (_r->tag == Result_Err) { " + d_er + "} else { " + d_ok + "}"
+            if v_ok != "" or v_er != "":
+                vis_body = "Result* _r = (Result*)_p; if (_r->tag == Result_Err) { " + v_er + "} else { " + v_ok + "}"
+        if ret_body == "" and drp_body == "" and vis_body == "": return "NULL"
+        mut k = self._optres_key_ty(r)
+        if k == "": return "NULL"
+        mut ops_nm = "_tr_oro_" + k
+        if not self.optres_ops_done.contains(k) and not self.optres_hdr_done.contains(k):
+            self.optres_ops_done.insert(k, true)
+            mut ret_fn = "NULL"
+            mut drp_fn = "NULL"
+            mut vis_fn = "NULL"
+            self.optres_ops_buf.append("#ifndef _TR_ORO_" + k + "_DEFINED
+")
+            self.optres_ops_buf.append("#define _TR_ORO_" + k + "_DEFINED
+")
+            if ret_body != "":
+                ret_fn = "_tr_oro_ret_" + k
+                self.optres_ops_buf.append("static void " + ret_fn + "(void* _p) { " + ret_body + " }
+")
+            if drp_body != "":
+                drp_fn = "_tr_oro_drp_" + k
+                self.optres_ops_buf.append("static void " + drp_fn + "(void* _p) { " + drp_body + " }
+")
+            if vis_body != "":
+                vis_fn = "_tr_oro_vis_" + k
+                self.optres_ops_buf.append("static void " + vis_fn + "(void* _p, _TrTraceVisit _v, void* _cx) { " + vis_body + " }
+")
+            self.optres_ops_buf.append("static const _TrValOps " + ops_nm + " = { " + ret_fn + ", " + drp_fn + ", " + vis_fn + " };
+")
+            self.optres_ops_buf.append("#endif
+")
+        return "&" + ops_nm
+
+    pub def _optres_new_expr(self, lsfx: str, elem_ty: AstType) -> str:
+        mut ops = self._optres_ops_ref(elem_ty)
+        if ops == "NULL": return "List_" + lsfx + "_new()"
+        return "List_" + lsfx + "_new_ops(" + ops + ")"
+
+    pub def _optres_ctor_arg(self, e: Pointer[HirExpr], which: str) -> Pointer[HirExpr]:
+        if e as usize == 0 as usize or _is_invalid_ptr(e as usize): return Pointer[HirExpr](0)
+        match e.read():
+            case HirExpr.ECall(c, a, _):
+                if a.len == 1:
+                    match c.read():
+                        case HirExpr.EIdent(cn, _, _):
+                            if cn == which: return a.get(0)
+                        case _: pass
+            case HirExpr.EMethodCall(o, m, a2, _):
+                if a2.len == 1:
+                    match o.read():
+                        case HirExpr.EIdent(on, _, _):
+                            if on == "Option" and which == "Some" and (m == "Some" or m == "some"): return a2.get(0)
+                            if on == "Result" and which == "Ok" and (m == "Ok" or m == "ok"): return a2.get(0)
+                            if on == "Result" and which == "Err" and (m == "Err" or m == "err"): return a2.get(0)
+                        case _: pass
+            case _: pass
+        return Pointer[HirExpr](0)
+
+    pub def _optres_is_none_lit(self, e: Pointer[HirExpr]) -> bool:
+        if e as usize == 0 as usize or _is_invalid_ptr(e as usize): return false
+        match e.read():
+            case HirExpr.ELitNone(_): return true
+            case HirExpr.EIdent(n, _, _): return n == "None"
+            case HirExpr.EPropAccess(o, p, _):
+                if p == "None" or p == "none":
+                    match o.read():
+                        case HirExpr.EIdent(on, _, _): return on == "Option"
+                        case _: pass
+            case HirExpr.EMethodCall(o2, m2, a2, _):
+                if a2.len == 0 and (m2 == "None" or m2 == "none"):
+                    match o2.read():
+                        case HirExpr.EIdent(on2, _, _): return on2 == "Option"
+                        case _: pass
+            case _: pass
+        return false
+
+    pub def _optres_store_call(self, lsfx: str, op: str, obj_s: str, idx_s: str, item_e: Pointer[HirExpr], item_s: str, elem_ty: AstType) -> str:
+        mut r_elem = self.resolve_ty_names(elem_ty)
+        mut ops_ref = self._optres_ops_ref(r_elem)
+        mut base_fn = "List_" + lsfx + "_" + op
+        mut own_fn = "List_" + lsfx + "_" + op + "_owned"
+        mut pre_args = obj_s + ", "
+        if idx_s != "": pre_args = obj_s + ", (long long)(" + idx_s + "), "
+        mut eff_item_s = item_s
+        if lsfx == "Option" and self._optres_is_none_lit(item_e):
+            eff_item_s = "((Option){.tag=Option_None})"
+        if ops_ref == "NULL":
+            return own_fn + "(" + pre_args + eff_item_s + ")"
+        if lsfx == "Option" and self._optres_is_none_lit(item_e):
+            return own_fn + "(" + pre_args + eff_item_s + ")"
+        if lsfx == "Option":
+            mut sarg = self._optres_ctor_arg(item_e, "Some")
+            if sarg as usize != 0 as usize:
+                mut s_ty = self.resolve_ty_names(hir_expr_type(sarg))
+                mut s_prim = self.resolve_generic_prim(s_ty.name)
+                if _is_int_type(s_prim) or _is_float_type(s_prim) or s_prim == "int" or s_prim == "float" or s_prim == "bool" or s_prim == "char" or _is_str_type(s_prim):
+                    return own_fn + "(" + pre_args + item_s + ")"
+                if self._is_builtin_coll_tn(s_ty.name):
+                    if self._coll_expr_fresh(sarg): return own_fn + "(" + pre_args + item_s + ")"
+                    return base_fn + "(" + pre_args + item_s + ")"
+                mut scn = self._optres_pay_cname(s_ty)
+                if self.is_heap_class_tn(scn) and not self.has_method(scn, "free") and not self.interfaces.contains(scn):
+                    if self._is_fresh_obj_expr(sarg) or (self._call_plus1(sarg) and self._plain_rc_class_tn(scn)):
+                        return own_fn + "(" + pre_args + item_s + ")"
+                    return base_fn + "(" + pre_args + item_s + ")"
+                if s_ty.name == "Shared":
+                    if self._shared_needs_clone(sarg): return base_fn + "(" + pre_args + item_s + ")"
+                    return own_fn + "(" + pre_args + item_s + ")"
+                if s_ty.name == "Weak":
+                    if not self._is_downgrade_call(sarg): return base_fn + "(" + pre_args + item_s + ")"
+                    return own_fn + "(" + pre_args + item_s + ")"
+                if scn.find("#") < 0 and self.value_types.contains(scn) and self._vt_has_owning(scn) and not self._is_fresh_vt_expr(sarg):
+                    mut _ot = self.next_temp()
+                    return "({ Option _ov" + _ot + " = " + item_s + "; if (_ov" + _ot + ".tag == Option_Some && _ov" + _ot + ".data.Some.val) " + scn + "_retain((" + scn + "*)_ov" + _ot + ".data.Some.val); " + own_fn + "(" + pre_args + "_ov" + _ot + "); })"
+                if scn.find("#") < 0 and self.enums.contains(scn) and not self.classes.contains(scn) and (self.enum_owning.contains(scn) or self._enum_is_owning(scn)) and not self._enum_expr_fresh(sarg):
+                    mut _ot2 = self.next_temp()
+                    return "({ Option _ov" + _ot2 + " = " + item_s + "; if (_ov" + _ot2 + ".tag == Option_Some && _ov" + _ot2 + ".data.Some.val) " + scn + "_retain((" + scn + "*)_ov" + _ot2 + ".data.Some.val); " + own_fn + "(" + pre_args + "_ov" + _ot2 + "); })"
+                if s_ty.name == "Option" or s_ty.name == "Result":
+                    mut _in_r = ""
+                    if s_ty.name == "Option" and s_ty.args.len > 0:
+                        mut _is_r = self._optres_slot_retain("((Option*)_ovp)->data.Some.val", s_ty.args.get(0).read())
+                        if _is_r != "": _in_r = "if (((Option*)_ovp)->tag == Option_Some) { " + _is_r + "}"
+                    elif s_ty.name == "Result" and s_ty.args.len > 0:
+                        mut _iok = self._optres_slot_retain("((Result*)_ovp)->data.Ok.val", s_ty.args.get(0).read())
+                        mut _ier = ""
+                        if s_ty.args.len > 1: _ier = self._optres_slot_retain("((Result*)_ovp)->data.Err.err", s_ty.args.get(1).read())
+                        if _iok != "" or _ier != "": _in_r = "if (((Result*)_ovp)->tag == Result_Err) { " + _ier + "} else { " + _iok + "}"
+                    if _in_r != "":
+                        mut _is_fresh_in = (s_ty.name == "Option" and (self._optres_is_none_lit(sarg) or self._optres_ctor_arg(sarg, "Some") as usize != 0 as usize)) or (s_ty.name == "Result" and (self._res_ctor_arg(sarg) as usize != 0 as usize or self._fresh_throws_result(sarg)))
+                        if not _is_fresh_in:
+                            mut _ot3 = self.next_temp()
+                            return "({ Option _ov" + _ot3 + " = " + item_s + "; if (_ov" + _ot3 + ".tag == Option_Some && _ov" + _ot3 + ".data.Some.val) { void* _ovp = _ov" + _ot3 + ".data.Some.val; " + _in_r + " } " + own_fn + "(" + pre_args + "_ov" + _ot3 + "); })"
+                return own_fn + "(" + pre_args + item_s + ")"
+            match item_e.read():
+                case HirExpr.EMethodCall(_, _pm, _, _):
+                    if _pm == "pop": return own_fn + "(" + pre_args + item_s + ")"
+                case _: pass
+            return base_fn + "(" + pre_args + item_s + ")"
+        # Result: Ok(arg) / Err(arg)
+        mut ok_arg = self._optres_ctor_arg(item_e, "Ok")
+        mut err_arg = self._optres_ctor_arg(item_e, "Err")
+        mut rarg = ok_arg
+        mut r_is_err = false
+        if rarg as usize == 0 as usize:
+            rarg = err_arg
+            r_is_err = true
+        if rarg as usize != 0 as usize:
+            mut r_ty = self.resolve_ty_names(hir_expr_type(rarg))
+            if r_ty.name == "Shared" and self._shared_needs_clone(rarg):
+                return base_fn + "(" + pre_args + item_s + ")"
+            if r_ty.name == "Weak" and not self._is_downgrade_call(rarg):
+                return base_fn + "(" + pre_args + item_s + ")"
+            mut rcn = self._optres_pay_cname(r_ty)
+            if rcn.find("#") < 0 and self.value_types.contains(rcn) and self._vt_has_owning(rcn) and not self._is_fresh_vt_expr(rarg):
+                mut _rt = self.next_temp()
+                mut _rf = "data.Ok.val"
+                if r_is_err: _rf = "data.Err.err"
+                return "({ Result _rv" + _rt + " = " + item_s + "; if (_rv" + _rt + "." + _rf + ") " + rcn + "_retain((" + rcn + "*)_rv" + _rt + "." + _rf + "); " + own_fn + "(" + pre_args + "_rv" + _rt + "); })"
+            if rcn.find("#") < 0 and self.enums.contains(rcn) and not self.classes.contains(rcn) and (self.enum_owning.contains(rcn) or self._enum_is_owning(rcn)) and not self._enum_expr_fresh(rarg):
+                mut _rt2 = self.next_temp()
+                mut _rf2 = "data.Ok.val"
+                if r_is_err: _rf2 = "data.Err.err"
+                return "({ Result _rv" + _rt2 + " = " + item_s + "; if (_rv" + _rt2 + "." + _rf2 + ") " + rcn + "_retain((" + rcn + "*)_rv" + _rt2 + "." + _rf2 + "); " + own_fn + "(" + pre_args + "_rv" + _rt2 + "); })"
+            return own_fn + "(" + pre_args + item_s + ")"
+        if self._fresh_throws_result(item_e):
+            return own_fn + "(" + pre_args + item_s + ")"
+        match item_e.read():
+            case HirExpr.EMethodCall(_, _pm2, _, _):
+                if _pm2 == "pop": return own_fn + "(" + pre_args + item_s + ")"
+            case _: pass
+        return base_fn + "(" + pre_args + item_s + ")"
 
     # C statement releasing one reference to the collection `c` of type `ty` (deep: owned
     # elements / values are released when it was the last reference), or "" when the type
@@ -8204,7 +8600,13 @@ pub class CGenerator:
                 mut rt = hir_expr_type(recv)
                 if not (rt.name == "List" or rt.name == "Vec") or rt.args.len < 1: return ""
                 mut et = rt.args.get(0).read()
-                if et.is_borrow or et.args.len != 0: return ""
+                if et.is_borrow: return ""
+                if et.name == "Option" or et.name == "Result":
+                    mut _dp_ops = self._optres_ops_ref(self.resolve_ty_names(et))
+                    if _dp_ops != "NULL":
+                        return "if ((" + _dp_ops + ")->drop) (" + _dp_ops + ")->drop(&@);"
+                    return ""
+                if et.args.len != 0: return ""
                 if et.name == "str": return "_tr_str_release(@);"
                 if self.classes.contains(et.name) and self._plain_rc_class_tn(et.name) and self.is_heap_class_tn(et.name) and not self.has_method(et.name, "free"): return "_tr_obj_release(@, " + self.obj_drop_fn(et.name) + ");"
                 return ""
@@ -10894,7 +11296,14 @@ pub class CGenerator:
                     self.wrap_obj_drops.push("@raw:if (" + ootmp + ".tag == Option_Some && " + ootmp + ".data.Some.val) _tr_obj_release(" + ootmp + ".data.Some.val, " + self.obj_drop_fn(_opt_in) + ");")
                     a_s = ootmp
                     did_hoist = true
-            elif my_fn != "" and self.borrow_param.contains(my_fn + "#" + i.to_str()) and self._res_ctor_arg(a) as usize != 0 as usize:
+            elif my_fn != "" and (self.borrow_param.contains(my_fn + "#" + i.to_str()) or self.borrow_param.contains("@keepopt:" + my_fn + "#" + i.to_str())) and hir_expr_type(a).name == "Option" and hir_expr_type(a).args.len == 1 and self._optres_ctor_arg(a, "Some") as usize != 0 as usize and _is_str_type(self.resolve_generic_prim(hir_expr_type(a).args.get(0).read().name)):
+                mut ootmp_s = "_aos" + self.next_temp()
+                self.wrap_temp_decls.push("Option " + ootmp_s + " = (" + a_s + ")")
+                self.wrap_obj_names.push(ootmp_s)
+                self.wrap_obj_drops.push("@raw:if (" + ootmp_s + ".tag == Option_Some && " + ootmp_s + ".data.Some.val) { _tr_str_release(*(TrStr*)" + ootmp_s + ".data.Some.val); _tr_free(" + ootmp_s + ".data.Some.val); }")
+                a_s = ootmp_s
+                did_hoist = true
+            elif my_fn != "" and (self.borrow_param.contains(my_fn + "#" + i.to_str()) or self.borrow_param.contains("@keepopt:" + my_fn + "#" + i.to_str())) and self._res_ctor_arg(a) as usize != 0 as usize:
                 # `Ok(x)` / `Err(x)` / `Result.Ok(x)` handed to a parameter the callee only borrows:
                 # the constructor owns its payload (f283de4c retains borrowed class payloads), so
                 # release it after the call. Read the payload type directly from the constructor
@@ -10947,7 +11356,9 @@ pub class CGenerator:
                     texts.set(j, self.hoist_at(mark_i + k, texts.get(j)))
                     k = k + 1
                 pend = Vec[int].init(args.len)
-            if i < casts.len and casts.get(i) != "":
+            if i < casts.len and casts.get(i) == "@OPTNONE":
+                a_s = "((Option){.tag=Option_None})"
+            elif i < casts.len and casts.get(i) != "":
                 a_s = casts.get(i) + "(" + a_s + ")"
             texts.push(a_s)
             if a_cls >= 1 and not did_hoist: pend.push(i)
@@ -12320,8 +12731,39 @@ pub class CGenerator:
                     mut ms = mono_name + "_" + gmethod_c + "(" + obj_s
                     if args.len > 0:
                         # keyed by the generic template: only `@keep:` parameters are recorded for it
+                        mut _gn_casts = Vec[str].init(0)
+                        mut _any_on = false
+                        mut _oni = 0
+                        while _oni < args.len:
+                            if self._optres_is_none_lit(args.get(_oni)): _any_on = true
+                            _oni = _oni + 1
+                        if _any_on:
+                            mut _onm = 0
+                            while _onm < ucls.methods.len:
+                                mut _mm = ucls.methods.get(_onm)
+                                if _mm.name == method:
+                                    mut _g_args = hir_expr_type(obj).args
+                                    mut _ns = 0
+                                    mut _pi = 0
+                                    while _pi < _mm.params.len:
+                                        mut _pp = _mm.params.get(_pi)
+                                        if _pp.name != "self":
+                                            mut _pty = _pp.ty
+                                            mut _gi = 0
+                                            while _gi < ucls.generics.len and _gi < _g_args.len:
+                                                if type_mentions(_pty, ucls.generics.get(_gi)):
+                                                    _pty = subst_type_param(_pty, ucls.generics.get(_gi), _g_args.get(_gi).read())
+                                                _gi = _gi + 1
+                                            if _ns < args.len and self._optres_is_none_lit(args.get(_ns)) and _pty.name == "Option":
+                                                _gn_casts.push("@OPTNONE")
+                                            else:
+                                                _gn_casts.push("")
+                                            _ns = _ns + 1
+                                        _pi = _pi + 1
+                                    break
+                                _onm = _onm + 1
                         self.call_fn_args = class_name + "." + method
-                        ms = ms + ", " + self.gen_args(args)
+                        ms = ms + ", " + self.gen_args_casts(args, _gn_casts)
                         self.call_fn_args = ""
                     return ms + ")"
                 # Recover type args from the parent class field declaration when HIR type args
@@ -12501,10 +12943,12 @@ pub class CGenerator:
 
         # Extract List/Vec element suffix from the obj expression's type args
         mut elem_sfx: str = "ptr"
+        mut elem_ast_ty: AstType = AstType.init("")
         match obj.read():
             case HirExpr.EIdent(_, ity, _):
                 if ity.args.len > 0:
                     mut _me = ity.args.get(0).read()
+                    elem_ast_ty = self.resolve_ty_names(_me)
                     # Generic value-type element -> monomorphized list suffix.
                     if self.value_types.contains(_me.name) and _me.args.len > 0 and self.classes.contains(_me.name):
                         self.ensure_mono(self.classes.get(_me.name), _me.args)
@@ -12520,11 +12964,17 @@ pub class CGenerator:
                         _alias_c = _alias_sl.trim()
                     if _alias_c.starts_with("List_"): elem_sfx = _alias_c.slice(5, _alias_c.len())
             case HirExpr.EMethodCall(_, _, _, mty):
-                if mty.args.len > 0: elem_sfx = self.list_elem_suffix(mty.args.get(0).read().name)
+                if mty.args.len > 0:
+                    elem_ast_ty = self.resolve_ty_names(mty.args.get(0).read())
+                    elem_sfx = self.list_elem_suffix(mty.args.get(0).read().name)
             case HirExpr.ECall(_, _, cty):
-                if cty.args.len > 0: elem_sfx = self.list_elem_suffix(cty.args.get(0).read().name)
+                if cty.args.len > 0:
+                    elem_ast_ty = self.resolve_ty_names(cty.args.get(0).read())
+                    elem_sfx = self.list_elem_suffix(cty.args.get(0).read().name)
             case HirExpr.EPropAccess(_, _, pty):
-                if pty.args.len > 0: elem_sfx = self.list_elem_suffix(pty.args.get(0).read().name)
+                if pty.args.len > 0:
+                    elem_ast_ty = self.resolve_ty_names(pty.args.get(0).read())
+                    elem_sfx = self.list_elem_suffix(pty.args.get(0).read().name)
             case _: pass
 
         # List[T] / Vec[T] method dispatch (Vec maps to List in the C runtime).
@@ -12616,6 +13066,8 @@ pub class CGenerator:
                 # aliased memory a sibling temp had already freed. Observed as
                 # `Vec[str]().push(_tr_get_arg(i))` silently corrupting the
                 # string it stored.
+                if (lsfx == "Option" or lsfx == "Result") and args.len > 0:
+                    return self._optres_store_call(lsfx, "append", obj_s, "", args.get(0), self.gen_expr(args.get(0)), elem_ast_ty)
                 if lsfx == "TrFnVal" and args.len > 0 and self._is_fresh_fnval_expr(args.get(0)):
                     return "List_TrFnVal_append_owned(" + obj_s + ", " + self.gen_expr(args.get(0)) + ")"
                 if (self.enum_owning.contains(lsfx) or self._enum_is_owning(lsfx)) and args.len > 0 and self._enum_expr_fresh(args.get(0)):
@@ -12652,6 +13104,8 @@ pub class CGenerator:
                     _cse_rel = " if (_so) _tr_ar_coll(_so, " + _cse_d + ");"
                 return "({ List_ptr* _sl = " + obj_s + "; long long _si = (long long)(" + self.gen_expr(args.get(0)) + "); void* _sn = " + self._coll_elem_val(args.get(1), self.gen_expr(args.get(1))) + "; void* _so = (_sl && _si >= 0 && (size_t)_si < _sl->len) ? _sl->data[_si] : (void*)0; List_ptr_set(_sl, _si, _sn);" + _cse_rel + " })"
             if method == "set":
+                if (lsfx == "Option" or lsfx == "Result") and args.len >= 2:
+                    return self._optres_store_call(lsfx, "set", obj_s, self.gen_expr(args.get(0)), args.get(1), self.gen_expr(args.get(1)), elem_ast_ty)
                 if lsfx == "TrFnVal" and args.len >= 2 and self._is_fresh_fnval_expr(args.get(1)):
                     return "List_TrFnVal_set_owned(" + obj_s + ", " + self.gen_expr(args.get(0)) + ", " + self.gen_expr(args.get(1)) + ")"
                 if self.enum_owning.contains(lsfx) and args.len >= 2 and self._enum_expr_fresh(args.get(1)):
@@ -12696,6 +13150,10 @@ pub class CGenerator:
                 return get_r
             if method == "len" or method == "length": return "((long long)" + obj_s + "->len)"
             if method == "new" or method == "init":
+                if lsfx == "Option" or lsfx == "Result":
+                    mut _ni_ty = elem_ast_ty
+                    if _ni_ty.name == "" and call_ty.args.len > 0: _ni_ty = self.resolve_ty_names(call_ty.args.get(0).read())
+                    return "(void*)" + self._optres_new_expr(lsfx, _ni_ty)
                 return "(void*)List_" + lsfx + "_new()"
             mut _hk = self._list_handle_kind(obj)
             if _hk != "" and lsfx == "ptr":
@@ -12758,6 +13216,8 @@ pub class CGenerator:
                     mut _ins_e = self.obj_retain_wrap(args.get(1), self.gen_expr(args.get(1)), false)
                     if self._obj_store_needs_retain(args.get(1)): _ins_e = "_tr_obj_retain(" + _ins_e + ")"
                     return "List_" + lsfx + "_insert(" + obj_s + ", (long long)(" + _ins_i + "), " + _ins_e + ")"
+                if lsfx == "Option" or lsfx == "Result":
+                    return self._optres_store_call(lsfx, "insert", obj_s, _ins_i, args.get(1), self.gen_expr(args.get(1)), elem_ast_ty)
                 if lsfx == "ptr" and self._expr_is_coll_val(args.get(1)):
                     return "List_ptr_insert(" + obj_s + ", (long long)(" + _ins_i + "), " + self._coll_elem_val(args.get(1), self.gen_expr(args.get(1))) + ")"
                 mut _ins_v = ""
@@ -12770,6 +13230,8 @@ pub class CGenerator:
                 return "List_" + lsfx + "_insert(" + obj_s + ", (long long)(" + _ins_i + "), " + _ins_v + ")"
             if method == "slice" and args.len == 2:
                 # list.slice(a, b): a new list with copies of elements [a, b), clamped.
+                if lsfx == "Option" or lsfx == "Result":
+                    return "_tr_list_slice_" + lsfx + "(" + obj_s + ", (long long)(" + self.gen_expr(args.get(0)) + "), (long long)(" + self.gen_expr(args.get(1)) + "))"
                 mut _sl = self.next_temp()
                 mut _sl_el = "_sl_src" + _sl + "->data[_sl_i" + _sl + "]"
                 if call_ty.args.len > 0 and self.is_heap_class_tn(self.resolve_generic_tyname(call_ty.args.get(0).read().name)):
@@ -13762,6 +14224,82 @@ pub class CGenerator:
             self.decl_vars.insert(names.get(i), true)
             i = i + 1
 
+    pub def _optres_is_real_ty(self, t: AstType) -> bool:
+        if t.name == "" or t.name == "void" or t.name == "None" or t.name == "unknown" or t.name == "Any": return false
+        return true
+
+    pub def _optres_merge_elem_ty(self, lsfx: str, items: Vec[Pointer[HirExpr]], ty: AstType) -> AstType:
+        mut base = AstType.init(lsfx)
+        if ty.args.len > 0:
+            base = self.resolve_ty_names(ty.args.get(0).read())
+        if lsfx == "Option":
+            mut inner = AstType.init("")
+            if base.name == "Option" and base.args.len > 0:
+                mut b0 = self.resolve_ty_names(base.args.get(0).read())
+                if self._optres_is_real_ty(b0): inner = b0
+            if not self._optres_is_real_ty(inner):
+                mut mi = 0
+                while mi < items.len:
+                    mut it = items.get(mi)
+                    mut sa = self._optres_ctor_arg(it, "Some")
+                    if sa as usize != 0 as usize:
+                        mut st = self.resolve_ty_names(hir_expr_type(sa))
+                        if self._optres_is_real_ty(st):
+                            inner = st
+                            break
+                    mut iht = self.resolve_ty_names(hir_expr_type(it))
+                    if iht.name == "Option" and iht.args.len > 0:
+                        mut i0 = self.resolve_ty_names(iht.args.get(0).read())
+                        if self._optres_is_real_ty(i0):
+                            inner = i0
+                            break
+                    mi = mi + 1
+            if self._optres_is_real_ty(inner):
+                return AstType.init_generic("Option", box_asttype(inner))
+            return base
+        # lsfx == "Result"
+        mut ok_ty = AstType.init("")
+        mut err_ty = AstType.init("")
+        if base.name == "Result":
+            if base.args.len > 0:
+                mut r0 = self.resolve_ty_names(base.args.get(0).read())
+                if self._optres_is_real_ty(r0): ok_ty = r0
+            if base.args.len > 1:
+                mut r1 = self.resolve_ty_names(base.args.get(1).read())
+                if self._optres_is_real_ty(r1): err_ty = r1
+        mut ri = 0
+        while ri < items.len and (not self._optres_is_real_ty(ok_ty) or not self._optres_is_real_ty(err_ty)):
+            mut rit = items.get(ri)
+            if not self._optres_is_real_ty(ok_ty):
+                mut oa = self._optres_ctor_arg(rit, "Ok")
+                if oa as usize != 0 as usize:
+                    mut ot = self.resolve_ty_names(hir_expr_type(oa))
+                    if self._optres_is_real_ty(ot): ok_ty = ot
+            if not self._optres_is_real_ty(err_ty):
+                mut ea = self._optres_ctor_arg(rit, "Err")
+                if ea as usize != 0 as usize:
+                    mut et = self.resolve_ty_names(hir_expr_type(ea))
+                    if self._optres_is_real_ty(et): err_ty = et
+            mut rht = self.resolve_ty_names(hir_expr_type(rit))
+            if rht.name == "Result":
+                if not self._optres_is_real_ty(ok_ty) and rht.args.len > 0:
+                    mut h0 = self.resolve_ty_names(rht.args.get(0).read())
+                    if self._optres_is_real_ty(h0): ok_ty = h0
+                if not self._optres_is_real_ty(err_ty) and rht.args.len > 1:
+                    mut h1 = self.resolve_ty_names(rht.args.get(1).read())
+                    if self._optres_is_real_ty(h1): err_ty = h1
+            ri = ri + 1
+        if self._optres_is_real_ty(ok_ty) or self._optres_is_real_ty(err_ty):
+            if not self._optres_is_real_ty(ok_ty): ok_ty = AstType.init("void")
+            if not self._optres_is_real_ty(err_ty): err_ty = AstType.init("void")
+            mut rargs = Vec[Pointer[AstType]].init(2)
+            rargs.push(box_asttype(ok_ty))
+            rargs.push(box_asttype(err_ty))
+            mut res_t = AstType.init("Result")
+            res_t.args = rargs
+            return res_t
+        return base
+
     pub def gen_list_literal(self, items: Vec[Pointer[HirExpr]], ty: AstType) -> str:
         mut sfx = "ptr"
         if ty.args.len > 0:
@@ -13800,7 +14338,13 @@ pub class CGenerator:
             s = s + "memcpy(" + l + "->data, " + arr + ", sizeof(" + arr + ")); " + l + "->len = " + str(items.len) + "; "
             return s + l + "; })"
         mut l = "_l_" + self.next_temp()
-        mut s = "({ List_" + lsfx + "* " + l + " = List_" + lsfx + "_new(); "
+        mut _ll_opt_ty = AstType.init("")
+        if lsfx == "Option" or lsfx == "Result":
+            _ll_opt_ty = self._optres_merge_elem_ty(lsfx, items, ty)
+        mut _ll_new = "List_" + lsfx + "_new()"
+        if lsfx == "Option" or lsfx == "Result":
+            _ll_new = self._optres_new_expr(lsfx, _ll_opt_ty)
+        mut s = "({ List_" + lsfx + "* " + l + " = " + _ll_new + "; "
         mut i = 0
         while i < items.len:
             mut item_s = self.gen_expr(items.get(i))
@@ -13815,6 +14359,8 @@ pub class CGenerator:
                 # A fresh str element (`["a" + s]`, `[f(x)]`) is already rc=1: the list takes that
                 # reference over (List_TrStr_append retains, so the temporary leaked).
                 s = s + "List_TrStr_append_owned(" + l + ", " + item_s + "); "
+            elif lsfx == "Option" or lsfx == "Result":
+                s = s + self._optres_store_call(lsfx, "append", l, "", items.get(i), item_s, _ll_opt_ty) + "; "
             elif lsfx == "TrFnVal" and self._is_fresh_fnval_expr(items.get(i)):
                 s = s + "List_TrFnVal_append_owned(" + l + ", " + item_s + "); "
             elif self.enum_owning.contains(lsfx) and self._enum_expr_fresh(items.get(i)):
@@ -13948,7 +14494,10 @@ pub class CGenerator:
         mut tmp = self.next_temp()
         mut elem_ty_n: str = hir_expr_type(element).name
         mut sfx = self.list_sfx(self.list_elem_suffix(elem_ty_n))
-        mut s = "({ List_" + sfx + "* " + tmp + " = List_" + sfx + "_new(); "
+        mut _lc_opt_ty = self.resolve_ty_names(hir_expr_type(element))
+        mut _lc_new = "List_" + sfx + "_new()"
+        if sfx == "Option" or sfx == "Result": _lc_new = self._optres_new_expr(sfx, _lc_opt_ty)
+        mut s = "({ List_" + sfx + "* " + tmp + " = " + _lc_new + "; "
         mut i = 0
         while i < generators.len:
             mut gen = generators.get(i).read()
@@ -13977,7 +14526,10 @@ pub class CGenerator:
             _elem_s = self._coll_elem_val(element, _elem_s)
         mut _app_sfx = "_append"
         if sfx == "TrStr" and self._is_fresh_str_expr(element): _app_sfx = "_append_owned"
-        s = s + "List_" + sfx + _app_sfx + "(" + tmp + ", " + _elem_s + "); "
+        if sfx == "Option" or sfx == "Result":
+            s = s + self._optres_store_call(sfx, "append", tmp, "", element, _elem_s, _lc_opt_ty) + "; "
+        else:
+            s = s + "List_" + sfx + _app_sfx + "(" + tmp + ", " + _elem_s + "); "
         i = 0
         while i < generators.len:
             mut gen2 = generators.get(i).read()
@@ -15542,7 +16094,7 @@ pub class CGenerator:
                                             ail = ail + "(" + ail_ety + ")(" + self.gen_expr(items.get(aii)) + ")"
                                             aii = aii + 1
                                         init_s = ail + " } }"
-                                    elif list_ty.args.len == 0 and ty.name == "List" and ty.args.len > 0:
+                                    elif (ty.name == "List" or ty.name == "Vec") and ty.args.len > 0 and (list_ty.args.len == 0 or ty.args.get(0).read().name == "Option" or ty.args.get(0).read().name == "Result"):
                                         init_s = self.gen_list_literal(items, ty)
                                     else:
                                         init_s = self.gen_list_literal(items, list_ty)
@@ -15695,6 +16247,22 @@ pub class CGenerator:
                                 self.p_register(n, "_tr_str_release(" + _pcv + ");")
                             elif c_ty == "__auto_type" and (init_s.starts_with("_tr_trstr_join(") or (init_s.starts_with("({ List_TrStr* _sjl") and _tr_str_contains(init_s, "_tr_trstr_join("))):
                                 self.p_register(n, "_tr_str_release(" + _pcv + ");")
+                            elif (c_ty == "Option" or (c_ty == "__auto_type" and (ty.name == "Option" or hir_expr_type(v).name == "Option"))) and init_s.starts_with("List_Option_pop(") and perceus_drops_place(self.cur_perceus_fn, n):
+                                mut _poty = self.resolve_ty_names(ty)
+                                if _poty.name != "Option": _poty = self.resolve_ty_names(hir_expr_type(v))
+                                if _poty.name == "Option" and _poty.args.len > 0:
+                                    mut _pod = self._optres_slot_drop(_pcv + ".data.Some.val", _poty.args.get(0).read())
+                                    if _pod != "":
+                                        self.p_register(n, "if (" + _pcv + ".tag == Option_Some) { " + _pod + "}")
+                            elif (c_ty == "Result" or (c_ty == "__auto_type" and (ty.name == "Result" or hir_expr_type(v).name == "Result"))) and init_s.starts_with("List_Result_pop(") and perceus_drops_place(self.cur_perceus_fn, n):
+                                mut _prty = self.resolve_ty_names(ty)
+                                if _prty.name != "Result": _prty = self.resolve_ty_names(hir_expr_type(v))
+                                if _prty.name == "Result" and _prty.args.len > 0:
+                                    mut _prd_ok = self._optres_slot_drop(_pcv + ".data.Ok.val", _prty.args.get(0).read())
+                                    mut _prd_er = ""
+                                    if _prty.args.len > 1: _prd_er = self._optres_slot_drop(_pcv + ".data.Err.err", _prty.args.get(1).read())
+                                    if _prd_ok != "" or _prd_er != "":
+                                        self.p_register(n, "if (" + _pcv + ".tag == Result_Err) { " + _prd_er + "} else { " + _prd_ok + "}")
                             elif (c_ty == "Result" or (c_ty == "__auto_type" and (ty.name == "Result" or hir_expr_type(v).name == "Result" or _tr_str_contains(init_s, "((Result(*)")))):
                                 if self.coll_local_sfx.contains("@res:" + n) and perceus_drops_place(self.cur_perceus_fn, n):
                                     mut _prk = self.coll_local_sfx.get("@res:" + n)
@@ -15983,6 +16551,12 @@ pub class CGenerator:
                                 mut _hs_stmt = "{ List_ptr* _hl" + _hs_t + " = " + _hs_obj + "; long long _hi" + _hs_t + " = (long long)(" + _hs_key + "); " + _hs_ct + " _hn" + _hs_t + " = " + _hs_val + "; _tr_bounds_check(_hi" + _hs_t + ", _hl" + _hs_t + "->len); " + _hs_ct + " _ho" + _hs_t + " = (" + _hs_ct + ")_hl" + _hs_t + "->data[_hi" + _hs_t + "]; _hl" + _hs_t + "->data[_hi" + _hs_t + "] = (void*)_hn" + _hs_t + "; if (_ho" + _hs_t + ") " + _hs_drop + "(_ho" + _hs_t + "); }"
                                 self.w(pad + self.flush_wraps(_hs_stmt, true) + ";\n")
                                 return
+                            elif idx_full_ty.args.len > 0 and (self.resolve_ty_names(idx_full_ty.args.get(0).read()).name == "Option" or self.resolve_ty_names(idx_full_ty.args.get(0).read()).name == "Result"):
+                                mut _or_et = self.resolve_ty_names(idx_full_ty.args.get(0).read())
+                                mut _or_sfx = _or_et.name
+                                mut _or_stmt = self._optres_store_call(_or_sfx, "set", self.gen_expr(idx_obj), self.gen_expr(idx_key), v, self.gen_expr(v), _or_et)
+                                self.w(pad + self.flush_wraps(_or_stmt, true) + ";\n")
+                                return
                             elif idx_full_ty.args.len > 0 and self.enum_owning.contains(idx_full_ty.args.get(0).read().name):
                                 mut _eo_n = idx_full_ty.args.get(0).read().name
                                 mut _eo_fn = "List_" + _eo_n + "_set"
@@ -16192,10 +16766,9 @@ pub class CGenerator:
                 mut _assign_rhs = ""
                 match v.read():
                     case HirExpr.EList(litems, list_ty):
-                        if list_ty.args.len == 0:
-                            mut tgt_ty = hir_expr_type(t)
-                            if (tgt_ty.name == "List" or tgt_ty.name == "Vec") and tgt_ty.args.len > 0:
-                                _assign_rhs = self.gen_list_literal(litems, tgt_ty)
+                        mut tgt_ty = hir_expr_type(t)
+                        if (tgt_ty.name == "List" or tgt_ty.name == "Vec") and tgt_ty.args.len > 0 and (list_ty.args.len == 0 or tgt_ty.args.get(0).read().name == "Option" or tgt_ty.args.get(0).read().name == "Result"):
+                            _assign_rhs = self.gen_list_literal(litems, tgt_ty)
                     case _: pass
                 if _assign_rhs == "": _assign_rhs = self.gen_expr(v)
                 # Defer flush_wraps on str/obj stores when RHS indexes or reads a field of a
@@ -17369,7 +17942,7 @@ pub class CGenerator:
                 # A literal of scalars / strs (`for x in [1, 2]`, `sorted([3, 1, 2])`): free the list
                 # (and the strs it retained) with its typed free function.
                 mut _lf_ct = self.type_to_c(iter_ty)
-                if _lf_ct.ends_with("*") and _lf_ct.starts_with("List_") and (_is_int_type(_lf_et) or _is_float_type(_lf_et) or _lf_et == "bool" or _lf_et == "char" or _is_str_type(_lf_et)):
+                if _lf_ct.ends_with("*") and _lf_ct.starts_with("List_") and (_is_int_type(_lf_et) or _is_float_type(_lf_et) or _lf_et == "bool" or _lf_et == "char" or _is_str_type(_lf_et) or _lf_et == "Option" or _lf_et == "Result"):
                     self.w(pad + "  " + _lf_ct.slice(0, _lf_ct.length() - 1) + "_free(" + tmp + "_col);\n")
         self.w(pad + "}\n")
 
@@ -19038,6 +19611,10 @@ pub class CGenerator:
         # -- Value-type list definitions (after all enums/structs defined) --
         mut lt_out = self.list_types_buf.to_string().as_str()
         if lt_out != "": self.w(lt_out)
+        mut _gen_pre_oro = self.buf.to_string().as_str()
+        self.buf = StringBuilder.init(8192)
+        self.optres_ops_buf = StringBuilder.init(512)
+        self.optres_ops_done = Map[str, bool].init(16)
 
         # -- Top-level global variables ------------------------------
         # Module-level `mut`/`const` vars are declared at C file scope so every
@@ -19346,7 +19923,9 @@ pub class CGenerator:
         self.w("    return 0;\n}\n")
 
         self.flush_closures()
-        return self.buf.to_string().as_str()
+        mut _gen_oro_txt = self.optres_ops_buf.to_string().as_str()
+        self.optres_ops_buf = StringBuilder.init(512)
+        return _gen_pre_oro + _gen_oro_txt + self.buf.to_string().as_str()
 
     # -- Modular output helpers ----------------------------------------------------
 
@@ -19587,6 +20166,8 @@ pub class CGenerator:
         out.append(self.struct_buf.to_string().as_str())
         out.append(self.list_types_buf.to_string().as_str())
         out.append("\n")
+        mut _hdr_pre_oro = out.to_string().as_str()
+        out = StringBuilder.init(4096)
 
         # -- Freestanding Function Prototypes (so generic monomorphization can call them) --
         i = 0
@@ -19740,7 +20321,11 @@ pub class CGenerator:
         self.struct_buf    = old_struct
         self.list_types_buf = old_list
 
-        return out.to_string().as_str()
+        mut _hdr_oro_txt = self.optres_ops_buf.to_string().as_str()
+        self.optres_hdr_done = self.optres_ops_done
+        self.optres_ops_done = Map[str, bool].init(16)
+        self.optres_ops_buf = StringBuilder.init(512)
+        return _hdr_pre_oro + _hdr_oro_txt + out.to_string().as_str()
 
     # Appended to tauraro_types.h: module-prefixed typedef aliases + Vec/Map struct defs +
     # core_alloc declarations, so include/core/*.c can use module-qualified names against
@@ -19861,6 +20446,10 @@ pub class CGenerator:
             d = d + 1
 
         self.w("#include \"" + inc_prefix + "tauraro_types.h\"\n\n")
+        mut _mod_pre_oro = self.buf.to_string().as_str()
+        self.buf = StringBuilder.init(65536)
+        self.optres_ops_buf = StringBuilder.init(512)
+        self.optres_ops_done = Map[str, bool].init(16)
 
         # -- Register ALL module-level globals into global_vars FIRST -----------
         # Module .c files are generated before generate_main_c (which also
@@ -20019,7 +20608,9 @@ pub class CGenerator:
             i = i + 1
 
         self.flush_closures()
-        return self.buf.to_string().as_str()
+        mut _mod_oro_txt = self.optres_ops_buf.to_string().as_str()
+        self.optres_ops_buf = StringBuilder.init(512)
+        return _mod_pre_oro + _mod_oro_txt + self.buf.to_string().as_str()
 
     # Generate main.c: main-module implementations + C entry point.
     # Emit a C header (`--lib`) declaring every `export def` free function, so
@@ -20060,6 +20651,10 @@ pub class CGenerator:
         if self.ub_oracle: self.w("#define TAURARO_UBO 1\n")
         self.w(self.emit_tier_hooks(prog))
         self.w("#include \"tauraro_types.h\"\n\n")
+        mut _main_pre_oro = self.buf.to_string().as_str()
+        self.buf = StringBuilder.init(65536)
+        self.optres_ops_buf = StringBuilder.init(512)
+        self.optres_ops_done = Map[str, bool].init(16)
 
         # Register the module-level globals BEFORE any function body is generated: a method of a
         # main-module class assigning one (`cnt = cnt + 1`) was emitted as a new shadowing local
@@ -20341,7 +20936,9 @@ pub class CGenerator:
         self.w("#endif\n")
         self.w("    return 0;\n}\n")
         self.flush_closures()
-        return self.buf.to_string().as_str()
+        mut _main_oro_txt = self.optres_ops_buf.to_string().as_str()
+        self.optres_ops_buf = StringBuilder.init(512)
+        return _main_pre_oro + _main_oro_txt + self.buf.to_string().as_str()
 
 # A dict-key loop variable bound to an owned copy may use the cleanup release when no `return`
 # in the generated body hands the variable out un-retained: every `return X;` either does not

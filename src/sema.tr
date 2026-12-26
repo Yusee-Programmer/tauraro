@@ -3026,12 +3026,6 @@ extend Sema:
                             match idx2.read():
                                 case Expr.EIdent(en2):
                                     if en2 == "void": self.error("[N-4] 'void' is not a valid element type for " + bn2 + " (in a type argument of a constructor call).\n      FIX: name the element type, e.g. " + bn2 + "[int].")
-                                    if (bn2 == "List" or bn2 == "Vec") and not self.classes.contains(bn2): self.check_list_elem_supported(bn2, en2)
-                                case Expr.EIndex(ebo2, _):
-                                    if (bn2 == "List" or bn2 == "Vec") and not self.classes.contains(bn2):
-                                        match ebo2.read():
-                                            case Expr.EIdent(en3): self.check_list_elem_supported(bn2, en3)
-                                            case _: pass
                                 case _: pass
                     case _: pass
             case _: pass
@@ -3275,10 +3269,6 @@ extend Sema:
         if t.name == "Box" and t.args.len == 0 and not self.classes.contains("Box") and not self.enums.contains("Box") and not self.type_aliases.contains("Box"):
             self.error("[N-4] Unknown type 'Box' (in " + where_ + "): the builtin Box needs a type argument.\n      FIX: write Box[T], or check the spelling of your own class name (a class named Box must be declared).")
             return
-        if self.classes.contains(t.name) and t.args.len > 0:
-            self.check_generic_class_list_option(t.name, t.args)
-        if (t.name == "List" or t.name == "Vec") and not self.classes.contains(t.name) and t.args.len > 0 and not _is_invalid_ptr(t.args.get(0) as usize):
-            self.check_list_elem_supported(t.name, t.args.get(0).read().name)
         mut ai = 0
         while ai < t.args.len:
             if t.args.get(ai).read().name == "void" and (t.name == "List" or t.name == "Vec" or t.name == "Dict" or t.name == "Map" or t.name == "Set" or t.name == "Option"):
@@ -9138,6 +9128,25 @@ extend Sema:
                             fi = fi + 1
                         return false
                     case _: return false
+            case HirStmt.SExpr(e):
+                match e.read():
+                    case HirExpr.EMethodCall(recv, m, args, _):
+                        if (m != "append" and m != "push") or args.len != 1 or not self._pc_is_ident(args.get(0), pn): return false
+                        match recv.read():
+                            case HirExpr.EPropAccess(o, fn, _):
+                                if not self._pc_is_ident(o, "self"): return false
+                                mut fi2 = 0
+                                while fi2 < c.fields.len:
+                                    mut fld2 = c.fields.get(fi2)
+                                    if fld2.name == fn:
+                                        if fld2.ty as usize == 0 as usize or fld2.ty.is_borrow: return false
+                                        if (fld2.ty.name == "List" or fld2.ty.name == "Vec") and fld2.ty.args.len == 1:
+                                            return fld2.ty.args.get(0).read().name == pty_name
+                                        return false
+                                    fi2 = fi2 + 1
+                                return false
+                            case _: return false
+                    case _: return false
             case _: return false
 
     pub def _pc_fixpoint(self, hp: HirProgram):
@@ -13187,45 +13196,8 @@ extend Sema:
             ei = ei + 1
         self.errors.push(full)
 
-    # [G-1] A list or vec of Option / Result values is not supported (the C backend
-    # stores elements in List_ptr, which cannot hold tagged Option / Result structs).
-    pub def check_list_elem_supported(self, container_n: str, elem_n: str):
-        if self.infer_mode: return
-        mut an = self._resolve_alias_name(elem_n)
-        if an == "Option" or an == "Result":
-            self._emit_error_once("[G-1] " + container_n + "[" + an + "[..]] is not supported: a list of " + an + " values is not supported.\n      FIX: wrap the value in a class (`class Slot: pub v: " + an + "[..]`) and use " + container_n + "[Slot] instead.")
-
-    pub def check_generic_class_list_option(self, cls_name: str, arg_tys: Vec[Pointer[AstType]]):
-        if self.infer_mode or not self.classes.contains(cls_name): return
-        mut cd = self.classes.get(cls_name)
-        mut gi = 0
-        while gi < cd.generics.len and gi < arg_tys.len:
-            mut gp = cd.generics.get(gi)
-            mut atp = arg_tys.get(gi)
-            if not _is_invalid_ptr(atp as usize):
-                mut an = self._resolve_alias_name(atp.read().name)
-                if an == "Option" or an == "Result":
-                    mut mi = 0
-                    mut reported = false
-                    while mi < cd.methods.len and not reported:
-                        mut m = cd.methods.get(mi)
-                        mut pi = 0
-                        while pi < m.params.len and not reported:
-                            mut ptp = m.params.get(pi).ty
-                            if not _is_invalid_ptr(ptp as usize):
-                                mut pt = ptp.read()
-                                if (pt.name == "mut_ref" or pt.name == "ref") and pt.args.len > 0 and not _is_invalid_ptr(pt.args.get(0) as usize):
-                                    pt = pt.args.get(0).read()
-                                if (pt.name == "List" or pt.name == "Vec") and pt.args.len > 0 and not _is_invalid_ptr(pt.args.get(0) as usize) and pt.args.get(0).read().name == gp:
-                                    self._emit_error_once("[G-1] " + cls_name + " cannot take " + an + "[..] as its type parameter " + gp + ": its method '" + m.name + "' uses List[" + gp + "], and a list of " + an + " values is not supported.\n      FIX: wrap the value in a class (`class Slot: pub v: " + an + "[..]`) and use that class instead.")
-                                    reported = true
-                            pi = pi + 1
-                        mi = mi + 1
-            gi = gi + 1
-
     pub def check_class_bounds(self, cls_name: str, arg_tys: Vec[Pointer[AstType]]):
         if not self.classes.contains(cls_name): return
-        self.check_generic_class_list_option(cls_name, arg_tys)
         mut cd = self.classes.get(cls_name)
         if not self.infer_mode and self.gen_reqs.contains("cls:" + cls_name):
             mut _gi = 0
@@ -19049,7 +19021,6 @@ extend Sema:
                                         case Expr.EIndex(_, _): ret_ty.args.push(self.build_ast_type(idx))
                                         case Expr.ETuple(_tca): self._push_tuple_targs(ret_ty, _tca)
                                         case _: pass
-                                    self.check_generic_class_list_option(gn, ret_ty.args)
                                 elif self.enums.contains(gn):
                                     ret_ty = AstType.init(gn)
                                 elif self.resolve(gn).kind != SymbolKind.SVariable:
@@ -19250,7 +19221,6 @@ extend Sema:
                                                     case Expr.EIndex(_, _): ret_ty.args.push(self.build_ast_type(idx2))
                                                     case Expr.ETuple(_tcb): self._push_tuple_targs(ret_ty, _tcb)
                                                     case _: pass
-                                                self.check_generic_class_list_option(gn2, ret_ty.args)
                                         case _: pass
                             case _: pass
                     case _: pass
@@ -20587,8 +20557,6 @@ extend Sema:
                             container_ty.args.push(generic_arg_ty)
                         else:
                             container_ty.args.push(box_asttype(AstType.init(generic_arg_n)))
-                        if (eff_ty_n == "List" or eff_ty_n == "Vec") and not self.classes.contains(eff_ty_n) and container_ty.args.len > 0 and not _is_invalid_ptr(container_ty.args.get(0) as usize):
-                            self.check_list_elem_supported(eff_ty_n, container_ty.args.get(0).read().name)
                         if obj_name == "alloc" or obj_name == "dealloc" or obj_name == "resize" or obj_name == "copy":
                              return box_hirexpr(HirExpr.EIndex(hexpr_obj, self.lower_index_operand(idx_inner, hexpr_obj), container_ty))
                         return box_hirexpr(HirExpr.EIdent(eff_ty_n, container_ty, false))
@@ -20758,9 +20726,17 @@ extend Sema:
                     if _hl_str and _hl_num:
                         self.error("[E-5] Type mismatch: a list literal mixes strings and numbers.\n      FIX: a list holds one element type; convert the items (str(x) / int(s)) or use separate lists.")
                 if hitems.len > 0:
+                    mut _el_ty = hir_expr_type(hitems.get(0))
+                    if _el_ty.name == "None":
+                        mut _ni = 1
+                        while _ni < hitems.len:
+                            mut _nt = hir_expr_type(hitems.get(_ni))
+                            if _nt.name == "Option":
+                                _el_ty = _nt
+                                break
+                            _ni = _ni + 1
                     list_ty.args = Vec[Pointer[AstType]].init(1)
-                    list_ty.args.push(box_asttype(hir_expr_type(hitems.get(0))))
-                    self.check_list_elem_supported("List", list_ty.args.get(0).read().name)
+                    list_ty.args.push(box_asttype(_el_ty))
                 elif self.list_hint as usize != 0 as usize:
                     # empty `[]` passed straight to a List[T] parameter
                     list_ty = self.list_hint.read()
