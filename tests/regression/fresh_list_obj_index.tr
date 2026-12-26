@@ -1,0 +1,44 @@
+# Indexing a fresh List[HeapClass] / Vec[HeapClass] (mut x = make_list()[0],
+# mut s = make_list()[0].name, return make_list()[0], h.p = make_list()[0])
+# leaked the temporary list.
+class P:
+    pub name: str
+
+class H:
+    pub p: P
+    pub s: str
+
+def make_list_obj(tag: str) -> List[P]:
+    mut p: P = P()
+    p.name = "p-" + tag
+    mut xs: List[P] = [p]
+    return xs
+
+def let_obj(tag: str) -> P:
+    mut x = make_list_obj(tag)[0]
+    return x
+
+def let_obj_field(tag: str) -> str:
+    mut s = make_list_obj(tag)[0].name
+    return s
+
+def ret_obj(tag: str) -> P:
+    return make_list_obj(tag)[0]
+
+def ret_obj_field(tag: str) -> str:
+    return make_list_obj(tag)[0].name
+
+def assign_obj(h: H, tag: str):
+    h.p = make_list_obj(tag)[0]
+    h.s = make_list_obj(tag + "s")[0].name
+
+def main():
+    assert let_obj("1").name == "p-1"
+    assert let_obj_field("2") == "p-2"
+    assert ret_obj("3").name == "p-3"
+    assert ret_obj_field("4") == "p-4"
+    mut h = H()
+    assign_obj(h, "5")
+    assert h.p.name == "p-5"
+    assert h.s == "p-5s"
+    print("ok")

@@ -8402,8 +8402,11 @@ pub class CGenerator:
         # released after the statement (the element is read, or retained by its new owner, first).
         mut o_ty0 = hir_expr_type(o)
         if (ty_n == "List" or ty_n == "Vec" or ty_n == "Dict" or ty_n == "Map") and o_ty0.args.len > 0 and self._coll_expr_fresh(o) and self.coll_desc(o_ty0) != "":
-            mut _ie = self.resolve_generic_prim(o_ty0.args.get(o_ty0.args.len - 1).read().name)
-            if _is_int_type(_ie) or _is_float_type(_ie) or _ie == "int" or _ie == "float" or _ie == "bool" or _ie == "char" or _is_str_type(_ie):
+            mut _ie_raw = o_ty0.args.get(o_ty0.args.len - 1).read().name
+            mut _ie = self.resolve_generic_prim(_ie_raw)
+            mut _ie_cls = self.resolve_generic_tyname(_ie_raw)
+            mut _ie_obj = self.is_heap_class_tn(_ie_cls) and not self.has_method(_ie_cls, "free") and not self.interfaces.contains(_ie_cls)
+            if _is_int_type(_ie) or _is_float_type(_ie) or _ie == "int" or _ie == "float" or _ie == "bool" or _ie == "char" or _is_str_type(_ie) or _ie_obj:
                 mut _ixt = "_rcv" + self.next_temp()
                 self.wrap_temp_decls.push(self.type_to_c(o_ty0) + " " + _ixt + " = (" + self.gen_expr(o) + ")")
                 self.wrap_obj_names.push(_ixt)
