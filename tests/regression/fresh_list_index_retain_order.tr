@@ -1,0 +1,18 @@
+# return make_list_str()[0] and h.s = make_list_str()[0] flushed the temporary
+# list before retaining the element (heap-use-after-free under ASan).
+class Holder:
+    pub s: str
+
+def make_list_str(tag: str) -> List[str]:
+    mut xs: List[str] = ["aa-" + tag, "bb-" + tag]
+    return xs
+
+def ret_str(tag: str) -> str:
+    return make_list_str(tag)[0]
+
+def main():
+    assert ret_str("1") == "aa-1"
+    mut h = Holder()
+    h.s = make_list_str("2")[0]
+    assert h.s == "aa-2"
+    print("ok")

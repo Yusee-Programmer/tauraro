@@ -275,3 +275,4 @@ tests/regression/generic_opt_field_owns.tr
 tests/regression/btree_remove_relink.tr
 tests/regression/generic_coll_field_btree.tr
 tests/regression/result_field_owns.tr
+fresh_list_index_retain_order

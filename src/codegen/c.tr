@@ -14449,10 +14449,14 @@ pub class CGenerator:
                             return
                         case _: pass
                     if self.cur_throws_ty != "":
-                        # throws function: wrap return value in Result_Ok
+                        # throws function: wrap return value in Result_Ok.
+                        # Defer flush_wraps on str/class returns until after retain so a
+                        # temporary container (e.g. return make_list()[0]) is not freed
+                        # before its element is retained.
                         mut ret_s = self.gen_expr(e)
-                        ret_s = self.flush_wraps(ret_s, false)
                         mut ret_ty_n = hir_expr_type(e).name
+                        mut _thr_defer = _is_str_type(ret_ty_n) or (ret_ty_n != "Tuple" and ret_ty_n != "tuple" and ret_ty_n != "Result" and ret_ty_n != "Option" and not _is_int_type(ret_ty_n) and ret_ty_n != "bool" and ret_ty_n != "char" and not _is_float_type(ret_ty_n) and not self.value_types.contains(ret_ty_n))
+                        if not _thr_defer: ret_s = self.flush_wraps(ret_s, false)
                         if ret_ty_n == "Tuple" or ret_ty_n == "tuple":
                             # `throws E -> (A, B)`: the tuple value rides in the Ok slot,
                             # heap-boxed like any other by-value payload.
@@ -14494,14 +14498,14 @@ pub class CGenerator:
                                     mut _ri_n = hir_expr_type(_ri_o).name
                                     if _ri_n == "List" or _ri_n == "Vec" or _ri_n == "Array": ret_owned = "_tr_str_retain(" + ret_s + ")"
                                 case _: pass
-                            self.w(pad + "return ((Result){.tag=Result_Ok, .data.Ok.val=_tr_str_box(" + ret_owned + ")});\n")
+                            self.w(pad + "return ((Result){.tag=Result_Ok, .data.Ok.val=_tr_str_box(" + self.flush_wraps(ret_owned, false) + ")});\n")
                         elif self.value_types.contains(ret_ty_n):
                             self.w(pad + "return ((Result){.tag=Result_Ok, .data.Ok.val=" + self.box_value(ret_s, ret_ty_n) + "});\n")
                         else:
                             # A heap-class payload follows the plain `-> T` return rule: a borrowed
                             # alias (a field, a collection element bound to a local) is retained, a
                             # tracked owned local transfers.
-                            self.p_emit_return_with_drops(pad, e, "((Result){.tag=Result_Ok, .data.Ok.val=(void*)(" + self.obj_retain_wrap(e, ret_s, true) + ")})")
+                            self.p_emit_return_with_drops(pad, e, "((Result){.tag=Result_Ok, .data.Ok.val=(void*)(" + self.flush_wraps(self.obj_retain_wrap(e, ret_s, true), false) + ")})")
                     else:
                         # `return p.downgrade()` of a `shared` local: sema keeps `p` out of this exit's
                         # drops (the return expression reads it), which leaked the strong ref. Build the
@@ -14525,20 +14529,21 @@ pub class CGenerator:
                             ret_s2 = "((Option){.tag=Option_None})"
                         else:
                             ret_s2 = self.gen_expr(e)
-                        ret_s2 = self.flush_wraps(ret_s2, false)
                         if self.cur_ret_is_borrow:
                             # `-> ref` function: hand back the borrow as-is. No retain — the
                             # caller treats the result as a borrow and will not free it.
+                            ret_s2 = self.flush_wraps(ret_s2, false)
                             self.w(pad + "return " + self.iface_wrap_return(e, ret_s2) + ";\n")
                         elif self._expr_is_borrow_call(e):
                             # Owned-return function returning a `-> ref` call result: the
                             # callee did NOT retain, so OWN it here (retain) before handing
                             # it back as an owned value the caller will free.
                             if self.is_heap_class_tn(self.resolve_generic_tyname(hir_expr_type(e).name)):
-                                self.w(pad + "return " + self.iface_wrap_return(e, "_tr_obj_retain(" + ret_s2 + ")") + ";\n")
+                                self.w(pad + "return " + self.iface_wrap_return(e, self.flush_wraps("_tr_obj_retain(" + ret_s2 + ")", false)) + ";\n")
                             elif _is_str_type(self.resolve_generic_prim(hir_expr_type(e).name)):
-                                self.w(pad + "return _tr_str_retain(" + ret_s2 + ");\n")
+                                self.w(pad + "return " + self.flush_wraps("_tr_str_retain(" + ret_s2 + ")", false) + ";\n")
                             else:
+                                ret_s2 = self.flush_wraps(ret_s2, false)
                                 self.w(pad + "return " + self.iface_wrap_return(e, ret_s2) + ";\n")
                         else:
                             # str + heap-class owned returns: retain a borrowed/aliased
@@ -14550,9 +14555,12 @@ pub class CGenerator:
                                 if _rr_chk != "":
                                     mut _rr_t = "_rr" + self.next_temp()
                                     mut _rr_rs = self._res_retain_stmt(_rr_t, _rr_ty)
-                                    self.p_emit_return_with_drops(pad, e, "({ Result " + _rr_t + " = (" + ret_s2 + "); " + _rr_rs + " " + _rr_t + "; })")
+                                    self.p_emit_return_with_drops(pad, e, self.flush_wraps("({ Result " + _rr_t + " = (" + ret_s2 + "); " + _rr_rs + " " + _rr_t + "; })", false))
                                     return
-                            self.p_emit_return_with_drops(pad, e, self.iface_wrap_return(e, self.obj_retain_wrap(e, self.str_retain_wrap(e, ret_s2, true), true)))
+                            # Retain BEFORE flushing wrapped temporaries (e.g. return make_list()[0])
+                            # so a temporary container is not freed before its element is retained.
+                            mut _ret_w = self.flush_wraps(self.obj_retain_wrap(e, self.str_retain_wrap(e, ret_s2, true), true), false)
+                            self.p_emit_return_with_drops(pad, e, self.iface_wrap_return(e, _ret_w))
             case HirStmt.SLet(n, _, sl_is_mut, is_const, is_shared, ty0, v):
                 # Take a handle of the local's own only when the local is dropped at scope exit; an
                 # untracked alias (`w0 = ws[0]`, never dropped) stays a borrow of the slot (it leaked).
@@ -15498,7 +15506,21 @@ pub class CGenerator:
                                 _assign_rhs = self.gen_list_literal(litems, tgt_ty)
                     case _: pass
                 if _assign_rhs == "": _assign_rhs = self.gen_expr(v)
-                _assign_rhs = self.flush_wraps(_assign_rhs, false)
+                # Defer flush_wraps on str/obj stores when RHS indexes or reads a field of a
+                # wrapped temporary (e.g. h.s = make_list()[0]) so retain runs before drop.
+                mut _sa_defer_wraps = false
+                if self.wrap_obj_names.len > 0:
+                    match v.read():
+                        case HirExpr.EIndex(_, _, _): _sa_defer_wraps = true
+                        case HirExpr.EPropAccess(_, _, _): _sa_defer_wraps = true
+                        case _: pass
+                if _sa_defer_wraps:
+                    mut _sa_t_ty = hir_expr_type(t)
+                    mut _sa_t_str = _sa_t_ty.name == "str" or _is_str_type(self.resolve_generic_prim(_sa_t_ty.name))
+                    mut _sa_t_obj = self.is_heap_class_tn(self.resolve_generic_tyname(_sa_t_ty.name)) and not self.has_method(self.resolve_generic_tyname(_sa_t_ty.name), "free")
+                    if not _sa_t_str and not _sa_t_obj: _sa_defer_wraps = false
+                if not _sa_defer_wraps:
+                    _assign_rhs = self.flush_wraps(_assign_rhs, false)
                 # Collection field of a class: the field owns ONE reference (its _trdrop_T releases
                 # it), so a borrowed value is retained and a fresh one moves in. The displaced value
                 # is parked on the frame's autorelease stack rather than released on the spot: a
@@ -15597,7 +15619,7 @@ pub class CGenerator:
                                         if _wr_ixn == "List" or _wr_ixn == "Vec" or _wr_ixn == "Array":
                                             _wrapped_rhs = "_tr_str_retain(" + _wrapped_rhs + ")"
                                     case _: pass
-                                self.w(pad + "TrStr " + _strtmp + " = " + _wrapped_rhs + ";\n")
+                                self.w(pad + "TrStr " + _strtmp + " = " + self.flush_wraps(_wrapped_rhs, false) + ";\n")
                                 self.w(pad + "_tr_str_release(" + self.lv_name(_an) + ");\n")
                                 self.w(pad + self.lv_name(_an) + " = " + _strtmp + ";\n")
                                 return
@@ -15630,6 +15652,7 @@ pub class CGenerator:
                                         if _fi_ixn == "List" or _fi_ixn == "Vec" or _fi_ixn == "Array":
                                             _assign_rhs = "_tr_str_retain(" + _assign_rhs + ")"
                                     case _: pass
+                                if _sa_defer_wraps: _assign_rhs = self.flush_wraps(_assign_rhs, false)
                                 if self._str_field_target_ok(t):
                                     # The field OWNS its str: release the value it displaces (after the
                                     # store, so `self.s = self.s + "x"` / `a.f = a.f` stay valid).
@@ -15651,6 +15674,7 @@ pub class CGenerator:
                                     self.w(pad + "_tr_str_release(" + _seo + ");\n")
                                     return
                         case _: pass
+                    if _sa_defer_wraps: _assign_rhs = self.flush_wraps(_assign_rhs, false)
                 elif hir_expr_type(t).name == "Shared":
                     match t.read():
                         case HirExpr.EPropAccess(_, _, _):
@@ -15791,6 +15815,7 @@ pub class CGenerator:
                     # retain, no release-old (symmetric with the drop side, which skips
                     # borrow fields). This is the zero-cost borrowed-view case.
                     if self._store_target_is_borrow_field(t):
+                        if _sa_defer_wraps: _assign_rhs = self.flush_wraps(_assign_rhs, false)
                         self.w(pad + self.gen_expr(t) + " = " + _assign_rhs + ";\n")
                         return
                     # Refcounted heap-class store (reassign a local, or a field). Retain
@@ -15812,7 +15837,7 @@ pub class CGenerator:
                                 if self._assign_store_needs_retain(v):
                                     _loc_rhs = "_tr_obj_retain(" + _loc_rhs + ")"
                                 mut _cltmp = "_cltmp" + self.next_temp()
-                                self.w(pad + _cty2 + " " + _cltmp + " = " + _loc_rhs + ";\n")
+                                self.w(pad + _cty2 + " " + _cltmp + " = " + self.flush_wraps(_loc_rhs, false) + ";\n")
                                 self.w(pad + "_tr_obj_release(" + self.lv_name(_can) + ", " + _cdrop + ");\n")
                                 self.w(pad + self.lv_name(_can) + " = " + _cltmp + ";\n")
                                 return
@@ -15824,6 +15849,7 @@ pub class CGenerator:
                             if self._assign_store_needs_retain(v):
                                 _fld_rhs = "_tr_obj_retain(" + _fld_rhs + ")"
                             mut _cltmp2 = "_cltmp" + self.next_temp()
+                            _fld_rhs = self.flush_wraps(_fld_rhs, false)
                             mut _cfld = self.gen_expr(t)
                             self.w(pad + _cty2 + " " + _cltmp2 + " = " + _fld_rhs + ";\n")
                             self.w(pad + "_tr_obj_release(" + _cfld + ", " + _cdrop + ");\n")
@@ -15862,11 +15888,12 @@ pub class CGenerator:
                             mut _ei_rhs = _crhs
                             if self._assign_store_needs_retain(v):
                                 _ei_rhs = "_tr_obj_retain(" + _ei_rhs + ")"
-                            self.w(pad + _cty2 + " " + _ei_tmp + " = " + _ei_rhs + ";\n")
+                            self.w(pad + _cty2 + " " + _ei_tmp + " = " + self.flush_wraps(_ei_rhs, false) + ";\n")
                             self.w(pad + "_tr_obj_release(" + _ei_old + ", " + _cdrop + ");\n")
                             self.w(pad + _ei_slot + " = (void*)(" + _ei_tmp + ");\n")
                             return
                         case _: pass
+                    if _sa_defer_wraps: _crhs = self.flush_wraps(_crhs, false)
                     _assign_rhs = _crhs
                 # Assigning a concrete class value into an interface-typed slot (a field,
                 # since a bare-identifier local's first assignment is handled above at
