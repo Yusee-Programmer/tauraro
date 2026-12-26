@@ -3380,73 +3380,376 @@ _TR_XLINK void _tr_threadpool_free(_TrThreadPool* p)      { if(p)TAURARO_FREE(p)
 
 #else /* POSIX ─────────────────────────────────────────────────────────── */
 
+typedef struct { _Atomic size_t seq; long long val; char _pad[48]; } _TrChanSlot;
 typedef struct {
-    long long* buf; long long head,tail,count,cap; volatile int closed;
+    long long* buf; long long head, tail, count, cap;
+    _TrChanSlot* slots; size_t mask; int is_pow2;
+    _Atomic int closed;
+    _Atomic int waiters_empty, waiters_full;
+    _Alignas(64) _Atomic size_t v_tail;
+    _Alignas(64) _Atomic size_t v_head;
     pthread_mutex_t mu; pthread_cond_t not_empty, not_full;
 } _TrChan;
+
+static inline void _tr_cpu_pause(void) {
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__)
+    __builtin_ia32_pause();
+#elif defined(__aarch64__) || defined(__arm__)
+    __asm__ __volatile__("yield");
+#endif
+}
+static inline bool _tr_chan_v_try_send(_TrChan* c, long long val) {
+    size_t pos = atomic_load_explicit(&c->v_tail, memory_order_relaxed);
+    for (;;) {
+        _TrChanSlot* s = &c->slots[pos & c->mask];
+        size_t seq = atomic_load_explicit(&s->seq, memory_order_acquire);
+        intptr_t diff = (intptr_t)seq - (intptr_t)pos;
+        if (diff == 0) {
+            if (atomic_compare_exchange_weak_explicit(&c->v_tail, &pos, pos + 1,
+                    memory_order_relaxed, memory_order_relaxed)) {
+                s->val = val;
+                atomic_store_explicit(&s->seq, pos + 1, memory_order_seq_cst);
+                return true;
+            }
+        } else if (diff < 0) {
+            return false;
+        } else {
+            pos = atomic_load_explicit(&c->v_tail, memory_order_relaxed);
+        }
+    }
+}
+static inline bool _tr_chan_v_try_recv(_TrChan* c, long long* out) {
+    size_t pos = atomic_load_explicit(&c->v_head, memory_order_relaxed);
+    for (;;) {
+        _TrChanSlot* s = &c->slots[pos & c->mask];
+        size_t seq = atomic_load_explicit(&s->seq, memory_order_acquire);
+        intptr_t diff = (intptr_t)seq - (intptr_t)(pos + 1);
+        if (diff == 0) {
+            if (atomic_compare_exchange_weak_explicit(&c->v_head, &pos, pos + 1,
+                    memory_order_relaxed, memory_order_relaxed)) {
+                *out = s->val;
+                atomic_store_explicit(&s->seq, pos + c->mask + 1, memory_order_seq_cst);
+                return true;
+            }
+        } else if (diff < 0) {
+            return false;
+        } else {
+            pos = atomic_load_explicit(&c->v_head, memory_order_relaxed);
+        }
+    }
+}
+static inline void _tr_chan_wake_recv(_TrChan* c) {
+    if (__builtin_expect(atomic_load_explicit(&c->waiters_empty, memory_order_relaxed) > 0, 0)) {
+        pthread_mutex_lock(&c->mu);
+        if (atomic_load_explicit(&c->waiters_empty, memory_order_relaxed) > 0)
+            pthread_cond_signal(&c->not_empty);
+        pthread_mutex_unlock(&c->mu);
+    }
+}
+static inline void _tr_chan_wake_send(_TrChan* c) {
+    if (__builtin_expect(atomic_load_explicit(&c->waiters_full, memory_order_relaxed) > 0, 0)) {
+        pthread_mutex_lock(&c->mu);
+        if (atomic_load_explicit(&c->waiters_full, memory_order_relaxed) > 0)
+            pthread_cond_signal(&c->not_full);
+        pthread_mutex_unlock(&c->mu);
+    }
+}
 _TR_XLINK _TrChan* _tr_chan_new(long long cap) {
-    if(cap<1)cap=1; _TrChan* c=(_TrChan*)calloc(1,sizeof(_TrChan));
-    c->buf=(long long*)TAURARO_CALLOC((size_t)cap,sizeof(long long)); c->cap=cap; _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC();
-    pthread_mutex_init(&c->mu,NULL); pthread_cond_init(&c->not_empty,NULL); pthread_cond_init(&c->not_full,NULL); return c;
+    if (cap < 1) cap = 1;
+    _TrChan* c = (_TrChan*)calloc(1, sizeof(_TrChan));
+    c->cap = cap;
+    _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC();
+    if (((unsigned long long)cap & ((unsigned long long)cap - 1ULL)) == 0ULL && cap >= 2) {
+        c->is_pow2 = 1;
+        c->mask = (size_t)cap - 1;
+        c->slots = (_TrChanSlot*)TAURARO_CALLOC((size_t)cap, sizeof(_TrChanSlot));
+        for (size_t i = 0; i < (size_t)cap; i++) atomic_init(&c->slots[i].seq, i);
+    } else {
+        c->buf = (long long*)TAURARO_CALLOC((size_t)cap, sizeof(long long));
+    }
+    atomic_init(&c->closed, 0);
+    atomic_init(&c->waiters_empty, 0);
+    atomic_init(&c->waiters_full, 0);
+    atomic_init(&c->v_tail, 0);
+    atomic_init(&c->v_head, 0);
+    pthread_mutex_init(&c->mu, NULL);
+    pthread_cond_init(&c->not_empty, NULL);
+    pthread_cond_init(&c->not_full, NULL);
+    return c;
 }
 _TR_XLINK void _tr_chan_send(_TrChan* c, long long val) {
+    if (c->is_pow2) {
+        for (;;) {
+            if (atomic_load_explicit(&c->closed, memory_order_acquire)) return;
+            if (_tr_chan_v_try_send(c, val)) { _tr_chan_wake_recv(c); return; }
+            for (int sp = 0; sp < 256; sp++) {
+                _tr_cpu_pause();
+                if (atomic_load_explicit(&c->closed, memory_order_acquire)) return;
+                if (_tr_chan_v_try_send(c, val)) { _tr_chan_wake_recv(c); return; }
+            }
+            pthread_mutex_lock(&c->mu);
+            atomic_fetch_add_explicit(&c->waiters_full, 1, memory_order_seq_cst);
+            while (!atomic_load_explicit(&c->closed, memory_order_acquire)) {
+                if (_tr_chan_v_try_send(c, val)) {
+                    atomic_fetch_sub_explicit(&c->waiters_full, 1, memory_order_relaxed);
+                    pthread_mutex_unlock(&c->mu);
+                    _tr_chan_wake_recv(c);
+                    return;
+                }
+                pthread_cond_wait(&c->not_full, &c->mu);
+            }
+            atomic_fetch_sub_explicit(&c->waiters_full, 1, memory_order_relaxed);
+            pthread_mutex_unlock(&c->mu);
+            return;
+        }
+    }
     pthread_mutex_lock(&c->mu);
-    while(c->count>=c->cap&&!c->closed) pthread_cond_wait(&c->not_full,&c->mu);
-    if(!c->closed){c->buf[c->tail]=val;c->tail=(c->tail+1)%c->cap;c->count++;pthread_cond_signal(&c->not_empty);}
+    while (c->count >= c->cap && !atomic_load_explicit(&c->closed, memory_order_relaxed)) {
+        atomic_fetch_add_explicit(&c->waiters_full, 1, memory_order_relaxed);
+        pthread_cond_wait(&c->not_full, &c->mu);
+        atomic_fetch_sub_explicit(&c->waiters_full, 1, memory_order_relaxed);
+    }
+    int wake = 0;
+    if (!atomic_load_explicit(&c->closed, memory_order_relaxed)) {
+        c->buf[c->tail] = val; c->tail = (c->tail + 1) % c->cap; c->count++;
+        wake = atomic_load_explicit(&c->waiters_empty, memory_order_relaxed) > 0;
+    }
+    if (wake) pthread_cond_signal(&c->not_empty);
     pthread_mutex_unlock(&c->mu);
 }
 _TR_XLINK long long _tr_chan_recv(_TrChan* c) {
+    if (c->is_pow2) {
+        long long v = 0;
+        for (;;) {
+            if (_tr_chan_v_try_recv(c, &v)) { _tr_chan_wake_send(c); return v; }
+            if (atomic_load_explicit(&c->closed, memory_order_acquire)) {
+                if (_tr_chan_v_try_recv(c, &v)) { _tr_chan_wake_send(c); return v; }
+                return 0;
+            }
+            for (int sp = 0; sp < 256; sp++) {
+                _tr_cpu_pause();
+                if (_tr_chan_v_try_recv(c, &v)) { _tr_chan_wake_send(c); return v; }
+                if (atomic_load_explicit(&c->closed, memory_order_acquire)) {
+                    if (_tr_chan_v_try_recv(c, &v)) { _tr_chan_wake_send(c); return v; }
+                    return 0;
+                }
+            }
+            pthread_mutex_lock(&c->mu);
+            atomic_fetch_add_explicit(&c->waiters_empty, 1, memory_order_seq_cst);
+            for (;;) {
+                if (_tr_chan_v_try_recv(c, &v)) {
+                    atomic_fetch_sub_explicit(&c->waiters_empty, 1, memory_order_relaxed);
+                    pthread_mutex_unlock(&c->mu);
+                    _tr_chan_wake_send(c);
+                    return v;
+                }
+                if (atomic_load_explicit(&c->closed, memory_order_acquire)) {
+                    atomic_fetch_sub_explicit(&c->waiters_empty, 1, memory_order_relaxed);
+                    pthread_mutex_unlock(&c->mu);
+                    return 0;
+                }
+                pthread_cond_wait(&c->not_empty, &c->mu);
+            }
+        }
+    }
     pthread_mutex_lock(&c->mu);
-    while(c->count==0&&!c->closed) pthread_cond_wait(&c->not_empty,&c->mu);
-    long long v=0;
-    if(c->count>0){v=c->buf[c->head];c->head=(c->head+1)%c->cap;c->count--;pthread_cond_signal(&c->not_full);}
+    while (c->count == 0 && !atomic_load_explicit(&c->closed, memory_order_relaxed)) {
+        atomic_fetch_add_explicit(&c->waiters_empty, 1, memory_order_relaxed);
+        pthread_cond_wait(&c->not_empty, &c->mu);
+        atomic_fetch_sub_explicit(&c->waiters_empty, 1, memory_order_relaxed);
+    }
+    long long v = 0; int wake = 0;
+    if (c->count > 0) {
+        v = c->buf[c->head]; c->head = (c->head + 1) % c->cap; c->count--;
+        wake = atomic_load_explicit(&c->waiters_full, memory_order_relaxed) > 0;
+    }
+    if (wake) pthread_cond_signal(&c->not_full);
     pthread_mutex_unlock(&c->mu); return v;
 }
 _TR_XLINK bool _tr_chan_try_send(_TrChan* c, long long val) {
-    pthread_mutex_lock(&c->mu); bool ok=!c->closed&&c->count<c->cap;
-    if(ok){c->buf[c->tail]=val;c->tail=(c->tail+1)%c->cap;c->count++;pthread_cond_signal(&c->not_empty);}
+    if (c->is_pow2) {
+        if (atomic_load_explicit(&c->closed, memory_order_acquire)) return false;
+        if (_tr_chan_v_try_send(c, val)) { _tr_chan_wake_recv(c); return true; }
+        return false;
+    }
+    pthread_mutex_lock(&c->mu);
+    bool ok = !atomic_load_explicit(&c->closed, memory_order_relaxed) && c->count < c->cap;
+    int wake = 0;
+    if (ok) {
+        c->buf[c->tail] = val; c->tail = (c->tail + 1) % c->cap; c->count++;
+        wake = atomic_load_explicit(&c->waiters_empty, memory_order_relaxed) > 0;
+    }
+    if (wake) pthread_cond_signal(&c->not_empty);
     pthread_mutex_unlock(&c->mu); return ok;
 }
 _TR_XLINK long long _tr_chan_try_recv_val(_TrChan* c) {
-    pthread_mutex_lock(&c->mu); long long v=LLONG_MIN;
-    if(c->count>0){v=c->buf[c->head];c->head=(c->head+1)%c->cap;c->count--;pthread_cond_signal(&c->not_full);}
+    if (c->is_pow2) {
+        long long v = LLONG_MIN;
+        if (_tr_chan_v_try_recv(c, &v)) { _tr_chan_wake_send(c); return v; }
+        return LLONG_MIN;
+    }
+    pthread_mutex_lock(&c->mu); long long v = LLONG_MIN; int wake = 0;
+    if (c->count > 0) {
+        v = c->buf[c->head]; c->head = (c->head + 1) % c->cap; c->count--;
+        wake = atomic_load_explicit(&c->waiters_full, memory_order_relaxed) > 0;
+    }
+    if (wake) pthread_cond_signal(&c->not_full);
     pthread_mutex_unlock(&c->mu); return v;
 }
 _TR_XLINK bool _tr_chan_send_timeout(_TrChan* c, long long val, long long ms) {
-    struct timespec ts; clock_gettime(CLOCK_REALTIME,&ts);
-    ts.tv_sec+=ms/1000; ts.tv_nsec+=(ms%1000)*1000000LL;
-    if(ts.tv_nsec>=1000000000LL){ts.tv_sec++;ts.tv_nsec-=1000000000LL;}
-    pthread_mutex_lock(&c->mu); bool ok=true;
-    while(c->count>=c->cap&&!c->closed) if(pthread_cond_timedwait(&c->not_full,&c->mu,&ts)){ok=false;break;}
-    if(ok&&!c->closed&&c->count<c->cap){c->buf[c->tail]=val;c->tail=(c->tail+1)%c->cap;c->count++;pthread_cond_signal(&c->not_empty);}else ok=false;
+    if (c->is_pow2) {
+        if (atomic_load_explicit(&c->closed, memory_order_acquire)) return false;
+        if (_tr_chan_v_try_send(c, val)) { _tr_chan_wake_recv(c); return true; }
+        struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_sec += ms / 1000; ts.tv_nsec += (ms % 1000) * 1000000LL;
+        if (ts.tv_nsec >= 1000000000LL) { ts.tv_sec++; ts.tv_nsec -= 1000000000LL; }
+        pthread_mutex_lock(&c->mu);
+        atomic_fetch_add_explicit(&c->waiters_full, 1, memory_order_seq_cst);
+        bool ok = false;
+        while (!atomic_load_explicit(&c->closed, memory_order_acquire)) {
+            if (_tr_chan_v_try_send(c, val)) { ok = true; break; }
+            if (pthread_cond_timedwait(&c->not_full, &c->mu, &ts)) break;
+        }
+        atomic_fetch_sub_explicit(&c->waiters_full, 1, memory_order_relaxed);
+        pthread_mutex_unlock(&c->mu);
+        if (ok) _tr_chan_wake_recv(c);
+        return ok;
+    }
+    struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_sec += ms / 1000; ts.tv_nsec += (ms % 1000) * 1000000LL;
+    if (ts.tv_nsec >= 1000000000LL) { ts.tv_sec++; ts.tv_nsec -= 1000000000LL; }
+    pthread_mutex_lock(&c->mu); bool ok = true; int wake = 0;
+    while (c->count >= c->cap && !atomic_load_explicit(&c->closed, memory_order_relaxed)) {
+        atomic_fetch_add_explicit(&c->waiters_full, 1, memory_order_relaxed);
+        int rc = pthread_cond_timedwait(&c->not_full, &c->mu, &ts);
+        atomic_fetch_sub_explicit(&c->waiters_full, 1, memory_order_relaxed);
+        if (rc) { ok = false; break; }
+    }
+    if (ok && !atomic_load_explicit(&c->closed, memory_order_relaxed) && c->count < c->cap) {
+        c->buf[c->tail] = val; c->tail = (c->tail + 1) % c->cap; c->count++;
+        wake = atomic_load_explicit(&c->waiters_empty, memory_order_relaxed) > 0;
+    } else ok = false;
+    if (wake) pthread_cond_signal(&c->not_empty);
     pthread_mutex_unlock(&c->mu); return ok;
 }
 _TR_XLINK long long _tr_chan_recv_timeout_val(_TrChan* c, long long ms) {
-    struct timespec ts; clock_gettime(CLOCK_REALTIME,&ts);
-    ts.tv_sec+=ms/1000; ts.tv_nsec+=(ms%1000)*1000000LL;
-    if(ts.tv_nsec>=1000000000LL){ts.tv_sec++;ts.tv_nsec-=1000000000LL;}
+    if (c->is_pow2) {
+        long long v = LLONG_MIN;
+        if (_tr_chan_v_try_recv(c, &v)) { _tr_chan_wake_send(c); return v; }
+        struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_sec += ms / 1000; ts.tv_nsec += (ms % 1000) * 1000000LL;
+        if (ts.tv_nsec >= 1000000000LL) { ts.tv_sec++; ts.tv_nsec -= 1000000000LL; }
+        pthread_mutex_lock(&c->mu);
+        atomic_fetch_add_explicit(&c->waiters_empty, 1, memory_order_seq_cst);
+        bool ok = false;
+        for (;;) {
+            if (_tr_chan_v_try_recv(c, &v)) { ok = true; break; }
+            if (atomic_load_explicit(&c->closed, memory_order_acquire)) break;
+            if (pthread_cond_timedwait(&c->not_empty, &c->mu, &ts)) break;
+        }
+        atomic_fetch_sub_explicit(&c->waiters_empty, 1, memory_order_relaxed);
+        pthread_mutex_unlock(&c->mu);
+        if (ok) _tr_chan_wake_send(c);
+        return ok ? v : LLONG_MIN;
+    }
+    struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_sec += ms / 1000; ts.tv_nsec += (ms % 1000) * 1000000LL;
+    if (ts.tv_nsec >= 1000000000LL) { ts.tv_sec++; ts.tv_nsec -= 1000000000LL; }
     pthread_mutex_lock(&c->mu);
-    while(c->count==0&&!c->closed) if(pthread_cond_timedwait(&c->not_empty,&c->mu,&ts)){pthread_mutex_unlock(&c->mu);return LLONG_MIN;}
-    long long v=LLONG_MIN;
-    if(c->count>0){v=c->buf[c->head];c->head=(c->head+1)%c->cap;c->count--;pthread_cond_signal(&c->not_full);}
+    while (c->count == 0 && !atomic_load_explicit(&c->closed, memory_order_relaxed)) {
+        atomic_fetch_add_explicit(&c->waiters_empty, 1, memory_order_relaxed);
+        int rc = pthread_cond_timedwait(&c->not_empty, &c->mu, &ts);
+        atomic_fetch_sub_explicit(&c->waiters_empty, 1, memory_order_relaxed);
+        if (rc) { pthread_mutex_unlock(&c->mu); return LLONG_MIN; }
+    }
+    long long v = LLONG_MIN; int wake = 0;
+    if (c->count > 0) {
+        v = c->buf[c->head]; c->head = (c->head + 1) % c->cap; c->count--;
+        wake = atomic_load_explicit(&c->waiters_full, memory_order_relaxed) > 0;
+    }
+    if (wake) pthread_cond_signal(&c->not_full);
     pthread_mutex_unlock(&c->mu); return v;
 }
 _TR_XLINK void _tr_chan_close(_TrChan* c) {
-    pthread_mutex_lock(&c->mu); c->closed=1;
-    pthread_cond_broadcast(&c->not_empty); pthread_cond_broadcast(&c->not_full); pthread_mutex_unlock(&c->mu);
-}
-_TR_XLINK bool _tr_chan_is_closed(_TrChan* c) { pthread_mutex_lock(&c->mu); bool r=c->closed!=0; pthread_mutex_unlock(&c->mu); return r; }
-_TR_XLINK long long _tr_chan_len(_TrChan* c)    { pthread_mutex_lock(&c->mu); long long n=c->count; pthread_mutex_unlock(&c->mu); return n; }
-static long long _tr_chan_cap(_TrChan* c)    { return c?c->cap:0; }
-static void   _tr_chan_free(_TrChan* c)      { if(!c)return; pthread_mutex_destroy(&c->mu); pthread_cond_destroy(&c->not_empty); pthread_cond_destroy(&c->not_full); _tr_free(c->buf); _tr_free(c); }
-_TR_XLINK long long _tr_chan_recv_ok(_TrChan* c, int* ok) {
     pthread_mutex_lock(&c->mu);
-    while (c->count == 0 && !c->closed) pthread_cond_wait(&c->not_empty, &c->mu);
-    long long v = 0; *ok = 0;
-    if (c->count > 0) {
-        v = c->buf[c->head]; c->head = (c->head+1)%c->cap; c->count--;
-        pthread_cond_signal(&c->not_full); *ok = 1;
+    atomic_store_explicit(&c->closed, 1, memory_order_seq_cst);
+    pthread_cond_broadcast(&c->not_empty);
+    pthread_cond_broadcast(&c->not_full);
+    pthread_mutex_unlock(&c->mu);
+}
+_TR_XLINK bool _tr_chan_is_closed(_TrChan* c) {
+    return c && atomic_load_explicit(&c->closed, memory_order_acquire) != 0;
+}
+_TR_XLINK long long _tr_chan_len(_TrChan* c) {
+    if (!c) return 0;
+    if (c->is_pow2) {
+        size_t t = atomic_load_explicit(&c->v_tail, memory_order_acquire);
+        size_t h = atomic_load_explicit(&c->v_head, memory_order_acquire);
+        intptr_t d = (intptr_t)(t - h);
+        if (d < 0) return 0;
+        if (d > (intptr_t)c->cap) return c->cap;
+        return (long long)d;
     }
+    pthread_mutex_lock(&c->mu); long long n = c->count; pthread_mutex_unlock(&c->mu); return n;
+}
+static long long _tr_chan_cap(_TrChan* c) { return c ? c->cap : 0; }
+static void _tr_chan_free(_TrChan* c) {
+    if (!c) return;
+    pthread_mutex_destroy(&c->mu);
+    pthread_cond_destroy(&c->not_empty);
+    pthread_cond_destroy(&c->not_full);
+    if (c->slots) _tr_free(c->slots);
+    if (c->buf) _tr_free(c->buf);
+    _tr_free(c);
+}
+_TR_XLINK long long _tr_chan_recv_ok(_TrChan* c, int* ok) {
+    if (c->is_pow2) {
+        long long v = 0; *ok = 0;
+        for (;;) {
+            if (_tr_chan_v_try_recv(c, &v)) { *ok = 1; _tr_chan_wake_send(c); return v; }
+            if (atomic_load_explicit(&c->closed, memory_order_acquire)) {
+                if (_tr_chan_v_try_recv(c, &v)) { *ok = 1; _tr_chan_wake_send(c); return v; }
+                return 0;
+            }
+            for (int sp = 0; sp < 256; sp++) {
+                _tr_cpu_pause();
+                if (_tr_chan_v_try_recv(c, &v)) { *ok = 1; _tr_chan_wake_send(c); return v; }
+                if (atomic_load_explicit(&c->closed, memory_order_acquire)) {
+                    if (_tr_chan_v_try_recv(c, &v)) { *ok = 1; _tr_chan_wake_send(c); return v; }
+                    return 0;
+                }
+            }
+            pthread_mutex_lock(&c->mu);
+            atomic_fetch_add_explicit(&c->waiters_empty, 1, memory_order_seq_cst);
+            for (;;) {
+                if (_tr_chan_v_try_recv(c, &v)) {
+                    atomic_fetch_sub_explicit(&c->waiters_empty, 1, memory_order_relaxed);
+                    pthread_mutex_unlock(&c->mu);
+                    *ok = 1; _tr_chan_wake_send(c);
+                    return v;
+                }
+                if (atomic_load_explicit(&c->closed, memory_order_acquire)) {
+                    atomic_fetch_sub_explicit(&c->waiters_empty, 1, memory_order_relaxed);
+                    pthread_mutex_unlock(&c->mu);
+                    return 0;
+                }
+                pthread_cond_wait(&c->not_empty, &c->mu);
+            }
+        }
+    }
+    pthread_mutex_lock(&c->mu);
+    while (c->count == 0 && !atomic_load_explicit(&c->closed, memory_order_relaxed)) {
+        atomic_fetch_add_explicit(&c->waiters_empty, 1, memory_order_relaxed);
+        pthread_cond_wait(&c->not_empty, &c->mu);
+        atomic_fetch_sub_explicit(&c->waiters_empty, 1, memory_order_relaxed);
+    }
+    long long v = 0; *ok = 0; int wake = 0;
+    if (c->count > 0) {
+        v = c->buf[c->head]; c->head = (c->head + 1) % c->cap; c->count--;
+        wake = atomic_load_explicit(&c->waiters_full, memory_order_relaxed) > 0;
+        *ok = 1;
+    }
+    if (wake) pthread_cond_signal(&c->not_full);
     pthread_mutex_unlock(&c->mu); return v;
 }
 
@@ -6608,7 +6911,6 @@ static int _tr_deque_push(_TrDeque* dq, void* item) {
 static void* _tr_deque_pop(_TrDeque* dq) {
     long long b = atomic_load_explicit(&dq->bottom, memory_order_relaxed) - 1;
     atomic_store_explicit(&dq->bottom, b, memory_order_relaxed);
-    atomic_thread_fence(memory_order_seq_cst);
     long long t = atomic_load_explicit(&dq->top, memory_order_relaxed);
     if (t > b) {
         /* Was already empty (or a thief just took the last element) -
@@ -6636,7 +6938,6 @@ static void* _tr_deque_pop(_TrDeque* dq) {
  * sibling rather than retry this one. */
 static void* _tr_deque_steal(_TrDeque* dq) {
     long long t = atomic_load_explicit(&dq->top, memory_order_acquire);
-    atomic_thread_fence(memory_order_seq_cst);
     long long b = atomic_load_explicit(&dq->bottom, memory_order_acquire);
     if (t >= b) return NULL;
     void* item = atomic_load_explicit(&dq->buf[(size_t)t % _TR_DEQUE_CAP], memory_order_relaxed);
