@@ -9568,7 +9568,31 @@ pub class CGenerator:
             # this path (the return reads it), so its reference moves into the Result.
             if arg as usize == self.res_ret_arg and self._coll_fresh_local(arg): return ws
             return "_tr_coll_retain(" + ws + ")"
+        if self._res_arg_borrows_obj(arg): return "_tr_obj_retain(" + ws + ")"
         return ws
+
+    # A class payload that is only a borrow (a local, parameter, field, element or borrowing call): a
+    # dropped Result releases its payload, so it takes a reference of its own. Without it `mut r: Result[P, str]
+    # = Ok(p)` released `p` twice. `return Ok(p)` of an owned class local moves it (the return does not drop it).
+    pub def _res_arg_borrows_obj(self, arg: Pointer[HirExpr]) -> bool:
+        mut cn = self.resolve_generic_tyname(hir_expr_type(arg).name)
+        if not self.is_heap_class_tn(cn) or self.has_method(cn, "free") or self.interfaces.contains(cn): return false
+        match arg.read():
+            case HirExpr.EIdent(n, _, _): return not (arg as usize == self.res_ret_arg and self.class_local_names.contains(n))
+            case HirExpr.EPropAccess(_, _, _): return true
+            case HirExpr.EIndex(_, _, _): return true
+            case HirExpr.EMethodCall(_, _, _, _): return not self._obj_expr_owns_ref(arg) and not self._call_plus1(arg)
+            case _: return false
+
+    # `mut g = h.val` / `= xs[i]` / `= param`: a copy of a Result someone else owns. `g` must not release
+    # the payload at its scope exit (it freed an object the owner still held).
+    pub def _res_init_borrows(self, v: Pointer[HirExpr]) -> bool:
+        if v as usize == 0 as usize or _is_invalid_ptr(v as usize): return false
+        match v.read():
+            case HirExpr.EPropAccess(_, _, _): return true
+            case HirExpr.EIndex(_, _, _): return true
+            case HirExpr.EIdent(n, _, _): return self.cur_perceus_active and self.cur_perceus_fn.borrowed_params.has(n)
+            case _: return false
 
     pub def _coll_fresh_local(self, e: Pointer[HirExpr]) -> bool:
         match e.read():
@@ -14354,7 +14378,7 @@ pub class CGenerator:
                 # scope-exit drop (see SAutoDrop "Result").
                 mut _rl_ty = ty
                 if _rl_ty.name != "Result" and v as usize != 0 as usize: _rl_ty = hir_expr_type(v)
-                if _rl_ty.name == "Result" and _rl_ty.args.len >= 2:
+                if _rl_ty.name == "Result" and _rl_ty.args.len >= 2 and not self._res_init_borrows(v):
                     self.coll_local_sfx.insert("@res:" + n, self.resolve_generic_prim(_rl_ty.args.get(0).read().name) + "|" + self.resolve_generic_prim(_rl_ty.args.get(1).read().name))
                     if self._is_builtin_coll_tn(_rl_ty.args.get(0).read().name): self.coll_local_ty.insert("@res0:" + n, _rl_ty.args.get(0).read())
                     if self._is_builtin_coll_tn(_rl_ty.args.get(1).read().name): self.coll_local_ty.insert("@res1:" + n, _rl_ty.args.get(1).read())
@@ -14978,7 +15002,7 @@ pub class CGenerator:
                                     if _pcrel2 != "": self.p_register(n, _pcrel2)
                             else:
                                 self.w(pad + "__auto_type " + _safe_c_varname(n) + " = " + _sa_rhs + ";\n")
-                                self.p_register_result_assign(n, hir_expr_type(v), _sa_rhs)
+                                if not self._res_init_borrows(v): self.p_register_result_assign(n, hir_expr_type(v), _sa_rhs)
                                 # First binding of a tuple local to a FRESH tuple: it owns one reference per
                                 # str / class slot (released at scope exit when sema proves it is bound once
                                 # and never escapes).
@@ -16762,6 +16786,18 @@ pub class CGenerator:
         match b.stmts.get(j).read():
             case HirStmt.SReturn(e):
                 if e as usize == 0 as usize: return
+                # `return Ok(q)` / `Err(q)` of a borrowed class value: its retain must also come before the drops
+                # (`q` may be an element of a list released here).
+                mut rarg = self._res_ctor_arg(e)
+                if rarg as usize != 0 as usize and self.cur_throws_ty == "":
+                    mut was_ra = self.res_ret_arg
+                    self.res_ret_arg = rarg as usize
+                    if self._res_arg_borrows_obj(rarg):
+                        mut rtmp = "_rb" + self.next_temp()
+                        self.w(_indent_str(indent) + "__auto_type " + rtmp + " = " + self.gen_expr(e) + ";\n")
+                        self.ret_retained = rtmp
+                    self.res_ret_arg = was_ra
+                    if self.ret_retained != "": return
                 match e.read():
                     case HirExpr.EIdent(nm, _, _):
                         mut k = 0

@@ -270,3 +270,4 @@ tests/regression/append_method_result_obj.tr
 tests/lang/137_qr_color.tr
 tests/regression/temp_list_elem_method.tr
 tests/regression/elem_read_args_release_list.tr
+tests/regression/result_borrowed_class_payload.tr

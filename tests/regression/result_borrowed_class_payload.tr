@@ -1,0 +1,72 @@
+# `Ok(x)` of a class local / parameter / element stored the pointer without a reference, while the Result
+# released its payload when dropped: `mut r: Result[P, str] = Ok(p)` freed `p` twice. A Result copied
+# from a parameter released a payload it did not own.
+class P:
+    pub name: str
+
+def mk(s: str) -> P:
+    mut p: P = P()
+    p.name = s
+    return p
+
+def ok_local():
+    mut p: P = mk("a" + 1.to_str())
+    mut r: Result[P, str] = Ok(p)
+    print(p.name)
+
+def err_local():
+    mut p: P = mk("b" + 1.to_str())
+    mut r: Result[str, P] = Result.Err(p)
+    print(p.name)
+
+def ok_in_loop():
+    mut p: P = mk("c" + 1.to_str())
+    for i in range(3):
+        mut r: Result[P, str] = Ok(p)
+    print(p.name)
+
+def from_param(p: P) -> Result[P, str]:
+    mut q: P = p
+    return Ok(q)
+
+def from_elem() -> Result[P, str]:
+    mut xs: List[P] = [mk("e" + 1.to_str())]
+    mut q: P = xs[0]
+    return Ok(q)
+
+def from_local() -> Result[P, str]:
+    mut q: P = mk("f" + 1.to_str())
+    mut a: Result[P, str] = Ok(q)
+    mut b: Result[P, str] = Ok(q)
+    return Ok(q)
+
+def peek(r: Result[P, str]):
+    mut g = r
+    print(g.is_ok())
+
+def copies():
+    mut o: Result[P, str] = Ok(mk("g" + 1.to_str()))
+    peek(o)
+    peek(o)
+    mut v: P = o.unwrap()
+    print(v.name)
+
+def run():
+    ok_local()
+    err_local()
+    ok_in_loop()
+    mut p: P = mk("d" + 1.to_str())
+    mut r: Result[P, str] = from_param(p)
+    mut v: P = r.unwrap()
+    print(v.name + p.name)
+    mut r2: Result[P, str] = from_elem()
+    mut v2: P = r2.unwrap()
+    print(v2.name)
+    mut r3: Result[P, str] = from_local()
+    mut v3: P = r3.unwrap()
+    print(v3.name)
+    copies()
+
+def main():
+    run()
+    run()
