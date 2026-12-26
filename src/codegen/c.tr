@@ -19287,6 +19287,59 @@ pub class CGenerator:
             self.w(pad + "}\n")
             return
 
+        # Fast path: 'for x in List[int]|Vec[int]: acc = acc + x' lowers to an
+        # SSE2 reduction helper (preserving exact left-to-right overflow traps
+        # under --strict via parallel high-bit range checking).
+        if (iter_ty.name == "List" or iter_ty.name == "Vec") and iter_ty.args.len == 1 and self.in_gpu_block == 0 and self.hoisted_list_depth == 0:
+            mut _sr_et = self.resolve_generic_prim(iter_ty.args.get(0).read().name)
+            mut _sr_iter_ok = false
+            match iter.read():
+                case HirExpr.EIdent(_, _, _): _sr_iter_ok = true
+                case HirExpr.EPropAccess(_, _, _): _sr_iter_ok = true
+                case _: pass
+            if (_sr_et == "int" or _sr_et == "i64") and _sr_iter_ok:
+                mut _sr_stmt_idx = -1
+                mut _sr_stmt_cnt = 0
+                mut _sr_bi = 0
+                while _sr_bi < body.stmts.len:
+                    match body.stmts.get(_sr_bi).read():
+                        case HirStmt.SLineMarker(_): pass
+                        case _:
+                            _sr_stmt_idx = _sr_bi
+                            _sr_stmt_cnt = _sr_stmt_cnt + 1
+                    _sr_bi = _sr_bi + 1
+                if _sr_stmt_cnt == 1 and _sr_stmt_idx >= 0:
+                    match body.stmts.get(_sr_stmt_idx).read():
+                        case HirStmt.SAssign(_sr_tgt, _sr_val):
+                            match _sr_tgt.read():
+                                case HirExpr.EIdent(_sr_acc, _sr_acc_ty, _):
+                                    mut _sr_at = self.resolve_generic_prim(_sr_acc_ty.name)
+                                    if _sr_acc != var and (_sr_at == "int" or _sr_at == "i64"):
+                                        match _sr_val.read():
+                                            case HirExpr.EBinOp(_sr_op, _sr_l, _sr_r, _):
+                                                if _sr_op == "+":
+                                                    mut _sr_match = false
+                                                    match _sr_l.read():
+                                                        case HirExpr.EIdent(_sln, _, _):
+                                                            match _sr_r.read():
+                                                                case HirExpr.EIdent(_srn, _, _):
+                                                                    if (_sln == _sr_acc and _srn == var) or (_sln == var and _srn == _sr_acc):
+                                                                        _sr_match = true
+                                                                case _: pass
+                                                        case _: pass
+                                                    if _sr_match:
+                                                        mut _sr_cacc = _safe_c_varname(_sr_acc)
+                                                        mut _sr_fn = "_tr_sum_i64_wrap"
+                                                        if self.overflow_trap and not self.cur_fn_is_lib:
+                                                            _sr_fn = "_tr_sum_i64_checked"
+                                                        self.w(pad + "{ __auto_type " + tmp + "_col = " + iter_s + ";\n")
+                                                        self.w(pad + "  if (" + tmp + "_col) " + _sr_cacc + " = " + _sr_fn + "(" + _sr_cacc + ", (const long long*)" + tmp + "_col->data, (size_t)" + tmp + "_col->len);\n")
+                                                        self.w(pad + "}\n")
+                                                        return
+                                            case _: pass
+                                case _: pass
+                        case _: pass
+
         mut elem_c = "__auto_type"
         if iter_ty.name == "List" or iter_ty.name == "Vec":
             if iter_ty.args.len > 0:
