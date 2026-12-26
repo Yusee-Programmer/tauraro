@@ -44,7 +44,8 @@ extend TracedHttpClient:
         mut t = TracedHttpClient()
         t.session = session
         t.tracer = tracer
-        t.last_span = Span.non_recording(Context.empty().span)
+        mut _ec = Context.empty()
+        t.last_span = Span.non_recording(_ec.span)
         return t
 
     pub def send(self, req: ClientRequest) -> HttpReply:

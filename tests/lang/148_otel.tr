@@ -303,7 +303,8 @@ def main():
     t.assert_eq_str(sp.obj_get("events").array_get(1).obj_get("name").get_str(), "exception", "record_exception event")
     t.assert_eq_str(sp.obj_get("links").array_get(0).obj_get("spanId").get_str(), "00f067aa0ba902b7", "link span id")
     t.assert_eq_int(sp.obj_get("flags").get_int() & 255, 1, "sampled flag in span flags")
-    mut parent_span_json = Json.parse(spans.get(2)).root().obj_get("resourceSpans").array_get(0).obj_get("scopeSpans").array_get(0).obj_get("spans").array_get(0)
+    mut _psj_doc = Json.parse(spans.get(2))
+    mut parent_span_json = _psj_doc.root().obj_get("resourceSpans").array_get(0).obj_get("scopeSpans").array_get(0).obj_get("spans").array_get(0)
     t.assert_eq_str(parent_span_json.obj_get("name").get_str(), "parent", "parent ended last")
     t.assert_false(parent_span_json.obj_get("parentSpanId").exists(), "root span has no parentSpanId")
     t.assert_eq_int(parent_span_json.obj_get("kind").get_int(), 2, "SERVER = 2")
@@ -402,7 +403,8 @@ def main():
     mut cp = cum.take_payloads()
     mut dp = del.take_payloads()
     t.assert_eq_int(cp.len, 2, "cumulative: one payload per collection")
-    mut c1 = Json.parse(cp.get(0)).root().obj_get("resourceMetrics").array_get(0).obj_get("scopeMetrics").array_get(0)
+    mut _c1_doc = Json.parse(cp.get(0))
+    mut c1 = _c1_doc.root().obj_get("resourceMetrics").array_get(0).obj_get("scopeMetrics").array_get(0)
     t.assert_eq_str(c1.obj_get("scope").obj_get("name").get_str(), "m", "metrics scope")
     mut m0 = c1.obj_get("metrics").array_get(0)
     t.assert_eq_str(m0.obj_get("name").get_str(), "http.requests", "counter name")
@@ -410,7 +412,8 @@ def main():
     t.assert_eq_int(m0.obj_get("sum").obj_get("aggregationTemporality").get_int(), 2, "cumulative = 2")
     t.assert_eq_int(m0.obj_get("sum").obj_get("dataPoints").array_len(), 2, "two series")
     t.assert_eq_str(m0.obj_get("sum").obj_get("dataPoints").array_get(0).obj_get("asInt").get_str(), "5", "series /a = 2+3, negative add dropped")
-    mut c2 = Json.parse(cp.get(1)).root().obj_get("resourceMetrics").array_get(0).obj_get("scopeMetrics").array_get(0)
+    mut _c2_doc = Json.parse(cp.get(1))
+    mut c2 = _c2_doc.root().obj_get("resourceMetrics").array_get(0).obj_get("scopeMetrics").array_get(0)
     t.assert_eq_str(c2.obj_get("metrics").array_get(0).obj_get("sum").obj_get("dataPoints").array_get(0).obj_get("asInt").get_str(), "9", "cumulative keeps growing")
     mut m1 = c1.obj_get("metrics").array_get(1)
     t.assert_false(m1.obj_get("sum").obj_get("isMonotonic").get_bool(), "up-down counter not monotonic")
@@ -428,7 +431,8 @@ def main():
     t.assert_eq_str(m3.obj_get("name").get_str(), "depth", "observable gauge present")
     t.assert_true(m3.obj_get("gauge").obj_get("dataPoints").array_get(0).obj_get("asDouble").exists(), "gauge data point")
     # delta reader
-    mut d2 = Json.parse(dp.get(1)).root().obj_get("resourceMetrics").array_get(0).obj_get("scopeMetrics").array_get(0)
+    mut _d2_doc = Json.parse(dp.get(1))
+    mut d2 = _d2_doc.root().obj_get("resourceMetrics").array_get(0).obj_get("scopeMetrics").array_get(0)
     mut dm0 = d2.obj_get("metrics").array_get(0)
     t.assert_eq_int(dm0.obj_get("sum").obj_get("aggregationTemporality").get_int(), 1, "delta = 1")
     t.assert_eq_int(dm0.obj_get("sum").obj_get("dataPoints").array_len(), 1, "only the series with new data")
@@ -467,14 +471,16 @@ def main():
     ol.info("outside any span", Attributes.new())
     mut lrecs = lmem.take_payloads()
     t.assert_eq_int(lrecs.len, 2, "two log exports")
-    mut lr = Json.parse(lrecs.get(0)).root().obj_get("resourceLogs").array_get(0).obj_get("scopeLogs").array_get(0).obj_get("logRecords").array_get(0)
+    mut _lr_doc = Json.parse(lrecs.get(0))
+    mut lr = _lr_doc.root().obj_get("resourceLogs").array_get(0).obj_get("scopeLogs").array_get(0).obj_get("logRecords").array_get(0)
     t.assert_eq_int(lr.obj_get("severityNumber").get_int(), OTEL_SEV_WARN, "severityNumber")
     t.assert_eq_str(lr.obj_get("severityText").get_str(), "WARN", "severityText")
     t.assert_eq_str(lr.obj_get("body").obj_get("stringValue").get_str(), "disk almost full", "body")
     t.assert_eq_str(lr.obj_get("spanId").get_str(), span_id_seen, "log carries the current span id")
     t.assert_true(is_hex(lr.obj_get("traceId").get_str(), 32), "log carries the trace id")
     t.assert_true(lr.obj_get("timeUnixNano").is_str(), "timeUnixNano is a string")
-    mut lr2 = Json.parse(lrecs.get(1)).root().obj_get("resourceLogs").array_get(0).obj_get("scopeLogs").array_get(0).obj_get("logRecords").array_get(0)
+    mut _lr2_doc = Json.parse(lrecs.get(1))
+    mut lr2 = _lr2_doc.root().obj_get("resourceLogs").array_get(0).obj_get("scopeLogs").array_get(0).obj_get("logRecords").array_get(0)
     t.assert_false(lr2.obj_get("traceId").exists(), "no span -> no trace correlation")
     lmem.close()
 
@@ -494,7 +500,8 @@ def main():
     mut total = 0
     mut bj = 0
     while bj < bp.len:
-        total = total + Json.parse(bp.get(bj)).root().obj_get("resourceSpans").array_get(0).obj_get("scopeSpans").array_get(0).obj_get("spans").array_len()
+        mut _bp_doc = Json.parse(bp.get(bj))
+        total = total + _bp_doc.root().obj_get("resourceSpans").array_get(0).obj_get("scopeSpans").array_get(0).obj_get("spans").array_len()
         bj = bj + 1
     t.assert_eq_int(total, 7, "all 7 spans exported")
     t.assert_ge_int(bp.len, 3, "batches of at most 3 -> at least 3 exports")
@@ -598,7 +605,8 @@ def main():
         t.assert_eq_int(Context.depth(), 0, "server scope detached")
         mut sp3 = smem2.take_payloads()
         t.assert_eq_int(sp3.len, 1, "server span exported")
-        mut srvspan = Json.parse(sp3.get(0)).root().obj_get("resourceSpans").array_get(0).obj_get("scopeSpans").array_get(0).obj_get("spans").array_get(0)
+        mut _srv_doc = Json.parse(sp3.get(0))
+        mut srvspan = _srv_doc.root().obj_get("resourceSpans").array_get(0).obj_get("scopeSpans").array_get(0).obj_get("spans").array_get(0)
         t.assert_eq_str(srvspan.obj_get("name").get_str(), "GET /users/:id", "server span name")
         t.assert_eq_str(srvspan.obj_get("parentSpanId").get_str(), "00f067aa0ba902b7", "parent from the incoming traceparent")
         t.assert_eq_int(srvspan.obj_get("kind").get_int(), 2, "SERVER kind")
@@ -621,7 +629,8 @@ def main():
         mut hn = 0
         mut hk = 0
         while hk < hrecs.len:
-            hn = hn + Json.parse(rec_body(hrecs.get(hk))).root().obj_get("resourceSpans").array_get(0).obj_get("scopeSpans").array_get(0).obj_get("spans").array_len()
+            mut _hr_doc = Json.parse(rec_body(hrecs.get(hk)))
+            hn = hn + _hr_doc.root().obj_get("resourceSpans").array_get(0).obj_get("scopeSpans").array_get(0).obj_get("spans").array_len()
             hk = hk + 1
         t.assert_eq_int(hn, 4, "all 4 batched spans delivered")
 
@@ -640,7 +649,8 @@ def main():
         t.assert_false(LogBridge.is_installed(), "shutdown uninstalls the bridge")
         mut lrecs2 = _collector_take(col.store)
         t.assert_eq_int(lrecs2.len, 1, "one log export")
-        mut blr = Json.parse(rec_body(lrecs2.get(0))).root().obj_get("resourceLogs").array_get(0).obj_get("scopeLogs").array_get(0)
+        mut _blr_doc = Json.parse(rec_body(lrecs2.get(0)))
+        mut blr = _blr_doc.root().obj_get("resourceLogs").array_get(0).obj_get("scopeLogs").array_get(0)
         t.assert_eq_str(blr.obj_get("scope").obj_get("name").get_str(), "billing", "logger target is the scope")
         t.assert_eq_str(blr.obj_get("logRecords").array_get(0).obj_get("body").obj_get("stringValue").get_str(), "charged", "bridged body")
         t.assert_eq_int(blr.obj_get("logRecords").array_get(0).obj_get("severityNumber").get_int(), OTEL_SEV_INFO, "bridged severity")

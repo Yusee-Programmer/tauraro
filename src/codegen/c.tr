@@ -5210,6 +5210,7 @@ pub class CGenerator:
             mut mt = cls.methods.get(i)
             if mt.name == "__enter__":
                 if mt.body as usize == 0 as usize: return false
+                if mt.ret_ty.is_borrow: return false
                 mut seen = false
                 for st in mt.body.stmts:
                     match st.read():
@@ -5217,8 +5218,13 @@ pub class CGenerator:
                         case HirStmt.SReturn(rv):
                             if rv as usize == 0 as usize: return false
                             match rv.read():
-                                case HirExpr.EIdent(rn, _, _): seen = rn == "self"
+                                case HirExpr.EIdent(rn, _, _):
+                                    if rn != "self": return false
+                                    seen = true
                                 case _: return false
+                        case HirStmt.SAssign(_, _): pass
+                        case HirStmt.SExpr(_): pass
+                        case HirStmt.SLet(_, _, _, _, _, _, _): pass
                         case _: return false
                 return seen
             i = i + 1
@@ -14477,6 +14483,11 @@ pub class CGenerator:
                         mut _ds_v = self.flush_wraps(self.gen_expr(e), false)
                         self.w(pad + "{ __auto_type " + _ds_t + " = " + _ds_v + "; _tr_obj_release(" + _ds_t + ", " + self.obj_drop_fn(_ds_ty.name) + "); }\n")
                         return
+                    if _ds_call and _ds_ty as usize != 0 as usize and not _ds_ty.is_borrow and self._is_builtin_coll_tn(_ds_ty.name) and self._coll_expr_fresh(e) and self.coll_desc(_ds_ty) != "":
+                        mut _ds_t = "_ds" + self.next_temp()
+                        mut _ds_v = self.flush_wraps(self.gen_expr(e), false)
+                        self.w(pad + "{ __auto_type " + _ds_t + " = " + _ds_v + "; " + self.coll_release_stmt(_ds_t, _ds_ty) + " }\n")
+                        return
                 self.w(pad + self.flush_wraps(self.gen_expr(e), true) + ";\n")
             case HirStmt.SDefer(inner_defer):
                 # defer: save the C code now, emit it before each return.
@@ -16194,6 +16205,8 @@ pub class CGenerator:
                         self.w(pad + self.cls_method_c_call(exit_ty_n, "__exit__", ctx_exit, exit_extra) + ";\n")
                     if self.has_method(exit_ty_n, "__enter__") and self._enter_returns_self(exit_ty_n):
                         self.w(pad + "_tr_obj_release(" + with_base + "_ctx" + rei.to_str() + "e, " + self.obj_drop_fn(exit_ty_n) + ");\n")
+                    if self.has_method(exit_ty_n, "__enter__") and self.is_heap_class_tn(exit_ty_n) and self._is_fresh_obj_expr(exit_actual):
+                        self.w(pad + "_tr_obj_release(" + with_base + "_ctx" + rei.to_str() + ", " + self.obj_drop_fn(exit_ty_n) + ");\n")
                     rei = rei - 1
             case HirStmt.SAsm(code, outputs, inputs, clobbers):
                 mut asm_s = pad + "__asm__ volatile(\"" + _escape_str_for_c(code, code.len()) + "\""

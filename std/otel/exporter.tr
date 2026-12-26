@@ -521,6 +521,7 @@ extend Pipeline:
             mut ok = trc_otel_q_wait_flushed(self.state.q, t, timeout_ms) != 0
             trc_otel_q_close(self.state.q)
             self._thread.join()
+            self._thread.free()
             self._dropped_final = trc_otel_q_dropped(self.state.q)
             trc_otel_q_free(self.state.q)
             return ok
