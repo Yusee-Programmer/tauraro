@@ -10319,6 +10319,32 @@ pub class CGenerator:
                     self.wrap_obj_drops.push("@raw:if (" + ootmp + ".tag == Option_Some && " + ootmp + ".data.Some.val) _tr_obj_release(" + ootmp + ".data.Some.val, " + self.obj_drop_fn(_opt_in) + ");")
                     a_s = ootmp
                     did_hoist = true
+            elif my_fn != "" and self.borrow_param.contains(my_fn + "#" + i.to_str()) and self._res_ctor_arg(a) as usize != 0 as usize:
+                # `Ok(x)` / `Err(x)` / `Result.Ok(x)` handed to a parameter the callee only borrows:
+                # the constructor owns its payload (f283de4c retains borrowed class payloads), so
+                # release it after the call. Read the payload type directly from the constructor
+                # operand (Ok(x) does not carry the sibling Result type argument).
+                mut _rc_arg = self._res_ctor_arg(a)
+                mut _rc_is_err = false
+                match a.read():
+                    case HirExpr.ECall(_rc_c, _, _):
+                        match _rc_c.read():
+                            case HirExpr.EIdent(_rc_cn, _, _): _rc_is_err = (_rc_cn == "Err")
+                            case _: pass
+                    case HirExpr.EMethodCall(_, _rc_m, _, _):
+                        _rc_is_err = (_rc_m == "Err" or _rc_m == "err")
+                    case _: pass
+                mut _rc_slot = ".data.Ok.val"
+                if _rc_is_err: _rc_slot = ".data.Err.err"
+                mut rstmp_c = "_ars" + self.next_temp()
+                mut _rc_drop = self._res_payload_drop(rstmp_c + _rc_slot, hir_expr_type(_rc_arg))
+                if _rc_drop != "":
+                    self.wrap_temp_decls.push("Result " + rstmp_c + " = (" + a_s + ")")
+                    self.wrap_obj_names.push(rstmp_c)
+                    if _rc_is_err: self.wrap_obj_drops.push("@raw:if (" + rstmp_c + ".tag == Result_Err) { " + _rc_drop + " }")
+                    else: self.wrap_obj_drops.push("@raw:if (" + rstmp_c + ".tag != Result_Err) { " + _rc_drop + " }")
+                    a_s = rstmp_c
+                    did_hoist = true
             elif my_fn != "" and self.borrow_param.contains(my_fn + "#" + i.to_str()) and hir_expr_type(a).name == "Result" and hir_expr_type(a).args.len == 2 and self._fresh_throws_result(a):
                 # A fresh Result (a `throws` call's) handed to a parameter the callee only borrows (`ok(f()?)`-style
                 # helpers that return `r.ok` retained): release its payload after the statement.

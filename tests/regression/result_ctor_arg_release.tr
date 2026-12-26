@@ -1,0 +1,54 @@
+# Passing Ok(p) / Ok(mk()) / Err(...) to a borrowing function leaked the Result's
+# owned payload (f283de4c retains borrowed class payloads in Ok/Err).
+class P:
+    pub name: str
+
+def mk(s: str) -> P:
+    mut p: P = P()
+    p.name = s
+    return p
+
+def take_res(r: Result[P, str]):
+    assert r.is_ok() or r.is_err()
+
+def take_res_int(r: Result[P, str]) -> int:
+    if r.is_ok(): return 1
+    return 0
+
+def consume_res_ret(r: Result[P, str]) -> P:
+    return r.unwrap()
+
+def test_ok_local():
+    mut p: P = mk("a-" + 1.to_str())
+    take_res(Ok(p))
+    assert p.name == "a-1"
+
+def test_ok_fresh():
+    take_res(Ok(mk("b-" + 2.to_str())))
+
+def test_err_fresh():
+    take_res(Err("err-" + 3.to_str()))
+
+def test_return_call_ok_local() -> int:
+    mut p: P = mk("c-" + 4.to_str())
+    mut n = take_res_int(Ok(p))
+    assert p.name == "c-4"
+    return n
+
+def test_return_direct_call_ok_local() -> int:
+    mut p: P = mk("d-" + 5.to_str())
+    return take_res_int(Ok(p))
+
+def test_consume_ret() -> P:
+    mut p: P = mk("e-" + 6.to_str())
+    return consume_res_ret(Ok(p))
+
+def main():
+    test_ok_local()
+    test_ok_fresh()
+    test_err_fresh()
+    assert test_return_call_ok_local() == 1
+    assert test_return_direct_call_ok_local() == 1
+    mut p = test_consume_ret()
+    assert p.name == "e-6"
+    print("ok")

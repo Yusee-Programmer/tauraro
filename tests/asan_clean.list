@@ -280,3 +280,4 @@ fresh_list_obj_index
 ret_call_str_local
 ret_value_type_method_recv
 option_fresh_arg_release
+result_ctor_arg_release
