@@ -11312,7 +11312,8 @@ extend Sema:
     pub def _ret_call_borrows_in_mode(self, rv: Pointer[HirExpr], nm: str) -> bool:
         if rv as usize == 0 as usize or _is_invalid_ptr(rv as usize): return false
         mut rt = hir_expr_type(rv)
-        if not (rt.name == "str" or (self.classes.contains(rt.name) and not self._is_builtin_coll_ty(rt) and rt.args.len == 0)): return false
+        mut _rt_plain_res = rt.name == "Result" and self._result_plain_payloads(rt)
+        if not (rt.name == "str" or _rt_plain_res or (self.classes.contains(rt.name) and not self._is_builtin_coll_ty(rt) and rt.args.len == 0)): return false
         mut ok = false
         match rv.read():
             case HirExpr.ECall(callee, _, _):
@@ -11341,7 +11342,8 @@ extend Sema:
                 # (a `ref` / `mut ref` collection parameter handed on is the same borrowed collection)
                 mut _rca_t = hir_expr_type(args.get(i))
                 mut _rca_coll = self._is_builtin_coll_ty(_rca_t) or (_rca_t as usize != 0 as usize and _rca_t.is_borrow and (_rca_t.name == "List" or _rca_t.name == "Vec" or _rca_t.name == "Dict" or _rca_t.name == "Map" or (_rca_t.name == "Set" and not self.classes.contains("Set"))))
-                if not _rca_coll and _rca_t.name != "Result": return false
+                mut _rca_str_ok = _rt_plain_res and _rca_t.name == "str"
+                if not _rca_coll and _rca_t.name != "Result" and not _rca_str_ok: return false
                 # a class result might BE the Result's payload: only a str (always +1 from a call) is safe
                 # (unless both payloads are `str` / scalar: no class instance can be one of them)
                 if hir_expr_type(args.get(i)).name == "Result" and rt.name != "str" and not self._result_plain_payloads(_rca_t): return false
@@ -11622,14 +11624,22 @@ extend Sema:
     pub def _ret_scalar_ctor(self, rv: Pointer[HirExpr]) -> bool:
         if rv as usize == 0 as usize: return false
         mut arg = Pointer[HirExpr](0)
-        match rv.read():
-            case HirExpr.ECall(rc, ras, _):
-                if ras.len == 1 and (self._pc_is_ident(rc, "Ok") or self._pc_is_ident(rc, "Err")): arg = ras.get(0)
-            case HirExpr.EMethodCall(ro, rm, ras2, _):
-                if ras2.len == 1 and (rm == "Ok" or rm == "Err") and self._pc_is_ident(ro, "Result"): arg = ras2.get(0)
-            case _: pass
+        mut rn = hir_expr_type(rv).name
+        if rn == "Result":
+            match rv.read():
+                case HirExpr.ECall(rc, ras, _):
+                    if ras.len == 1 and (self._pc_is_ident(rc, "Ok") or self._pc_is_ident(rc, "Err")): arg = ras.get(0)
+                case HirExpr.EMethodCall(ro, rm, ras2, _):
+                    if ras2.len == 1 and (rm == "Ok" or rm == "Err") and self._pc_is_ident(ro, "Result"): arg = ras2.get(0)
+                case _: pass
+        elif rn == "Option":
+            match rv.read():
+                case HirExpr.ECall(rc, ras, _):
+                    if ras.len == 1 and (self._pc_is_ident(rc, "Some") or self._pc_is_ident(rc, "some")): arg = ras.get(0)
+                case HirExpr.EMethodCall(ro, rm, ras2, _):
+                    if ras2.len == 1 and (rm == "Some" or rm == "some") and self._pc_is_ident(ro, "Option"): arg = ras2.get(0)
+                case _: pass
         if arg as usize == 0 as usize: return false
-        if hir_expr_type(rv).name != "Result": return false
         mut an = hir_expr_type(arg).name
         return an == "int" or an == "float" or an == "bool" or an == "i64" or an == "f64" or an == "i32" or an == "u8" or an == "u32" or an == "u64" or an == "usize"
 
@@ -14721,7 +14731,8 @@ extend Sema:
                                         # `return p.parse(r.ok)`: a Result-returning user call handed only `r`'s str / list-of-scalar
                                         # payload (which it retains if it keeps it): compute it first, then release `r`
                                         mut ret_pay = self._ret_payload_call_names(prim_ret)
-                                        if ((ret_is_str_val or ret_is_obj_val or ret_res_nm != "" or ret_scalar_call or ret_pay.len > 0 or self.is_primitive_name(prim_ty.name)) and prim_ty.name != "void" and prim_ty.name != "None" and prim_ty.name != "lambda") or self._ret_scalar_ctor(prim_ret):
+                                        mut ret_plain_res_call = prim_ty.name == "Result" and self._result_plain_payloads(prim_ty) and self._ret_user_call_shape(prim_ret)
+                                        if ((ret_is_str_val or ret_is_obj_val or ret_res_nm != "" or ret_scalar_call or ret_pay.len > 0 or self.is_primitive_name(prim_ty.name)) and prim_ty.name != "void" and prim_ty.name != "None" and prim_ty.name != "lambda") or self._ret_scalar_ctor(prim_ret) or ret_plain_res_call:
                                             mut all_drops = HirBlock.init()
                                             self.append_drops_from_excl_multi(all_drops, ret_from, Vec[str].init(1))
                                             # Drops that were NOT excluded before behave exactly as they
@@ -14758,6 +14769,9 @@ extend Sema:
                                                         if ret_pay.len > 0:
                                                             if adt == "Result" and self.vec_str_contains(ret_pay, adn): keep_d = true
                                                             elif was_excl: keep_d = false
+                                                        elif ret_plain_res_call and was_excl:
+                                                            if adt == "str": keep_d = true
+                                                            else: keep_d = false
                                                     case _: pass
                                                 if keep_d: pre_drops.push(ad)
                                                 adi = adi + 1

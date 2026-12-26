@@ -1,0 +1,32 @@
+# Returning Some(f(s)) or a plain-payload Result call f(s) did not release
+# the local str s after computing the return value.
+def f_str(s: str) -> int:
+    return s.len()
+
+def f_res(s: str) -> Result[int, str]:
+    return Ok(s.len())
+
+def f_res_str(s: str) -> Result[str, str]:
+    return Ok(s + "!")
+
+def test_opt_call(n: int) -> Option[int]:
+    mut s: str = "optc-" + n.to_str()
+    return Some(f_str(s))
+
+def test_res_call(n: int) -> Result[int, str]:
+    mut s: str = "resc-" + n.to_str()
+    mut s2: str = "extra-" + n.to_str()
+    return f_res(s)
+
+def test_res_str_call(n: int) -> Result[str, str]:
+    mut s: str = "ress-" + n.to_str()
+    return f_res_str(s)
+
+def main():
+    mut o1 = test_opt_call(2)
+    assert o1.unwrap() == 6
+    mut r1 = test_res_call(3)
+    assert r1.unwrap() == 6
+    mut r2 = test_res_str_call(4)
+    assert r2.unwrap() == "ress-4!"
+    print("ok")
