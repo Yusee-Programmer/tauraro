@@ -9896,6 +9896,16 @@ extend Sema:
                             if not _el_consumed:
                                 add_names.push(nm)
                                 add_cls.push(cn)
+                    elif self.classes.contains(cn) and not self.classes.get(cn).is_class and self.classes.get(cn).generics.len == 0 and self._vt_owns_payload(cn, 0) and self._vt_fresh_val(val, cn):
+                        if not self._block_has_drop_or_reassign(b, nm) and not self._coll_name_assigned_deep(b, nm, true):
+                            self.pc_alias_consumes = true
+                            self.pc_rc_store_ok = true
+                            mut _vt_consumed = self._param_consumed_in_block(nm, b)
+                            self.pc_rc_store_ok = false
+                            self.pc_alias_consumes = false
+                            if not _vt_consumed:
+                                add_names.push(nm)
+                                add_cls.push(cn)
                     elif _ty.args.len == 0 and self._is_rc_class(cn) and self.classes.contains(cn) and self.classes.get(cn).generics.len == 0 and not self.class_method_exists(cn, "free") and self.class_method_exists(cn, "dispose") and not self.pc_self_frees.contains(cn + ".dispose") and self._is_result_ok_read(val):
                         # `mut x = r.ok` of a refcounted class whose dispose() only releases a resource it holds (never
                         # the object itself): the binding retained its own reference (as for any class), but the
@@ -12731,6 +12741,55 @@ extend Sema:
                 fi = fi + 1
             vi = vi + 1
         return false
+
+    pub def _vt_owns_payload(self, vn: str, depth: int) -> bool:
+        if depth > 8 or not self.classes.contains(vn): return false
+        mut vc = self.classes.get(vn)
+        if vc.is_class or vc.generics.len > 0: return false
+        mut vi = 0
+        while vi < vc.fields.len:
+            mut _ftp = vc.fields.get(vi).ty
+            if _ftp as usize == 0 as usize:
+                vi = vi + 1
+                continue
+            mut ft = _ftp.read()
+            if ft.name == "str" or ft.name == "Shared" or ft.name == "Weak" or ft.name == "def" or ft.name == "lambda": return true
+            if ft.name == "Option" and ft.args.len == 1 and not ft.is_borrow and not ft.args.get(0).read().is_borrow and ft.args.get(0).read().args.len == 0 and self._opt_obj_class_ok(ft.args.get(0).read().name): return true
+            if self.classes.contains(ft.name) and not self.class_method_exists(ft.name, "free") and self._is_rc_class(ft.name) and self.classes.get(ft.name).generics.len == 0: return true
+            if self._enum_owns_payload(ft.name): return true
+            if self._vt_owns_payload(ft.name, depth + 1): return true
+            if ft.name == "List" or ft.name == "Vec" or ft.name == "Dict" or ft.name == "Map" or (ft.name == "Set" and not self.classes.contains("Set")): return true
+            vi = vi + 1
+        return false
+
+    pub def _vt_fresh_val(self, e: Pointer[HirExpr], cn: str) -> bool:
+        if e as usize == 0 as usize: return false
+        match e.read():
+            case HirExpr.ECall(ce, _, cty):
+                if cty.name != cn or cty.is_borrow: return false
+                match ce.read():
+                    case HirExpr.EIdent(fn_, _, _):
+                        if fn_ == cn or fn_ == cn + "_init": return true
+                        if self.oo_fns.contains(fn_):
+                            mut vf = self.oo_fns.get(fn_)
+                            return not vf.is_extern and not vf.is_async and not vf.ret_ty.is_borrow
+                        return false
+                    case _: return false
+            case HirExpr.EMethodCall(obj, m, _, mty):
+                if mty.name != cn or mty.is_borrow: return false
+                if m == "init" or m == "new":
+                    match obj.read():
+                        case HirExpr.EIdent(on, _, _): return on == cn
+                        case _: pass
+                if self.classes.contains(cn):
+                    mut vc = self.classes.get(cn)
+                    mut mi = 0
+                    while mi < vc.methods.len:
+                        mut vm = vc.methods.get(mi)
+                        if vm.name == m and not vm.is_extern and not vm.is_async and (vm.ret_ty as usize == 0 as usize or not vm.ret_ty.read().is_borrow): return true
+                        mi = mi + 1
+                return false
+            case _: return false
 
     # An enum-valued return expression that is a FRESH owned value (variant ctor call, a
     # payload-less variant, or a call to a function already proven to return one).

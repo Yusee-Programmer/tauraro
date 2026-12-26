@@ -1874,7 +1874,10 @@ pub class CGenerator:
 
     # True when a concrete non-generic @value_type struct has fields requiring retain/drop glue.
     pub def _vt_has_owning(self, n: str) -> bool:
-        if not self.value_types.contains(n) or not self.classes.contains(n): return false
+        return self._vt_has_owning_d(n, 0)
+
+    pub def _vt_has_owning_d(self, n: str, depth: int) -> bool:
+        if depth > 8 or not self.value_types.contains(n) or not self.classes.contains(n): return false
         mut c = self.classes.get(n)
         if c.generics.len != 0: return false
         mut i = 0
@@ -1883,9 +1886,11 @@ pub class CGenerator:
             mut fn = self.resolve_generic_prim(f.ty.name)
             if _is_str_type(fn): return true
             if self.is_heap_class_tn(f.ty.name): return true
+            if self._is_opt_obj_ty(f.ty): return true
             if f.ty.name == "Shared" or f.ty.name == "Weak": return true
             if f.ty.name == "def" or f.ty.name == "lambda": return true
             if self._enum_is_owning(f.ty.name): return true
+            if self._vt_has_owning_d(f.ty.name, depth + 1): return true
             if self._is_builtin_coll_tn(f.ty.name) and self.coll_desc(f.ty) != "": return true
             i = i + 1
         return false
@@ -1914,7 +1919,13 @@ pub class CGenerator:
             elif self.is_heap_class_tn(f.ty.name):
                 dg = dg + "_tr_obj_release(_v->" + fcn + ", " + self.obj_drop_fn(f.ty.name) + "); "
                 rg = rg + "_tr_obj_retain(_v->" + fcn + "); "
+            elif self._is_opt_obj_ty(f.ty):
+                dg = dg + "if (_v->" + fcn + ".tag == Option_Some && _v->" + fcn + ".data.Some.val) _tr_obj_release(_v->" + fcn + ".data.Some.val, " + self.obj_drop_fn(self.resolve_generic_tyname(f.ty.args.get(0).read().name)) + "); "
+                rg = rg + "if (_v->" + fcn + ".tag == Option_Some && _v->" + fcn + ".data.Some.val) _tr_obj_retain(_v->" + fcn + ".data.Some.val); "
             elif self._enum_is_owning(f.ty.name):
+                dg = dg + f.ty.name + "_drop(&_v->" + fcn + "); "
+                rg = rg + f.ty.name + "_retain(&_v->" + fcn + "); "
+            elif self._vt_has_owning(f.ty.name):
                 dg = dg + f.ty.name + "_drop(&_v->" + fcn + "); "
                 rg = rg + f.ty.name + "_retain(&_v->" + fcn + "); "
             elif self._is_builtin_coll_tn(f.ty.name) and self.coll_desc(f.ty) != "":
@@ -1935,14 +1946,29 @@ pub class CGenerator:
                 if not self._vt_has_owning(cty.name): return false
                 match ce.read():
                     case HirExpr.EIdent(cn, _, _):
-                        return cn == cty.name or cn == cty.name + "_init"
+                        if cn == cty.name or cn == cty.name + "_init": return true
+                        if self.functions.contains(cn):
+                            mut _vf = self.functions.get(cn)
+                            return _vf.class_name == "" and not _vf.is_extern and not _vf.is_async and not _vf.ret_ty.is_borrow
+                        return false
                     case _: return false
             case HirExpr.EMethodCall(obj, m, _, mty):
                 if not self._vt_has_owning(mty.name): return false
-                if m != "init" and m != "new": return false
-                match obj.read():
-                    case HirExpr.EIdent(on, _, _): return on == mty.name
-                    case _: return false
+                if m == "init" or m == "new":
+                    match obj.read():
+                        case HirExpr.EIdent(on, _, _): return on == mty.name
+                        case _: pass
+                if self.classes.contains(mty.name):
+                    mut _vc = self.classes.get(mty.name)
+                    mut _vmi = 0
+                    while _vmi < _vc.methods.len:
+                        mut _vm = _vc.methods.get(_vmi)
+                        if _vm.name == m and not _vm.is_extern and not _vm.is_async and not _vm.ret_ty.is_borrow: return true
+                        _vmi = _vmi + 1
+                if self.functions.contains(mty.name + "_" + m):
+                    mut _vf2 = self.functions.get(mty.name + "_" + m)
+                    if not _vf2.is_extern and not _vf2.is_async and not _vf2.ret_ty.is_borrow: return true
+                return false
             case _: return false
 
     pub def _resolve_mono_ast_ty(self, ty: AstType) -> AstType:

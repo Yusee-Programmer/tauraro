@@ -1,0 +1,68 @@
+class BoxVal:
+    pub n: int
+
+def mk_box(n: int) -> BoxVal:
+    mut b = BoxVal()
+    b.n = n
+    return b
+
+@value_type
+class Inner:
+    pub a: int
+    pub s: str
+    pub opt: Option[BoxVal]
+
+extend Inner:
+    pub def make(a: int, s: str) -> Inner:
+        mut v = Inner()
+        v.a = a
+        v.s = s
+        return v
+
+@value_type
+class Outer:
+    pub inner: Inner
+    pub label: str
+
+def mk_inner(i: int) -> Inner:
+    mut v = Inner()
+    v.a = i
+    v.s = "hello_" + i.to_str()
+    v.opt = Option.Some(mk_box(i * 10))
+    return v
+
+def mk_outer(i: int) -> Outer:
+    mut o = Outer()
+    o.inner = mk_inner(i)
+    o.label = "outer_" + i.to_str()
+    return o
+
+def read_outer(o: Outer) -> int:
+    mut r = o.inner.a
+    match o.inner.opt:
+        case Option.Some(b): r = r + b.n
+        case Option.None: pass
+    return r
+
+def early_ret(flag: bool) -> str:
+    mut x = mk_inner(7)
+    if flag:
+        return x.s
+    return "no"
+
+def main():
+    mut x = Inner.make(1, "abc_" + 1.to_str())
+    mut y = mk_inner(2)
+    mut o = Outer()
+    o.inner = y
+    o.label = "lbl_" + 3.to_str()
+    mut o2 = mk_outer(4)
+    assert x.s == "abc_1"
+    assert y.s == "hello_2"
+    assert read_outer(o) == 22
+    assert read_outer(o2) == 44
+    assert early_ret(true) == "hello_7"
+    assert early_ret(false) == "no"
+    mut z = mk_inner(5)
+    assert z.s == "hello_5"
+    print("value_type_owning_fields ok")
