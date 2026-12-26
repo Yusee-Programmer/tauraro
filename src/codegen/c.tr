@@ -19725,6 +19725,140 @@ pub class CGenerator:
                     case _: pass
             case _: pass
 
+    # Conservative HIR identifier-reference scan used for last-use early drop of dead local Lists.
+    # Returns true on any unknown variant so we never drop a variable prematurely.
+    pub def _hir_expr_uses_ident(self, ep: Pointer[HirExpr], name: str) -> bool:
+        if _is_invalid_ptr(ep as usize): return false
+        match ep.read():
+            case HirExpr.ELitInt(_, _): return false
+            case HirExpr.ELitFloat(_, _): return false
+            case HirExpr.ELitStr(_, _, _): return false
+            case HirExpr.ELitBytes(_, _, _): return false
+            case HirExpr.ERawStr(_, _, _): return false
+            case HirExpr.ELitChar(_, _): return false
+            case HirExpr.ELitBool(_, _): return false
+            case HirExpr.ELitNone(_): return false
+            case HirExpr.EIdent(nm, _, _): return nm == name
+            case HirExpr.EBinOp(_, l, r, _): return self._hir_expr_uses_ident(l, name) or self._hir_expr_uses_ident(r, name)
+            case HirExpr.EUnaryOp(_, e, _): return self._hir_expr_uses_ident(e, name)
+            case HirExpr.ECall(cal, args, _):
+                if self._hir_expr_uses_ident(cal, name): return true
+                mut ai = 0
+                while ai < args.len:
+                    if self._hir_expr_uses_ident(args.get(ai), name): return true
+                    ai = ai + 1
+                return false
+            case HirExpr.EMethodCall(obj, _, args, _):
+                if self._hir_expr_uses_ident(obj, name): return true
+                mut ai = 0
+                while ai < args.len:
+                    if self._hir_expr_uses_ident(args.get(ai), name): return true
+                    ai = ai + 1
+                return false
+            case HirExpr.EPropAccess(obj, _, _): return self._hir_expr_uses_ident(obj, name)
+            case HirExpr.EIndex(obj, idx, _): return self._hir_expr_uses_ident(obj, name) or self._hir_expr_uses_ident(idx, name)
+            case HirExpr.ECast(e, _): return self._hir_expr_uses_ident(e, name)
+            case HirExpr.ETryExpr(e, _): return self._hir_expr_uses_ident(e, name)
+            case HirExpr.EList(items, _):
+                mut ai = 0
+                while ai < items.len:
+                    if self._hir_expr_uses_ident(items.get(ai), name): return true
+                    ai = ai + 1
+                return false
+            case HirExpr.ESlice(s1, s2, s3, _):
+                return self._hir_expr_uses_ident(s1, name) or self._hir_expr_uses_ident(s2, name) or self._hir_expr_uses_ident(s3, name)
+            case _: return true
+
+    pub def _hir_blk_uses_ident(self, blk: HirBlock, name: str) -> bool:
+        if _is_invalid_ptr(blk as usize) or _is_invalid_ptr(blk.stmts as usize): return false
+        mut bi = 0
+        while bi < blk.stmts.len:
+            if self._hir_stmt_uses_ident(blk.stmts.get(bi), name): return true
+            bi = bi + 1
+        return false
+
+    pub def _hir_stmt_uses_ident(self, sp: Pointer[HirStmt], name: str) -> bool:
+        if _is_invalid_ptr(sp as usize): return false
+        match sp.read():
+            case HirStmt.SExpr(e): return self._hir_expr_uses_ident(e, name)
+            case HirStmt.SLet(_, _, _, _, _, _, v): return self._hir_expr_uses_ident(v, name)
+            case HirStmt.SAssign(t, v): return self._hir_expr_uses_ident(t, name) or self._hir_expr_uses_ident(v, name)
+            case HirStmt.SReturn(v): return self._hir_expr_uses_ident(v, name)
+            case HirStmt.SBreak(v): return self._hir_expr_uses_ident(v, name)
+            case HirStmt.SContinue: return false
+            case HirStmt.SPass: return false
+            case HirStmt.SLineMarker(_): return false
+            case HirStmt.SIf(cond, tb, eb): return self._hir_expr_uses_ident(cond, name) or self._hir_blk_uses_ident(tb, name) or self._hir_blk_uses_ident(eb, name)
+            case HirStmt.SWhile(cond, body): return self._hir_expr_uses_ident(cond, name) or self._hir_blk_uses_ident(body, name)
+            case HirStmt.SFor(_, it, body): return self._hir_expr_uses_ident(it, name) or self._hir_blk_uses_ident(body, name)
+            case HirStmt.SAutoDrop(adn, _): return adn == name
+            case _: return true
+
+    # Conservative check that `name` only appears as receiver of non-escaping List methods
+    # (push/append/reserve/extend/clear/join/len) in statements before its last use.
+    pub def _hir_expr_only_recv(self, ep: Pointer[HirExpr], name: str) -> bool:
+        if _is_invalid_ptr(ep as usize): return true
+        match ep.read():
+            case HirExpr.ELitInt(_, _): return true
+            case HirExpr.ELitFloat(_, _): return true
+            case HirExpr.ELitStr(_, _, _): return true
+            case HirExpr.ELitBytes(_, _, _): return true
+            case HirExpr.ERawStr(_, _, _): return true
+            case HirExpr.ELitChar(_, _): return true
+            case HirExpr.ELitBool(_, _): return true
+            case HirExpr.ELitNone(_): return true
+            case HirExpr.EIdent(nm, _, _): return nm != name
+            case HirExpr.EBinOp(_, l, r, _): return self._hir_expr_only_recv(l, name) and self._hir_expr_only_recv(r, name)
+            case HirExpr.EUnaryOp(_, e, _): return self._hir_expr_only_recv(e, name)
+            case HirExpr.ECall(cal, args, _):
+                if not self._hir_expr_only_recv(cal, name): return false
+                mut ai = 0
+                while ai < args.len:
+                    if not self._hir_expr_only_recv(args.get(ai), name): return false
+                    ai = ai + 1
+                return true
+            case HirExpr.EMethodCall(obj, m, args, _):
+                mut ai = 0
+                while ai < args.len:
+                    if not self._hir_expr_only_recv(args.get(ai), name): return false
+                    ai = ai + 1
+                mut _is_self = false
+                match obj.read():
+                    case HirExpr.EIdent(on, _, _):
+                        if on == name: _is_self = true
+                    case _: pass
+                if _is_self:
+                    return m == "push" or m == "append" or m == "reserve" or m == "join" or m == "len" or m == "count"
+                return self._hir_expr_only_recv(obj, name)
+            case HirExpr.EPropAccess(obj, _, _): return self._hir_expr_only_recv(obj, name)
+            case HirExpr.EIndex(obj, idx, _): return self._hir_expr_only_recv(obj, name) and self._hir_expr_only_recv(idx, name)
+            case HirExpr.ECast(e, _): return self._hir_expr_only_recv(e, name)
+            case _: return not self._hir_expr_uses_ident(ep, name)
+
+    pub def _hir_blk_only_recv(self, blk: HirBlock, name: str) -> bool:
+        if _is_invalid_ptr(blk as usize) or _is_invalid_ptr(blk.stmts as usize): return true
+        mut bi = 0
+        while bi < blk.stmts.len:
+            if not self._hir_stmt_only_recv(blk.stmts.get(bi), name): return false
+            bi = bi + 1
+        return true
+
+    pub def _hir_stmt_only_recv(self, sp: Pointer[HirStmt], name: str) -> bool:
+        if _is_invalid_ptr(sp as usize): return true
+        match sp.read():
+            case HirStmt.SExpr(e): return self._hir_expr_only_recv(e, name)
+            case HirStmt.SLet(_, _, _, _, _, _, v): return self._hir_expr_only_recv(v, name)
+            case HirStmt.SAssign(t, v): return self._hir_expr_only_recv(t, name) and self._hir_expr_only_recv(v, name)
+            case HirStmt.SReturn(v): return self._hir_expr_only_recv(v, name)
+            case HirStmt.SBreak(v): return self._hir_expr_only_recv(v, name)
+            case HirStmt.SContinue: return true
+            case HirStmt.SPass: return true
+            case HirStmt.SLineMarker(_): return true
+            case HirStmt.SIf(cond, tb, eb): return self._hir_expr_only_recv(cond, name) and self._hir_blk_only_recv(tb, name) and self._hir_blk_only_recv(eb, name)
+            case HirStmt.SWhile(cond, body): return self._hir_expr_only_recv(cond, name) and self._hir_blk_only_recv(body, name)
+            case HirStmt.SFor(_, it, body): return self._hir_expr_only_recv(it, name) and self._hir_blk_only_recv(body, name)
+            case _: return not self._hir_stmt_uses_ident(sp, name)
+
     pub def gen_block(self, b: HirBlock, indent: int):
         if _is_invalid_ptr(b as usize) or _is_invalid_ptr(b.stmts as usize):
             self.gw_next_unbraced = false
@@ -19765,6 +19899,64 @@ pub class CGenerator:
         while _psi < _p_outer_len:
             _p_outer_snap.push(self.p_live_dropped.get(_psi))
             _psi = _psi + 1
+        # Last-use eager drop: for an owned local List/Vec whose SAutoDrop sits later in this
+        # same block and whose only uses are non-escaping receiver calls (push/append/reserve/join/len),
+        # emit its SAutoDrop immediately after the final non-borrowing SLet use (e.g. `csv = parts.join(...)`).
+        mut _ed_at = Vec[int].init(2)
+        mut _ed_drop = Vec[int].init(2)
+        mut _ed_name = Vec[str].init(2)
+        mut _ed_skip = Map[int, bool].init(2)
+        if not self.in_unwind_cleanup and b.stmts.len >= 3:
+            mut _edi = 0
+            while _edi < b.stmts.len:
+                mut _edn = ""
+                mut _edc = ""
+                match b.stmts.get(_edi).read():
+                    case HirStmt.SAutoDrop(_an, _ac):
+                        if _ac == "List" or _ac == "Vec" or _ac == "List#rc" or _ac == "Vec#rc":
+                            _edn = _an
+                            _edc = _ac
+                    case _: pass
+                if _edn != "" and let_names.contains(_edn):
+                    mut _edl = -1
+                    mut _edk = 0
+                    while _edk < _edi:
+                        match b.stmts.get(_edk).read():
+                            case HirStmt.SLet(_sn, _, _, _, _, _sty, _):
+                                if _sn == _edn and not _sty.is_borrow and (_sty.name == "List" or _sty.name == "Vec"):
+                                    _edl = _edk
+                            case _: pass
+                        _edk = _edk + 1
+                    if _edl >= 0:
+                        mut _ed_last = -1
+                        mut _ed_ok = true
+                        _edk = _edl + 1
+                        while _edk < _edi:
+                            if self._hir_stmt_uses_ident(b.stmts.get(_edk), _edn):
+                                if not self._hir_stmt_only_recv(b.stmts.get(_edk), _edn):
+                                    _ed_ok = false
+                                    break
+                                _ed_last = _edk
+                            _edk = _edk + 1
+                        if _ed_ok and _ed_last >= _edl + 1 and _ed_last + 1 < _edi:
+                            mut _ed_safe_end = false
+                            match b.stmts.get(_ed_last).read():
+                                case HirStmt.SLet(_, _, _, _, _, _, _rv):
+                                    match _rv.read():
+                                        case HirExpr.EMethodCall(_ro, _rm, _ra, _):
+                                            if _rm == "join" or _rm == "len" or _rm == "count":
+                                                match _ro.read():
+                                                    case HirExpr.EIdent(_ron, _, _):
+                                                        if _ron == _edn: _ed_safe_end = true
+                                                    case _: pass
+                                        case _: pass
+                                case _: pass
+                            if _ed_safe_end:
+                                _ed_at.push(_ed_last)
+                                _ed_drop.push(_edi)
+                                _ed_name.push(_edn)
+                                _ed_skip.insert(_edi, true)
+                _edi = _edi + 1
         mut i = 0
         while i < b.stmts.len:
             if self.defer_stack.len > 0 and not self.defers_pre_flushed:
@@ -19812,7 +20004,22 @@ pub class CGenerator:
                             else:
                                 self.uw_target = saved_uw
                     case _: pass
+            if _ed_skip.contains(i):
+                i = i + 1
+                continue
             self.gen_stmt(cur_st, indent)
+            mut _ej = 0
+            while _ej < _ed_at.len:
+                if _ed_at.get(_ej) == i:
+                    mut _ejn = _ed_name.get(_ej)
+                    if track_uw and live_names.len > 0 and live_names.get(live_names.len - 1) == _ejn:
+                        self.uw_pad_active.remove(_ejn)
+                        live_names.len = live_names.len - 1
+                        live_labels.len = live_labels.len - 1
+                        if live_labels.len > 0: self.uw_target = live_labels.get(live_labels.len - 1)
+                        else: self.uw_target = saved_uw
+                    self.gen_stmt(b.stmts.get(_ed_drop.get(_ej)), indent)
+                _ej = _ej + 1
             if self.cur_perceus_active and self.closure_env_var == "":
                 match cur_st.read():
                     case HirStmt.SLet(pcl_n, _, _, _, _, _, _):
