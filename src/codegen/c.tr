@@ -1237,6 +1237,7 @@ pub class CGenerator:
         if et == "f32": return "float"
         if et == "i64" or et == "int": return "long long"
         if et == "i32": return "int"
+        if et == "bool": return "_Bool"
         return ""
 
     pub def _hl_is_step_plus1(self, nm: str, val: Pointer[HirExpr]) -> bool:
@@ -1255,11 +1256,49 @@ pub class CGenerator:
                 return l_ok and r_ok
             case _: return false
 
-    pub def _hl_expr_nonneg_init(self, val: Pointer[HirExpr], idx_ub: Map[str, str]) -> bool:
+    pub def _hl_is_step_ok(self, nm: str, val: Pointer[HirExpr], step_of: Map[str, str]) -> bool:
+        if self._hl_is_step_plus1(nm, val): return true
+        if not step_of.contains(nm): return false
+        mut want = step_of.get(nm)
+        if want == "" or val as usize == 0 as usize: return false
+        match val.read():
+            case HirExpr.EBinOp(op, l, r, _):
+                if op != "+": return false
+                mut l_ok = false
+                mut r_ok = false
+                match l.read():
+                    case HirExpr.EIdent(ln, _, _): l_ok = (ln == nm)
+                    case _: pass
+                match r.read():
+                    case HirExpr.EIdent(rn, _, _): r_ok = (rn == want)
+                    case _: pass
+                return l_ok and r_ok
+            case _: return false
+
+    pub def _hl_sq_init_var(self, val: Pointer[HirExpr], sq_vars: Map[str, str]) -> str:
+        if val as usize == 0 as usize: return ""
+        match val.read():
+            case HirExpr.EBinOp(op, l, r, _):
+                if op != "*": return ""
+                mut ln = ""
+                mut rn = ""
+                match l.read():
+                    case HirExpr.EIdent(a, _, _): ln = a
+                    case _: return ""
+                match r.read():
+                    case HirExpr.EIdent(b, _, _): rn = b
+                    case _: return ""
+                if ln == rn and sq_vars.contains(ln): return ln
+                return ""
+            case _: return ""
+
+    pub def _hl_expr_nonneg_init(self, val: Pointer[HirExpr], idx_ub: Map[str, str], sq_vars: Map[str, str]) -> bool:
         if val as usize == 0 as usize: return false
         match val.read():
             case HirExpr.ELitInt(v, _): return v >= 0
             case HirExpr.EBinOp(op, l, r, _):
+                if op == "*":
+                    return self._hl_sq_init_var(val, sq_vars) != ""
                 if op != "+": return false
                 mut base_ok = false
                 mut off_ok = false
@@ -1271,6 +1310,80 @@ pub class CGenerator:
                     case _: pass
                 return base_ok and off_ok
             case _: return false
+
+    pub def _hl_var_assigned_in_block(self, b: HirBlock, nm: str) -> bool:
+        if _is_invalid_ptr(b.stmts as usize): return false
+        mut i = 0
+        while i < b.stmts.len:
+            match b.stmts.get(i).read():
+                case HirStmt.SLet(ln, _, _, _, _, _, _):
+                    if ln == nm: return true
+                case HirStmt.SAssign(tgt, _):
+                    match tgt.read():
+                        case HirExpr.EIdent(tn, _, _):
+                            if tn == nm: return true
+                        case _: pass
+                case HirStmt.SWhile(_, wb):
+                    if self._hl_var_assigned_in_block(wb, nm): return true
+                case HirStmt.SIf(_, it, ie):
+                    if self._hl_var_assigned_in_block(it, nm): return true
+                    if (not _is_invalid_ptr(ie as usize)) and self._hl_var_assigned_in_block(ie, nm): return true
+                case _: pass
+            i = i + 1
+        return false
+
+    pub def _hl_record_ub(self, ln: str, cty: str, ub_tok: str, list_cty: Map[str, str], list_ubs: Map[str, str]):
+        list_cty.insert(ln, cty)
+        if list_ubs.contains(ln):
+            mut cur_u = list_ubs.get(ln)
+            if not cur_u.contains(" " + ub_tok + " "):
+                list_ubs.insert(ln, cur_u + ub_tok + " ")
+        else:
+            list_ubs.insert(ln, " " + ub_tok + " ")
+
+    pub def _hl_match_2d_mul(self, mul_e: Pointer[HirExpr], idx_ub: Map[str, str]) -> str:
+        if mul_e as usize == 0 as usize: return ""
+        match mul_e.read():
+            case HirExpr.EBinOp(op, ml, mr, _):
+                if op != "*": return ""
+                mut ln = ""
+                mut rn = ""
+                match ml.read():
+                    case HirExpr.EIdent(a, _, _): ln = a
+                    case _: return ""
+                match mr.read():
+                    case HirExpr.EIdent(b, _, _): rn = b
+                    case _: return ""
+                if idx_ub.contains(ln) and idx_ub.get(ln) == rn: return rn
+                if idx_ub.contains(rn) and idx_ub.get(rn) == ln: return ln
+                return ""
+            case _: return ""
+
+    pub def _hl_check_index(self, idx: Pointer[HirExpr], idx_ub: Map[str, str]) -> str:
+        if idx as usize == 0 as usize: return ""
+        match idx.read():
+            case HirExpr.EIdent(inm, _, _):
+                if idx_ub.contains(inm):
+                    return idx_ub.get(inm)
+                return ""
+            case HirExpr.EBinOp(op, l, r, _):
+                if op != "+": return ""
+                mut s1 = self._hl_match_2d_mul(l, idx_ub)
+                if s1 != "":
+                    match r.read():
+                        case HirExpr.EIdent(cn, _, _):
+                            if idx_ub.contains(cn) and idx_ub.get(cn) == s1:
+                                return "2d:" + s1
+                        case _: pass
+                mut s2 = self._hl_match_2d_mul(r, idx_ub)
+                if s2 != "":
+                    match l.read():
+                        case HirExpr.EIdent(cn, _, _):
+                            if idx_ub.contains(cn) and idx_ub.get(cn) == s2:
+                                return "2d:" + s2
+                        case _: pass
+                return ""
+            case _: return ""
 
     pub def _hl_scan_expr(self, e: Pointer[HirExpr], ok: Vec[bool], idx_ub: Map[str, str], mutated: Map[str, bool], list_cty: Map[str, str], list_ubs: Map[str, str], bad: Map[str, bool]):
         if not ok.get(0): return
@@ -1300,28 +1413,40 @@ pub class CGenerator:
                             ln = onm
                     case _: pass
                 if matched_list:
-                    mut idx_ok = false
-                    mut ub = ""
-                    match idx.read():
-                        case HirExpr.EIdent(inm, _, _):
-                            if idx_ub.contains(inm):
-                                idx_ok = true
-                                ub = idx_ub.get(inm)
-                        case _: pass
-                    if idx_ok and ub != "":
-                        list_cty.insert(ln, cty)
-                        if list_ubs.contains(ln):
-                            mut cur_u = list_ubs.get(ln)
-                            if not cur_u.contains(" " + ub + " "):
-                                list_ubs.insert(ln, cur_u + ub + " ")
-                        else:
-                            list_ubs.insert(ln, " " + ub + " ")
+                    mut ub = self._hl_check_index(idx, idx_ub)
+                    if ub != "":
+                        self._hl_record_ub(ln, cty, ub, list_cty, list_ubs)
                     else:
                         bad.insert(ln, true)
                         self._hl_scan_expr(idx, ok, idx_ub, mutated, list_cty, list_ubs, bad)
                 else:
                     self._hl_scan_expr(obj, ok, idx_ub, mutated, list_cty, list_ubs, bad)
                     self._hl_scan_expr(idx, ok, idx_ub, mutated, list_cty, list_ubs, bad)
+            case HirExpr.EMethodCall(obj, mnm, args, _):
+                mut is_ls_get = mnm == "get" and args.len == 1
+                mut is_ls_set = mnm == "set" and args.len == 2
+                if is_ls_get or is_ls_set:
+                    mut matched_list = false
+                    mut ln = ""
+                    mut cty = ""
+                    match obj.read():
+                        case HirExpr.EIdent(onm, oty, _):
+                            cty = self._hl_list_elem_c_ty(oty)
+                            if cty != "" and (not self.global_vars.contains(onm)):
+                                matched_list = true
+                                ln = onm
+                        case _: pass
+                    if matched_list:
+                        mut ub = self._hl_check_index(args.get(0), idx_ub)
+                        if ub != "":
+                            self._hl_record_ub(ln, cty, ub, list_cty, list_ubs)
+                        else:
+                            bad.insert(ln, true)
+                            self._hl_scan_expr(args.get(0), ok, idx_ub, mutated, list_cty, list_ubs, bad)
+                        if is_ls_set:
+                            self._hl_scan_expr(args.get(1), ok, idx_ub, mutated, list_cty, list_ubs, bad)
+                        return
+                ok.set(0, false)
             case HirExpr.ECall(callee, args, _):
                 mut is_pure = false
                 match callee.read():
@@ -1339,7 +1464,7 @@ pub class CGenerator:
             case _:
                 ok.set(0, false)
 
-    pub def _hl_scan_block(self, b: HirBlock, ok: Vec[bool], nonneg: Map[str, bool], idx_ub: Map[str, str], mutated: Map[str, bool], list_cty: Map[str, str], list_ubs: Map[str, str], bad: Map[str, bool]):
+    pub def _hl_scan_block(self, b: HirBlock, ok: Vec[bool], nonneg: Map[str, bool], idx_ub: Map[str, str], sq_vars: Map[str, str], step_of: Map[str, str], init_sq: Map[str, str], mutated: Map[str, bool], list_cty: Map[str, str], list_ubs: Map[str, str], bad: Map[str, bool]):
         if not ok.get(0): return
         if _is_invalid_ptr(b.stmts as usize): return
         mut i = 0
@@ -1354,10 +1479,15 @@ pub class CGenerator:
                     if idx_ub.contains(nm):
                         ok.set(0, false)
                         return
-                    if self._hl_expr_nonneg_init(val, idx_ub):
+                    mut sqv = self._hl_sq_init_var(val, sq_vars)
+                    if self._hl_expr_nonneg_init(val, idx_ub, sq_vars):
                         nonneg.insert(nm, true)
                     else:
                         nonneg.insert(nm, false)
+                    if sqv != "":
+                        init_sq.insert(nm, sqv)
+                    else:
+                        init_sq.insert(nm, "")
                     mutated.insert(nm, true)
                     self._hl_scan_expr(val, ok, idx_ub, mutated, list_cty, list_ubs, bad)
                 case HirStmt.SAssign(tgt, val):
@@ -1366,7 +1496,7 @@ pub class CGenerator:
                         case HirExpr.EIdent(tnm, _, _):
                             mutated.insert(tnm, true)
                             if idx_ub.contains(tnm):
-                                if self._hl_is_step_plus1(tnm, val):
+                                if self._hl_is_step_ok(tnm, val, step_of):
                                     self._hl_scan_expr(val, ok, idx_ub, mutated, list_cty, list_ubs, bad)
                                     is_idx_tgt = true
                                 else:
@@ -1374,6 +1504,7 @@ pub class CGenerator:
                                     return
                             else:
                                 nonneg.insert(tnm, false)
+                                init_sq.insert(tnm, "")
                         case HirExpr.EIndex(_, _, _):
                             self._hl_scan_expr(tgt, ok, idx_ub, mutated, list_cty, list_ubs, bad)
                             self._hl_scan_expr(val, ok, idx_ub, mutated, list_cty, list_ubs, bad)
@@ -1387,9 +1518,11 @@ pub class CGenerator:
                     mut matched_hdr = false
                     mut wvar = ""
                     mut wub = ""
+                    mut wsq = false
+                    mut wstep = ""
                     match wc.read():
                         case HirExpr.EBinOp(op, wl, wr, _):
-                            if op == "<":
+                            if op == "<" or op == "<=":
                                 match wl.read():
                                     case HirExpr.EIdent(ln, _, _):
                                         if nonneg.contains(ln) and nonneg.get(ln):
@@ -1398,21 +1531,53 @@ pub class CGenerator:
                                                     if self._hl_is_prim_scalar_ty(rty):
                                                         matched_hdr = true
                                                         wvar = ln
-                                                        wub = rn
+                                                        if op == "<=":
+                                                            wub = "le:" + rn
+                                                            if init_sq.contains(ln):
+                                                                mut sv = init_sq.get(ln)
+                                                                if sv != "" and sq_vars.contains(sv) and sq_vars.get(sv) == rn and (not self._hl_var_assigned_in_block(wb, sv)):
+                                                                    wstep = sv
+                                                        else:
+                                                            wub = rn
                                                 case _: pass
+                                    case HirExpr.EBinOp(mop, ml, mr, _):
+                                        if op == "<=" and mop == "*":
+                                            mut mla = ""
+                                            mut mra = ""
+                                            match ml.read():
+                                                case HirExpr.EIdent(a, _, _): mla = a
+                                                case _: pass
+                                            match mr.read():
+                                                case HirExpr.EIdent(b, _, _): mra = b
+                                                case _: pass
+                                            if mla != "" and mla == mra and nonneg.contains(mla) and nonneg.get(mla):
+                                                match wr.read():
+                                                    case HirExpr.EIdent(rn, rty, _):
+                                                        if self._hl_is_prim_scalar_ty(rty):
+                                                            matched_hdr = true
+                                                            wvar = mla
+                                                            wub = "le:" + rn
+                                                            wsq = true
+                                                    case _: pass
                                     case _: pass
                         case _: pass
                     mut inner_idx = self._sv_clone_env(idx_ub)
+                    mut inner_sq = self._sv_clone_env(sq_vars)
+                    mut inner_step = self._sv_clone_env(step_of)
                     if matched_hdr:
                         inner_idx.insert(wvar, wub)
+                        if wsq:
+                            inner_sq.insert(wvar, wub.slice(3, wub.len()))
+                        if wstep != "":
+                            inner_step.insert(wvar, wstep)
                     else:
                         self._hl_scan_expr(wc, ok, inner_idx, mutated, list_cty, list_ubs, bad)
-                    self._hl_scan_block(wb, ok, nonneg, inner_idx, mutated, list_cty, list_ubs, bad)
+                    self._hl_scan_block(wb, ok, nonneg, inner_idx, inner_sq, inner_step, init_sq, mutated, list_cty, list_ubs, bad)
                 case HirStmt.SIf(ic, it, ie):
                     self._hl_scan_expr(ic, ok, idx_ub, mutated, list_cty, list_ubs, bad)
-                    self._hl_scan_block(it, ok, nonneg, idx_ub, mutated, list_cty, list_ubs, bad)
+                    self._hl_scan_block(it, ok, nonneg, idx_ub, sq_vars, step_of, init_sq, mutated, list_cty, list_ubs, bad)
                     if not _is_invalid_ptr(ie as usize):
-                        self._hl_scan_block(ie, ok, nonneg, idx_ub, mutated, list_cty, list_ubs, bad)
+                        self._hl_scan_block(ie, ok, nonneg, idx_ub, sq_vars, step_of, init_sq, mutated, list_cty, list_ubs, bad)
                 case HirStmt.SExpr(ex):
                     self._hl_scan_expr(ex, ok, idx_ub, mutated, list_cty, list_ubs, bad)
                 case HirStmt.SContinue: pass
@@ -1435,12 +1600,57 @@ pub class CGenerator:
         ok.push(true)
         mut nonneg = Map[str, bool].init(8)
         mut idx_ub = Map[str, str].init(8)
+        mut sq_vars = Map[str, str].init(4)
+        mut step_of = Map[str, str].init(4)
+        mut init_sq = Map[str, str].init(8)
         mut mutated = Map[str, bool].init(16)
         mut list_cty = Map[str, str].init(8)
         mut list_ubs = Map[str, str].init(8)
         mut bad = Map[str, bool].init(16)
-        self._hl_scan_expr(c, ok, idx_ub, mutated, list_cty, list_ubs, bad)
-        self._hl_scan_block(b, ok, nonneg, idx_ub, mutated, list_cty, list_ubs, bad)
+        mut outer_guard = ""
+        mut outer_matched = false
+        match c.read():
+            case HirExpr.EBinOp(op, wl, wr, _):
+                if op == "<" or op == "<=":
+                    match wl.read():
+                        case HirExpr.EIdent(ln, lty, _):
+                            if self._hl_is_prim_scalar_ty(lty) and (not self.global_vars.contains(ln)):
+                                match wr.read():
+                                    case HirExpr.EIdent(rn, rty, _):
+                                        if self._hl_is_prim_scalar_ty(rty) and (not self.global_vars.contains(rn)):
+                                            outer_matched = true
+                                            if op == "<":
+                                                idx_ub.insert(ln, rn)
+                                                outer_guard = "(long long)(" + ln + ") >= 0"
+                                            else:
+                                                idx_ub.insert(ln, "le:" + rn)
+                                                outer_guard = "(long long)(" + ln + ") >= 0 && (long long)(" + rn + ") <= 4000000000000000000LL"
+                                    case _: pass
+                        case HirExpr.EBinOp(mop, ml, mr, _):
+                            if op == "<=" and mop == "*":
+                                mut mla = ""
+                                mut mra = ""
+                                match ml.read():
+                                    case HirExpr.EIdent(a, aty, _):
+                                        if self._hl_is_prim_scalar_ty(aty) and (not self.global_vars.contains(a)): mla = a
+                                    case _: pass
+                                match mr.read():
+                                    case HirExpr.EIdent(b2, _, _): mra = b2
+                                    case _: pass
+                                if mla != "" and mla == mra:
+                                    match wr.read():
+                                        case HirExpr.EIdent(rn, rty, _):
+                                            if self._hl_is_prim_scalar_ty(rty) and (not self.global_vars.contains(rn)):
+                                                outer_matched = true
+                                                idx_ub.insert(mla, "le:" + rn)
+                                                sq_vars.insert(mla, rn)
+                                                outer_guard = "(long long)(" + mla + ") >= 0 && (long long)(" + mla + ") <= 2000000000LL && (long long)(" + rn + ") <= 4000000000000000000LL"
+                                        case _: pass
+                        case _: pass
+            case _: pass
+        if not outer_matched:
+            self._hl_scan_expr(c, ok, idx_ub, mutated, list_cty, list_ubs, bad)
+        self._hl_scan_block(b, ok, nonneg, idx_ub, sq_vars, step_of, init_sq, mutated, list_cty, list_ubs, bad)
         if not ok.get(0): return false
         mut ks = list_cty.keys()
         mut names = Vec[str].init(8)
@@ -1456,7 +1666,10 @@ pub class CGenerator:
                 mut pi = 0
                 while pi < parts.len():
                     mut u = parts[pi]
-                    if u == "" or mutated.contains(u):
+                    mut raw_u = u
+                    if raw_u.starts_with("le:") or raw_u.starts_with("2d:"):
+                        raw_u = raw_u.slice(3, raw_u.len())
+                    if raw_u == "" or mutated.contains(raw_u):
                         valid = false
                     pi = pi + 1
                 if valid:
@@ -1465,7 +1678,7 @@ pub class CGenerator:
                     ubs.push(ub_s)
             ki = ki + 1
         if names.len == 0 or names.len > 16: return false
-        mut guard = ""
+        mut guard = outer_guard
         mut ni = 0
         mut seen_ubs = Map[str, bool].init(4)
         while ni < names.len:
@@ -1474,11 +1687,23 @@ pub class CGenerator:
             mut pi = 0
             while pi < parts.len():
                 mut u = parts[pi]
-                if not seen_ubs.contains(u):
-                    seen_ubs.insert(u, true)
+                mut is_le = u.starts_with("le:")
+                mut is_2d = u.starts_with("2d:")
+                mut raw_u = u
+                if is_le or is_2d:
+                    raw_u = u.slice(3, u.len())
+                if not seen_ubs.contains(raw_u):
+                    seen_ubs.insert(raw_u, true)
                     if guard != "": guard = guard + " && "
-                    guard = guard + "(long long)(" + u + ") >= 0"
-                guard = guard + " && " + ln + "->len >= (size_t)(" + u + ")"
+                    guard = guard + "(long long)(" + raw_u + ") >= 0"
+                if is_le:
+                    if guard != "": guard = guard + " && "
+                    guard = guard + "(long long)(" + raw_u + ") <= 4000000000000000000LL && " + ln + "->len > (size_t)(" + raw_u + ")"
+                elif is_2d:
+                    if guard != "": guard = guard + " && "
+                    guard = guard + "((" + raw_u + ") == 0 || " + ln + "->len / (size_t)(" + raw_u + ") >= (size_t)(" + raw_u + "))"
+                else:
+                    guard = guard + " && " + ln + "->len >= (size_t)(" + raw_u + ")"
                 pi = pi + 1
             ni = ni + 1
         mut ai = 0
@@ -1491,26 +1716,34 @@ pub class CGenerator:
         mut cond_s = self.gen_cond_expr(c)
         mut prev_hl = self.hoisted_list_ptrs
         mut hl_map = Map[str, str].init(names.len)
-        self.w(pad + "if (" + guard + ") {\n")
+        self.w(pad + "if (" + guard + ") {
+")
         mut hi = 0
         while hi < names.len:
             mut ln = names.get(hi)
             mut tmp = "_hl_" + self.next_temp() + "_" + ln
             hl_map.insert(ln, tmp)
-            self.w(pad + "    " + ctys.get(hi) + "* __restrict__ " + tmp + " = " + ln + "->data;\n")
+            self.w(pad + "    " + ctys.get(hi) + "* __restrict__ " + tmp + " = " + ln + "->data;
+")
             hi = hi + 1
         self.hoisted_list_ptrs = hl_map
         self.hoisted_list_depth = self.hoisted_list_depth + 1
-        self.w(pad + "    while (" + cond_s + ") {\n")
+        self.w(pad + "    while (" + cond_s + ") {
+")
         self.gen_block(b, indent + 2)
-        self.w(pad + "    }\n")
+        self.w(pad + "    }
+")
         self.hoisted_list_depth = self.hoisted_list_depth - 1
         self.hoisted_list_ptrs = prev_hl
-        self.w(pad + "} else {\n")
-        self.w(pad + "    while (" + cond_s + ") {\n")
+        self.w(pad + "} else {
+")
+        self.w(pad + "    while (" + cond_s + ") {
+")
         self.gen_block(b, indent + 2)
-        self.w(pad + "    }\n")
-        self.w(pad + "}\n")
+        self.w(pad + "    }
+")
+        self.w(pad + "}
+")
         return true
 
     pub def _sv_clone_env(self, env: Map[str, str]) -> Map[str, str]:
@@ -13846,6 +14079,8 @@ pub class CGenerator:
                     set_args = self.gen_args(args)
                 else:
                     set_args = self.gen_args_strify(args, elem_sfx)
+                if self.hoisted_list_ptrs.contains(obj_s) and args.len == 2:
+                    return "(" + self.hoisted_list_ptrs.get(obj_s) + "[" + self.gen_expr(args.get(0)) + "] = " + self.gen_expr(args.get(1)) + ")"
                 return "List_" + lsfx + "_set(" + obj_s + ", " + set_args + ")"
             if method == "contains":
                 # Same discarded-side-effect hazard as push/append above.
@@ -13856,6 +14091,8 @@ pub class CGenerator:
                     contains_args = self.gen_args_strify(args, elem_sfx)
                 return "List_" + lsfx + "_contains(" + obj_s + ", " + contains_args + ")"
             if method == "get":
+                if self.hoisted_list_ptrs.contains(obj_s) and args.len == 1:
+                    return self.hoisted_list_ptrs.get(obj_s) + "[" + self.gen_expr(args.get(0)) + "]"
                 mut get_r = "List_" + lsfx + "_get(" + obj_s + ", " + self.gen_args(args) + ")"
                 if lsfx == "TrStr": return get_r
                 if elem_sfx == "ptr" and call_ty.name == "Pointer" and call_ty.args.len > 0:
