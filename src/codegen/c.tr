@@ -1275,11 +1275,20 @@ pub class CGenerator:
         self.list_type_done.insert(n, true)
         self.wlt("typedef struct List_" + n + " { " + n + "* data; size_t len; size_t capacity; size_t __rc; } List_" + n + ";\n")
         self.wlt("static inline List_" + n + "* List_" + n + "_new(void) { List_" + n + "* l=(List_" + n + "*)malloc(sizeof(List_" + n + ")); l->__rc=0; l->data=(" + n + "*)malloc(sizeof(" + n + ")*8); l->len=0; l->capacity=8; return l; }\n")
-        self.wlt("static inline void List_" + n + "_append(List_" + n + "* l, " + n + " val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(" + n + "*)realloc(l->data,sizeof(" + n + ")*l->capacity); } l->data[l->len++]=val; }\n")
+        if self.enum_owning.contains(n):
+            self.wlt("static inline void List_" + n + "_append(List_" + n + "* l, " + n + " val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(" + n + "*)realloc(l->data,sizeof(" + n + ")*l->capacity); } " + n + "_retain(&val); l->data[l->len++]=val; }\n")
+            self.wlt("static inline void List_" + n + "_append_owned(List_" + n + "* l, " + n + " val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(" + n + "*)realloc(l->data,sizeof(" + n + ")*l->capacity); } l->data[l->len++]=val; }\n")
+            self.wlt("static inline void List_" + n + "_set(List_" + n + "* l, long long i, " + n + " val) { _tr_bounds_check(i, l->len); " + n + " _old=l->data[i]; " + n + "_retain(&val); l->data[i]=val; " + n + "_drop(&_old); }\n")
+            self.wlt("static inline void List_" + n + "_set_owned(List_" + n + "* l, long long i, " + n + " val) { _tr_bounds_check(i, l->len); " + n + " _old=l->data[i]; l->data[i]=val; " + n + "_drop(&_old); }\n")
+        else:
+            self.wlt("static inline void List_" + n + "_append(List_" + n + "* l, " + n + " val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(" + n + "*)realloc(l->data,sizeof(" + n + ")*l->capacity); } l->data[l->len++]=val; }\n")
         self.wlt("static inline void List_" + n + "_reserve(List_" + n + "* l, long long cap) { if(l && (size_t)cap > l->capacity){ l->data=(" + n + "*)realloc(l->data,sizeof(" + n + ")*(size_t)cap); l->capacity=(size_t)cap; } }\n")
         self.wlt("static inline " + n + " List_" + n + "_get(List_" + n + "* l, long long i) { _tr_bounds_check(i, l->len); return l->data[i]; }\n")
         self.wlt("static inline " + n + " List_" + n + "_pop(List_" + n + "* l) { if(!l||l->len==0) return (" + n + "){0}; l->len--; return l->data[l->len]; }\n")
-        self.wlt("static inline void List_" + n + "_free(List_" + n + "* l) { if(l && _tr_coll_last_ref(&l->__rc)){ free(l->data); free(l); } }\n")
+        if self.enum_owning.contains(n):
+            self.wlt("static inline void List_" + n + "_free(List_" + n + "* l) { if(l && _tr_coll_last_ref(&l->__rc)){ for(size_t _i=0;_i<l->len;_i++) " + n + "_drop(&l->data[_i]); free(l->data); free(l); } }\n")
+        else:
+            self.wlt("static inline void List_" + n + "_free(List_" + n + "* l) { if(l && _tr_coll_last_ref(&l->__rc)){ free(l->data); free(l); } }\n")
 
     # Typed inline dict: Dict_<kc>_<vname> stores the value-type struct BY VALUE in
     # the node (no void* boxing, no per-entry heap copy) - like Rust's HashMap<K,V>.
@@ -12037,6 +12046,8 @@ pub class CGenerator:
                 # string it stored.
                 if lsfx == "TrFnVal" and args.len > 0 and self._is_fresh_fnval_expr(args.get(0)):
                     return "List_TrFnVal_append_owned(" + obj_s + ", " + self.gen_expr(args.get(0)) + ")"
+                if self.enum_owning.contains(lsfx) and args.len > 0 and self._enum_expr_fresh(args.get(0)):
+                    return "List_" + lsfx + "_append_owned(" + obj_s + ", " + self.gen_expr(args.get(0)) + ")"
                 mut append_args = ""
                 if lsfx == "TrStr":
                     append_args = self.gen_args(args)
@@ -12065,6 +12076,8 @@ pub class CGenerator:
             if method == "set":
                 if lsfx == "TrFnVal" and args.len >= 2 and self._is_fresh_fnval_expr(args.get(1)):
                     return "List_TrFnVal_set_owned(" + obj_s + ", " + self.gen_expr(args.get(0)) + ", " + self.gen_expr(args.get(1)) + ")"
+                if self.enum_owning.contains(lsfx) and args.len >= 2 and self._enum_expr_fresh(args.get(1)):
+                    return "List_" + lsfx + "_set_owned(" + obj_s + ", " + self.gen_expr(args.get(0)) + ", " + self.gen_expr(args.get(1)) + ")"
                 # Heap-class element: the list co-owns its elements (List_ptr_free_obj
                 # releases each one), so `set(i, v)` must (a) retain an ALIAS / move a
                 # fresh rc=1 value in exactly like push/append and (b) release the
@@ -13222,6 +13235,8 @@ pub class CGenerator:
                 s = s + "List_TrStr_append_owned(" + l + ", " + item_s + "); "
             elif lsfx == "TrFnVal" and self._is_fresh_fnval_expr(items.get(i)):
                 s = s + "List_TrFnVal_append_owned(" + l + ", " + item_s + "); "
+            elif self.enum_owning.contains(lsfx) and self._enum_expr_fresh(items.get(i)):
+                s = s + "List_" + lsfx + "_append_owned(" + l + ", " + item_s + "); "
             else:
                 s = s + "List_" + lsfx + "_append(" + l + ", " + item_s + "); "
             i = i + 1
@@ -15358,6 +15373,13 @@ pub class CGenerator:
                                 mut _hs_t = self.next_temp()
                                 mut _hs_stmt = "{ List_ptr* _hl" + _hs_t + " = " + _hs_obj + "; long long _hi" + _hs_t + " = (long long)(" + _hs_key + "); " + _hs_ct + " _hn" + _hs_t + " = " + _hs_val + "; _tr_bounds_check(_hi" + _hs_t + ", _hl" + _hs_t + "->len); " + _hs_ct + " _ho" + _hs_t + " = (" + _hs_ct + ")_hl" + _hs_t + "->data[_hi" + _hs_t + "]; _hl" + _hs_t + "->data[_hi" + _hs_t + "] = (void*)_hn" + _hs_t + "; if (_ho" + _hs_t + ") " + _hs_drop + "(_ho" + _hs_t + "); }"
                                 self.w(pad + self.flush_wraps(_hs_stmt, true) + ";\n")
+                                return
+                            elif idx_full_ty.args.len > 0 and self.enum_owning.contains(idx_full_ty.args.get(0).read().name):
+                                mut _eo_n = idx_full_ty.args.get(0).read().name
+                                mut _eo_fn = "List_" + _eo_n + "_set"
+                                if self._enum_expr_fresh(v): _eo_fn = "List_" + _eo_n + "_set_owned"
+                                mut _eo_stmt = _eo_fn + "(" + self.gen_expr(idx_obj) + ", (long long)(" + self.gen_expr(idx_key) + "), " + self.gen_expr(v) + ")"
+                                self.w(pad + self.flush_wraps(_eo_stmt, true) + ";\n")
                                 return
                             elif idx_full_ty.args.len > 0 and (self._is_builtin_coll_tn(idx_full_ty.args.get(0).read().name) or (self.type_subst.contains(idx_full_ty.args.get(0).read().name) and self._c_ty_is_coll(self.type_subst.get(idx_full_ty.args.get(0).read().name)))):
                                 # list[i] = inner_collection: the read form is a cast (not an lvalue), so
