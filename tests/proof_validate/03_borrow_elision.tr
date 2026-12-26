@@ -1,0 +1,16 @@
+# Core validation test 3: borrowed parameter (.bor) and local elided borrow (borrow/endb).
+class Data:
+    pub val: int
+
+def read_data(d: ref Data) -> int:
+    print(d.val)
+    return 1
+
+def main() -> int:
+    mut a = Data()
+    a.val = 42
+    mut b: ref Data = a
+    print(b.val)
+    read_data(b)
+    read_data(a)
+    return 0

@@ -1,0 +1,27 @@
+# Core validation test 6: all three Core parameter modes (.bor, .cpy, .mov).
+class Rec:
+    pub val: int
+
+def borrow_read(r: ref Rec) -> int:
+    print(r.val)
+    return 0
+
+def copy_keep(r: Rec) -> Rec:
+    print(r.val)
+    return r
+
+def take_move(r: Rec) -> int:
+    print(r.val)
+    return 0
+
+def main() -> int:
+    mut a = Rec()
+    a.val = 5
+    borrow_read(a)
+    mut b = copy_keep(a)
+    print(a.val)
+    print(b.val)
+    mut c = Rec()
+    c.val = 8
+    take_move(c)
+    return 0

@@ -1,0 +1,14 @@
+# Core validation test 1: class allocation, field write, move, print, drop.
+class Node:
+    pub val: int
+
+def take_node(n: Node) -> int:
+    print(n.val)
+    return 0
+
+def main() -> int:
+    mut a = Node()
+    a.val = 7
+    mut b = a
+    take_node(b)
+    return 0

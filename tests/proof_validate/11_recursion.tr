@@ -1,0 +1,9 @@
+# Core validation test: recursive function call in emitted FnList.
+def countdown(n: int) -> int:
+    if n == 0:
+        return 0
+    return countdown(n - 1)
+
+def main() -> int:
+    print(countdown(3))
+    return 0

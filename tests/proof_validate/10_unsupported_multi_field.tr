@@ -1,0 +1,11 @@
+# Negative emitter test: class with 2 owned heap fields exceeds Core.Cell's single fld.
+class Leaf:
+    pub v: int
+
+class Pair:
+    pub left: Leaf
+    pub right: Leaf
+
+def main() -> int:
+    mut p = Pair()
+    return 0

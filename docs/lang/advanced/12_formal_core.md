@@ -247,9 +247,18 @@ retain THM-1..THM-4). `UnsafeSendable` likewise discharges `[T-*]` by assertion.
   `checkFnOK`, `checkFns`, `checkProg`, `checkProgEmpty`) over the core calculus's
   `Stmt`/`FnTab` representation, with soundness theorems linking validator acceptance
   directly to `no_memory_error`, `rc_invariant`, `leak_only_cycles`,
-  `no_leak_store_free`, and `elision_sound`. Importing live `tauraroc` MIR into
-  this validator and checking emitted C/LLVM remain open; the compiler link is still
-  tested (corpus, ASan, leak gate), not end-to-end verified.
+  `no_leak_store_free`, and `elision_sound`. `tauraroc --emit-proof <out.lean>`
+  (`src/proof_emit.tr`) now lowers live programs in the core subset directly from
+  `HirProgram` + `MirSummary` + `proven_borrows` into self-contained Lean 4.15.0
+  files checked by `Tauraro.Validate` using pure kernel reduction (no `sorry`,
+  `admit`, custom axioms, or `native_decide`), proving `emitted_valid`,
+  `emitted_no_memory_error`, `emitted_rc_invariant`, `emitted_leak_only_cycles`,
+  `emitted_elision_sound`, and (when store/raise-free) `emitted_no_leak_store_free`.
+  Programs outside the core subset are rejected with `[PROOF-UNSUPPORTED]`.
+  Verified by `scripts/check_translation_validation.sh` (8/8 positive, 3/3
+  unsupported rejected, 4/4 proof corruptions rejected). Checking the emitted
+  C/LLVM against the validated core representation remains open (still backed by
+  corpus, ASan, and leak gates).
 * **A2 — Backend compilers and linker.** `cc`/`clang`/LLVM are trusted to compile the
   emitted code without introducing UB-dependent miscompilation. The C output is
   intended to be UB-free for safe programs, but is not machine-checked to be.

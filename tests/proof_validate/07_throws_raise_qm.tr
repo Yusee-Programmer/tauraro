@@ -1,0 +1,15 @@
+# Core validation test 7: throws function with raise and '?' error propagation (qm).
+def check_pos(n: int) throws int -> int:
+    if n == 0:
+        raise 1
+    return n
+
+def forward_check(n: int) throws int -> int:
+    mut v = check_pos(n)?
+    return v
+
+def main() -> int:
+    mut ok = forward_check(3)
+    mut bad = forward_check(0)
+    print(1)
+    return 0

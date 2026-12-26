@@ -1,0 +1,7 @@
+# Negative emitter test: try/except is outside Tauraro.Core (see TryFinally.lean).
+def main() -> int:
+    try:
+        print(1)
+    except e:
+        print(2)
+    return 0

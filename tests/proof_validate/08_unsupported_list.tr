@@ -1,0 +1,5 @@
+# Negative emitter test: collection (List) is outside Tauraro.Core.
+def main() -> int:
+    mut xs = [1, 2, 3]
+    print(xs.len)
+    return 0

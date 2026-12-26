@@ -1,0 +1,17 @@
+# Core validation test 5: while loop with loop-local object, continue, and break (brk/cont).
+class Cell:
+    pub val: int
+
+def main() -> int:
+    mut i = 0
+    mut limit = 4
+    while i < limit:
+        mut tmp = Cell()
+        tmp.val = i
+        i = i + 1
+        if i == 2:
+            continue
+        if i == 3:
+            break
+        print(tmp.val)
+    return 0

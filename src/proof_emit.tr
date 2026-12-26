@@ -1,0 +1,1851 @@
+# @trusted: compiler systems module — audited raw-pointer core.
+# compiler/src/proof_emit.tr — End-to-end translation validation emitter (12_formal_core.md §8 A1).
+#
+# Lowers a compiled Tauraro HirProgram (plus MirSummary parameter modes and
+# sema's proven_borrows) into a self-contained Lean 4 file importing
+# Tauraro.Validate. Lean's kernel then checks:
+#   - emitted_valid            : checkProgEmpty emittedFns emittedN emittedMain = true
+#   - emitted_no_memory_error  : INV-1 / THM-1 (no UAF, no double free)
+#   - emitted_rc_invariant     : exact refcount invariant across all frames
+#   - emitted_leak_only_cycles : INV-2' (only cyclic field chains can survive)
+#   - emitted_elision_sound    : THM-3 (borrow elision preserves trace; ARC fallback safe)
+#   - emitted_no_leak_store_free (when the emitted program contains no store)
+#
+# Proofs use pure kernel reduction (simp only + rfl/decide): NO sorry, NO admit,
+# NO custom axioms, and NO native_decide (Lean.ofReduceBool).
+#
+# Constructs outside Tauraro.Core (unsafe, extern, spawn/async/chan, gpu, asm,
+# try/except/finally, with, for, match, closures, collections, multi-owned-field
+# classes, methods, enums, interfaces) are rejected with an explicit diagnostic
+# rather than silently dropped or faked.
+
+from ast import AstType, Ownership
+from hir import HirProgram, HirFunction, HirClass, HirField, HirBlock, HirStmt, HirExpr, HirParam
+from mir import MirSummary
+from core.vec import Vec
+from core.string import StringBuilder
+
+# Abstract slot states matching Tauraro.Core.Ty
+def _ST_NONE() -> int: return 0
+def _ST_OWN() -> int:  return 1
+def _ST_BOR() -> int:  return 2
+def _ST_PAR() -> int:  return 3
+def _ST_MAY() -> int:  return 4
+def _ST_RES() -> int:  return 5
+
+# Parameter modes matching Tauraro.Core.Mode
+def _MODE_BOR() -> int: return 0
+def _MODE_CPY() -> int: return 1
+def _MODE_MOV() -> int: return 2
+
+pub class ProofEmitResult:
+    pub ok: bool
+    pub lean: str
+    pub error: str
+    pub n_fns: int
+    pub n_stmts: int
+    pub frame_size: int
+
+extend ProofEmitResult:
+    pub def fail(msg: str) -> ProofEmitResult:
+        mut r = ProofEmitResult()
+        r.ok = false
+        r.lean = ""
+        r.error = msg
+        r.n_fns = 0
+        r.n_stmts = 0
+        r.frame_size = 0
+        return r
+
+def _is_scalar_ty_name(nm: str) -> bool:
+    return nm == "int" or nm == "bool" or nm == "char" or nm == "i8" or nm == "i16" or nm == "i32" or nm == "i64" or nm == "u8" or nm == "u16" or nm == "u32" or nm == "u64" or nm == "usize" or nm == "isize" or nm == "unit" or nm == "None" or nm == "void" or nm == ""
+
+def _is_unsupported_ty_name(nm: str) -> bool:
+    return nm == "List" or nm == "Vec" or nm == "Dict" or nm == "Map" or nm == "Set" or nm == "Tuple" or nm == "Pointer" or nm == "float" or nm == "f32" or nm == "f64" or nm == "bytes" or nm == "Future" or nm == "Chan" or nm == "Mutex"
+
+def _find_str(xs: Vec[str], target: str) -> int:
+    mut i = 0
+    while i < xs.len:
+        if xs.get(i) == target:
+            return i
+        i = i + 1
+    return -1
+
+def _has_str(xs: Vec[str], target: str) -> bool:
+    return _find_str(xs, target) >= 0
+
+def _has_int(xs: Vec[int], target: int) -> bool:
+    mut i = 0
+    while i < xs.len:
+        if xs.get(i) == target:
+            return true
+        i = i + 1
+    return false
+
+def _sanitize_comment(s: str) -> str:
+    mut n = s.len()
+    mut sb = StringBuilder.init(n + 8)
+    mut i = 0
+    mut p = s as Pointer[char]
+    while i < n:
+        mut ch = p.offset(i).read()
+        mut code = ch as int
+        if code == 10 or code == 13 or code == 9:
+            sb.append(" ")
+        else:
+            sb.append(s.slice(i, i + 1))
+        i = i + 1
+    return sb.to_string().as_str()
+
+def _expr_uses(e: Pointer[HirExpr], name: str) -> bool:
+    if e as usize == 0 as usize: return false
+    match e.read():
+        case HirExpr.EIdent(nm, _, _):
+            return nm == name
+        case HirExpr.EBinOp(_, l, r, _):
+            return _expr_uses(l, name) or _expr_uses(r, name)
+        case HirExpr.EUnaryOp(_, x, _):
+            return _expr_uses(x, name)
+        case HirExpr.ECall(callee, args, _):
+            if _expr_uses(callee, name): return true
+            mut i = 0
+            while i < args.len:
+                if _expr_uses(args.get(i), name): return true
+                i = i + 1
+            return false
+        case HirExpr.EMethodCall(obj, _, args, _):
+            if _expr_uses(obj, name): return true
+            mut i = 0
+            while i < args.len:
+                if _expr_uses(args.get(i), name): return true
+                i = i + 1
+            return false
+        case HirExpr.EPropAccess(obj, _, _):
+            return _expr_uses(obj, name)
+        case HirExpr.EIndex(obj, ix, _):
+            return _expr_uses(obj, name) or _expr_uses(ix, name)
+        case HirExpr.ECast(x, _):
+            return _expr_uses(x, name)
+        case HirExpr.ETryExpr(x, _):
+            return _expr_uses(x, name)
+        case HirExpr.EIfElse(c, t, el, _):
+            return _expr_uses(c, name) or _expr_uses(t, name) or _expr_uses(el, name)
+        case HirExpr.ESizeOf(_, _):
+            return false
+        case _:
+            return false
+
+def _block_uses(b: HirBlock, name: str) -> bool:
+    return _stmts_use(b.stmts, 0, name)
+
+def _stmt_uses(sp: Pointer[HirStmt], name: str) -> bool:
+    if sp as usize == 0 as usize: return false
+    match sp.read():
+        case HirStmt.SExpr(e):
+            return _expr_uses(e, name)
+        case HirStmt.SLet(_, _, _, _, _, _, val):
+            return _expr_uses(val, name)
+        case HirStmt.SAssign(tgt, val):
+            return _expr_uses(tgt, name) or _expr_uses(val, name)
+        case HirStmt.SReturn(val):
+            return _expr_uses(val, name)
+        case HirStmt.SBreak(val):
+            return _expr_uses(val, name)
+        case HirStmt.SRaise(val):
+            return _expr_uses(val, name)
+        case HirStmt.SIf(c, tb, eb):
+            return _expr_uses(c, name) or _block_uses(tb, name) or _block_uses(eb, name)
+        case HirStmt.SWhile(c, body):
+            return _expr_uses(c, name) or _block_uses(body, name)
+        case HirStmt.SAssert(c, msg):
+            return _expr_uses(c, name) or _expr_uses(msg, name)
+        case HirStmt.SFree(nm):
+            return nm == name
+        case HirStmt.SAutoDrop(_, _):
+            return false
+        case _:
+            return false
+
+def _stmts_use(stmts: Vec[Pointer[HirStmt]], start: int, name: str) -> bool:
+    mut i = start
+    while i < stmts.len:
+        if _stmt_uses(stmts.get(i), name):
+            return true
+        i = i + 1
+    return false
+
+def _expr_cls_name(e: Pointer[HirExpr]) -> str:
+    if e as usize == 0 as usize: return ""
+    match e.read():
+        case HirExpr.EIdent(_, ty, _): return ty.name
+        case HirExpr.ECall(_, _, ty): return ty.name
+        case HirExpr.EPropAccess(_, _, ty): return ty.name
+        case HirExpr.ETryExpr(_, ty): return ty.name
+        case HirExpr.ECast(_, ty): return ty.name
+        case _: return ""
+
+def _expr_is_direct_ident(e: Pointer[HirExpr], name: str) -> bool:
+    if e as usize == 0 as usize: return false
+    match e.read():
+        case HirExpr.EIdent(nm, _, _): return nm == name
+        case _: return false
+
+def _expr_needs_own(e: Pointer[HirExpr], pname: str, cls_names: Vec[str], cls_own_fld: Vec[str], fn_names: Vec[str], fn_param_cnt: Vec[int], needs_own: Vec[int]) -> bool:
+    if e as usize == 0 as usize: return false
+    match e.read():
+        case HirExpr.ECall(callee, args, _):
+            match callee.read():
+                case HirExpr.EIdent(cn, _, _):
+                    mut fid = _find_str(fn_names, cn)
+                    if fid >= 0:
+                        mut i = 0
+                        while i < args.len and i < fn_param_cnt.get(fid):
+                            match args.get(i).read():
+                                case HirExpr.EIdent(an, _, _):
+                                    if an == pname and needs_own.get(fid * 64 + i) != 0:
+                                        return true
+                                case _: pass
+                            if _expr_needs_own(args.get(i), pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own):
+                                return true
+                            i = i + 1
+                        return false
+                case _: pass
+            mut i = 0
+            while i < args.len:
+                if _expr_needs_own(args.get(i), pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own):
+                    return true
+                i = i + 1
+            return false
+        case HirExpr.EBinOp(_, l, r, _):
+            return _expr_needs_own(l, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own) or _expr_needs_own(r, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own)
+        case HirExpr.EUnaryOp(_, x, _):
+            return _expr_needs_own(x, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own)
+        case HirExpr.ETryExpr(x, _):
+            return _expr_needs_own(x, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own)
+        case _:
+            return false
+
+def _stmt_needs_own(sp: Pointer[HirStmt], pname: str, cls_names: Vec[str], cls_own_fld: Vec[str], fn_names: Vec[str], fn_param_cnt: Vec[int], needs_own: Vec[int]) -> bool:
+    if sp as usize == 0 as usize: return false
+    match sp.read():
+        case HirStmt.SReturn(val):
+            if _expr_is_direct_ident(val, pname): return true
+            return _expr_needs_own(val, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own)
+        case HirStmt.SRaise(val):
+            if _expr_is_direct_ident(val, pname): return true
+            return _expr_needs_own(val, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own)
+        case HirStmt.SAssign(tgt, val):
+            match tgt.read():
+                case HirExpr.EIdent(tn, _, _):
+                    if tn == pname: return true
+                case HirExpr.EPropAccess(obj, prop, _):
+                    if _expr_is_direct_ident(obj, pname):
+                        return true
+                    mut ci = _find_str(cls_names, _expr_cls_name(obj))
+                    if ci >= 0 and cls_own_fld.get(ci) == prop and _expr_is_direct_ident(val, pname):
+                        return true
+                case _: pass
+            return _expr_needs_own(val, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own)
+        case HirStmt.SLet(_, _, _, _, _, _, val):
+            return _expr_needs_own(val, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own)
+        case HirStmt.SExpr(e):
+            return _expr_needs_own(e, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own)
+        case HirStmt.SFree(nm):
+            return nm == pname
+        case HirStmt.SIf(c, tb, eb):
+            if _expr_needs_own(c, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own): return true
+            return _block_needs_own(tb, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own) or _block_needs_own(eb, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own)
+        case HirStmt.SWhile(c, body):
+            if _expr_needs_own(c, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own): return true
+            return _block_needs_own(body, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own)
+        case _:
+            return false
+
+def _block_needs_own(b: HirBlock, pname: str, cls_names: Vec[str], cls_own_fld: Vec[str], fn_names: Vec[str], fn_param_cnt: Vec[int], needs_own: Vec[int]) -> bool:
+    mut i = 0
+    while i < b.stmts.len:
+        if _stmt_needs_own(b.stmts.get(i), pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own):
+            return true
+        i = i + 1
+    return false
+
+def _scan_call_reuse_expr(e: Pointer[HirExpr], rest_stmts: Vec[Pointer[HirStmt]], rest_idx: int, in_loop: bool, param_names: Vec[str], fn_names: Vec[str], fn_param_cnt: Vec[int], force_cpy: Vec[int]) -> bool:
+    if e as usize == 0 as usize: return false
+    match e.read():
+        case HirExpr.ECall(callee, args, _):
+            mut i = 0
+            while i < args.len:
+                _scan_call_reuse_expr(args.get(i), rest_stmts, rest_idx, in_loop, param_names, fn_names, fn_param_cnt, force_cpy)
+                i = i + 1
+            match callee.read():
+                case HirExpr.EIdent(cn, _, _):
+                    mut fid = _find_str(fn_names, cn)
+                    if fid >= 0:
+                        mut j = 0
+                        while j < args.len and j < fn_param_cnt.get(fid):
+                            match args.get(j).read():
+                                case HirExpr.EIdent(an, aty, is_mv):
+                                    if aty.is_borrow or _has_str(param_names, an):
+                                        force_cpy.set(fid * 64 + j, 1)
+                                    elif not is_mv and (in_loop or _stmts_use(rest_stmts, rest_idx, an)):
+                                        force_cpy.set(fid * 64 + j, 1)
+                                    else:
+                                        mut k = j + 1
+                                        while k < args.len:
+                                            if _expr_uses(args.get(k), an):
+                                                force_cpy.set(fid * 64 + j, 1)
+                                            k = k + 1
+                                case _: pass
+                            j = j + 1
+                case _: pass
+            return true
+        case HirExpr.EBinOp(_, l, r, _):
+            _scan_call_reuse_expr(l, rest_stmts, rest_idx, in_loop, param_names, fn_names, fn_param_cnt, force_cpy)
+            _scan_call_reuse_expr(r, rest_stmts, rest_idx, in_loop, param_names, fn_names, fn_param_cnt, force_cpy)
+            return true
+        case HirExpr.EUnaryOp(_, x, _):
+            return _scan_call_reuse_expr(x, rest_stmts, rest_idx, in_loop, param_names, fn_names, fn_param_cnt, force_cpy)
+        case HirExpr.ETryExpr(x, _):
+            return _scan_call_reuse_expr(x, rest_stmts, rest_idx, in_loop, param_names, fn_names, fn_param_cnt, force_cpy)
+        case _:
+            return false
+
+def _scan_call_reuse_stmts(stmts: Vec[Pointer[HirStmt]], in_loop: bool, param_names: Vec[str], fn_names: Vec[str], fn_param_cnt: Vec[int], force_cpy: Vec[int]):
+    mut i = 0
+    while i < stmts.len:
+        mut sp = stmts.get(i)
+        if sp as usize != 0 as usize:
+            match sp.read():
+                case HirStmt.SExpr(e):
+                    _scan_call_reuse_expr(e, stmts, i + 1, in_loop, param_names, fn_names, fn_param_cnt, force_cpy)
+                case HirStmt.SLet(_, _, _, _, _, _, val):
+                    _scan_call_reuse_expr(val, stmts, i + 1, in_loop, param_names, fn_names, fn_param_cnt, force_cpy)
+                case HirStmt.SAssign(_, val):
+                    _scan_call_reuse_expr(val, stmts, i + 1, in_loop, param_names, fn_names, fn_param_cnt, force_cpy)
+                case HirStmt.SReturn(val):
+                    _scan_call_reuse_expr(val, stmts, i + 1, in_loop, param_names, fn_names, fn_param_cnt, force_cpy)
+                case HirStmt.SRaise(val):
+                    _scan_call_reuse_expr(val, stmts, i + 1, in_loop, param_names, fn_names, fn_param_cnt, force_cpy)
+                case HirStmt.SIf(c, tb, eb):
+                    _scan_call_reuse_expr(c, stmts, i + 1, in_loop, param_names, fn_names, fn_param_cnt, force_cpy)
+                    _scan_call_reuse_stmts(tb.stmts, in_loop, param_names, fn_names, fn_param_cnt, force_cpy)
+                    _scan_call_reuse_stmts(eb.stmts, in_loop, param_names, fn_names, fn_param_cnt, force_cpy)
+                case HirStmt.SWhile(c, body):
+                    _scan_call_reuse_expr(c, stmts, i + 1, true, param_names, fn_names, fn_param_cnt, force_cpy)
+                    _scan_call_reuse_stmts(body.stmts, true, param_names, fn_names, fn_param_cnt, force_cpy)
+                case _: pass
+        i = i + 1
+
+class LowerCtx:
+    pub fn_name: str
+    pub is_fn: bool
+    pub is_throws: bool
+    pub proven_borrows: Vec[str]
+    pub var_names: Vec[str]
+    pub var_slots: Vec[int]
+    pub var_cls: Vec[str]
+    pub slot_state: Vec[int]
+    pub slot_lender: Vec[int]
+    pub slot_is_tmp: Vec[bool]
+    pub slot_owner_name: Vec[str]
+    pub next_slot: int
+    pub max_slot: int
+    pub scope_vars: Vec[int]
+    pub loop_base_stack: Vec[int]
+    pub loop_cond_slot_stack: Vec[int]
+    pub loop_cond_is_tmp_stack: Vec[bool]
+    pub loop_entry_sts: Vec[int]
+    pub loop_depth: int
+    pub exited: bool
+    pub has_store: bool
+    pub n_stmts: int
+    pub err: str
+    pub fn_names: Vec[str]
+    pub fn_param_cnt: Vec[int]
+    pub fn_modes: Vec[int]
+    pub cls_names: Vec[str]
+    pub cls_own_fld: Vec[str]
+    pub cls_has_own: Vec[bool]
+
+extend LowerCtx:
+    pub def init(fn_name: str, is_fn: bool, is_throws: bool, fn_names: Vec[str], fn_param_cnt: Vec[int], fn_modes: Vec[int], cls_names: Vec[str], cls_own_fld: Vec[str], cls_has_own: Vec[bool]) -> LowerCtx:
+        mut c = LowerCtx()
+        c.fn_name = fn_name
+        c.is_fn = is_fn
+        c.is_throws = is_throws
+        c.proven_borrows = Vec[str].init(8)
+        c.var_names = Vec[str].init(16)
+        c.var_slots = Vec[int].init(16)
+        c.var_cls = Vec[str].init(16)
+        c.slot_state = Vec[int].init(32)
+        c.slot_lender = Vec[int].init(32)
+        c.slot_is_tmp = Vec[bool].init(32)
+        c.slot_owner_name = Vec[str].init(32)
+        c.next_slot = 0
+        c.max_slot = 0
+        c.scope_vars = Vec[int].init(32)
+        c.loop_base_stack = Vec[int].init(8)
+        c.loop_cond_slot_stack = Vec[int].init(8)
+        c.loop_cond_is_tmp_stack = Vec[bool].init(8)
+        c.loop_entry_sts = Vec[int].init(256)
+        c.loop_depth = 0
+        c.exited = false
+        c.has_store = false
+        c.n_stmts = 0
+        c.err = ""
+        c.fn_names = fn_names
+        c.fn_param_cnt = fn_param_cnt
+        c.fn_modes = fn_modes
+        c.cls_names = cls_names
+        c.cls_own_fld = cls_own_fld
+        c.cls_has_own = cls_has_own
+        return c
+
+    pub def fail(self, msg: str):
+        if self.err == "":
+            self.err = msg + " (in " + self.fn_name + ")"
+
+    pub def ensure_slot(self, s: int):
+        while self.slot_state.len <= s:
+            self.slot_state.push(_ST_NONE())
+            self.slot_lender.push(-1)
+            self.slot_is_tmp.push(true)
+            self.slot_owner_name.push("")
+        if s + 1 > self.max_slot:
+            self.max_slot = s + 1
+
+    pub def _is_named_slot(self, s: int) -> bool:
+        mut i = 0
+        while i < self.var_slots.len:
+            if self.var_slots.get(i) == s:
+                return true
+            i = i + 1
+        return false
+
+    pub def alloc_tmp(self) -> int:
+        mut i = 0
+        while i < self.slot_state.len:
+            if self.slot_is_tmp.get(i) and self.slot_state.get(i) == _ST_NONE() and not self._is_named_slot(i):
+                return i
+            i = i + 1
+        mut s = self.next_slot
+        self.next_slot = self.next_slot + 1
+        self.ensure_slot(s)
+        self.slot_is_tmp.set(s, true)
+        return s
+
+    pub def find_var(self, name: str) -> int:
+        mut i = self.var_names.len - 1
+        while i >= 0:
+            if self.var_names.get(i) == name:
+                return self.var_slots.get(i)
+            i = i - 1
+        return -1
+
+    pub def find_var_cls(self, name: str) -> str:
+        mut i = self.var_names.len - 1
+        while i >= 0:
+            if self.var_names.get(i) == name:
+                return self.var_cls.get(i)
+            i = i - 1
+        return ""
+
+    pub def bind_var(self, name: str, cls_name: str, is_param: bool) -> int:
+        mut existing = self.find_var(name)
+        if existing >= 0 and not is_param:
+            mut vi = self.var_names.len - 1
+            while vi >= 0:
+                if self.var_names.get(vi) == name:
+                    self.var_cls.set(vi, cls_name)
+                    return existing
+                vi = vi - 1
+            return existing
+        mut s = self.next_slot
+        self.next_slot = self.next_slot + 1
+        self.ensure_slot(s)
+        self.slot_is_tmp.set(s, false)
+        self.slot_owner_name.set(s, name)
+        self.var_names.push(name)
+        self.var_slots.push(s)
+        self.var_cls.push(cls_name)
+        if not is_param:
+            self.scope_vars.push(s)
+        return s
+
+    pub def has_borrow_of(self, target_slot: int) -> bool:
+        mut i = 0
+        while i < self.slot_state.len:
+            if self.slot_state.get(i) == _ST_BOR() and self.slot_lender.get(i) == target_slot:
+                return true
+            i = i + 1
+        return false
+
+    pub def has_any_local_borrow(self) -> bool:
+        mut i = 0
+        while i < self.slot_state.len:
+            if self.slot_state.get(i) == _ST_BOR():
+                return true
+            i = i + 1
+        return false
+
+    pub def is_usable(self, s: int) -> bool:
+        if s < 0 or s >= self.slot_state.len: return false
+        mut st = self.slot_state.get(s)
+        return st == _ST_OWN() or st == _ST_BOR() or st == _ST_PAR()
+
+    pub def emit_stmt(self, out: Vec[str], text: str):
+        out.push(text)
+        self.n_stmts = self.n_stmts + 1
+
+    pub def close_borrows_of(self, target_slot: int, out: Vec[str], rest_stmts: Vec[Pointer[HirStmt]], rest_idx: int):
+        mut i = self.slot_state.len - 1
+        while i >= 0:
+            if self.slot_state.get(i) == _ST_BOR() and self.slot_lender.get(i) == target_slot:
+                mut bname = self.slot_owner_name.get(i)
+                if bname == "" or not _stmts_use(rest_stmts, rest_idx, bname):
+                    self.emit_stmt(out, "endb " + i.to_str())
+                    self.slot_state.set(i, _ST_NONE())
+                    self.slot_lender.set(i, -1)
+            i = i - 1
+
+    pub def close_all_borrows(self, out: Vec[str]):
+        mut i = self.slot_state.len - 1
+        while i >= 0:
+            if self.slot_state.get(i) == _ST_BOR():
+                self.emit_stmt(out, "endb " + i.to_str())
+                self.slot_state.set(i, _ST_NONE())
+                self.slot_lender.set(i, -1)
+            i = i - 1
+
+    pub def close_scope(self, base: int, out: Vec[str]):
+        mut i = self.scope_vars.len - 1
+        while i >= base:
+            mut s = self.scope_vars.get(i)
+            if s >= 0 and s < self.slot_state.len and self.slot_state.get(s) == _ST_BOR():
+                self.emit_stmt(out, "endb " + s.to_str())
+                self.slot_state.set(s, _ST_NONE())
+                self.slot_lender.set(s, -1)
+            i = i - 1
+        mut j = self.scope_vars.len - 1
+        while j >= base:
+            mut s = self.scope_vars.get(j)
+            if s >= 0 and s < self.slot_state.len:
+                mut st = self.slot_state.get(s)
+                if st == _ST_OWN():
+                    self.emit_stmt(out, "drop " + s.to_str())
+                    self.slot_state.set(s, _ST_NONE())
+                elif st == _ST_MAY():
+                    self.emit_stmt(out, "dropf " + s.to_str())
+                    self.slot_state.set(s, _ST_NONE())
+            j = j - 1
+        while self.scope_vars.len > base:
+            self.scope_vars.pop()
+
+    pub def snap_states(self) -> Vec[int]:
+        mut v = Vec[int].init(self.slot_state.len)
+        mut i = 0
+        while i < self.slot_state.len:
+            v.push(self.slot_state.get(i))
+            i = i + 1
+        return v
+
+    pub def snap_lenders(self) -> Vec[int]:
+        mut v = Vec[int].init(self.slot_lender.len)
+        mut i = 0
+        while i < self.slot_lender.len:
+            v.push(self.slot_lender.get(i))
+            i = i + 1
+        return v
+
+    pub def restore_snap(self, sts: Vec[int], lnds: Vec[int]):
+        mut i = 0
+        while i < self.slot_state.len:
+            if i < sts.len:
+                self.slot_state.set(i, sts.get(i))
+                self.slot_lender.set(i, lnds.get(i))
+            else:
+                self.slot_state.set(i, _ST_NONE())
+                self.slot_lender.set(i, -1)
+            i = i + 1
+
+    pub def find_cls(self, nm: str) -> int:
+        return _find_str(self.cls_names, nm)
+
+    pub def drop_if_tmp(self, s: int, is_tmp: bool, out: Vec[str]):
+        if is_tmp and s >= 0 and s < self.slot_state.len:
+            if self.slot_state.get(s) == _ST_OWN():
+                self.emit_stmt(out, "drop " + s.to_str())
+                self.slot_state.set(s, _ST_NONE())
+            elif self.slot_state.get(s) == _ST_BOR():
+                self.emit_stmt(out, "endb " + s.to_str())
+                self.slot_state.set(s, _ST_NONE())
+                self.slot_lender.set(s, -1)
+
+    pub def resolve_obj_cls(self, obj: Pointer[HirExpr]) -> str:
+        if obj as usize == 0 as usize: return ""
+        match obj.read():
+            case HirExpr.EIdent(nm, ty, _):
+                if ty.name != "": return ty.name
+                return self.find_var_cls(nm)
+            case _:
+                return _expr_cls_name(obj)
+
+    pub def emit_read_uses(self, e: Pointer[HirExpr], out: Vec[str]):
+        if e as usize == 0 as usize: return
+        match e.read():
+            case HirExpr.ELitInt(_, _): pass
+            case HirExpr.ELitBool(_, _): pass
+            case HirExpr.ELitChar(_, _): pass
+            case HirExpr.ELitNone(_): pass
+            case HirExpr.ELitStr(_, _, _): pass
+            case HirExpr.ERawStr(_, _, _): pass
+            case HirExpr.EIdent(nm, _, _):
+                mut s = self.find_var(nm)
+                if s < 0:
+                    self.fail("unknown variable '" + nm + "'")
+                    return
+                if not self.is_usable(s):
+                    self.fail("use of moved/uninitialized variable '" + nm + "'")
+                    return
+                mut t = self.alloc_tmp()
+                self.emit_stmt(out, "dup " + t.to_str() + " " + s.to_str())
+                self.emit_stmt(out, "drop " + t.to_str())
+            case HirExpr.EBinOp(_, l, r, _):
+                self.emit_read_uses(l, out)
+                self.emit_read_uses(r, out)
+            case HirExpr.EUnaryOp(_, x, _):
+                self.emit_read_uses(x, out)
+            case HirExpr.EPropAccess(obj, prop, _):
+                mut cls_nm = self.resolve_obj_cls(obj)
+                mut ci = self.find_cls(cls_nm)
+                if ci >= 0 and self.cls_own_fld.get(ci) == prop:
+                    mut os = self.eval_expr_into_new(obj, out, Vec[Pointer[HirStmt]].init(0), 0, false)
+                    if os >= 0 and self.err == "":
+                        mut t = self.alloc_tmp()
+                        self.emit_stmt(out, "load " + t.to_str() + " " + os.to_str())
+                        self.emit_stmt(out, "drop " + t.to_str())
+                        self.drop_if_tmp(os, true, out)
+                else:
+                    self.emit_read_uses(obj, out)
+            case HirExpr.ECall(callee, args, _):
+                match callee.read():
+                    case HirExpr.EIdent(cn, _, _):
+                        if cn == "_tr_move_from" and args.len == 1:
+                            self.emit_read_uses(args.get(0), out)
+                            return
+                        if self.find_cls(cn) >= 0 and args.len == 0:
+                            return
+                        mut t = self.alloc_tmp()
+                        if self.lower_call_into(t, cn, args, out, Vec[Pointer[HirStmt]].init(0), 0):
+                            self.emit_stmt(out, "drop " + t.to_str())
+                            self.slot_state.set(t, _ST_NONE())
+                    case _:
+                        self.fail("indirect/higher-order call is outside Tauraro.Core")
+            case HirExpr.EMethodCall(obj, m, args, _):
+                if (m == "len" or m == "to_str" or m == "to_string") and args.len == 0:
+                    self.emit_read_uses(obj, out)
+                else:
+                    self.fail("method call '." + m + "()' is outside Tauraro.Core")
+            case HirExpr.ECast(x, _):
+                self.emit_read_uses(x, out)
+            case _:
+                self.fail("expression form is outside Tauraro.Core")
+
+    pub def eval_expr_into_new(self, e: Pointer[HirExpr], out: Vec[str], rest_stmts: Vec[Pointer[HirStmt]], rest_idx: int, allow_borrow_tmp: bool) -> int:
+        mut t = self.alloc_tmp()
+        if self.lower_expr_into(t, e, false, out, rest_stmts, rest_idx, allow_borrow_tmp):
+            return t
+        return -1
+
+    pub def lower_call_into(self, dst: int, cn: str, args: Vec[Pointer[HirExpr]], out: Vec[str], rest_stmts: Vec[Pointer[HirStmt]], rest_idx: int) -> bool:
+        if cn == "_tr_move_from" and args.len == 1:
+            return self.lower_expr_into(dst, args.get(0), false, out, rest_stmts, rest_idx, false)
+        mut ci = self.find_cls(cn)
+        if ci >= 0:
+            if args.len != 0:
+                self.fail("class constructor '" + cn + "(...)' with arguments is outside Tauraro.Core (use " + cn + "() and assign fields)")
+                return false
+            self.emit_stmt(out, "alloc " + dst.to_str() + " 0")
+            self.slot_state.set(dst, _ST_OWN())
+            return true
+        mut fid = _find_str(self.fn_names, cn)
+        if fid < 0:
+            self.fail("call to unknown/external function '" + cn + "' is outside Tauraro.Core")
+            return false
+        if args.len != self.fn_param_cnt.get(fid):
+            self.fail("arity mismatch calling '" + cn + "'")
+            return false
+        mut prev_dst_st = self.slot_state.get(dst)
+        self.slot_state.set(dst, _ST_RES())
+        mut arg_slots = Vec[int].init(args.len)
+        mut arg_tmps = Vec[bool].init(args.len)
+        mut i = 0
+        while i < args.len:
+            mut mode = self.fn_modes.get(fid * 64 + i)
+            mut ae = args.get(i)
+            mut slot = -1
+            mut is_tmp = false
+            match ae.read():
+                case HirExpr.EIdent(an, _, is_mv):
+                    mut s = self.find_var(an)
+                    if s < 0:
+                        self.fail("unknown variable '" + an + "' in call to '" + cn + "'")
+                        return false
+                    if mode == _MODE_MOV():
+                        mut dup_in_args = false
+                        mut k = 0
+                        while k < args.len:
+                            if k != i and _expr_uses(args.get(k), an):
+                                dup_in_args = true
+                            k = k + 1
+                        mut later_used = self.loop_depth > 0 or _stmts_use(rest_stmts, rest_idx, an)
+                        if self.slot_state.get(s) == _ST_OWN() and not dup_in_args and (is_mv or not later_used):
+                            self.close_borrows_of(s, out, rest_stmts, rest_idx)
+                        if self.slot_state.get(s) == _ST_OWN() and not self.has_borrow_of(s) and not dup_in_args and (is_mv or not later_used):
+                            slot = s
+                            is_tmp = false
+                        else:
+                            if not self.is_usable(s):
+                                self.fail("use of moved/uninitialized variable '" + an + "' in call to '" + cn + "'")
+                                return false
+                            mut t = self.alloc_tmp()
+                            self.emit_stmt(out, "dup " + t.to_str() + " " + s.to_str())
+                            self.slot_state.set(t, _ST_OWN())
+                            slot = t
+                            is_tmp = true
+                    else:
+                        if not self.is_usable(s):
+                            self.fail("use of moved/uninitialized variable '" + an + "' in call to '" + cn + "'")
+                            return false
+                        mut will_move = false
+                        mut k = i + 1
+                        while k < args.len:
+                            if self.fn_modes.get(fid * 64 + k) == _MODE_MOV():
+                                match args.get(k).read():
+                                    case HirExpr.EIdent(kn, _, _):
+                                        mut ks = self.find_var(kn)
+                                        if ks == s:
+                                            will_move = true
+                                        if self.slot_state.get(s) == _ST_BOR() and self.slot_lender.get(s) == ks:
+                                            will_move = true
+                                    case _: pass
+                            k = k + 1
+                        if will_move:
+                            mut t = self.alloc_tmp()
+                            self.emit_stmt(out, "dup " + t.to_str() + " " + s.to_str())
+                            self.slot_state.set(t, _ST_OWN())
+                            slot = t
+                            is_tmp = true
+                        else:
+                            slot = s
+                            is_tmp = false
+                case _:
+                    slot = self.eval_expr_into_new(ae, out, rest_stmts, rest_idx, false)
+                    if slot < 0 or self.err != "":
+                        return false
+                    is_tmp = true
+            arg_slots.push(slot)
+            arg_tmps.push(is_tmp)
+            i = i + 1
+        self.slot_state.set(dst, prev_dst_st)
+        mut sb = StringBuilder.init(64)
+        sb.append("call ")
+        sb.append(dst.to_str())
+        sb.append(" ")
+        sb.append(fid.to_str())
+        sb.append(" [")
+        mut ai = 0
+        while ai < arg_slots.len:
+            if ai > 0: sb.append(", ")
+            sb.append(arg_slots.get(ai).to_str())
+            ai = ai + 1
+        sb.append("]")
+        self.emit_stmt(out, sb.to_string().as_str())
+        mut ui = 0
+        while ui < args.len:
+            mut mode = self.fn_modes.get(fid * 64 + ui)
+            mut s = arg_slots.get(ui)
+            if mode == _MODE_MOV():
+                self.slot_state.set(s, _ST_NONE())
+            ui = ui + 1
+        mut di = args.len - 1
+        while di >= 0:
+            if arg_tmps.get(di):
+                mut s = arg_slots.get(di)
+                if self.slot_state.get(s) == _ST_OWN():
+                    self.emit_stmt(out, "drop " + s.to_str())
+                    self.slot_state.set(s, _ST_NONE())
+            di = di - 1
+        self.slot_state.set(dst, _ST_OWN())
+        return true
+
+    pub def lower_expr_into(self, dst: int, e: Pointer[HirExpr], want_borrow: bool, out: Vec[str], rest_stmts: Vec[Pointer[HirStmt]], rest_idx: int, allow_borrow_tmp: bool) -> bool:
+        if e as usize == 0 as usize:
+            self.emit_stmt(out, "alloc " + dst.to_str() + " 0")
+            self.slot_state.set(dst, _ST_OWN())
+            return true
+        match e.read():
+            case HirExpr.ELitInt(v, _):
+                mut nv = v
+                if nv < 0: nv = 0
+                self.emit_stmt(out, "alloc " + dst.to_str() + " " + nv.to_str())
+                self.slot_state.set(dst, _ST_OWN())
+                return true
+            case HirExpr.ELitBool(b, _):
+                mut bv = if b: 1 else: 0
+                self.emit_stmt(out, "alloc " + dst.to_str() + " " + bv.to_str())
+                self.slot_state.set(dst, _ST_OWN())
+                return true
+            case HirExpr.ELitChar(ch, _):
+                mut cv = ch
+                if cv < 0: cv = 0
+                self.emit_stmt(out, "alloc " + dst.to_str() + " " + cv.to_str())
+                self.slot_state.set(dst, _ST_OWN())
+                return true
+            case HirExpr.ELitNone(_):
+                self.emit_stmt(out, "alloc " + dst.to_str() + " 0")
+                self.slot_state.set(dst, _ST_OWN())
+                return true
+            case HirExpr.ELitStr(_, blen, _):
+                self.emit_stmt(out, "alloc " + dst.to_str() + " " + blen.to_str())
+                self.slot_state.set(dst, _ST_OWN())
+                return true
+            case HirExpr.ERawStr(_, blen, _):
+                self.emit_stmt(out, "alloc " + dst.to_str() + " " + blen.to_str())
+                self.slot_state.set(dst, _ST_OWN())
+                return true
+            case HirExpr.EIdent(nm, _, is_mv):
+                mut s = self.find_var(nm)
+                if s < 0:
+                    self.fail("unknown variable '" + nm + "'")
+                    return false
+                if not self.is_usable(s):
+                    self.fail("use of moved/uninitialized variable '" + nm + "'")
+                    return false
+                if want_borrow and self.slot_state.get(s) == _ST_OWN() and s != dst:
+                    self.emit_stmt(out, "borrow " + dst.to_str() + " " + s.to_str())
+                    self.slot_state.set(dst, _ST_BOR())
+                    self.slot_lender.set(dst, s)
+                    return true
+                if is_mv and s != dst and self.slot_state.get(s) == _ST_OWN():
+                    self.close_borrows_of(s, out, rest_stmts, rest_idx)
+                    if not self.has_borrow_of(s):
+                        self.emit_stmt(out, "mov " + dst.to_str() + " " + s.to_str())
+                        self.slot_state.set(s, _ST_NONE())
+                        self.slot_state.set(dst, _ST_OWN())
+                        return true
+                if s != dst and self.slot_state.get(s) == _ST_OWN() and self.loop_depth == 0 and not _stmts_use(rest_stmts, rest_idx, nm):
+                    self.close_borrows_of(s, out, rest_stmts, rest_idx)
+                    if not self.has_borrow_of(s):
+                        self.emit_stmt(out, "mov " + dst.to_str() + " " + s.to_str())
+                        self.slot_state.set(s, _ST_NONE())
+                        self.slot_state.set(dst, _ST_OWN())
+                        return true
+                self.emit_stmt(out, "dup " + dst.to_str() + " " + s.to_str())
+                self.slot_state.set(dst, _ST_OWN())
+                return true
+            case HirExpr.EBinOp(_, l, r, _):
+                self.emit_read_uses(l, out)
+                self.emit_read_uses(r, out)
+                if self.err != "": return false
+                self.emit_stmt(out, "alloc " + dst.to_str() + " 0")
+                self.slot_state.set(dst, _ST_OWN())
+                return true
+            case HirExpr.EUnaryOp(_, x, _):
+                self.emit_read_uses(x, out)
+                if self.err != "": return false
+                self.emit_stmt(out, "alloc " + dst.to_str() + " 0")
+                self.slot_state.set(dst, _ST_OWN())
+                return true
+            case HirExpr.EPropAccess(obj, prop, _):
+                mut cls_nm = self.resolve_obj_cls(obj)
+                mut ci = self.find_cls(cls_nm)
+                if ci >= 0 and self.cls_own_fld.get(ci) == prop:
+                    match obj.read():
+                        case HirExpr.EIdent(onm, _, _):
+                            mut os = self.find_var(onm)
+                            if os < 0 or not self.is_usable(os):
+                                self.fail("invalid field load base '" + onm + "'")
+                                return false
+                            self.emit_stmt(out, "load " + dst.to_str() + " " + os.to_str())
+                            self.slot_state.set(dst, _ST_OWN())
+                            return true
+                        case _:
+                            mut os = self.eval_expr_into_new(obj, out, rest_stmts, rest_idx, false)
+                            if os < 0 or self.err != "": return false
+                            self.emit_stmt(out, "load " + dst.to_str() + " " + os.to_str())
+                            self.drop_if_tmp(os, true, out)
+                            self.slot_state.set(dst, _ST_OWN())
+                            return true
+                else:
+                    self.emit_read_uses(obj, out)
+                    if self.err != "": return false
+                    self.emit_stmt(out, "alloc " + dst.to_str() + " 0")
+                    self.slot_state.set(dst, _ST_OWN())
+                    return true
+            case HirExpr.ECall(callee, args, _):
+                match callee.read():
+                    case HirExpr.EIdent(cn, _, _):
+                        if cn == "_tr_move_from" and args.len == 1:
+                            return self.lower_expr_into(dst, args.get(0), want_borrow, out, rest_stmts, rest_idx, allow_borrow_tmp)
+                        return self.lower_call_into(dst, cn, args, out, rest_stmts, rest_idx)
+                    case _:
+                        self.fail("indirect/higher-order call is outside Tauraro.Core")
+                        return false
+            case HirExpr.EMethodCall(obj, m, args, _):
+                if (m == "len" or m == "to_str" or m == "to_string") and args.len == 0:
+                    self.emit_read_uses(obj, out)
+                    if self.err != "": return false
+                    self.emit_stmt(out, "alloc " + dst.to_str() + " 0")
+                    self.slot_state.set(dst, _ST_OWN())
+                    return true
+                self.fail("method call '." + m + "()' is outside Tauraro.Core")
+                return false
+            case HirExpr.ETryExpr(inner, _):
+                if not self.is_throws:
+                    self.fail("'?' error propagation outside a 'throws' function")
+                    return false
+                if not self.lower_expr_into(dst, inner, false, out, rest_stmts, rest_idx, false):
+                    return false
+                if self.has_any_local_borrow():
+                    mut bi = self.slot_state.len - 1
+                    while bi >= 0:
+                        if self.slot_state.get(bi) == _ST_BOR():
+                            mut bnm = self.slot_owner_name.get(bi)
+                            if bnm == "" or not _stmts_use(rest_stmts, rest_idx, bnm):
+                                self.emit_stmt(out, "endb " + bi.to_str())
+                                self.slot_state.set(bi, _ST_NONE())
+                                self.slot_lender.set(bi, -1)
+                            else:
+                                self.fail("live local borrow '" + bnm + "' across '?' is outside Tauraro.Core qm rule")
+                                return false
+                        bi = bi - 1
+                self.emit_stmt(out, "qm " + dst.to_str())
+                return true
+            case HirExpr.ECast(x, _):
+                return self.lower_expr_into(dst, x, want_borrow, out, rest_stmts, rest_idx, allow_borrow_tmp)
+            case HirExpr.EClosure(_, _, _, _, _):
+                self.fail("closure/lambda is outside Tauraro.Core")
+                return false
+            case HirExpr.EList(_, _):
+                self.fail("list literal is outside Tauraro.Core (G-04/collections)")
+                return false
+            case HirExpr.ESet(_, _):
+                self.fail("set literal is outside Tauraro.Core (G-04/collections)")
+                return false
+            case HirExpr.EDict(_, _, _):
+                self.fail("dict literal is outside Tauraro.Core (G-04/collections)")
+                return false
+            case HirExpr.ETuple(_, _):
+                self.fail("tuple literal is outside Tauraro.Core")
+                return false
+            case HirExpr.EIndex(_, _, _):
+                self.fail("indexing is outside Tauraro.Core (collections)")
+                return false
+            case HirExpr.ETry(_, _, _, _):
+                self.fail("try-expression is outside Tauraro.Core (see proof/Tauraro/TryFinally.lean)")
+                return false
+            case HirExpr.EFString(_, _):
+                self.fail("f-string formatting is outside Tauraro.Core")
+                return false
+            case HirExpr.EAwait(_, _):
+                self.fail("await/async is outside Tauraro.Core")
+                return false
+            case HirExpr.EAwaitTimeout(_, _, _):
+                self.fail("await is outside Tauraro.Core")
+                return false
+            case HirExpr.EYield(_, _):
+                self.fail("yield/generator is outside Tauraro.Core")
+                return false
+            case HirExpr.EMatchExpr(_, _, _):
+                self.fail("match expression is outside Tauraro.Core")
+                return false
+            case HirExpr.EListComp(_, _, _):
+                self.fail("list comprehension is outside Tauraro.Core")
+                return false
+            case HirExpr.EGeneratorExpr(_, _, _):
+                self.fail("generator expression is outside Tauraro.Core")
+                return false
+            case HirExpr.ESuperMethodCall(_, _, _, _):
+                self.fail("super method call is outside Tauraro.Core")
+                return false
+            case HirExpr.ESuperPropAccess(_, _, _):
+                self.fail("super property access is outside Tauraro.Core")
+                return false
+            case HirExpr.ERange(_, _, _, _):
+                self.fail("range expression is outside Tauraro.Core")
+                return false
+            case _:
+                self.fail("expression form is outside Tauraro.Core")
+                return false
+
+    pub def is_ident_cond(self, cond: Pointer[HirExpr]) -> bool:
+        match cond.read():
+            case HirExpr.EIdent(nm, _, _):
+                mut s = self.find_var(nm)
+                return s >= 0 and self.is_usable(s)
+            case _: return false
+
+    pub def lower_cond(self, cond: Pointer[HirExpr], out: Vec[str], rest_stmts: Vec[Pointer[HirStmt]], rest_idx: int) -> int:
+        match cond.read():
+            case HirExpr.EIdent(nm, _, _):
+                mut s = self.find_var(nm)
+                if s >= 0 and self.is_usable(s):
+                    return s
+            case _: pass
+        return self.eval_expr_into_new(cond, out, rest_stmts, rest_idx, false)
+
+    pub def lower_stmts(self, stmts: Vec[Pointer[HirStmt]], out: Vec[str]):
+        mut i = 0
+        while i < stmts.len:
+            if self.err != "" or self.exited:
+                return
+            self.lower_stmt(stmts.get(i), stmts, i + 1, out)
+            i = i + 1
+
+    pub def lower_stmt(self, sp: Pointer[HirStmt], stmts: Vec[Pointer[HirStmt]], next_idx: int, out: Vec[str]):
+        if sp as usize == 0 as usize: return
+        match sp.read():
+            case HirStmt.SPass: pass
+            case HirStmt.SLineMarker(_): pass
+            case HirStmt.SLet(name, ownership, _, _, _, ty, val):
+                if _is_unsupported_ty_name(ty.name):
+                    self.fail("type '" + ty.name + "' for local '" + name + "' is outside Tauraro.Core")
+                    return
+                mut want_bor = ty.is_borrow or ownership == Ownership.Shared or _has_str(self.proven_borrows, name)
+                mut val_cls = _expr_cls_name(val)
+                if val_cls == "": val_cls = ty.name
+                mut slot = self.bind_var(name, val_cls, false)
+                mut old_st = self.slot_state.get(slot)
+                if old_st == _ST_OWN():
+                    self.close_borrows_of(slot, out, stmts, next_idx)
+                    if self.has_borrow_of(slot):
+                        self.fail("cannot rebind '" + name + "' while borrowed ([B-1])")
+                        return
+                    self.emit_stmt(out, "drop " + slot.to_str())
+                    self.slot_state.set(slot, _ST_NONE())
+                elif old_st == _ST_MAY():
+                    self.close_borrows_of(slot, out, stmts, next_idx)
+                    self.emit_stmt(out, "dropf " + slot.to_str())
+                    self.slot_state.set(slot, _ST_NONE())
+                elif old_st == _ST_BOR():
+                    self.emit_stmt(out, "endb " + slot.to_str())
+                    self.slot_state.set(slot, _ST_NONE())
+                    self.slot_lender.set(slot, -1)
+                self.lower_expr_into(slot, val, want_bor, out, stmts, next_idx, want_bor)
+            case HirStmt.SAssign(tgt, val):
+                match tgt.read():
+                    case HirExpr.EIdent(nm, _, _):
+                        mut s = self.find_var(nm)
+                        if s < 0:
+                            self.fail("assignment to unknown variable '" + nm + "'")
+                            return
+                        mut st = self.slot_state.get(s)
+                        if st == _ST_PAR():
+                            self.fail("cannot reassign borrowed parameter '" + nm + "'")
+                            return
+                        if _expr_uses(val, nm) or st == _ST_OWN() or st == _ST_MAY():
+                            mut t = self.eval_expr_into_new(val, out, stmts, next_idx, false)
+                            if t < 0 or self.err != "": return
+                            self.close_borrows_of(s, out, stmts, next_idx)
+                            if self.has_borrow_of(s):
+                                self.fail("cannot overwrite '" + nm + "' while borrowed ([B-1])")
+                                return
+                            if self.slot_state.get(s) == _ST_OWN():
+                                self.emit_stmt(out, "drop " + s.to_str())
+                                self.slot_state.set(s, _ST_NONE())
+                            elif self.slot_state.get(s) == _ST_MAY():
+                                self.emit_stmt(out, "dropf " + s.to_str())
+                                self.slot_state.set(s, _ST_NONE())
+                            elif self.slot_state.get(s) == _ST_BOR():
+                                self.emit_stmt(out, "endb " + s.to_str())
+                                self.slot_state.set(s, _ST_NONE())
+                                self.slot_lender.set(s, -1)
+                            self.emit_stmt(out, "mov " + s.to_str() + " " + t.to_str())
+                            self.slot_state.set(t, _ST_NONE())
+                            self.slot_state.set(s, _ST_OWN())
+                        else:
+                            if st == _ST_BOR():
+                                self.emit_stmt(out, "endb " + s.to_str())
+                                self.slot_state.set(s, _ST_NONE())
+                                self.slot_lender.set(s, -1)
+                            self.lower_expr_into(s, val, false, out, stmts, next_idx, false)
+                    case HirExpr.EPropAccess(obj, prop, _):
+                        match obj.read():
+                            case HirExpr.EIdent(onm, _, _):
+                                mut os = self.find_var(onm)
+                                if os < 0:
+                                    self.fail("field write on unknown variable '" + onm + "'")
+                                    return
+                                if self.slot_state.get(os) != _ST_OWN():
+                                    self.fail("field write on non-owned variable '" + onm + "' (outside Core.write/store)")
+                                    return
+                                self.close_borrows_of(os, out, stmts, next_idx)
+                                if self.has_borrow_of(os):
+                                    self.fail("cannot mutate '" + onm + "." + prop + "' while borrowed ([B-1])")
+                                    return
+                                mut ci = self.find_cls(self.resolve_obj_cls(obj))
+                                mut is_own_fld = (ci >= 0 and self.cls_own_fld.get(ci) == prop)
+                                if is_own_fld:
+                                    self.has_store = true
+                                    mut moved = false
+                                    match val.read():
+                                        case HirExpr.EIdent(vnm, _, is_mv):
+                                            mut vs = self.find_var(vnm)
+                                            if vs >= 0 and self.slot_state.get(vs) == _ST_OWN() and vs != os and self.loop_depth == 0 and (is_mv or not _stmts_use(stmts, next_idx, vnm)):
+                                                self.close_borrows_of(vs, out, stmts, next_idx)
+                                                if not self.has_borrow_of(vs):
+                                                    self.emit_stmt(out, "store " + os.to_str() + " " + vs.to_str())
+                                                    self.slot_state.set(vs, _ST_NONE())
+                                                    moved = true
+                                        case _: pass
+                                    if not moved:
+                                        mut t = self.eval_expr_into_new(val, out, stmts, next_idx, false)
+                                        if t < 0 or self.err != "": return
+                                        self.emit_stmt(out, "store " + os.to_str() + " " + t.to_str())
+                                        self.slot_state.set(t, _ST_NONE())
+                                else:
+                                    mut wval = 0
+                                    match val.read():
+                                        case HirExpr.ELitInt(iv, _):
+                                            if iv >= 0: wval = iv
+                                        case HirExpr.ELitBool(bv, _):
+                                            wval = if bv: 1 else: 0
+                                        case _:
+                                            self.emit_read_uses(val, out)
+                                    if self.err != "": return
+                                    self.emit_stmt(out, "write " + os.to_str() + " " + wval.to_str())
+                            case _:
+                                self.fail("nested field assignment is outside Tauraro.Core")
+                    case _:
+                        self.fail("assignment target is outside Tauraro.Core")
+            case HirStmt.SExpr(e):
+                match e.read():
+                    case HirExpr.ECall(callee, args, _):
+                        match callee.read():
+                            case HirExpr.EIdent(cn, _, _):
+                                if cn == "print":
+                                    mut pi = 0
+                                    while pi < args.len:
+                                        mut ae = args.get(pi)
+                                        mut direct = false
+                                        match ae.read():
+                                            case HirExpr.EIdent(an, _, _):
+                                                mut s = self.find_var(an)
+                                                if s >= 0 and self.is_usable(s):
+                                                    self.emit_stmt(out, "print " + s.to_str())
+                                                    direct = true
+                                            case _: pass
+                                        if not direct:
+                                            mut t = self.eval_expr_into_new(ae, out, stmts, next_idx, false)
+                                            if t < 0 or self.err != "": return
+                                            self.emit_stmt(out, "print " + t.to_str())
+                                            self.emit_stmt(out, "drop " + t.to_str())
+                                            self.slot_state.set(t, _ST_NONE())
+                                        pi = pi + 1
+                                else:
+                                    mut t = self.alloc_tmp()
+                                    if self.lower_call_into(t, cn, args, out, stmts, next_idx):
+                                        self.emit_stmt(out, "drop " + t.to_str())
+                                        self.slot_state.set(t, _ST_NONE())
+                            case _:
+                                self.fail("indirect/higher-order call is outside Tauraro.Core")
+                    case HirExpr.EMethodCall(obj, m, args, _):
+                        if m == "free" and args.len == 0:
+                            match obj.read():
+                                case HirExpr.EIdent(nm, _, _):
+                                    mut s = self.find_var(nm)
+                                    if s >= 0 and self.slot_state.get(s) == _ST_OWN():
+                                        self.close_borrows_of(s, out, stmts, next_idx)
+                                        if self.has_borrow_of(s):
+                                            self.fail("cannot free '" + nm + "' while borrowed ([B-1])")
+                                            return
+                                        self.emit_stmt(out, "drop " + s.to_str())
+                                        self.slot_state.set(s, _ST_NONE())
+                                case _:
+                                    self.fail("method call '.free()' on non-local is outside Tauraro.Core")
+                        else:
+                            self.fail("method call '." + m + "()' is outside Tauraro.Core")
+                    case _:
+                        self.emit_read_uses(e, out)
+            case HirStmt.SAutoDrop(nm, _):
+                mut s = self.find_var(nm)
+                if s < 0: return
+                mut st = self.slot_state.get(s)
+                if st == _ST_OWN():
+                    self.close_borrows_of(s, out, stmts, next_idx)
+                    if not self.has_borrow_of(s):
+                        self.emit_stmt(out, "drop " + s.to_str())
+                        self.slot_state.set(s, _ST_NONE())
+                elif st == _ST_MAY():
+                    self.close_borrows_of(s, out, stmts, next_idx)
+                    self.emit_stmt(out, "dropf " + s.to_str())
+                    self.slot_state.set(s, _ST_NONE())
+                elif st == _ST_BOR():
+                    self.emit_stmt(out, "endb " + s.to_str())
+                    self.slot_state.set(s, _ST_NONE())
+                    self.slot_lender.set(s, -1)
+            case HirStmt.SFree(nm):
+                mut s = self.find_var(nm)
+                if s < 0: return
+                mut st = self.slot_state.get(s)
+                if st == _ST_OWN():
+                    self.close_borrows_of(s, out, stmts, next_idx)
+                    if self.has_borrow_of(s):
+                        self.fail("cannot free '" + nm + "' while borrowed ([B-1])")
+                        return
+                    self.emit_stmt(out, "drop " + s.to_str())
+                    self.slot_state.set(s, _ST_NONE())
+                elif st == _ST_MAY():
+                    self.emit_stmt(out, "dropf " + s.to_str())
+                    self.slot_state.set(s, _ST_NONE())
+            case HirStmt.SIf(cond, then_b, else_b):
+                mut c_is_tmp = not self.is_ident_cond(cond)
+                mut cs = self.lower_cond(cond, out, stmts, next_idx)
+                if cs < 0 or self.err != "": return
+                mut pre_sts = self.snap_states()
+                mut pre_lnds = self.snap_lenders()
+                mut base = self.scope_vars.len
+                mut pre_exit = self.exited
+                mut then_out = Vec[str].init(8)
+                self.exited = false
+                self.lower_stmts(then_b.stmts, then_out)
+                if self.err != "": return
+                mut then_exited = self.exited
+                if not then_exited:
+                    self.close_scope(base, then_out)
+                else:
+                    while self.scope_vars.len > base:
+                        self.scope_vars.pop()
+                mut then_sts = self.snap_states()
+                mut then_lnds = self.snap_lenders()
+                self.restore_snap(pre_sts, pre_lnds)
+                mut else_out = Vec[str].init(8)
+                self.exited = false
+                self.lower_stmts(else_b.stmts, else_out)
+                if self.err != "": return
+                mut else_exited = self.exited
+                if not else_exited:
+                    self.close_scope(base, else_out)
+                else:
+                    while self.scope_vars.len > base:
+                        self.scope_vars.pop()
+                mut else_sts = self.snap_states()
+                mut else_lnds = self.snap_lenders()
+                mut sb = StringBuilder.init(64)
+                sb.append("ite ")
+                sb.append(cs.to_str())
+                sb.append(" [")
+                mut ti = 0
+                while ti < then_out.len:
+                    if ti > 0: sb.append(", ")
+                    sb.append(then_out.get(ti))
+                    ti = ti + 1
+                sb.append("] [")
+                mut ei = 0
+                while ei < else_out.len:
+                    if ei > 0: sb.append(", ")
+                    sb.append(else_out.get(ei))
+                    ei = ei + 1
+                sb.append("]")
+                self.emit_stmt(out, sb.to_string().as_str())
+                self.exited = pre_exit
+                if then_exited and else_exited:
+                    self.exited = true
+                elif then_exited:
+                    self.restore_snap(else_sts, else_lnds)
+                    self.drop_if_tmp(cs, c_is_tmp, out)
+                elif else_exited:
+                    self.restore_snap(then_sts, then_lnds)
+                    self.drop_if_tmp(cs, c_is_tmp, out)
+                else:
+                    mut ji = 0
+                    while ji < self.slot_state.len:
+                        mut a = if ji < then_sts.len: then_sts.get(ji) else: _ST_NONE()
+                        mut b = if ji < else_sts.len: else_sts.get(ji) else: _ST_NONE()
+                        mut al = if ji < then_lnds.len: then_lnds.get(ji) else: -1
+                        mut bl = if ji < else_lnds.len: else_lnds.get(ji) else: -1
+                        if a == b and (a != _ST_BOR() or al == bl):
+                            self.slot_state.set(ji, a)
+                            self.slot_lender.set(ji, al)
+                        elif (a == _ST_OWN() or a == _ST_NONE() or a == _ST_MAY()) and (b == _ST_OWN() or b == _ST_NONE() or b == _ST_MAY()):
+                            self.slot_state.set(ji, _ST_MAY())
+                            self.slot_lender.set(ji, -1)
+                        else:
+                            self.fail("incompatible borrow states across 'if'/'else' join")
+                            return
+                        ji = ji + 1
+                    self.drop_if_tmp(cs, c_is_tmp, out)
+            case HirStmt.SWhile(cond, body):
+                mut c_is_tmp = not self.is_ident_cond(cond)
+                mut cs = self.lower_cond(cond, out, stmts, next_idx)
+                if cs < 0 or self.err != "": return
+                mut pre_sts = self.snap_states()
+                mut pre_lnds = self.snap_lenders()
+                mut base = self.scope_vars.len
+                self.loop_base_stack.push(base)
+                self.loop_cond_slot_stack.push(cs)
+                self.loop_cond_is_tmp_stack.push(c_is_tmp)
+                mut le_base = self.loop_depth * 256
+                while self.loop_entry_sts.len < le_base + 256:
+                    self.loop_entry_sts.push(_ST_NONE())
+                mut le_i = 0
+                while le_i < self.slot_state.len and le_i < 256:
+                    self.loop_entry_sts.set(le_base + le_i, self.slot_state.get(le_i))
+                    le_i = le_i + 1
+                while le_i < 256:
+                    self.loop_entry_sts.set(le_base + le_i, _ST_NONE())
+                    le_i = le_i + 1
+                self.loop_depth = self.loop_depth + 1
+                mut pre_exit = self.exited
+                self.exited = false
+                mut body_out = Vec[str].init(16)
+                self.lower_stmts(body.stmts, body_out)
+                if self.err != "": return
+                mut body_exited = self.exited
+                if not body_exited:
+                    self.close_scope(base, body_out)
+                    if c_is_tmp:
+                        self.emit_read_uses(cond, body_out)
+                        if self.err != "": return
+                        self.emit_stmt(body_out, "drop " + cs.to_str())
+                        self.emit_stmt(body_out, "alloc " + cs.to_str() + " 0")
+                        self.slot_state.set(cs, _ST_OWN())
+                else:
+                    while self.scope_vars.len > base:
+                        self.scope_vars.pop()
+                self.loop_depth = self.loop_depth - 1
+                self.loop_base_stack.pop()
+                self.loop_cond_slot_stack.pop()
+                self.loop_cond_is_tmp_stack.pop()
+                self.exited = pre_exit
+                mut sb = StringBuilder.init(64)
+                sb.append("loop ")
+                sb.append(cs.to_str())
+                sb.append(" [")
+                mut bi = 0
+                while bi < body_out.len:
+                    if bi > 0: sb.append(", ")
+                    sb.append(body_out.get(bi))
+                    bi = bi + 1
+                sb.append("]")
+                self.emit_stmt(out, sb.to_string().as_str())
+                if not body_exited:
+                    mut ji = 0
+                    while ji < self.slot_state.len:
+                        mut a = if ji < pre_sts.len: pre_sts.get(ji) else: _ST_NONE()
+                        mut b = self.slot_state.get(ji)
+                        mut al = if ji < pre_lnds.len: pre_lnds.get(ji) else: -1
+                        mut bl = self.slot_lender.get(ji)
+                        if a == b and (a != _ST_BOR() or al == bl):
+                            self.slot_state.set(ji, a)
+                            self.slot_lender.set(ji, al)
+                        elif (a == _ST_OWN() or a == _ST_NONE() or a == _ST_MAY()) and (b == _ST_OWN() or b == _ST_NONE() or b == _ST_MAY()):
+                            self.slot_state.set(ji, _ST_MAY())
+                            self.slot_lender.set(ji, -1)
+                        else:
+                            self.fail("incompatible borrow states across loop back-edge")
+                            return
+                        ji = ji + 1
+                else:
+                    self.restore_snap(pre_sts, pre_lnds)
+                self.drop_if_tmp(cs, c_is_tmp, out)
+            case HirStmt.SBreak(bval):
+                if bval as usize != 0 as usize:
+                    self.fail("break-with-value is outside Tauraro.Core")
+                    return
+                if self.loop_depth <= 0:
+                    self.fail("'break' outside loop")
+                    return
+                mut base = self.loop_base_stack.get(self.loop_base_stack.len - 1)
+                mut bi = self.scope_vars.len - 1
+                while bi >= base:
+                    mut bs = self.scope_vars.get(bi)
+                    if bs >= 0 and bs < self.slot_state.len and self.slot_state.get(bs) == _ST_BOR():
+                        self.emit_stmt(out, "endb " + bs.to_str())
+                        self.slot_state.set(bs, _ST_NONE())
+                        self.slot_lender.set(bs, -1)
+                    bi = bi - 1
+                if self.has_any_local_borrow():
+                    self.fail("active local borrow across 'break' is outside Tauraro.Core")
+                    return
+                mut ds = Vec[int].init(8)
+                mut le_off = (self.loop_depth - 1) * 256
+                mut di = self.slot_state.len - 1
+                while di >= 0:
+                    mut dst = self.slot_state.get(di)
+                    mut entry_st = if di < 256: self.loop_entry_sts.get(le_off + di) else: _ST_NONE()
+                    if (dst == _ST_OWN() or dst == _ST_MAY()) and entry_st == _ST_NONE():
+                        ds.push(di)
+                    di = di - 1
+                mut sb = StringBuilder.init(32)
+                sb.append("brk [")
+                mut ki = 0
+                while ki < ds.len:
+                    if ki > 0: sb.append(", ")
+                    sb.append(ds.get(ki).to_str())
+                    ki = ki + 1
+                sb.append("]")
+                self.emit_stmt(out, sb.to_string().as_str())
+                self.exited = true
+            case HirStmt.SContinue:
+                if self.loop_depth <= 0:
+                    self.fail("'continue' outside loop")
+                    return
+                mut base = self.loop_base_stack.get(self.loop_base_stack.len - 1)
+                mut bi = self.scope_vars.len - 1
+                while bi >= base:
+                    mut bs = self.scope_vars.get(bi)
+                    if bs >= 0 and bs < self.slot_state.len and self.slot_state.get(bs) == _ST_BOR():
+                        self.emit_stmt(out, "endb " + bs.to_str())
+                        self.slot_state.set(bs, _ST_NONE())
+                        self.slot_lender.set(bs, -1)
+                    bi = bi - 1
+                if self.has_any_local_borrow():
+                    self.fail("active local borrow across 'continue' is outside Tauraro.Core")
+                    return
+                mut ds = Vec[int].init(8)
+                mut le_off = (self.loop_depth - 1) * 256
+                mut di = self.slot_state.len - 1
+                while di >= 0:
+                    mut dst = self.slot_state.get(di)
+                    mut entry_st = if di < 256: self.loop_entry_sts.get(le_off + di) else: _ST_NONE()
+                    if (dst == _ST_OWN() or dst == _ST_MAY()) and entry_st == _ST_NONE():
+                        ds.push(di)
+                    di = di - 1
+                mut sb = StringBuilder.init(32)
+                sb.append("cont [")
+                mut ki = 0
+                while ki < ds.len:
+                    if ki > 0: sb.append(", ")
+                    sb.append(ds.get(ki).to_str())
+                    ki = ki + 1
+                sb.append("]")
+                self.emit_stmt(out, sb.to_string().as_str())
+                self.exited = true
+            case HirStmt.SReturn(val):
+                mut rs = -1
+                if val as usize == 0 as usize:
+                    rs = self.alloc_tmp()
+                    self.emit_stmt(out, "alloc " + rs.to_str() + " 0")
+                    self.slot_state.set(rs, _ST_OWN())
+                else:
+                    mut direct_own = false
+                    match val.read():
+                        case HirExpr.EIdent(nm, _, _):
+                            mut s = self.find_var(nm)
+                            if s >= 0 and self.slot_state.get(s) == _ST_OWN():
+                                rs = s
+                                direct_own = true
+                        case _: pass
+                    if not direct_own:
+                        rs = self.eval_expr_into_new(val, out, stmts, next_idx, false)
+                        if rs < 0 or self.err != "": return
+                self.close_all_borrows(out)
+                self.emit_stmt(out, "ret " + rs.to_str())
+                self.exited = true
+            case HirStmt.SRaise(val):
+                self.has_store = true
+                mut xs = self.eval_expr_into_new(val, out, stmts, next_idx, false)
+                if xs < 0 or self.err != "": return
+                self.close_all_borrows(out)
+                mut es = self.alloc_tmp()
+                self.emit_stmt(out, "raise " + es.to_str() + " " + xs.to_str())
+                self.exited = true
+            case HirStmt.SAssert(cond, _):
+                self.emit_read_uses(cond, out)
+            case HirStmt.STry(_, _, _):
+                self.fail("try/except/finally is outside Tauraro.Core (lowering proved separately in proof/Tauraro/TryFinally.lean)")
+            case HirStmt.SWith(_, _, _):
+                self.fail("with statement is outside Tauraro.Core (lowering proved separately in proof/Tauraro/TryFinally.lean)")
+            case HirStmt.SFor(_, _, _):
+                self.fail("for-loop is outside Tauraro.Core (use while loop)")
+            case HirStmt.SForUnpack(_, _, _):
+                self.fail("for-unpack loop is outside Tauraro.Core")
+            case HirStmt.SMatch(_, _):
+                self.fail("match statement is outside Tauraro.Core")
+            case HirStmt.SUnsafe(_):
+                self.fail("unsafe block is outside Tauraro.Core (§8 A5)")
+            case HirStmt.SAsm(_, _, _, _):
+                self.fail("inline asm is outside Tauraro.Core (§8 A5)")
+            case HirStmt.SSpawn(_):
+                self.fail("spawn/concurrency is outside Tauraro.Core (proved separately in proof/Tauraro/Threads.lean)")
+            case HirStmt.STaskGroup(_):
+                self.fail("task_group is outside Tauraro.Core")
+            case HirStmt.SGpuBlock(_):
+                self.fail("gpu block is outside Tauraro.Core (§8 A5)")
+            case HirStmt.SChanSelect(_):
+                self.fail("chan select is outside Tauraro.Core")
+            case HirStmt.SDefer(_):
+                self.fail("defer statement is outside Tauraro.Core")
+            case HirStmt.SMultiLet(_, _, _):
+                self.fail("tuple destructuring let is outside Tauraro.Core")
+            case _:
+                self.fail("statement form is outside Tauraro.Core")
+
+def _format_lean_stmt_list(stmts: Vec[str], indent: str) -> str:
+    if stmts.len == 0:
+        return "[]"
+    mut sb = StringBuilder.init(stmts.len * 24 + 16)
+    sb.append("[")
+    mut i = 0
+    while i < stmts.len:
+        if i > 0:
+            sb.append(",\n")
+            sb.append(indent)
+        sb.append(stmts.get(i))
+        i = i + 1
+    sb.append("]")
+    return sb.to_string().as_str()
+
+def _mode_str(m: int) -> str:
+    if m == _MODE_BOR(): return ".bor"
+    if m == _MODE_CPY(): return ".cpy"
+    return ".mov"
+
+pub def emit_lean_proof(hir: HirProgram, msum: MirSummary, src_path: str) -> ProofEmitResult:
+    if hir.extern_funcs.len > 0:
+        return ProofEmitResult.fail("extern function declaration '" + hir.extern_funcs.get(0).name + "' is outside Tauraro.Core (§8 A5)")
+    if hir.enums.len > 0:
+        return ProofEmitResult.fail("enum declaration '" + hir.enums.get(0).name + "' is outside Tauraro.Core")
+    if hir.interfaces.len > 0:
+        return ProofEmitResult.fail("interface declaration '" + hir.interfaces.get(0).name + "' is outside Tauraro.Core")
+    if hir.decorator_defs.len > 0:
+        return ProofEmitResult.fail("decorator definition '" + hir.decorator_defs.get(0).name + "' is outside Tauraro.Core")
+
+    mut cls_names = Vec[str].init(hir.classes.len)
+    mut cls_own_fld = Vec[str].init(hir.classes.len)
+    mut cls_has_own = Vec[bool].init(hir.classes.len)
+    mut ci = 0
+    while ci < hir.classes.len:
+        mut cls = hir.classes.get(ci)
+        if cls.base_classes.len > 0:
+            return ProofEmitResult.fail("class inheritance on '" + cls.name + "' is outside Tauraro.Core")
+        if cls.iface_names.len > 0:
+            return ProofEmitResult.fail("interface impl on '" + cls.name + "' is outside Tauraro.Core")
+        if cls.methods.len > 0:
+            return ProofEmitResult.fail("method '" + cls.name + "." + cls.methods.get(0).name + "' is outside Tauraro.Core")
+        mut own_fld = ""
+        mut own_cnt = 0
+        mut fi = 0
+        while fi < cls.fields.len:
+            mut f = cls.fields.get(fi)
+            if _is_unsupported_ty_name(f.ty.name):
+                return ProofEmitResult.fail("field '" + cls.name + "." + f.name + "' of type '" + f.ty.name + "' is outside Tauraro.Core")
+            if not _is_scalar_ty_name(f.ty.name):
+                own_cnt = own_cnt + 1
+                own_fld = f.name
+            fi = fi + 1
+        if own_cnt > 1:
+            return ProofEmitResult.fail("class '" + cls.name + "' has " + own_cnt.to_str() + " owned heap fields; Tauraro.Core.Cell models at most 1 owning field (fld)")
+        cls_names.push(cls.name)
+        cls_own_fld.push(own_fld)
+        cls_has_own.push(own_cnt == 1)
+        ci = ci + 1
+
+    mut fn_names = Vec[str].init(hir.functions.len)
+    mut fn_param_cnt = Vec[int].init(hir.functions.len)
+    mut main_idx = -1
+    mut fni = 0
+    while fni < hir.functions.len:
+        mut hf = hir.functions.get(fni)
+        if hf.is_unsafe:
+            return ProofEmitResult.fail("unsafe function '" + hf.name + "' is outside Tauraro.Core (§8 A5)")
+        if hf.is_extern:
+            return ProofEmitResult.fail("extern function '" + hf.name + "' is outside Tauraro.Core (§8 A5)")
+        if hf.is_async:
+            return ProofEmitResult.fail("async function '" + hf.name + "' is outside Tauraro.Core")
+        if hf.is_variadic:
+            return ProofEmitResult.fail("variadic function '" + hf.name + "' is outside Tauraro.Core")
+        if hf.is_decorator:
+            return ProofEmitResult.fail("decorator function '" + hf.name + "' is outside Tauraro.Core")
+        if hf.generics.len > 0:
+            return ProofEmitResult.fail("generic function '" + hf.name + "' is outside Tauraro.Core")
+        if hf.params.len > 64:
+            return ProofEmitResult.fail("function '" + hf.name + "' has > 64 parameters")
+        mut pi = 0
+        while pi < hf.params.len:
+            mut pty = hf.params.get(pi).ty
+            if _is_unsupported_ty_name(pty.name):
+                return ProofEmitResult.fail("parameter '" + hf.params.get(pi).name + "' of type '" + pty.name + "' in '" + hf.name + "' is outside Tauraro.Core")
+            pi = pi + 1
+        if hf.name == "main":
+            main_idx = fni
+        fn_names.push(hf.name)
+        fn_param_cnt.push(hf.params.len)
+        fni = fni + 1
+
+    mut total_slots = hir.functions.len * 64
+    mut needs_own = Vec[int].init(total_slots)
+    mut force_cpy = Vec[int].init(total_slots)
+    mut fn_modes = Vec[int].init(total_slots)
+    mut zi = 0
+    while zi < total_slots:
+        needs_own.push(0)
+        force_cpy.push(0)
+        fn_modes.push(_MODE_BOR())
+        zi = zi + 1
+
+    mut si = 0
+    while si < hir.functions.len:
+        mut hf = hir.functions.get(si)
+        mut pi = 0
+        while pi < hf.params.len:
+            mut p = hf.params.get(pi)
+            if not p.ty.is_borrow:
+                mut mk = hf.name + "#" + pi.to_str()
+                if msum.consumes.contains(mk) and msum.consumes.get(mk):
+                    needs_own.set(si * 64 + pi, 1)
+                if _block_needs_own(hf.body, p.name, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own):
+                    needs_own.set(si * 64 + pi, 1)
+            pi = pi + 1
+        si = si + 1
+
+    mut changed = true
+    mut iters = 0
+    while changed and iters < 8:
+        changed = false
+        iters = iters + 1
+        mut fi = 0
+        while fi < hir.functions.len:
+            mut hf = hir.functions.get(fi)
+            mut pi = 0
+            while pi < hf.params.len:
+                mut p = hf.params.get(pi)
+                if not p.ty.is_borrow and needs_own.get(fi * 64 + pi) == 0:
+                    if _block_needs_own(hf.body, p.name, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own):
+                        needs_own.set(fi * 64 + pi, 1)
+                        changed = true
+                pi = pi + 1
+            fi = fi + 1
+
+    mut ri = 0
+    while ri < hir.functions.len:
+        mut hf = hir.functions.get(ri)
+        mut pnames = Vec[str].init(hf.params.len)
+        mut pi = 0
+        while pi < hf.params.len:
+            pnames.push(hf.params.get(pi).name)
+            pi = pi + 1
+        _scan_call_reuse_stmts(hf.body.stmts, false, pnames, fn_names, fn_param_cnt, force_cpy)
+        ri = ri + 1
+    _scan_call_reuse_stmts(hir.top_level_stmts, false, Vec[str].init(0), fn_names, fn_param_cnt, force_cpy)
+
+    mut mi = 0
+    while mi < hir.functions.len:
+        mut hf = hir.functions.get(mi)
+        mut pi = 0
+        while pi < hf.params.len:
+            mut p = hf.params.get(pi)
+            if p.ty.is_borrow:
+                fn_modes.set(mi * 64 + pi, _MODE_BOR())
+            elif needs_own.get(mi * 64 + pi) != 0:
+                if force_cpy.get(mi * 64 + pi) != 0:
+                    fn_modes.set(mi * 64 + pi, _MODE_CPY())
+                else:
+                    fn_modes.set(mi * 64 + pi, _MODE_MOV())
+            else:
+                fn_modes.set(mi * 64 + pi, _MODE_BOR())
+            pi = pi + 1
+        mi = mi + 1
+
+    mut max_n = 1
+    mut total_stmts = 0
+    mut any_store = false
+    mut fn_defs_lean = Vec[str].init(hir.functions.len)
+
+    mut li = 0
+    while li < hir.functions.len:
+        mut hf = hir.functions.get(li)
+        mut is_th = hf.throws_ty.name != ""
+        mut ctx = LowerCtx.init(hf.name, true, is_th, fn_names, fn_param_cnt, fn_modes, cls_names, cls_own_fld, cls_has_own)
+        mut pbi = 0
+        while pbi < hf.proven_borrows.len:
+            ctx.proven_borrows.push(hf.proven_borrows.get(pbi))
+            pbi = pbi + 1
+        mut psb = StringBuilder.init(64)
+        psb.append("[")
+        mut pi = 0
+        while pi < hf.params.len:
+            mut p = hf.params.get(pi)
+            mut m = fn_modes.get(li * 64 + pi)
+            mut ps = ctx.bind_var(p.name, p.ty.name, true)
+            if m == _MODE_BOR():
+                ctx.slot_state.set(ps, _ST_PAR())
+            else:
+                ctx.slot_state.set(ps, _ST_OWN())
+            if pi > 0: psb.append(", ")
+            psb.append("(")
+            psb.append(ps.to_str())
+            psb.append(", ")
+            psb.append(_mode_str(m))
+            psb.append(")")
+            pi = pi + 1
+        psb.append("]")
+
+        mut body_out = Vec[str].init(16)
+        ctx.lower_stmts(hf.body.stmts, body_out)
+        if ctx.err != "":
+            return ProofEmitResult.fail(ctx.err)
+        if not ctx.exited:
+            mut rs = ctx.alloc_tmp()
+            ctx.emit_stmt(body_out, "alloc " + rs.to_str() + " 0")
+            ctx.slot_state.set(rs, _ST_OWN())
+            ctx.close_all_borrows(body_out)
+            ctx.emit_stmt(body_out, "ret " + rs.to_str())
+
+        if ctx.max_slot > max_n: max_n = ctx.max_slot
+        total_stmts = total_stmts + ctx.n_stmts
+        if ctx.has_store: any_store = true
+
+        mut fsb = StringBuilder.init(128)
+        fsb.append("def fn_")
+        fsb.append(li.to_str())
+        fsb.append(" : FnDef :=\n  ⟨")
+        fsb.append(psb.to_string().as_str())
+        fsb.append(",\n   ")
+        fsb.append(_format_lean_stmt_list(body_out, "    "))
+        fsb.append("⟩")
+        fn_defs_lean.push(fsb.to_string().as_str())
+        li = li + 1
+
+    mut mctx = LowerCtx.init("<main>", false, false, fn_names, fn_param_cnt, fn_modes, cls_names, cls_own_fld, cls_has_own)
+    mut main_out = Vec[str].init(16)
+    if hir.top_level_stmts.len > 0:
+        mctx.lower_stmts(hir.top_level_stmts, main_out)
+        if mctx.err != "":
+            return ProofEmitResult.fail(mctx.err)
+        if not mctx.exited:
+            mctx.close_scope(0, main_out)
+            mctx.close_all_borrows(main_out)
+    elif main_idx >= 0:
+        if fn_param_cnt.get(main_idx) != 0:
+            return ProofEmitResult.fail("main() with parameters is outside Tauraro.Core entry model")
+        mut rt = mctx.alloc_tmp()
+        mctx.emit_stmt(main_out, "call " + rt.to_str() + " " + main_idx.to_str() + " []")
+        mctx.slot_state.set(rt, _ST_OWN())
+        mctx.emit_stmt(main_out, "drop " + rt.to_str())
+        mctx.slot_state.set(rt, _ST_NONE())
+    if mctx.max_slot > max_n: max_n = mctx.max_slot
+    total_stmts = total_stmts + mctx.n_stmts
+    if mctx.has_store: any_store = true
+
+    mut lean = StringBuilder.init(4096)
+    lean.append("-- Generated by tauraroc --emit-proof from ")
+    lean.append(_sanitize_comment(src_path))
+    lean.append("\n")
+    lean.append("-- Verified by Lean 4.15.0 kernel against Tauraro.Validate (12_formal_core.md §8 A1).\n")
+    lean.append("-- Pure kernel reduction only: no sorry, no admit, no custom axioms, no native_decide.\n")
+    lean.append("import Tauraro.Validate\n\n")
+    lean.append("namespace Tauraro.Emitted\n\n")
+    lean.append("open Tauraro\n")
+    lean.append("open Stmt\n\n")
+    lean.append("def emittedN : Nat := ")
+    lean.append(max_n.to_str())
+    lean.append("\n\n")
+
+    mut di = 0
+    while di < fn_defs_lean.len:
+        lean.append("-- ")
+        lean.append(_sanitize_comment(fn_names.get(di)))
+        lean.append("\n")
+        lean.append(fn_defs_lean.get(di))
+        lean.append("\n\n")
+        di = di + 1
+
+    lean.append("def emittedFns : FnList := [")
+    mut ti = 0
+    while ti < fn_defs_lean.len:
+        if ti > 0: lean.append(", ")
+        lean.append("(")
+        lean.append(ti.to_str())
+        lean.append(", fn_")
+        lean.append(ti.to_str())
+        lean.append(")")
+        ti = ti + 1
+    lean.append("]\n\n")
+
+    lean.append("def emittedMain : List Stmt :=\n  ")
+    lean.append(_format_lean_stmt_list(main_out, "   "))
+    lean.append("\n\n")
+
+    lean.append("local macro \"emitted_valnorm\" : tactic => `(tactic| (\n")
+    lean.append("  simp (config := { decide := true }) only [\n")
+    lean.append("    checkProgEmpty, checkProg, checkFns, checkFnOK, checkWTL, listFuel, checkWTLF,\n")
+    lean.append("    findLoopInv, emittedFns, emittedMain, emittedN")
+    mut ui = 0
+    while ui < fn_defs_lean.len:
+        lean.append(", fn_")
+        lean.append(ui.to_str())
+        ui = ui + 1
+    lean.append(",\n")
+    lean.append("    FnList.toTab, dEmpty, dParamCtx, dParamCtxAux, modeTy, dGet, dSet, dClr, dAfterArgs,\n")
+    lean.append("    dArgsOK, noBorB, noLocalBorB, usableB, subB, subTyB, mayOKB, joinCtx, joinTy,\n")
+    lean.append("    checkDropfTy, checkAllNotPar, noLend, Stmt.isLend, movArgs,\n")
+    lean.append("    List.range, List.range.loop, List.all, List.zip, List.zipWith, List.replicate,\n")
+    lean.append("    List.map, List.contains, List.getD, List.get?, Option.getD, List.set, List.isEmpty,\n")
+    lean.append("    Bool.true_and, Bool.and_true, Bool.false_and, Bool.and_false,\n")
+    lean.append("    Bool.true_or, Bool.or_true, Bool.false_or, Bool.or_false,\n")
+    lean.append("    Bool.not_true, Bool.not_false, beq_iff_eq, bne_iff_ne, ne_eq,\n")
+    lean.append("    decide_true, decide_false, reduceIte, reduceCtorEq, eq_self]\n")
+    lean.append("  try rfl\n")
+    lean.append("  try decide))\n\n")
+
+    lean.append("theorem emitted_valid : checkProgEmpty emittedFns emittedN emittedMain = true := by\n")
+    lean.append("  emitted_valnorm\n\n")
+
+    lean.append("theorem emitted_no_memory_error (n : Nat) :\n")
+    lean.append("    stepN emittedFns.toTab emittedN n (Conf.init emittedMain) ≠ Conf.err :=\n")
+    lean.append("  no_memory_error (checkProgEmpty_sound emitted_valid).1 (checkProgEmpty_sound emitted_valid).2 n\n\n")
+
+    lean.append("theorem emitted_rc_invariant (n : Nat) {s : St} {k : List Stmt}\n")
+    lean.append("    (hr : stepN emittedFns.toTab emittedN n (Conf.init emittedMain) = Conf.run s k) :\n")
+    lean.append("    (∀ a c, s.H a = some c → c.rc = refs emittedN s a ∧ 1 ≤ c.rc) ∧\n")
+    lean.append("    (∀ x a β, s.R x = some (a, β) → ∃ c, s.H a = some c) ∧\n")
+    lean.append("    (∀ f ∈ s.stk, ∀ x a β, f.R x = some (a, β) → ∃ c, s.H a = some c) :=\n")
+    lean.append("  rc_invariant (checkProgEmpty_sound emitted_valid).1 (checkProgEmpty_sound emitted_valid).2 n hr\n\n")
+
+    lean.append("theorem emitted_leak_only_cycles (n : Nat) {s : St} {k : List Stmt}\n")
+    lean.append("    (hr : stepN emittedFns.toTab emittedN n (Conf.init emittedMain) = Conf.run s k)\n")
+    lean.append("    (hfin : k = [] ∧ s.pend = []) :\n")
+    lean.append("    ∀ a c, s.H a = some c →\n")
+    lean.append("      ∃ r m j, 0 < m ∧ fldIter s.H m r = some r ∧ fldIter s.H j r = some a :=\n")
+    lean.append("  validated_leak_only_cycles emitted_valid n hr hfin\n\n")
+
+    lean.append("theorem emitted_elision_sound (n : Nat) :\n")
+    lean.append("    (stepN emittedFns.toTab emittedN n (Conf.init emittedMain)).obs =\n")
+    lean.append("      (stepN (arcF emittedFns.toTab) emittedN n (Conf.init (arcL emittedMain))).obs ∧\n")
+    lean.append("    stepN (arcF emittedFns.toTab) emittedN n (Conf.init (arcL emittedMain)) ≠ Conf.err :=\n")
+    lean.append("  elision_sound (checkProgEmpty_sound emitted_valid).1 (checkProgEmpty_sound emitted_valid).2 n\n")
+
+    if not any_store:
+        lean.append("\ntheorem emitted_no_leak_store_free (n : Nat) {s : St} {k : List Stmt}\n")
+        lean.append("    (hr : stepN emittedFns.toTab emittedN n (Conf.init emittedMain) = Conf.run s k)\n")
+        lean.append("    (hfin : k = [] ∧ s.pend = []) :\n")
+        lean.append("    ∀ a, s.H a = none := by\n")
+        lean.append("  have hFs : SFtab emittedFns.toTab := by\n")
+        lean.append("    intro f fd hf\n")
+        lean.append("    simp only [emittedFns, FnList.toTab] at hf\n")
+        if fn_defs_lean.len == 0:
+            lean.append("    cases hf\n")
+        else:
+            mut sf_i = 0
+            while sf_i < fn_defs_lean.len:
+                lean.append("    split at hf\n")
+                lean.append("    · cases hf; simp only [fn_")
+                lean.append(sf_i.to_str())
+                lean.append("]; decide\n")
+                sf_i = sf_i + 1
+            lean.append("    cases hf\n")
+        lean.append("  exact validated_no_leak_store_free emitted_valid hFs (by decide) n hr hfin\n")
+
+    lean.append("\nend Tauraro.Emitted\n")
+
+    mut res = ProofEmitResult()
+    res.ok = true
+    res.lean = lean.to_string().as_str()
+    res.error = ""
+    res.n_fns = fn_defs_lean.len
+    res.n_stmts = total_stmts
+    res.frame_size = max_n
+    return res

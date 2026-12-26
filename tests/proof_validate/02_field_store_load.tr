@@ -1,0 +1,18 @@
+# Core validation test 2: single-owned-field class (store, load, overwrite drop glue).
+class Item:
+    pub val: int
+
+class Holder:
+    pub item: Item
+
+def main() -> int:
+    mut x = Item()
+    x.val = 11
+    mut h = Holder()
+    h.item = x
+    mut y = Item()
+    y.val = 22
+    h.item = y
+    mut loaded = h.item
+    print(loaded.val)
+    return 0

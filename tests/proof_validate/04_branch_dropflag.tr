@@ -1,0 +1,19 @@
+# Core validation test 4: conditional move on one branch requiring drop flag (dropf).
+class Token:
+    pub id: int
+
+def consume(t: Token) -> int:
+    print(t.id)
+    return 0
+
+def run_branch(flag: bool) -> int:
+    mut tok = Token()
+    tok.id = 9
+    if flag:
+        consume(tok)
+    return 0
+
+def main() -> int:
+    run_branch(true)
+    run_branch(false)
+    return 0

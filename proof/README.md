@@ -410,12 +410,19 @@ other RC operation; see item 1 below).
 
 The theorems are about this calculus only. In particular:
 
-1. **Codegen fidelity (12 §8 A1) is still assumed.** Nothing connects `WT` to
-   `src/movecheck.tr`, `src/mir.tr` or `src/codegen/c.tr`. Here the RC operations,
-   drop flags (`dropf`) and parameter modes are part of the input program and the
-   judgment *checks* them; in the compiler they are *inserted/inferred*. Closing this
-   needs translation validation (export RC-annotated MIR, check it against a
-   decidable version of `WT`) or a proof of the insertion algorithm.
+1. **Codegen fidelity (12 §8 A1) is narrowed on the front end; C/LLVM checking remains open.**
+   `tauraroc --emit-proof <out.lean>` (`src/proof_emit.tr`) exports live programs
+   in the core subset (from `HirProgram`, `MirSummary`, and `proven_borrows`)
+   into self-contained Lean 4.15.0 files importing `Tauraro.Validate`, proving
+   `emitted_valid`, `emitted_no_memory_error`, `emitted_rc_invariant`,
+   `emitted_leak_only_cycles`, `emitted_elision_sound`, and (when store/raise-free)
+   `emitted_no_leak_store_free` by pure kernel reduction (no `sorry`, `admit`,
+   custom axioms, or `native_decide`). Constructs outside `Tauraro.Core` are
+   rejected explicitly with `[PROOF-UNSUPPORTED]`. Run
+   `scripts/check_translation_validation.sh` to verify positive programs
+   (`tests/proof_validate/`), unsupported rejections, and corrupted-proof
+   rejections. Verifying that emitted C/LLVM faithfully implements the exported
+   core representation remains open.
 2. **Calls are simplified:** first-order calls to a static table; each frame has
    the same fixed number `N` of slots; argument binding is one atomic step; only
    owned values are returned (no returned borrows, so no `[L-1..5]` region
