@@ -1,5 +1,5 @@
 # Benchmark 4: XOR Shift PRNG — 1B xorshift64 steps
-# Uses i64 (signed); wrapping behaviour matches unsigned in practice
+# Uses u64 (unsigned logical right shift) to match C and Rust exactly
 from std.sys.time import Clock
 extern "C":
     def _tr_int_to_str(n: int) -> str
@@ -7,7 +7,7 @@ extern "C":
 def main():
     mut clock = Clock.init()
 
-    mut s: i64 = 0x123456789
+    mut s: u64 = 0x123456789ABCDEF0
     mut i = 0
     while i < 1000000000:
         s = s ^ (s << 13)
