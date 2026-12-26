@@ -1189,6 +1189,13 @@ int _tr_mt_active = 0;
 #else
 extern int _tr_mt_active;
 #endif
+#if defined(__GNUC__) || defined(__clang__)
+#  define _TR_MT_ON() __atomic_store_n(&_tr_mt_active, 1, __ATOMIC_SEQ_CST)
+#  define _TR_MT_IS_ON() __atomic_load_n(&_tr_mt_active, __ATOMIC_RELAXED)
+#else
+#  define _TR_MT_ON() (_tr_mt_active = 1)
+#  define _TR_MT_IS_ON() (_tr_mt_active)
+#endif
 
 /* Compact 8-byte slab pool for TrStr refcounts (long).
  * On 64-bit glibc each malloc(sizeof(long)) consumes a 32-byte chunk (4x bloat);
@@ -1217,7 +1224,7 @@ static void _tr_rc_slab_cleanup(void) {
     _tr_rc_slabs = NULL; _tr_rc_free_head = NULL; _tr_rc_bump = NULL; _tr_rc_end = NULL;
 }
 long* _tr_rc_slab_alloc_slow(void) {
-    if (__builtin_expect(!_tr_mt_active, 1)) {
+    if (__builtin_expect(!_TR_MT_IS_ON(), 1)) {
         if (_tr_rc_free_head) {
             long* p = _tr_rc_free_head;
             _tr_rc_free_head = *(long**)p;
@@ -1265,7 +1272,7 @@ void _tr_rc_slab_free_mt(long* r) {
     pthread_mutex_unlock(&_tr_rc_mu);
 }
 static inline long* _tr_rc_alloc1(void) {
-    if (__builtin_expect(!_tr_mt_active, 1)) {
+    if (__builtin_expect(!_TR_MT_IS_ON(), 1)) {
         if (_tr_rc_free_head) {
             long* p = _tr_rc_free_head;
             _tr_rc_free_head = *(long**)p;
@@ -1281,7 +1288,7 @@ static inline long* _tr_rc_alloc1(void) {
     return _tr_rc_slab_alloc_slow();
 }
 static inline void _tr_rc_free1(long* r) {
-    if (__builtin_expect(!_tr_mt_active, 1)) {
+    if (__builtin_expect(!_TR_MT_IS_ON(), 1)) {
         *(long**)r = _tr_rc_free_head;
         _tr_rc_free_head = r;
         return;
@@ -1302,23 +1309,26 @@ static inline long* _tr_rc_alloc1(void) {
 static inline void _tr_rc_free1(long* r) { _tr_rz_free_sz((void*)r, sizeof(long)); }
 #endif
 #if defined(__GNUC__) || defined(__clang__)
-#  define _TR_MT_ON() __atomic_store_n(&_tr_mt_active, 1, __ATOMIC_SEQ_CST)
-#  define _TR_RC_INC(p) do { if (__builtin_expect(__atomic_load_n(&_tr_mt_active, __ATOMIC_RELAXED), 0)) __atomic_add_fetch((p), 1, __ATOMIC_RELAXED); else (*(p))++; } while (0)
-#  define _TR_RC_DEC(p) (__builtin_expect(__atomic_load_n(&_tr_mt_active, __ATOMIC_RELAXED), 0) ? __atomic_sub_fetch((p), 1, __ATOMIC_ACQ_REL) : --(*(p)))
+#  define _TR_RC_INC(p) do { if (__builtin_expect(_TR_MT_IS_ON(), 0)) __atomic_add_fetch((p), 1, __ATOMIC_RELAXED); else (*(p))++; } while (0)
+#  define _TR_RC_DEC(p) (__builtin_expect(_TR_MT_IS_ON(), 0) ? __atomic_sub_fetch((p), 1, __ATOMIC_ACQ_REL) : --(*(p)))
 #  define _TR_RC_LOAD(p) __atomic_load_n((p), __ATOMIC_RELAXED)
+static inline int _tr_rc_is_unique(const long* rc) {
+    if (__builtin_expect(!_TR_MT_IS_ON(), 1)) return *rc == 1;
+    return __atomic_load_n(rc, __ATOMIC_ACQUIRE) == 1;
+}
 /* OC-MIR Stage 7C: release of a counter whose unique value is 1 (class instances, str buffers, closure
  * environments). A count of 1 means the caller holds the only reference, so no other thread can retain
  * or release it concurrently (doing so needs a reference): once threads exist, that case is an acquire
  * load (pairing with the release-decrement of a previous owner on another thread) and a store, not an
  * atomic read-modify-write. Shared values still take the atomic decrement. Returns the new count. */
 static inline size_t _tr_rc_dec1(size_t* p) {
-    if (__builtin_expect(!__atomic_load_n(&_tr_mt_active, __ATOMIC_RELAXED), 1)) return --(*p);
+    if (__builtin_expect(!_TR_MT_IS_ON(), 1)) return --(*p);
     if (__atomic_load_n(p, __ATOMIC_ACQUIRE) == 1) { __atomic_store_n(p, 0, __ATOMIC_RELAXED); return 0; }
     return __atomic_sub_fetch(p, 1, __ATOMIC_ACQ_REL);
 }
 #  define _TR_RC_DEC1(p) _tr_rc_dec1(p)
 #else
-#  define _TR_MT_ON() (_tr_mt_active = 1)
+static inline int _tr_rc_is_unique(const long* rc) { return *rc == 1; }
 #  define _TR_RC_INC(p) ((*(p))++)
 #  define _TR_RC_DEC(p) (--(*(p)))
 #  define _TR_RC_LOAD(p) (*(p))
@@ -1361,7 +1371,7 @@ static inline int _tr_coll_unique_mt(size_t* rc) { return __atomic_load_n(rc, __
 static inline int _tr_coll_unique_mt(size_t* rc) { return *rc == 0; }
 #endif
 static inline int _tr_coll_last_ref(size_t* rc) {
-    if (__builtin_expect(!_tr_mt_active, 1)) {
+    if (__builtin_expect(!_TR_MT_IS_ON(), 1)) {
         if (__builtin_expect(*rc == 0, 1)) return 1;
     } else if (_tr_coll_unique_mt(rc)) {
         return 1;   /* Stage 7C: a unique header (0 extra owners) needs no atomic RMW, threads or not */
@@ -1380,7 +1390,7 @@ static inline void* _tr_coll_retain(void* p) {
     return p;
 }
 /* True when `p` has more than one owner (in-place mutation must not assume uniqueness). */
-static inline int _tr_coll_shared(void* p) { return p && ((size_t*)p)[3] != 0; }
+static inline int _tr_coll_shared(void* p) { return p && _TR_RC_LOAD(&((size_t*)p)[3]) != 0; }
 
 /* ── Class-instance ARC ──────────────────────────────────────────────────────
  * A heap class instance carries a refcount as its FIRST member (`size_t __rc`,
@@ -1797,7 +1807,7 @@ static inline void _tr_str_append(TrStr* dst, TrStr p) {
     size_t n = p.len;
     if (n == 0) return;
     size_t old = dst->len;
-    if (dst->rc && *dst->rc == 1) {
+    if (dst->rc && _tr_rc_is_unique(dst->rc)) {
         _TR_UBO_KILL(dst->rc);   /* grown in place: a borrow elided against the old value is stale */
         size_t off = 0; int alias = 0;
         if (p.data >= dst->data && p.data <= dst->data + old) { alias = 1; off = (size_t)(p.data - dst->data); }
