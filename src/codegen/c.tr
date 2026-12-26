@@ -3543,6 +3543,9 @@ pub class CGenerator:
         mut i = 0
         while i < c.fields.len:
             mut f = c.fields.get(i)
+            if f.ty.is_borrow:
+                i = i + 1
+                continue
             mut fn = self.resolve_generic_prim(f.ty.name)
             if _is_str_type(fn): return true
             if self.is_heap_class_tn(f.ty.name): return true
@@ -3562,6 +3565,9 @@ pub class CGenerator:
         mut i = 0
         while i < c.fields.len:
             mut f = c.fields.get(i)
+            if f.ty.is_borrow:
+                i = i + 1
+                continue
             mut fcn = _c_field(f.name)
             mut fprim = self.resolve_generic_prim(f.ty.name)
             if _is_str_type(fprim):

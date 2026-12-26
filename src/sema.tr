@@ -13037,6 +13037,9 @@ extend Sema:
                 vi = vi + 1
                 continue
             mut ft = _ftp.read()
+            if ft.is_borrow:
+                vi = vi + 1
+                continue
             if ft.name == "str" or ft.name == "Shared" or ft.name == "Weak" or ft.name == "def" or ft.name == "lambda": return true
             if ft.name == "Option" and ft.args.len == 1 and not ft.is_borrow and not ft.args.get(0).read().is_borrow and ft.args.get(0).read().args.len == 0 and self._opt_obj_class_ok(ft.args.get(0).read().name): return true
             if self.classes.contains(ft.name) and not self.class_method_exists(ft.name, "free") and self._is_rc_class(ft.name) and self.classes.get(ft.name).generics.len == 0: return true
