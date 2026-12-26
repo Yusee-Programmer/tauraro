@@ -1256,7 +1256,7 @@ typedef void (*_TrTraceVisit)(void* ctx, void* child, int kind);   /* kind 0 = o
 /* Lazy cycle-collector registration: a generated trace stores the child's type info here right before
  * it visits that child, and the collector's visitor takes it (reads and clears). Codegen emits the
  * store only where the collector is compiled in (_TR_CC). Nothing else reads it. */
-extern const struct TrTypeInfo;
+struct TrTypeInfo;
 #if defined(__GNUC__) || defined(__clang__)
 static __thread const struct TrTypeInfo* _tr_cc_child_ti;
 #  define _TR_CC_CHILD_TI(t) (_tr_cc_child_ti = (t))
@@ -8862,6 +8862,56 @@ static inline void List_TrFnVal_set(List_TrFnVal* l, long long i, TrFnVal v) { i
 static inline void List_TrFnVal_set_owned(List_TrFnVal* l, long long i, TrFnVal v) { if(l&&(size_t)i<l->len){ _tr_fnval_release(l->data[i]); l->data[i]=v; } }
 static inline void List_TrFnVal_free(List_TrFnVal* l) { if(l && _tr_coll_last_ref(&l->__rc)){ for(size_t i=0;i<l->len;i++) _tr_fnval_release(l->data[i]); _tr_free(l->data); _tr_free(l); } }
 
+/* Generic value-ops vtable for type-erased Option/Result lists so List_Option
+ * and List_Result can retain/drop/trace payload boxes soundly even across
+ * generic classes, nested collections, and cycle collection. ops == NULL for
+ * non-owning payloads (int/float/bool/char) -> zero per-element overhead. */
+typedef struct _TrValOps {
+    void (*retain)(void* elem);
+    void (*drop)(void* elem);
+    void (*visit)(void* elem, _TrTraceVisit visit, void* ctx);
+} _TrValOps;
+
+typedef struct { Option* data; size_t len; size_t capacity; size_t __rc; const _TrValOps* ops; } List_Option;
+static inline List_Option* List_Option_new_ops(const _TrValOps* ops) { List_Option* l=(List_Option*)malloc(sizeof(List_Option)); l->__rc=0; l->data=(Option*)malloc(sizeof(Option)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; l->ops=ops; return l; }
+static inline List_Option* List_Option_new(void) { return List_Option_new_ops(NULL); }
+static inline List_Option* List_Option_set_ops(List_Option* l, const _TrValOps* ops) { if(l && ops) l->ops=ops; return l; }
+static inline void List_Option_reserve(List_Option* l, long long cap) { if(l && cap>0 && (size_t)cap>l->capacity){ l->data=(Option*)realloc(l->data,sizeof(Option)*(size_t)cap); l->capacity=(size_t)cap; } }
+static inline void List_Option_append(List_Option* l, Option val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(Option*)realloc(l->data,sizeof(Option)*l->capacity); } if(l->ops && l->ops->retain) l->ops->retain(&val); l->data[l->len++]=val; }
+static inline void List_Option_append_owned(List_Option* l, Option val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(Option*)realloc(l->data,sizeof(Option)*l->capacity); } l->data[l->len++]=val; }
+static inline Option List_Option_get(List_Option* l, long long i) { _tr_bounds_check(i, l->len); return l->data[i]; }
+static inline Option List_Option_pop(List_Option* l) { if(!l||l->len==0) return (Option){0}; l->len--; return l->data[l->len]; }
+static inline void List_Option_set(List_Option* l, long long i, Option v) { _tr_bounds_check(i, l->len); Option _old=l->data[i]; if(l->ops && l->ops->retain) l->ops->retain(&v); l->data[i]=v; if(l->ops && l->ops->drop) l->ops->drop(&_old); }
+static inline void List_Option_set_owned(List_Option* l, long long i, Option v) { _tr_bounds_check(i, l->len); Option _old=l->data[i]; l->data[i]=v; if(l->ops && l->ops->drop) l->ops->drop(&_old); }
+static inline void List_Option_insert(List_Option* l, long long i, Option v) { if(!l) return; if(i<0) i=0; if((size_t)i>l->len) i=(long long)l->len; if(l->len==l->capacity){ l->capacity*=2; l->data=(Option*)realloc(l->data,sizeof(Option)*l->capacity); } for(size_t j=l->len;j>(size_t)i;j--) l->data[j]=l->data[j-1]; if(l->ops && l->ops->retain) l->ops->retain(&v); l->data[i]=v; l->len++; }
+static inline void List_Option_insert_owned(List_Option* l, long long i, Option v) { if(!l) return; if(i<0) i=0; if((size_t)i>l->len) i=(long long)l->len; if(l->len==l->capacity){ l->capacity*=2; l->data=(Option*)realloc(l->data,sizeof(Option)*l->capacity); } for(size_t j=l->len;j>(size_t)i;j--) l->data[j]=l->data[j-1]; l->data[i]=v; l->len++; }
+static inline void List_Option_remove(List_Option* l, long long i) { if(!l||(size_t)i>=l->len) return; Option _old=l->data[i]; for(size_t j=(size_t)i;j<l->len-1;j++) l->data[j]=l->data[j+1]; l->len--; if(l->ops && l->ops->drop) l->ops->drop(&_old); }
+static inline void List_Option_swap(List_Option* l, long long a, long long b) { if(!l||(size_t)a>=l->len||(size_t)b>=l->len) return; Option t=l->data[a]; l->data[a]=l->data[b]; l->data[b]=t; }
+static inline void List_Option_clear(List_Option* l) { if(!l) return; if(l->ops && l->ops->drop) for(size_t i=0;i<l->len;i++) l->ops->drop(&l->data[i]); l->len=0; }
+static inline bool List_Option_is_empty(List_Option* l) { return !l||l->len==0; }
+static inline void List_Option_extend(List_Option* l, List_Option* o) { if(!l||!o) return; if(!l->ops && o->ops) l->ops=o->ops; for(size_t i=0;i<o->len;i++) List_Option_append(l,o->data[i]); }
+static inline void List_Option_free(List_Option* l) { if(l && _tr_coll_last_ref(&l->__rc)){ if(l->ops && l->ops->drop) for(size_t i=0;i<l->len;i++) l->ops->drop(&l->data[i]); _tr_free(l->data); _tr_free(l); } }
+
+typedef struct { Result* data; size_t len; size_t capacity; size_t __rc; const _TrValOps* ops; } List_Result;
+static inline List_Result* List_Result_new_ops(const _TrValOps* ops) { List_Result* l=(List_Result*)malloc(sizeof(List_Result)); l->__rc=0; l->data=(Result*)malloc(sizeof(Result)*8); _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; l->ops=ops; return l; }
+static inline List_Result* List_Result_new(void) { return List_Result_new_ops(NULL); }
+static inline List_Result* List_Result_set_ops(List_Result* l, const _TrValOps* ops) { if(l && ops) l->ops=ops; return l; }
+static inline void List_Result_reserve(List_Result* l, long long cap) { if(l && cap>0 && (size_t)cap>l->capacity){ l->data=(Result*)realloc(l->data,sizeof(Result)*(size_t)cap); l->capacity=(size_t)cap; } }
+static inline void List_Result_append(List_Result* l, Result val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(Result*)realloc(l->data,sizeof(Result)*l->capacity); } if(l->ops && l->ops->retain) l->ops->retain(&val); l->data[l->len++]=val; }
+static inline void List_Result_append_owned(List_Result* l, Result val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(Result*)realloc(l->data,sizeof(Result)*l->capacity); } l->data[l->len++]=val; }
+static inline Result List_Result_get(List_Result* l, long long i) { _tr_bounds_check(i, l->len); return l->data[i]; }
+static inline Result List_Result_pop(List_Result* l) { if(!l||l->len==0) return (Result){0}; l->len--; return l->data[l->len]; }
+static inline void List_Result_set(List_Result* l, long long i, Result v) { _tr_bounds_check(i, l->len); Result _old=l->data[i]; if(l->ops && l->ops->retain) l->ops->retain(&v); l->data[i]=v; if(l->ops && l->ops->drop) l->ops->drop(&_old); }
+static inline void List_Result_set_owned(List_Result* l, long long i, Result v) { _tr_bounds_check(i, l->len); Result _old=l->data[i]; l->data[i]=v; if(l->ops && l->ops->drop) l->ops->drop(&_old); }
+static inline void List_Result_insert(List_Result* l, long long i, Result v) { if(!l) return; if(i<0) i=0; if((size_t)i>l->len) i=(long long)l->len; if(l->len==l->capacity){ l->capacity*=2; l->data=(Result*)realloc(l->data,sizeof(Result)*l->capacity); } for(size_t j=l->len;j>(size_t)i;j--) l->data[j]=l->data[j-1]; if(l->ops && l->ops->retain) l->ops->retain(&v); l->data[i]=v; l->len++; }
+static inline void List_Result_insert_owned(List_Result* l, long long i, Result v) { if(!l) return; if(i<0) i=0; if((size_t)i>l->len) i=(long long)l->len; if(l->len==l->capacity){ l->capacity*=2; l->data=(Result*)realloc(l->data,sizeof(Result)*l->capacity); } for(size_t j=l->len;j>(size_t)i;j--) l->data[j]=l->data[j-1]; l->data[i]=v; l->len++; }
+static inline void List_Result_remove(List_Result* l, long long i) { if(!l||(size_t)i>=l->len) return; Result _old=l->data[i]; for(size_t j=(size_t)i;j<l->len-1;j++) l->data[j]=l->data[j+1]; l->len--; if(l->ops && l->ops->drop) l->ops->drop(&_old); }
+static inline void List_Result_swap(List_Result* l, long long a, long long b) { if(!l||(size_t)a>=l->len||(size_t)b>=l->len) return; Result t=l->data[a]; l->data[a]=l->data[b]; l->data[b]=t; }
+static inline void List_Result_clear(List_Result* l) { if(!l) return; if(l->ops && l->ops->drop) for(size_t i=0;i<l->len;i++) l->ops->drop(&l->data[i]); l->len=0; }
+static inline bool List_Result_is_empty(List_Result* l) { return !l||l->len==0; }
+static inline void List_Result_extend(List_Result* l, List_Result* o) { if(!l||!o) return; if(!l->ops && o->ops) l->ops=o->ops; for(size_t i=0;i<o->len;i++) List_Result_append(l,o->data[i]); }
+static inline void List_Result_free(List_Result* l) { if(l && _tr_coll_last_ref(&l->__rc)){ if(l->ops && l->ops->drop) for(size_t i=0;i<l->len;i++) l->ops->drop(&l->data[i]); _tr_free(l->data); _tr_free(l); } }
+
 /* ── Built-in Tuple (up to 8 elements, all stored as long long) ────────── */
 typedef struct { long long data[8]; } TrTuple;
 
@@ -12121,6 +12171,8 @@ enum {
     _TR_DK_LIST_FLAT,    /* list of scalars (any List_<prim>): header + buffer */
     _TR_DK_LIST_STR,     /* List_TrStr */
     _TR_DK_LIST_FNVAL,   /* List_TrFnVal */
+    _TR_DK_LIST_OPTION,  /* List_Option */
+    _TR_DK_LIST_RESULT,  /* List_Result */
     _TR_DK_LIST_PTR,     /* List_ptr: elements are pointers described by e */
     _TR_DK_DICT,         /* Dict/TrMap/_TrSet (str keys): values described by e */
     _TR_DK_IDICT,        /* TrIDict/_TrISet (int keys): values described by e */
@@ -12139,6 +12191,8 @@ static void _tr_drop_val(void* p, const _TrDropDesc* d) {
     case _TR_DK_IFACE_BOX: _tr_iface_box_free(p); return;
     case _TR_DK_LIST_STR: List_TrStr_free((List_TrStr*)p); return;
     case _TR_DK_LIST_FNVAL: List_TrFnVal_free((List_TrFnVal*)p); return;
+    case _TR_DK_LIST_OPTION: List_Option_free((List_Option*)p); return;
+    case _TR_DK_LIST_RESULT: List_Result_free((List_Result*)p); return;
     case _TR_DK_LIST_FLAT: {
         _TrListHdr* l = (_TrListHdr*)p;
         if (!_tr_coll_last_ref(&l->__rc)) return;
@@ -12187,6 +12241,18 @@ static void _tr_ti_list_flat_drop(void* p) {
 }
 static void _tr_ti_list_str_drop(void* p) { if (p) List_TrStr_free((List_TrStr*)p); }
 static void _tr_ti_list_fnval_drop(void* p) { if (p) List_TrFnVal_free((List_TrFnVal*)p); }
+static void _tr_ti_list_option_drop(void* p) { if (p) List_Option_free((List_Option*)p); }
+static void _tr_ti_list_option_trace(void* p, _TrTraceVisit visit, void* ctx) {
+    if (!p || !visit) return;
+    List_Option* l = (List_Option*)p;
+    if (l->ops && l->ops->visit) for (size_t i = 0; i < l->len; i++) l->ops->visit(&l->data[i], visit, ctx);
+}
+static void _tr_ti_list_result_drop(void* p) { if (p) List_Result_free((List_Result*)p); }
+static void _tr_ti_list_result_trace(void* p, _TrTraceVisit visit, void* ctx) {
+    if (!p || !visit) return;
+    List_Result* l = (List_Result*)p;
+    if (l->ops && l->ops->visit) for (size_t i = 0; i < l->len; i++) l->ops->visit(&l->data[i], visit, ctx);
+}
 static void _tr_ti_list_fnval_trace(void* p, _TrTraceVisit visit, void* ctx) {
     if (!p || !visit) return;
     List_TrFnVal* l = (List_TrFnVal*)p;
@@ -12244,6 +12310,8 @@ static const TrTypeInfo _trti_str        = { "str",          _tr_ti_strbox_dup, 
 static const TrTypeInfo _trti_list_flat  = { "List_flat",    _tr_coll_retain,   _tr_ti_list_flat_drop,  NULL, NULL,                    TR_TI_BUILTIN,               (uint32_t)sizeof(_TrListHdr) };
 static const TrTypeInfo _trti_list_str   = { "List_TrStr",   _tr_coll_retain,   _tr_ti_list_str_drop,   NULL, NULL,                    TR_TI_BUILTIN,               (uint32_t)sizeof(List_TrStr) };
 static const TrTypeInfo _trti_list_fnval = { "List_TrFnVal", _tr_coll_retain,   _tr_ti_list_fnval_drop, NULL, _tr_ti_list_fnval_trace, TR_TI_BUILTIN | TR_TI_CYCLIC, (uint32_t)sizeof(List_TrFnVal) };
+static const TrTypeInfo _trti_list_option = { "List_Option", _tr_coll_retain,   _tr_ti_list_option_drop, NULL, _tr_ti_list_option_trace, TR_TI_BUILTIN | TR_TI_CYCLIC, (uint32_t)sizeof(List_Option) };
+static const TrTypeInfo _trti_list_result = { "List_Result", _tr_coll_retain,   _tr_ti_list_result_drop, NULL, _tr_ti_list_result_trace, TR_TI_BUILTIN | TR_TI_CYCLIC, (uint32_t)sizeof(List_Result) };
 static const TrTypeInfo _trti_list_ptr   = { "List_ptr",     _tr_coll_retain,   _tr_ti_list_ptr_drop,   NULL, _tr_ti_list_ptr_trace,   TR_TI_BUILTIN | TR_TI_CYCLIC, (uint32_t)sizeof(List_ptr) };
 static const TrTypeInfo _trti_dict       = { "Dict",         _tr_coll_retain,   _tr_ti_dict_drop,       NULL, _tr_ti_dict_trace,       TR_TI_BUILTIN | TR_TI_CYCLIC, (uint32_t)sizeof(Dict) };
 static const TrTypeInfo _trti_idict      = { "TrIDict",      _tr_coll_retain,   _tr_ti_idict_drop,      NULL, _tr_ti_idict_trace,      TR_TI_BUILTIN | TR_TI_CYCLIC, (uint32_t)sizeof(TrIDict) };
@@ -12261,6 +12329,8 @@ static inline const TrTypeInfo* _tr_ti_for_drop_desc(const _TrDropDesc* d) {
     case _TR_DK_LIST_FLAT:  return &_trti_list_flat;
     case _TR_DK_LIST_STR:   return &_trti_list_str;
     case _TR_DK_LIST_FNVAL: return &_trti_list_fnval;
+    case _TR_DK_LIST_OPTION: return &_trti_list_option;
+    case _TR_DK_LIST_RESULT: return &_trti_list_result;
     case _TR_DK_LIST_PTR:   return &_trti_list_ptr;
     case _TR_DK_DICT:       return &_trti_dict;
     case _TR_DK_IDICT:      return &_trti_idict;
@@ -12466,6 +12536,14 @@ static List_str* _tr_list_clone_str(List_str* l){ List_str* r=List_str_new(); if
 static List_TrStr* _tr_list_clone_TrStr(List_TrStr* l){ List_TrStr* r=List_TrStr_new(); if(l) for(int64_t i=0;i<(int64_t)l->len;i++) List_TrStr_append(r,l->data[i]); return r; }
 static List_bool* _tr_list_clone_bool(List_bool* l){ List_bool* r=List_bool_new(); if(l) for(int64_t i=0;i<(int64_t)l->len;i++) List_bool_append(r,l->data[i]); return r; }
 static List_TrFnVal* _tr_list_clone_TrFnVal(List_TrFnVal* l){ List_TrFnVal* r=List_TrFnVal_new(); if(l) for(int64_t i=0;i<(int64_t)l->len;i++) List_TrFnVal_append(r,l->data[i]); return r; }
+static List_Option* _tr_list_reversed_Option(List_Option* l) { List_Option* r=List_Option_new_ops(l?l->ops:NULL); if(l) for(int64_t i=(int64_t)l->len-1;i>=0;i--) List_Option_append(r,l->data[i]); return r; }
+static List_Result* _tr_list_reversed_Result(List_Result* l) { List_Result* r=List_Result_new_ops(l?l->ops:NULL); if(l) for(int64_t i=(int64_t)l->len-1;i>=0;i--) List_Result_append(r,l->data[i]); return r; }
+static void _tr_list_reverse_Option(List_Option* l){ if(!l)return; for(int64_t i=0,j=(int64_t)l->len-1;i<j;i++,j--){Option t=l->data[i];l->data[i]=l->data[j];l->data[j]=t;} }
+static void _tr_list_reverse_Result(List_Result* l){ if(!l)return; for(int64_t i=0,j=(int64_t)l->len-1;i<j;i++,j--){Result t=l->data[i];l->data[i]=l->data[j];l->data[j]=t;} }
+static List_Option* _tr_list_clone_Option(List_Option* l){ List_Option* r=List_Option_new_ops(l?l->ops:NULL); if(l) for(int64_t i=0;i<(int64_t)l->len;i++) List_Option_append(r,l->data[i]); return r; }
+static List_Result* _tr_list_clone_Result(List_Result* l){ List_Result* r=List_Result_new_ops(l?l->ops:NULL); if(l) for(int64_t i=0;i<(int64_t)l->len;i++) List_Result_append(r,l->data[i]); return r; }
+static List_Option* _tr_list_slice_Option(List_Option* l, long long a, long long b){ if(!l) return List_Option_new(); if(a<0) a=0; if(b>(long long)l->len) b=(long long)l->len; List_Option* r=List_Option_new_ops(l->ops); for(long long i=a;i<b;i++) List_Option_append(r,l->data[i]); return r; }
+static List_Result* _tr_list_slice_Result(List_Result* l, long long a, long long b){ if(!l) return List_Result_new(); if(a<0) a=0; if(b>(long long)l->len) b=(long long)l->len; List_Result* r=List_Result_new_ops(l->ops); for(long long i=a;i<b;i++) List_Result_append(r,l->data[i]); return r; }
 typedef int64_t (*_tr_pred_fn)(void*);
 static int64_t _tr_list_any_ptr(List_ptr* l, _tr_pred_fn p) { if(!l) return 0LL; for(int64_t i=0;i<(int64_t)l->len;i++) if(p(l->data[i])) return 1LL; return 0LL; }
 static int64_t _tr_list_all_ptr(List_ptr* l, _tr_pred_fn p) { if(!l) return 1LL; for(int64_t i=0;i<(int64_t)l->len;i++) if(!p(l->data[i])) return 0LL; return 1LL; }
