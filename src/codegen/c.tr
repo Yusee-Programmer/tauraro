@@ -2040,6 +2040,465 @@ pub class CGenerator:
 ")
         return true
 
+    # === Counted-loop additive reduction optimizer (_cr_*) ===
+    # Detects 'while i < N: acc = acc + inv_terms + (i % M)...; i = i + 1'
+    # where every invariant term is a pure integer expression (including small
+    # single-return functions and concrete-receiver interface method calls,
+    # devirtualized when the argument has a concrete class type). Emits a single
+    # __int128 range guard (exact --strict overflow semantics!) around a
+    # 2x-unrolled cyclic-counter loop, falling back to the original checked
+    # loop whenever negative/overflowing values occur.
+    pub def _cr_is_i64_ty(self, ty: AstType) -> bool:
+        mut n = self.resolve_generic_prim(ty.name)
+        return n == "int" or n == "i64"
+
+    pub def _cr_single_return(self, b: HirBlock) -> Pointer[HirExpr]:
+        mut idx = -1
+        mut cnt = 0
+        mut bi = 0
+        while bi < b.stmts.len:
+            match b.stmts.get(bi).read():
+                case HirStmt.SLineMarker(_): pass
+                case _:
+                    idx = bi
+                    cnt = cnt + 1
+            bi = bi + 1
+        if cnt != 1 or idx < 0: return 0 as Pointer[HirExpr]
+        match b.stmts.get(idx).read():
+            case HirStmt.SReturn(rv): return rv
+            case _: return 0 as Pointer[HirExpr]
+
+    pub def _cr_find_method(self, cname: str, mname: str) -> int:
+        if not self.classes.contains(cname): return -1
+        mut cls = self.classes.get(cname)
+        mut mi = 0
+        while mi < cls.methods.len:
+            if cls.methods.get(mi).name == mname: return mi
+            mi = mi + 1
+        return -1
+
+    pub def _cr_is_pure_expr(self, e: Pointer[HirExpr], allowed: Map[str, bool], depth: int) -> bool:
+        if e as usize == 0 as usize: return false
+        match e.read():
+            case HirExpr.ELitInt(_): return true
+            case HirExpr.EIdent(nm, _, _): return allowed.contains(nm)
+            case HirExpr.ECast(inner, _): return self._cr_is_pure_expr(inner, allowed, depth)
+            case HirExpr.EPropAccess(obj, _, _): return self._cr_is_pure_expr(obj, allowed, depth)
+            case HirExpr.EUnaryOp(op, inner, _):
+                if op == "-" or op == "~": return self._cr_is_pure_expr(inner, allowed, depth)
+                return false
+            case HirExpr.EBinOp(op, l, r, _):
+                if op == "+" or op == "-" or op == "*" or op == "%" or op == "&" or op == "|" or op == "^" or op == "<<" or op == ">>":
+                    return self._cr_is_pure_expr(l, allowed, depth) and self._cr_is_pure_expr(r, allowed, depth)
+                return false
+            case HirExpr.ECall(callee, args, _):
+                if depth >= 3: return false
+                match callee.read():
+                    case HirExpr.EIdent(fnm, _, _):
+                        if not self.functions.contains(fnm): return false
+                        mut fn = self.functions.get(fnm)
+                        if fn.is_extern or fn.is_async or fn.throws_ty.name != "" or fn.generics.len > 0: return false
+                        if fn.params.len != args.len: return false
+                        mut ai = 0
+                        while ai < args.len:
+                            if not self._cr_is_pure_expr(args.get(ai), allowed, depth): return false
+                            ai = ai + 1
+                        mut rv = self._cr_single_return(fn.body)
+                        if rv as usize == 0 as usize: return false
+                        mut pset = Map[str, bool].init(fn.params.len + 1)
+                        mut pi = 0
+                        while pi < fn.params.len:
+                            pset.insert(fn.params.get(pi).name, true)
+                            pi = pi + 1
+                        return self._cr_is_pure_expr(rv, pset, depth + 1)
+                    case _: return false
+            case HirExpr.EMethodCall(obj, meth, args, _):
+                if depth >= 3: return false
+                if not self._cr_is_pure_expr(obj, allowed, depth): return false
+                mut ai = 0
+                while ai < args.len:
+                    if not self._cr_is_pure_expr(args.get(ai), allowed, depth): return false
+                    ai = ai + 1
+                mut ot = hir_expr_type(obj).name
+                if self.classes.contains(ot):
+                    mut mi = self._cr_find_method(ot, meth)
+                    if mi < 0: return false
+                    mut mf = self.classes.get(ot).methods.get(mi)
+                    if mf.is_extern or mf.is_async or mf.throws_ty.name != "": return false
+                    mut rv = self._cr_single_return(mf.body)
+                    if rv as usize == 0 as usize: return false
+                    mut pset = Map[str, bool].init(mf.params.len + 2)
+                    mut pi = 0
+                    while pi < mf.params.len:
+                        pset.insert(mf.params.get(pi).name, true)
+                        pi = pi + 1
+                    return self._cr_is_pure_expr(rv, pset, depth + 1)
+                return false
+            case _: return false
+
+    pub def _cr_mentions(self, e: Pointer[HirExpr], name: str) -> bool:
+        if e as usize == 0 as usize: return false
+        match e.read():
+            case HirExpr.EIdent(nm, _, _): return nm == name
+            case HirExpr.ECast(x, _): return self._cr_mentions(x, name)
+            case HirExpr.EPropAccess(o, _, _): return self._cr_mentions(o, name)
+            case HirExpr.EUnaryOp(_, x, _): return self._cr_mentions(x, name)
+            case HirExpr.EBinOp(_, l, r, _): return self._cr_mentions(l, name) or self._cr_mentions(r, name)
+            case HirExpr.ECall(cal, args, _):
+                if self._cr_mentions(cal, name): return true
+                mut i = 0
+                while i < args.len:
+                    if self._cr_mentions(args.get(i), name): return true
+                    i = i + 1
+                return false
+            case HirExpr.EMethodCall(o, _, args, _):
+                if self._cr_mentions(o, name): return true
+                mut i = 0
+                while i < args.len:
+                    if self._cr_mentions(args.get(i), name): return true
+                    i = i + 1
+                return false
+            case _: return false
+
+    pub def _cr_collect_vars(self, e: Pointer[HirExpr], out: Map[str, bool]):
+        if e as usize == 0 as usize: return
+        match e.read():
+            case HirExpr.EIdent(nm, _, _): out.insert(nm, true)
+            case HirExpr.ECast(x, _): self._cr_collect_vars(x, out)
+            case HirExpr.EPropAccess(o, _, _): self._cr_collect_vars(o, out)
+            case HirExpr.EUnaryOp(_, x, _): self._cr_collect_vars(x, out)
+            case HirExpr.EBinOp(_, l, r, _):
+                self._cr_collect_vars(l, out)
+                self._cr_collect_vars(r, out)
+            case HirExpr.ECall(cal, args, _):
+                self._cr_collect_vars(cal, out)
+                mut i = 0
+                while i < args.len:
+                    self._cr_collect_vars(args.get(i), out)
+                    i = i + 1
+            case HirExpr.EMethodCall(o, _, args, _):
+                self._cr_collect_vars(o, out)
+                mut i = 0
+                while i < args.len:
+                    self._cr_collect_vars(args.get(i), out)
+                    i = i + 1
+            case _: pass
+
+    pub def _cr_is_mod_i(self, e: Pointer[HirExpr], ivar: str) -> int:
+        match e.read():
+            case HirExpr.EBinOp(op, l, r, _):
+                if op == "%":
+                    match l.read():
+                        case HirExpr.EIdent(ln, _, _):
+                            if ln == ivar:
+                                match r.read():
+                                    case HirExpr.ELitInt(mv):
+                                        if mv >= 2 and mv <= 1024: return mv
+                                    case _: pass
+                        case _: pass
+            case _: pass
+        return -1
+
+    pub def _cr_is_step_plus1(self, ivar: str, v: Pointer[HirExpr]) -> bool:
+        match v.read():
+            case HirExpr.EBinOp(op, l, r, _):
+                if op == "+":
+                    match l.read():
+                        case HirExpr.EIdent(ln, _, _):
+                            match r.read():
+                                case HirExpr.ELitInt(rv): return ln == ivar and rv == 1
+                                case _: pass
+                        case HirExpr.ELitInt(lv):
+                            match r.read():
+                                case HirExpr.EIdent(rn, _, _): return rn == ivar and lv == 1
+                                case _: pass
+                        case _: pass
+            case _: pass
+        return false
+
+    # Flatten additive terms of e; returns false if any term is unsupported.
+    # For single-return pure callees (e.g. def f(s: ref Shape, n: int): return s.area() + n),
+    # substitutes arguments directly so invariant calls devirtualize & hoist cleanly.
+    pub def _cr_flatten(self, e: Pointer[HirExpr], ivar: str, acc: str, subst: Map[str, Pointer[HirExpr]], depth: int, inv_c: Vec[str], mods: Vec[int], acc_cnt: Vec[int]) -> bool:
+        if e as usize == 0 as usize: return false
+        # Direct accumulator ref (only at top level / empty subst)
+        if subst.keys().len() == 0:
+            match e.read():
+                case HirExpr.EIdent(nm, _, _):
+                    if nm == acc:
+                        acc_cnt.set(0, acc_cnt.get(0) + 1)
+                        return true
+                case _: pass
+        # Substituted parameter from inlined single-return callee
+        match e.read():
+            case HirExpr.EIdent(nm, _, _):
+                if subst.contains(nm):
+                    mut empty = Map[str, Pointer[HirExpr]].init(0)
+                    return self._cr_flatten(subst.get(nm), ivar, acc, empty, depth + 1, inv_c, mods, acc_cnt)
+            case _: pass
+        # Addition splits into left + right
+        match e.read():
+            case HirExpr.EBinOp(op, l, r, _):
+                if op == "+":
+                    return self._cr_flatten(l, ivar, acc, subst, depth, inv_c, mods, acc_cnt) and self._cr_flatten(r, ivar, acc, subst, depth, inv_c, mods, acc_cnt)
+            case _: pass
+        # Cyclic mod: i % M
+        if subst.keys().len() == 0:
+            mut mv = self._cr_is_mod_i(e, ivar)
+            if mv >= 2:
+                mods.push(mv)
+                return true
+        # Single-return free function call: inline into subst
+        if depth < 2:
+            match e.read():
+                case HirExpr.ECall(cal, args, _):
+                    match cal.read():
+                        case HirExpr.EIdent(fnm, _, _):
+                            if self.functions.contains(fnm):
+                                mut fn = self.functions.get(fnm)
+                                if not fn.is_extern and not fn.is_async and fn.throws_ty.name == "" and fn.generics.len == 0 and fn.params.len == args.len:
+                                    mut rv = self._cr_single_return(fn.body)
+                                    if rv as usize != 0 as usize:
+                                        mut ns = Map[str, Pointer[HirExpr]].init(args.len + 1)
+                                        mut ai = 0
+                                        mut args_ok = true
+                                        while ai < args.len:
+                                            mut aexpr = args.get(ai)
+                                            if self._cr_mentions(aexpr, acc):
+                                                args_ok = false
+                                            mut a_mv = self._cr_is_mod_i(aexpr, ivar)
+                                            mut a_is_inv = not self._cr_mentions(aexpr, ivar) and not self._cr_mentions(aexpr, acc)
+                                            if a_mv < 2 and not a_is_inv:
+                                                args_ok = false
+                                            ns.insert(fn.params.get(ai).name, aexpr)
+                                            ai = ai + 1
+                                        if args_ok and subst.keys().len() == 0:
+                                            mut sv_inv = inv_c.len
+                                            mut sv_mod = mods.len
+                                            mut sv_acc = acc_cnt.get(0)
+                                            if self._cr_flatten(rv, ivar, acc, ns, depth + 1, inv_c, mods, acc_cnt):
+                                                return true
+                                            inv_c.len = sv_inv
+                                            mods.len = sv_mod
+                                            acc_cnt.set(0, sv_acc)
+                        case _: pass
+                case _: pass
+        # Method call on substituted concrete class parameter (e.g. s.area() where s := sq: Square)
+        if subst.keys().len() > 0:
+            match e.read():
+                case HirExpr.EMethodCall(obj, meth, args, _):
+                    if args.len == 0:
+                        match obj.read():
+                            case HirExpr.EIdent(onm, _, _):
+                                if subst.contains(onm):
+                                    mut actual = subst.get(onm)
+                                    mut act_ty = hir_expr_type(actual).name
+                                    if self.classes.contains(act_ty) and not self._cr_mentions(actual, ivar) and not self._cr_mentions(actual, acc):
+                                        mut mi = self._cr_find_method(act_ty, meth)
+                                        if mi >= 0:
+                                            mut mf = self.classes.get(act_ty).methods.get(mi)
+                                            if not mf.is_extern and not mf.is_async and mf.throws_ty.name == "":
+                                                mut mrv = self._cr_single_return(mf.body)
+                                                if mrv as usize != 0 as usize:
+                                                    mut pset = Map[str, bool].init(mf.params.len + 2)
+                                                    mut pi = 0
+                                                    while pi < mf.params.len:
+                                                        pset.insert(mf.params.get(pi).name, true)
+                                                        pi = pi + 1
+                                                    if self._cr_is_pure_expr(mrv, pset, 1):
+                                                        mut act_s = self.flush_wraps(self.gen_expr(actual), false)
+                                                        inv_c.push(self.cls_method_c_call(act_ty, meth, act_s, ""))
+                                                        return true
+                            case _: pass
+                case _: pass
+            return false
+        # Plain loop-invariant pure int expression
+        if not self._cr_is_i64_ty(hir_expr_type(e)): return false
+        if self._cr_mentions(e, ivar) or self._cr_mentions(e, acc): return false
+        mut used = Map[str, bool].init(8)
+        self._cr_collect_vars(e, used)
+        if not self._cr_is_pure_expr(e, used, 0): return false
+        mut es = self.flush_wraps(self.gen_expr(e), false)
+        inv_c.push(es)
+        return true
+
+    pub def _cr_try_emit_while(self, c: Pointer[HirExpr], b: HirBlock, indent: int, pad: str) -> bool:
+        if self.hoisted_list_depth > 0 or self.in_gpu_block > 0 or self.closure_env_var != "":
+            return false
+        if c as usize == 0 as usize: return false
+        mut ivar = ""
+        mut bnd_expr = 0 as Pointer[HirExpr]
+        match c.read():
+            case HirExpr.EBinOp(op, wl, wr, _):
+                if op != "<": return false
+                match wl.read():
+                    case HirExpr.EIdent(ln, lty, _):
+                        if not self._cr_is_i64_ty(lty): return false
+                        ivar = ln
+                    case _: return false
+                match wr.read():
+                    case HirExpr.ELitInt(nv):
+                        if nv <= 0: return false
+                        bnd_expr = wr
+                    case HirExpr.EIdent(rn, rty, _):
+                        if not self._cr_is_i64_ty(rty) or rn == ivar: return false
+                        bnd_expr = wr
+                    case _: return false
+            case _: return false
+        # Body must be exactly [acc = rhs, i = i + 1] ignoring SLineMarker
+        mut s0 = -1
+        mut s1 = -1
+        mut scnt = 0
+        mut bi = 0
+        while bi < b.stmts.len:
+            match b.stmts.get(bi).read():
+                case HirStmt.SLineMarker(_): pass
+                case _:
+                    if scnt == 0: s0 = bi
+                    elif scnt == 1: s1 = bi
+                    scnt = scnt + 1
+            bi = bi + 1
+        if scnt != 2 or s0 < 0 or s1 < 0: return false
+        mut acc = ""
+        mut rhs = 0 as Pointer[HirExpr]
+        match b.stmts.get(s0).read():
+            case HirStmt.SAssign(t0, v0):
+                match t0.read():
+                    case HirExpr.EIdent(an, aty, _):
+                        if an == ivar or not self._cr_is_i64_ty(aty): return false
+                        acc = an
+                        rhs = v0
+                    case _: return false
+            case _: return false
+        match b.stmts.get(s1).read():
+            case HirStmt.SAssign(t1, v1):
+                match t1.read():
+                    case HirExpr.EIdent(in2, _, _):
+                        if in2 != ivar or not self._cr_is_step_plus1(ivar, v1): return false
+                    case _: return false
+            case _: return false
+        # Reject if bound var is mutated (same as acc)
+        match bnd_expr.read():
+            case HirExpr.EIdent(bn, _, _):
+                if bn == acc: return false
+            case _: pass
+        mut inv_c = Vec[str].init(4)
+        mut mods = Vec[int].init(4)
+        mut acc_cnt = Vec[int].init(1)
+        acc_cnt.push(0)
+        mut empty_sub = Map[str, Pointer[HirExpr]].init(0)
+        if not self._cr_flatten(rhs, ivar, acc, empty_sub, 0, inv_c, mods, acc_cnt):
+            return false
+        if acc_cnt.get(0) != 1: return false
+        if inv_c.len == 0 and mods.len == 0: return false
+        # Emit guarded fast loop + original fallback loop
+        mut c_i = _safe_c_varname(ivar)
+        mut c_acc = _safe_c_varname(acc)
+        mut bnd_s = self.flush_wraps(self.gen_expr(bnd_expr), false)
+        mut tmp = self.next_temp()
+        mut mod_max = 0
+        mut mi = 0
+        while mi < mods.len:
+            mod_max = mod_max + (mods.get(mi) - 1)
+            mi = mi + 1
+        self.w(pad + "{
+")
+        self.w(pad + "  long long _cr_bnd" + tmp + " = (long long)(" + bnd_s + ");
+")
+        self.w(pad + "  if (" + c_i + " >= 0LL && " + c_i + " < _cr_bnd" + tmp + ") {
+")
+        self.w(pad + "    long long _cr_inv" + tmp + " = 0LL;
+")
+        self.w(pad + "    int _cr_ok" + tmp + " = 1;
+")
+        mut ii = 0
+        while ii < inv_c.len:
+            mut tv = "_cr_t" + tmp + "_" + str(ii)
+            self.w(pad + "    long long " + tv + " = (long long)(" + inv_c.get(ii) + ");
+")
+            self.w(pad + "    if (" + tv + " < 0LL || __builtin_add_overflow(_cr_inv" + tmp + ", " + tv + ", &_cr_inv" + tmp + ")) _cr_ok" + tmp + " = 0;
+")
+            ii = ii + 1
+        self.w(pad + "    unsigned long long _cr_rem" + tmp + " = (unsigned long long)_cr_bnd" + tmp + " - (unsigned long long)" + c_i + ";
+")
+        if self.overflow_trap and not self.cur_fn_is_lib:
+            self.w(pad + "#if defined(__SIZEOF_INT128__)
+")
+            self.w(pad + "    if (__builtin_expect(_cr_ok" + tmp + " && " + c_acc + " >= 0LL && (__int128)" + c_acc + " + (__int128)_cr_rem" + tmp + " * ((__int128)_cr_inv" + tmp + " + (__int128)" + str(mod_max) + "LL) <= (__int128)9223372036854775807LL, 1)) {
+")
+            self.w(pad + "#else
+")
+            self.w(pad + "    if (__builtin_expect(_cr_ok" + tmp + " && " + c_acc + " >= 0LL && _cr_rem" + tmp + " > 0ULL && ((unsigned long long)_cr_inv" + tmp + " + (unsigned long long)" + str(mod_max) + "ULL) <= ((unsigned long long)(9223372036854775807LL - " + c_acc + ")) / _cr_rem" + tmp + ", 1)) {
+")
+            self.w(pad + "#endif
+")
+        else:
+            self.w(pad + "    if (__builtin_expect(_cr_ok" + tmp + ", 1)) {
+")
+        mi = 0
+        while mi < mods.len:
+            mut mv_s = str(mods.get(mi))
+            self.w(pad + "      long long _cm" + tmp + "_" + str(mi) + " = (long long)((unsigned long long)" + c_i + " % " + mv_s + "ULL);
+")
+            mi = mi + 1
+        self.w(pad + "      unsigned long long _a0" + tmp + " = (unsigned long long)" + c_acc + ", _a1" + tmp + " = 0ULL;
+")
+        self.w(pad + "      while (" + c_i + " < _cr_bnd" + tmp + " - 1LL) {
+")
+        mut sum0 = "(unsigned long long)_cr_inv" + tmp
+        mut sum1 = "(unsigned long long)_cr_inv" + tmp
+        mi = 0
+        while mi < mods.len:
+            mut mv = mods.get(mi)
+            mut mv_m1 = str(mv - 1)
+            mut cmv = "_cm" + tmp + "_" + str(mi)
+            mut c0 = "_c0" + tmp + "_" + str(mi)
+            mut c1 = "_c1" + tmp + "_" + str(mi)
+            self.w(pad + "        long long " + c0 + " = " + cmv + ";
+")
+            self.w(pad + "        long long " + c1 + " = (" + c0 + " == " + mv_m1 + "LL ? 0LL : " + c0 + " + 1LL);
+")
+            self.w(pad + "        " + cmv + " = (" + c1 + " == " + mv_m1 + "LL ? 0LL : " + c1 + " + 1LL);
+")
+            sum0 = sum0 + " + (unsigned long long)" + c0
+            sum1 = sum1 + " + (unsigned long long)" + c1
+            mi = mi + 1
+        self.w(pad + "        _a0" + tmp + " += " + sum0 + ";
+")
+        self.w(pad + "        _a1" + tmp + " += " + sum1 + ";
+")
+        self.w(pad + "        " + c_i + " += 2LL;
+")
+        self.w(pad + "      }
+")
+        self.w(pad + "      " + c_acc + " = (long long)(_a0" + tmp + " + _a1" + tmp + ");
+")
+        self.w(pad + "      if (" + c_i + " < _cr_bnd" + tmp + ") {
+")
+        mut sumt = "(unsigned long long)_cr_inv" + tmp
+        mi = 0
+        while mi < mods.len:
+            sumt = sumt + " + (unsigned long long)_cm" + tmp + "_" + str(mi)
+            mi = mi + 1
+        self.w(pad + "        " + c_acc + " = (long long)((unsigned long long)" + c_acc + " + (" + sumt + "));
+")
+        self.w(pad + "        " + c_i + " += 1LL;
+")
+        self.w(pad + "      }
+")
+        self.w(pad + "    }
+")
+        self.w(pad + "  }
+")
+        self.w(pad + "  while (" + self.gen_cond_expr(c) + ") {
+")
+        self.gen_block(b, indent + 2)
+        self.w(pad + "  }
+")
+        self.w(pad + "}
+")
+        return true
+
     pub def _sv_clone_env(self, env: Map[str, str]) -> Map[str, str]:
         mut ne: Map[str, str] = Map[str, str].init(0)
         mut ks = env.keys()
@@ -18591,7 +19050,7 @@ pub class CGenerator:
                 # Statement loop: a valued `break` inside has no result target.
                 self.loop_res_stack.push("")
                 self.loop_done_stack.push("")
-                if (not self._try_emit_zero_fill_while(c, b, indent, pad)) and (not self._hl_try_emit_while(c, b, indent, pad)):
+                if (not self._try_emit_zero_fill_while(c, b, indent, pad)) and (not self._hl_try_emit_while(c, b, indent, pad)) and (not self._cr_try_emit_while(c, b, indent, pad)):
                     self.w(pad + "while (" + self.gen_cond_expr(c) + ") {\n")
                     self.gen_block(b, indent + 1)
                     self.w(pad + "}\n")
