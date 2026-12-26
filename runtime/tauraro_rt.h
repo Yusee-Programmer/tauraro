@@ -915,8 +915,9 @@ static size_t _tr_pt_find(const void* p, void** base_out) {
 #ifdef _TR_FL
 #define _TR_FL_NCLS   17u              /* classes 2..16: chunk sizes 32..256 */
 #define _TR_FL_MAXREQ 248u             /* largest request served (chunk 256) */
-#define _TR_FL_BUDGET 32768u           /* bytes cached per class per thread (~0.5 MiB/thread max) */
-typedef struct { void* head[_TR_FL_NCLS]; unsigned n[_TR_FL_NCLS]; int state; } _TrFl;  /* state: 0 new, 1 on, 2 off */
+#define _TR_FL_BUDGET       8388608u   /* bytes cached per class per thread */
+#define _TR_FL_TOTAL_BUDGET 16777216u  /* total bytes cached across all classes per thread */
+typedef struct { void* head[_TR_FL_NCLS]; unsigned n[_TR_FL_NCLS]; size_t total; int state; } _TrFl;  /* state: 0 new, 1 on, 2 off */
 static __thread _TrFl _tr_fl_tls;
 static pthread_key_t _tr_fl_key;
 static pthread_once_t _tr_fl_once = PTHREAD_ONCE_INIT;
@@ -927,6 +928,7 @@ static void _tr_fl_flush(_TrFl* f) {
         while (p) { void* nx = *(void**)p; free(p); p = nx; }
         f->head[c] = 0; f->n[c] = 0;
     }
+    f->total = 0;
 }
 static void _tr_fl_thread_exit(void* f) { if (f) _tr_fl_flush((_TrFl*)f); }
 static void _tr_fl_atexit(void) { _tr_fl_flush(&_tr_fl_tls); }
@@ -948,8 +950,9 @@ static inline int _tr_fl_put(void* p) {
     if (c < 2 || c >= _TR_FL_NCLS) return 0;     /* < 24 usable bytes (never on glibc): no room / never requested */
     _TrFl* f = &_tr_fl_tls;
     if (__builtin_expect(f->state != 1, 0) && !_tr_fl_start(f)) return 0;
-    if (f->n[c] * (c << 4) >= _TR_FL_BUDGET) return 0;
-    *(void**)p = f->head[c]; f->head[c] = p; f->n[c]++;
+    size_t csz = c << 4;
+    if (f->n[c] * csz >= _TR_FL_BUDGET || f->total + csz > _TR_FL_TOTAL_BUDGET) return 0;
+    *(void**)p = f->head[c]; f->head[c] = p; f->n[c]++; f->total += csz;
     return 1;
 }
 static inline void* _tr_fl_get(size_t n) {
@@ -957,7 +960,7 @@ static inline void* _tr_fl_get(size_t n) {
     unsigned c = _tr_fl_req_cls(n);
     _TrFl* f = &_tr_fl_tls;
     void* p = f->head[c];
-    if (p) { f->head[c] = *(void**)p; f->n[c]--; }
+    if (p) { f->head[c] = *(void**)p; f->n[c]--; f->total -= ((size_t)c << 4); }
     return p;
 }
 static inline void _tr_rz_free(void* p) { if (!_tr_fl_put(p)) free(p); }
@@ -7674,6 +7677,28 @@ static inline TrStr _tr_strx_concatv(TrStr a, TrStr b) {
     if (lb) memcpy(r.data+la, b.data, lb);
     return r;
 }
+/* Same as _tr_strx_concatv, but the caller promises that `a` is a FRESH temporary it releases right
+ * after this call and never reads again (codegen emits it only for owned operands). When `a` is still
+ * uniquely owned and its block has room, the result is built in `a`'s block; the result carries its own
+ * reference so the caller's release of `a` leaves exactly one. */
+static inline TrStr _tr_strx_concatv_fresh(TrStr a, TrStr b) {
+    size_t la = a.data ? a.len : 0, lb = b.data ? b.len : 0;
+#ifdef _TR_FL
+    /* Reuse: a uniquely owned left operand (a temporary such as int->str) whose block has room for
+     * the result takes the right operand in place instead of allocating a new string. The result
+     * gets its own reference, so a caller that releases the temporary afterwards leaves one. */
+    if (a.rc && lb && a.data && _TR_RC_LOAD((size_t*)a.rc) == 1 && !(b.data && b.data >= a.data && b.data <= a.data + la)) {
+        if (malloc_usable_size(a.data) >= la + lb + 1) {
+            memcpy(a.data + la, b.data, lb);
+            a.data[la + lb] = '\0';
+            a.len = la + lb;
+            _TR_RC_INC((size_t*)a.rc);
+            return a;
+        }
+    }
+#endif
+    return _tr_strx_concatv(a, b);
+}
 static char* _tr_str_upper(const char* s) {
     if (!s) return _tr_empty_heap_str();
     char* r=(char*)TAURARO_ALLOC(strlen(s)+1);
@@ -7738,7 +7763,19 @@ static char* _tr_str_replace(const char* s, const char* old, const char* nw) {
     }
     *dst='\0'; return r;
 }
-_TR_XLINK char* _tr_int_to_str(long long n)   { char* b=(char*)TAURARO_ALLOC(32); snprintf(b,32,"%lld",n); return b; }
+/* Decimal conversion without printf: writes the digits of n into b (capacity >= 21) and returns the length. */
+static inline int _tr_i64_digits(long long n, char* b) {
+    char t[24]; int k = 0, w = 0;
+    unsigned long long u = n < 0 ? 0ull - (unsigned long long)n : (unsigned long long)n;
+    do { t[k++] = (char)('0' + (int)(u % 10)); u /= 10; } while (u);
+    if (n < 0) b[w++] = '-';
+    while (k) b[w++] = t[--k];
+    b[w] = '\0';
+    return w;
+}
+/* Fresh 32-byte buffer holding the decimal form of n (caller owns it). Goes through the small-block
+ * reuse cache like other short-lived runtime buffers. */
+_TR_XLINK char* _tr_int_to_str(long long n)   { char* b=(char*)_tr_rz_alloc(32); if (!b) { _TR_OOM_ABORT(); } _tr_i64_digits(n, b); return b; }
 _TR_XLINK char* _tr_uint_to_str(unsigned long long n) { char* b=(char*)TAURARO_ALLOC(32); snprintf(b,32,"%llu",n); return b; }
 /* Thousands grouping for f"{n:,d}": 1234567 -> "1,234,567" (fresh heap C string). */
 static char* _tr_i64_grouped(long long v) {

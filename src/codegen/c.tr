@@ -8250,9 +8250,9 @@ pub class CGenerator:
             mut l_owned = ls_was_wrap or (ls.starts_with("_tr_str_wrap(") and ls.ends_with(")")) or self._is_fresh_str_expr(l)
             mut r_owned = (rs.starts_with("_tr_str_wrap(") and rs.ends_with(")")) or self._is_fresh_str_expr(r)
             if l_owned and r_owned:
-                return "({ TrStr _tr_cl = (" + ls + "); TrStr _tr_cr = (" + rs + "); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })"
+                return "({ TrStr _tr_cl = (" + ls + "); TrStr _tr_cr = (" + rs + "); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })"
             elif l_owned:
-                return "({ TrStr _tr_cl = (" + ls + "); TrStr _tr_cres = _tr_strx_concatv(_tr_cl, (" + rs + ")); _tr_str_release(_tr_cl); _tr_cres; })"
+                return "({ TrStr _tr_cl = (" + ls + "); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (" + rs + ")); _tr_str_release(_tr_cl); _tr_cres; })"
             elif r_owned:
                 return "({ TrStr _tr_cr = (" + rs + "); TrStr _tr_cres = _tr_strx_concatv((" + ls + "), _tr_cr); _tr_str_release(_tr_cr); _tr_cres; })"
             return "_tr_strx_concatv((" + ls + "), (" + rs + "))"
