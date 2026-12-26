@@ -1746,6 +1746,113 @@ pub class CGenerator:
 ")
         return true
 
+    pub def _zf_is_zero(self, e: Pointer[HirExpr], elem_cty: str) -> bool:
+        if e as usize == 0 as usize: return false
+        match e.read():
+            case HirExpr.ELitBool(bv, _):
+                return (not bv) and elem_cty == "_Bool"
+            case HirExpr.ELitInt(iv, _):
+                return iv == 0 and (elem_cty == "long long" or elem_cty == "int")
+            case HirExpr.ELitFloat(fv, _):
+                return fv == 0.0 and (elem_cty == "double" or elem_cty == "float")
+            case _: return false
+
+    pub def _try_emit_zero_fill_while(self, c: Pointer[HirExpr], b: HirBlock, indent: int, pad: str) -> bool:
+        if self.hoisted_list_depth > 0 or self.in_gpu_block > 0 or self.closure_env_var != "": return false
+        if _is_invalid_ptr(b.stmts as usize): return false
+        # Match header: k < M or k <= M (k, M non-global scalar ints)
+        mut kv = ""
+        mut mv = ""
+        mut is_le = false
+        match c.read():
+            case HirExpr.EBinOp(op, wl, wr, _):
+                if op != "<" and op != "<=": return false
+                is_le = (op == "<=")
+                match wl.read():
+                    case HirExpr.EIdent(ln, lty, _):
+                        if self._bi_is_i64(lty) and (not self.global_vars.contains(ln)): kv = ln
+                    case _: return false
+                match wr.read():
+                    case HirExpr.EIdent(rn, rty, _):
+                        if self._bi_is_i64(rty) and (not self.global_vars.contains(rn)): mv = rn
+                    case _: return false
+            case _: return false
+        if kv == "" or mv == "" or kv == mv: return false
+        # Body must have exactly 2 non-marker statements: list.push/append(ZERO) and k = k + 1
+        mut idx0 = -1
+        mut idx1 = -1
+        mut si = 0
+        while si < b.stmts.len:
+            match b.stmts.get(si).read():
+                case HirStmt.SLineMarker(_): pass
+                case HirStmt.SPass: pass
+                case _:
+                    if idx0 < 0: idx0 = si
+                    elif idx1 < 0: idx1 = si
+                    else: return false
+            si = si + 1
+        if idx0 < 0 or idx1 < 0: return false
+        mut list_nm = ""
+        mut elem_cty = ""
+        match b.stmts.get(idx0).read():
+            case HirStmt.SExpr(ex):
+                match ex.read():
+                    case HirExpr.EMethodCall(obj, mnm, args, _):
+                        if (mnm == "push" or mnm == "append") and args.len == 1:
+                            match obj.read():
+                                case HirExpr.EIdent(onm, oty, _):
+                                    mut ect = self._hl_list_elem_c_ty(oty)
+                                    if ect != "" and (not self.global_vars.contains(onm)) and onm != kv and onm != mv:
+                                        if self._zf_is_zero(args.get(0), ect):
+                                            list_nm = onm
+                                            elem_cty = ect
+                                case _: pass
+                    case _: pass
+            case _: pass
+        if list_nm == "": return false
+        mut step_ok = false
+        match b.stmts.get(idx1).read():
+            case HirStmt.SAssign(tgt, val):
+                match tgt.read():
+                    case HirExpr.EIdent(tnm, _, _):
+                        if tnm == kv and self._hl_is_step_plus1(kv, val):
+                            step_ok = true
+                    case _: pass
+            case _: pass
+        if not step_ok: return false
+        mut add_one = ""
+        if is_le: add_one = " + 1"
+        mut zfn = "_zf" + self.next_temp()
+        mut cond_s = self.gen_cond_expr(c)
+        self.w(pad + "if (" + list_nm + "->len == 0 && (long long)(" + kv + ") == 0 && (long long)(" + mv + ") >= 0 && (long long)(" + mv + ") <= 1000000000LL) {
+")
+        self.w(pad + "    size_t " + zfn + " = (size_t)(" + mv + ")" + add_one + ";
+")
+        self.w(pad + "    if (" + zfn + " > 0) {
+")
+        self.w(pad + "        if (" + list_nm + "->data) free(" + list_nm + "->data);
+")
+        self.w(pad + "        " + list_nm + "->data = (" + elem_cty + "*)calloc(" + zfn + ", sizeof(" + elem_cty + "));
+")
+        self.w(pad + "        " + list_nm + "->capacity = " + zfn + ";
+")
+        self.w(pad + "        " + list_nm + "->len = " + zfn + ";
+")
+        self.w(pad + "    }
+")
+        self.w(pad + "    " + kv + " = (long long)" + zfn + ";
+")
+        self.w(pad + "} else {
+")
+        self.w(pad + "    while (" + cond_s + ") {
+")
+        self.gen_block(b, indent + 2)
+        self.w(pad + "    }
+")
+        self.w(pad + "}
+")
+        return true
+
     pub def _bi_is_i64(self, ty: AstType) -> bool:
         mut tn = self.resolve_generic_prim(ty.name)
         return tn == "i64" or tn == "int"
@@ -18394,7 +18501,7 @@ pub class CGenerator:
                 # Statement loop: a valued `break` inside has no result target.
                 self.loop_res_stack.push("")
                 self.loop_done_stack.push("")
-                if not self._hl_try_emit_while(c, b, indent, pad):
+                if (not self._try_emit_zero_fill_while(c, b, indent, pad)) and (not self._hl_try_emit_while(c, b, indent, pad)):
                     self.w(pad + "while (" + self.gen_cond_expr(c) + ") {\n")
                     self.gen_block(b, indent + 1)
                     self.w(pad + "}\n")
