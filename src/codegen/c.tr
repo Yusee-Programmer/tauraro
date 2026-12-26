@@ -342,6 +342,14 @@ pub class CGenerator:
     pub debug_meta: Map[str, bool]   # classes with a forward-declared _trmeta_T (alloc sites use _tr_obj_alloc_reg)
     pub cyclic_types: Map[str, bool] # OC-MIR Stage 6: Tarjan SCC cyclic types (TR_TI_CYCLIC)
     pub cyclic_done: bool            # true once compute_cyclic_types has run
+    pub sa_callees: Map[str, str]    # stack-allocation companions: eligible factory -> its constructed local
+    pub sa_done: bool
+    pub sa_stack_locals: Map[str, bool]  # locals of the current function placed in caller stack storage
+    pub sa_cur_body: HirBlock
+    pub sa_have_body: bool
+    pub sa_fn_start: int
+    pub sa_why: str
+    pub sa_emitted: Map[str, bool]
     pub enum_traceable: Map[str, bool] # enums with a generated _trtrace_enum_<E> helper
     pub no_elide: bool           # --no-elide: force pure ARC (drop ALL proven-borrow elision) — the differential-soundness oracle baseline
     pub ub_oracle: bool          # --debug / --ub-oracle: check every elided borrow's source at each read of the borrower (THM-ELISION at run time)
@@ -508,6 +516,12 @@ pub class CGenerator:
         g.debug_meta = Map[str, bool].init(16)
         g.cyclic_types = Map[str, bool].init(16)
         g.cyclic_done = false
+        g.sa_callees = Map[str, str].init(16)
+        g.sa_done = false
+        g.sa_stack_locals = Map[str, bool].init(8)
+        g.sa_have_body = false
+        g.sa_emitted = Map[str, bool].init(8)
+        g.sa_fn_start = 0
         g.enum_traceable = Map[str, bool].init(16)
         g.cur_fn_is_lib = false
         g.tier_define = ""
@@ -1131,6 +1145,9 @@ pub class CGenerator:
     pub def gen_func_body_of(self, f: HirFunction):
         mut saved_fk = self.cur_fn_key
         self.cur_fn_key = f.class_name + "." + f.name
+        self.sa_cur_body = f.body
+        self.sa_have_body = true
+        self.sa_stack_locals = Map[str, bool].init(8)
         mut saved = self.cur_fn_is_lib
         mut saved_ret = self.cur_ret_c_type
         mut saved_main = self.cur_is_main
@@ -2268,6 +2285,7 @@ pub class CGenerator:
         self.w(sig + " {\n")
         self.gen_func_body_of(f)
         self.w("}\n\n")
+        self._sa_after_fn(f, self.sa_fn_start)
         self.cur_class = old_class
         self.cur_func = old_func
         self.cur_throws_ty = old_throws
@@ -2905,6 +2923,7 @@ pub class CGenerator:
         self.gen_func_body_of(f)
         self.cur_self_is_ptr = old_self_is_ptr
         self.w("}\n\n")
+        self._sa_after_fn(f, self.sa_fn_start)
         self.cur_class = old_class
         self.cur_func = old_func
         self.cur_throws_ty = old_throws
@@ -3878,6 +3897,350 @@ pub class CGenerator:
         if _is_c_lang_keyword(n): return "_tr_fn_" + n
         if libc_fn_names().contains(" " + n + " "): return "_tr_fn_" + n
         return n
+
+    # -- Stack allocation of non-escaping heap-class instances -------------------------------
+    # A free function whose every `return` hands back a plain heap-class instance it created itself
+    # (and never stored anywhere) gets a companion `<f>__tr_at(T* _tr_out, ...)` that constructs the
+    # instance in caller-provided storage. A caller that binds the result to a local which never
+    # escapes its frame (only field reads/writes, never stored, passed, returned or captured) passes
+    # the address of a stack slot and skips the heap allocation and the release. Restricted to classes
+    # whose fields are all scalars, so the instance owns nothing and its drop glue is a no-op.
+    pub def _sa_scalar_class(self, cn: str) -> bool:
+        if not self.classes.contains(cn): return false
+        if not self.is_heap_class_tn(cn): return false
+        if self.value_types.contains(cn): return false
+        if self.cyclic_types.contains(cn): return false
+        mut c = self.classes.get(cn)
+        if c.generics.len > 0 or c.base_classes.len > 0: return false
+        if self.has_method(cn, "__del__") or self.has_method(cn, "free"): return false
+        mut i = 0
+        while i < c.fields.len:
+            mut tn = self.resolve_generic_prim(c.fields.get(i).ty.name)
+            mut ok = tn == "int" or tn == "i64" or tn == "i32" or tn == "i16" or tn == "i8" or tn == "u64" or tn == "u32" or tn == "u16" or tn == "u8" or tn == "float" or tn == "f64" or tn == "f32" or tn == "bool" or tn == "char" or tn == "usize" or tn == "isize"
+            if not ok: return false
+            i = i + 1
+        return true
+
+    # Count uses of identifier `nm` in an expression, and uses that are NOT a plain field access base
+    # `nm.field` (or a read of such). `bad` accumulates escaping uses.
+    pub def _sa_expr_escape(self, e: Pointer[HirExpr], nm: str) -> bool:
+        if e as usize == 0 as usize: return false
+        match e.read():
+            case HirExpr.EIdent(n, _, _):
+                return n == nm
+            case HirExpr.EPropAccess(obj, _, _):
+                match obj.read():
+                    case HirExpr.EIdent(n, _, _):
+                        if n == nm: return false
+                    case _:
+                        pass
+                return self._sa_expr_escape(obj, nm)
+            case HirExpr.EBinOp(_, l, r, _):
+                return self._sa_expr_escape(l, nm) or self._sa_expr_escape(r, nm)
+            case HirExpr.EUnaryOp(_, x, _):
+                return self._sa_expr_escape(x, nm)
+            case HirExpr.ECall(c, args, _):
+                if self._sa_expr_escape(c, nm): return true
+                mut i = 0
+                while i < args.len:
+                    if self._sa_expr_escape(args.get(i), nm): return true
+                    i = i + 1
+                return false
+            case HirExpr.EMethodCall(o, _, args, _):
+                if self._sa_expr_escape(o, nm): return true
+                mut i = 0
+                while i < args.len:
+                    if self._sa_expr_escape(args.get(i), nm): return true
+                    i = i + 1
+                return false
+            case HirExpr.EIndex(o, k, _):
+                return self._sa_expr_escape(o, nm) or self._sa_expr_escape(k, nm)
+            case HirExpr.ECast(x, _):
+                return self._sa_expr_escape(x, nm)
+            case HirExpr.EIfElse(c, a, b, _):
+                return self._sa_expr_escape(c, nm) or self._sa_expr_escape(a, nm) or self._sa_expr_escape(b, nm)
+            case _:
+                # Any other expression form (closures, literals containers, f-strings, try, ...): be
+                # conservative only if it mentions the name; unknown forms are treated as escaping when
+                # they contain it. We cannot walk them all, so check a textual proxy is impossible here;
+                # treat containers as escaping if they reference nm through known children.
+                return self._sa_expr_other(e, nm)
+        return false
+
+    pub def _sa_expr_other(self, e: Pointer[HirExpr], nm: str) -> bool:
+        match e.read():
+            case HirExpr.ELitInt(_, _): return false
+            case HirExpr.ELitFloat(_, _): return false
+            case HirExpr.ELitStr(_, _, _): return false
+            case HirExpr.ELitChar(_, _): return false
+            case HirExpr.ELitBool(_, _): return false
+            case HirExpr.ELitNone(_): return false
+            case _:
+                return true
+        return true
+
+    # Statement walk: escaping use of local `nm`. `is_def` lets: the defining let of nm is fine.
+    pub def _sa_stmt_escape(self, s: Pointer[HirStmt], nm: str) -> bool:
+        if s as usize == 0 as usize: return false
+        match s.read():
+            case HirStmt.SLineMarker(_):
+                return false
+            case HirStmt.SAutoDrop(_, _):
+                return false
+            case HirStmt.SLet(n, _, _, _, _, _, v):
+                if n == nm:
+                    # redefinition / defining binding: the initializer must not mention nm
+                    return self._sa_expr_escape(v, nm)
+                return self._sa_expr_escape(v, nm)
+            case HirStmt.SAssign(t, v):
+                match t.read():
+                    case HirExpr.EPropAccess(obj, _, _):
+                        match obj.read():
+                            case HirExpr.EIdent(n, _, _):
+                                if n == nm: return self._sa_expr_escape(v, nm)
+                            case _:
+                                pass
+                    case HirExpr.EIdent(n, _, _):
+                        if n == nm: return true
+                    case _:
+                        pass
+                return self._sa_expr_escape(t, nm) or self._sa_expr_escape(v, nm)
+            case HirStmt.SExpr(x):
+                return self._sa_expr_escape(x, nm)
+            case HirStmt.SReturn(x):
+                return self._sa_expr_escape(x, nm)
+            case HirStmt.SIf(c, a, b):
+                return self._sa_expr_escape(c, nm) or self._sa_block_escape(a, nm) or self._sa_block_escape(b, nm)
+            case HirStmt.SWhile(c, b):
+                return self._sa_expr_escape(c, nm) or self._sa_block_escape(b, nm)
+            case _:
+                return true
+        return false
+
+    pub def _sa_count_defs_block(self, b: HirBlock, nm: str) -> int:
+        mut cnt = 0
+        mut i = 0
+        while i < b.stmts.len:
+            cnt = cnt + self._sa_count_defs_stmt(b.stmts.get(i), nm)
+            i = i + 1
+        return cnt
+
+    pub def _sa_count_defs_stmt(self, s: Pointer[HirStmt], nm: str) -> int:
+        if s as usize == 0 as usize: return 0
+        match s.read():
+            case HirStmt.SLet(n, _, _, _, _, _, _):
+                if n == nm: return 1
+                return 0
+            case HirStmt.SIf(_, a, b):
+                return self._sa_count_defs_block(a, nm) + self._sa_count_defs_block(b, nm)
+            case HirStmt.SWhile(_, b):
+                return self._sa_count_defs_block(b, nm)
+            case _:
+                return 0
+        return 0
+
+    pub def _sa_block_escape(self, b: HirBlock, nm: str) -> bool:
+        mut i = 0
+        while i < b.stmts.len:
+            if self._sa_stmt_escape(b.stmts.get(i), nm): return true
+            i = i + 1
+        return false
+
+    # The callee side. Returns the constructed local's name if `f` is eligible, "" otherwise.
+    pub sa_cand: str
+    pub sa_bad: bool
+    pub sa_returns: int
+    pub sa_ctor_class: str
+
+    pub def _sa_is_ctor(self, v: Pointer[HirExpr], cn: str) -> bool:
+        if v as usize == 0 as usize: return false
+        match v.read():
+            case HirExpr.ECall(c, args, _):
+                if args.len != 0: return false
+                match c.read():
+                    case HirExpr.EIdent(n, _, _):
+                        return n == cn
+                    case _:
+                        return false
+            case _:
+                return false
+        return false
+
+    pub def _sa_callee_block(self, b: HirBlock, nm_unused: str):
+        mut i = 0
+        while i < b.stmts.len:
+            self._sa_callee_stmt(b.stmts.get(i))
+            i = i + 1
+
+    pub def _sa_callee_stmt(self, s: Pointer[HirStmt]):
+        if s as usize == 0 as usize: return
+        match s.read():
+            case HirStmt.SLineMarker(_):
+                pass
+            case HirStmt.SAutoDrop(dn, _):
+                if dn == self.sa_cand: self.sa_bad = true
+            case HirStmt.SLet(n, _, _, _, _, ty, v):
+                if self.sa_cand == "" and self._sa_is_ctor(v, self.sa_ctor_class):
+                    self.sa_cand = n
+                elif self._sa_expr_escape(v, self.sa_cand) and self.sa_cand != "":
+                    self.sa_bad = true
+                if n == self.sa_cand and self.sa_cand != "" and not self._sa_is_ctor(v, self.sa_ctor_class):
+                    self.sa_bad = true
+            case HirStmt.SAssign(t, v):
+                mut field_of_cand = false
+                match t.read():
+                    case HirExpr.EPropAccess(obj, _, _):
+                        match obj.read():
+                            case HirExpr.EIdent(n, _, _):
+                                if n == self.sa_cand and self.sa_cand != "": field_of_cand = true
+                            case _:
+                                pass
+                    case HirExpr.EIdent(n, _, _):
+                        if n == self.sa_cand and self.sa_cand != "": self.sa_bad = true
+                    case _:
+                        pass
+                if not field_of_cand and self.sa_cand != "" and self._sa_expr_escape(t, self.sa_cand): self.sa_bad = true
+                if self.sa_cand != "" and self._sa_expr_escape(v, self.sa_cand): self.sa_bad = true
+            case HirStmt.SReturn(x):
+                self.sa_returns = self.sa_returns + 1
+                mut ok = false
+                if x as usize != 0 as usize and self.sa_cand != "":
+                    match x.read():
+                        case HirExpr.EIdent(n, _, _):
+                            if n == self.sa_cand: ok = true
+                        case _:
+                            pass
+                if not ok: self.sa_bad = true
+            case HirStmt.SIf(c, a, b):
+                if self.sa_cand != "" and self._sa_expr_escape(c, self.sa_cand): self.sa_bad = true
+                self._sa_callee_block(a, "")
+                self._sa_callee_block(b, "")
+            case _:
+                self.sa_bad = true
+
+    pub def _sa_eligible_callee(self, f: HirFunction) -> str:
+        if f.class_name != "" or f.generics.len > 0 or f.is_extern or f.is_async or f.is_export: return ""
+        if f.throws_ty.name != "": return ""
+        if f.name == "main": return ""
+        mut cn = self.resolve_generic_tyname(f.ret_ty.name)
+        if not self._sa_scalar_class(cn): return ""
+        mut pi = 0
+        while pi < f.params.len:
+            pi = pi + 1
+        self.sa_cand = ""
+        self.sa_bad = false
+        self.sa_returns = 0
+        self.sa_ctor_class = cn
+        self._sa_callee_block(f.body, "")
+        if self.sa_bad or self.sa_cand == "" or self.sa_returns == 0: return ""
+        # the constructed local must be declared with the class type (or inferred)
+        return self.sa_cand
+
+    pub def _sa_count(self, hay: str, needle: str) -> int:
+        mut n = 0
+        mut pos = 0
+        while true:
+            mut k = hay.slice(pos, hay.len()).find(needle)
+            if k < 0: return n
+            n = n + 1
+            pos = pos + k + needle.len()
+            if pos >= hay.len(): return n
+        return n
+
+    pub def _sa_at_sig(self, f: HirFunction) -> str:
+        mut cn = self.resolve_generic_tyname(f.ret_ty.name)
+        mut sig = cn + "* " + self.fn_cname(f.name) + "__tr_at(" + cn + "* _tr_out"
+        mut i = 0
+        while i < f.params.len:
+            mut p = f.params.get(i)
+            if p.name != "self":
+                sig = sig + ", " + self.type_to_c(p.ty) + " " + _safe_c_varname(p.name)
+            i = i + 1
+        return sig + ")"
+
+    pub def _sa_emit_companion(self, f: HirFunction, body: str):
+        mut cn = self.resolve_generic_tyname(f.ret_ty.name)
+        mut a1 = "((" + cn + "*)_tr_obj_alloc(sizeof(" + cn + ")))"
+        mut a2 = "((" + cn + "*)_tr_obj_alloc_reg(sizeof(" + cn + "), &_trmeta_" + cn + "))"
+        if self.sa_emitted.contains(f.name): return
+        mut hits = self._sa_count(body, a1) + self._sa_count(body, a2)
+        if hits != 1:
+            mut sig0 = self._sa_at_sig(f)
+            mut args = ""
+            mut ai = 0
+            mut first = true
+            while ai < f.params.len:
+                mut pp = f.params.get(ai)
+                if pp.name != "self":
+                    if not first: args = args + ", "
+                    args = args + _safe_c_varname(pp.name)
+                    first = false
+                ai = ai + 1
+            self.w(sig0 + " {\n    " + cn + "* _tr_sa_t = " + self.fn_cname(f.name) + "(" + args + ");\n    if (_tr_sa_t) { memcpy(_tr_out, _tr_sa_t, sizeof(" + cn + ")); _tr_obj_release(_tr_sa_t, " + self.obj_drop_fn(cn) + "); }\n    _tr_out->__rc = 1;\n    return _tr_out;\n}\n\n")
+            self.sa_emitted.insert(f.name, true)
+            return
+        mut repl = "({ " + cn + "* _tr_sa = _tr_out; memset(_tr_sa, 0, sizeof(" + cn + ")); _tr_sa->__rc = 1; _tr_sa; })"
+        mut nb = body.replace(a1, repl).replace(a2, repl)
+        mut sig = self._sa_at_sig(f)
+        mut head = self.gen_func_sig(f, f.class_name) + " {"
+        # body text starts after the signature line; rebuild from the signature
+        mut brace = nb.find("{\n")
+        if brace < 0: return
+        mut rest = nb.slice(brace, nb.len())
+        self.w(sig + " " + rest)
+        self.sa_emitted.insert(f.name, true)
+
+    pub def _sa_scan(self, prog: HirProgram):
+        if self.sa_done: return
+        self.sa_done = true
+        mut i = 0
+        while i < prog.functions.len:
+            mut f = prog.functions.get(i)
+            if f.class_name == "":
+                mut cand = self._sa_eligible_callee(f)
+                if cand != "": self.sa_callees.insert(f.name, cand)
+            i = i + 1
+
+    pub def _sa_after_fn(self, f: HirFunction, start: int):
+        if f.class_name != "" or not self.sa_callees.contains(f.name): return
+        mut all = self.buf.to_string().as_str()
+        if start < 0 or start >= all.len(): return
+        mut body = all.slice(start, all.len())
+        self._sa_emit_companion(f, body)
+
+    pub def _sa_caller_ok(self, n: str, ty: AstType, v: Pointer[HirExpr]) -> str:
+        self.sa_why = "start"
+        if v as usize == 0 as usize or not self.sa_have_body: self.sa_why = "nobody"
+        if v as usize == 0 as usize or not self.sa_have_body: return ""
+        if self.closure_env_var != "": self.sa_why = "closure"
+        if self.closure_env_var != "": return ""
+        mut cn = self.resolve_generic_tyname(ty.name)
+        if cn == "" or cn == "void": cn = self.resolve_generic_tyname(hir_expr_type(v).name)
+        if not self._sa_scalar_class(cn): self.sa_why = "notscalar " + cn
+        if not self._sa_scalar_class(cn): return ""
+        mut callee = ""
+        match v.read():
+            case HirExpr.ECall(c, args, _):
+                match c.read():
+                    case HirExpr.EIdent(fn, _, _):
+                        callee = fn
+                    case _:
+                        return ""
+                mut ai = 0
+                while ai < args.len:
+                    if self._sa_expr_escape(args.get(ai), n): self.sa_why = "argescape"
+                    if self._sa_expr_escape(args.get(ai), n): return ""
+                    ai = ai + 1
+            case _:
+                self.sa_why = "notcall"
+                return ""
+        if callee == "" or not self.sa_callees.contains(callee): self.sa_why = "nocallee " + callee
+        if callee == "" or not self.sa_callees.contains(callee): return ""
+        if self._sa_count_defs_block(self.sa_cur_body, n) != 1: self.sa_why = "redef"
+        if self._sa_count_defs_block(self.sa_cur_body, n) != 1: return ""
+        if self._sa_block_escape(self.sa_cur_body, n): self.sa_why = "escape"
+        if self._sa_block_escape(self.sa_cur_body, n): return ""
+        return callee
 
     pub def gen_func_sig(self, f: HirFunction, class_name: str) -> str:
         mut old_f = self.cur_func
@@ -14862,6 +15225,7 @@ pub class CGenerator:
                             mut _ret_w = self.flush_wraps(self.obj_retain_wrap(e, self.str_retain_wrap(e, ret_s2, true), true), false)
                             self.p_emit_return_with_drops(pad, e, self.iface_wrap_return(e, _ret_w))
             case HirStmt.SLet(n, _, sl_is_mut, is_const, is_shared, ty0, v):
+                mut _sa_callee = ""
                 # Take a handle of the local's own only when the local is dropped at scope exit; an
                 # untracked alias (`w0 = ws[0]`, never dropped) stays a borrow of the slot (it leaked).
                 mut _wdv = v
@@ -15084,6 +15448,12 @@ pub class CGenerator:
                                         if _gw_top >= 0: self.gw_decls.set(_gw_top, self.gw_decls.get(_gw_top) + "__attribute__((cleanup(_tr_rwlbox_cleanup_w))) _TrRWLBox* __g_" + _sn + " = NULL;\n")
                                         self.w(pad + "__g_" + _sn + " = " + self.gen_expr(au_obj) + ";\n")
                             case _: pass
+                    _sa_callee = self._sa_caller_ok(n, ty, v)
+                    if _sa_callee != "":
+                        mut _sa_cn = self.resolve_generic_tyname(ty.name)
+                        if _sa_cn == "" or _sa_cn == "void": _sa_cn = self.resolve_generic_tyname(hir_expr_type(v).name)
+                        self.w(pad + _sa_cn + " _tr_sa_" + _sn + ";\n")
+                        self.sa_stack_locals.insert(n, true)
                     self.w(pad + c_ty + " " + _sn)
                 if v as usize != 0 as usize:
                     if is_shared:
@@ -15306,6 +15676,17 @@ pub class CGenerator:
                                     init_s = self.coll_store_val(v, init_s)
                                 self.coll_owned_locals.insert(n, true)
                         init_s = self.flush_wraps(init_s, false)
+                        if self.sa_stack_locals.contains(n) and _sa_callee != "":
+                            mut _sa_pfx = self.fn_cname(_sa_callee) + "("
+                            if init_s.starts_with(_sa_pfx) and init_s.ends_with(")"):
+                                mut _sa_args = init_s.slice(_sa_pfx.len(), init_s.len())
+                                if _sa_args == ")": init_s = self.fn_cname(_sa_callee) + "__tr_at(&_tr_sa_" + _sn + ")"
+                                else: init_s = self.fn_cname(_sa_callee) + "__tr_at(&_tr_sa_" + _sn + ", " + _sa_args
+                            else:
+                                # Unexpected wrapper around callee: copy into stack slot safely and release temp
+                                mut _sa_fcn = self.resolve_generic_tyname(ty.name)
+                                if _sa_fcn == "" or _sa_fcn == "void": _sa_fcn = self.resolve_generic_tyname(hir_expr_type(v).name)
+                                init_s = "({ " + _sa_fcn + "* _tr_sat = " + init_s + "; if (_tr_sat) { memcpy(&_tr_sa_" + _sn + ", _tr_sat, sizeof(*_tr_sat)); _tr_obj_release(_tr_sat, " + self.obj_drop_fn(_sa_fcn) + "); } _tr_sa_" + _sn + ".__rc = 1; &_tr_sa_" + _sn + "; })" 
                         self.w(" = " + init_s + ";\n")
                         if _ubo_k != "" and self.closure_env_var == "": self.w(self.ubo_snapshot(n, _ubo_k, pad))
                         if self.cur_perceus_active and self.closure_env_var == "" and not n.starts_with("__") and not self.cur_perceus_fn.borrowed_params.has(n) and not self.cur_perceus_fn.raii_pinned.has(n):
@@ -16548,6 +16929,7 @@ pub class CGenerator:
             case HirStmt.SChanSelect(cs_arms):
                 self.gen_chan_select(cs_arms, indent)
             case HirStmt.SAutoDrop(adn, adc_in):
+                if self.sa_stack_locals.contains(adn): return
                 # "#reb": the release of an owning Option local's old payload on a rebind; the local stays live
                 if self.cur_perceus_active and not adc_in.ends_with("#reb"): self.p_mark_dropped(adn)
                 # a bare `Dict` whose values sema proved to be str boxes it owns (_bare_str_dicts)
@@ -17533,7 +17915,7 @@ pub class CGenerator:
             if self.cur_perceus_active and self.closure_env_var == "":
                 match cur_st.read():
                     case HirStmt.SLet(pcl_n, _, _, _, _, _, _):
-                        self.p_register_class_local(b, pcl_n)
+                        if not self.sa_stack_locals.contains(pcl_n): self.p_register_class_local(b, pcl_n)
                         self.p_register_str_local(b, pcl_n)
                         self.p_register_opt_local(b, pcl_n)
                     case _: pass
@@ -18580,6 +18962,7 @@ pub class CGenerator:
 
     pub def generate(self, prog: HirProgram) -> str:
         self.register_program(prog)
+        self._sa_scan(prog)
 
         # -- Runtime header include + file-wide optimization pragmas ----
         self.w("#define _TR_MAIN\n")
@@ -18833,6 +19216,7 @@ pub class CGenerator:
                     self.coll_local_vtcoll = Map[str, str].init(16)
                     self.shared_vars = Map[str, str].init(8)
                     self.seed_params(f)
+                    self.sa_fn_start = self.buf.buf.len
                     self.w(self.get_inline_attrs(f) + self.gen_func_sig(f, f.class_name) + " {\n")
                     if f.is_export and self.tier_define == "TAURARO_KERNEL":
                         # SAFE half (literals/casts/ops — never allocates): attached
@@ -18875,6 +19259,7 @@ pub class CGenerator:
                     else:
                         self.gen_func_body_of(f)
                     self.w("}\n\n")
+                    self._sa_after_fn(f, self.sa_fn_start)
                     self.cur_func  = ""
                     self.cur_class = ""
                     self.cur_throws_ty = ""
@@ -18978,6 +19363,7 @@ pub class CGenerator:
         if self.classes.len == 0:
             self.register_program(prog)
             self.scan_mono_prog(prog)
+        self._sa_scan(prog)
 
         # Temporarily redirect self.buf / struct_buf / list_types_buf so that the
         # helpers (emit_list_fwd_decls, gen_class_struct, etc.) write into our buffers.
@@ -19221,10 +19607,12 @@ pub class CGenerator:
                             if not self.emitted_fns.contains(ep_key):
                                 self.emitted_fns.insert(ep_key, true)
                                 out.append(self.get_proto_attrs(f4) + self.gen_func_sig(f4, f4.class_name) + ";\n")
+                                if f4.class_name == "" and self.sa_callees.contains(f4.name): out.append(self._sa_at_sig(f4) + ";\n")
                     elif f4.generics.len == 0 and not self._fn_has_bare_class_generic(f4):
                         if not self.emitted_fns.contains("p_" + f4.name):
                             self.emitted_fns.insert("p_" + f4.name, true)
                             out.append(self.get_proto_attrs(f4) + self.gen_func_sig(f4, f4.class_name) + ";\n")
+                            if f4.class_name == "" and self.sa_callees.contains(f4.name): out.append(self._sa_at_sig(f4) + ";\n")
             i = i + 1
         out.append("\n")
 
@@ -19275,10 +19663,12 @@ pub class CGenerator:
                             if not self.emitted_fns.contains(ep_key2):
                                 self.emitted_fns.insert(ep_key2, true)
                                 out.append(self.get_proto_attrs(f4) + self.gen_func_sig(f4, f4.class_name) + ";\n")
+                                if f4.class_name == "" and self.sa_callees.contains(f4.name): out.append(self._sa_at_sig(f4) + ";\n")
                     elif f4.generics.len == 0 and not self._fn_has_bare_class_generic(f4):
                         if not self.emitted_fns.contains("p_" + f4.name):
                             self.emitted_fns.insert("p_" + f4.name, true)
                             out.append(self.get_proto_attrs(f4) + self.gen_func_sig(f4, f4.class_name) + ";\n")
+                            if f4.class_name == "" and self.sa_callees.contains(f4.name): out.append(self._sa_at_sig(f4) + ";\n")
             i = i + 1
         out.append("\n")
 
@@ -19617,10 +20007,12 @@ pub class CGenerator:
                         self.coll_local_vtcoll = Map[str, str].init(16)
                         self.seed_params(f)
                         self.cur_self_is_ptr = f.class_name != "" and self.value_types.contains(f.class_name) and self.vt_method_mutates_self(f)
+                        self.sa_fn_start = self.buf.buf.len
                         self.w(self.get_proto_attrs(f) + self.gen_func_sig(f, f.class_name) + " {\n")
                         self.gen_func_body_of(f)
                         self.cur_self_is_ptr = false
                         self.w("}\n\n")
+                        self._sa_after_fn(f, self.sa_fn_start)
                         self.cur_func  = ""
                         self.cur_class = ""
                         self.cur_throws_ty = ""
@@ -19831,6 +20223,7 @@ pub class CGenerator:
                                 self.shared_vars = Map[str, str].init(8)
                                 self.seed_params(f)
                                 self.cur_self_is_ptr = f.class_name != "" and self.value_types.contains(f.class_name) and self.vt_method_mutates_self(f)
+                                self.sa_fn_start = self.buf.buf.len
                                 self.w(self.get_proto_attrs(f) + self.gen_func_sig(f, f.class_name) + " {\n")
                                 if f.is_export and self.tier_define == "TAURARO_KERNEL":
                                     # See the sibling loop's own comment (generate()) for the
@@ -19863,6 +20256,7 @@ pub class CGenerator:
                                     self.gen_func_body_of(f)
                                 self.cur_self_is_ptr = false
                                 self.w("}\n\n")
+                                self._sa_after_fn(f, self.sa_fn_start)
                                 self.cur_func  = ""
                                 self.cur_class = ""
                                 self.cur_throws_ty = ""
