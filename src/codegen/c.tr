@@ -1846,6 +1846,13 @@ pub class CGenerator:
             gi = gi + 1
         return sfx
 
+    pub def _is_opt_obj_ty(self, ty: AstType) -> bool:
+        if ty.name != "Option" or ty.args.len != 1 or ty.is_borrow: return false
+        mut _it = ty.args.get(0).read()
+        if _it.is_borrow or _it.args.len != 0: return false
+        mut _in = self.resolve_generic_tyname(_it.name)
+        return self.is_heap_class_tn(_in) and not self.has_method(_in, "free")
+
     # Order-independent check matching gen_enum_struct's drop/retain glue emission.
     pub def _enum_is_owning(self, n: str) -> bool:
         if not self.enums.contains(n): return false
@@ -1859,6 +1866,7 @@ pub class CGenerator:
                 mut df = dv.fields.get(dj)
                 if _is_str_type(self.resolve_generic_prim(df.ty.name)): return true
                 if self.is_heap_class_tn(df.ty.name): return true
+                if self._is_opt_obj_ty(df.ty): return true
                 if self._is_builtin_coll_tn(df.ty.name) and self.coll_desc(df.ty) != "": return true
                 dj = dj + 1
             i = i + 1
@@ -5028,6 +5036,8 @@ pub class CGenerator:
                         # exit without dangling the reference the tree keeps (symmetric
                         # with str payloads and collection-element stores).
                         self.ws("_r.data." + v.name + "." + _efn + " = _tr_obj_retain(" + _efn + "); ")
+                    elif self._is_opt_obj_ty(_ef.ty):
+                        self.ws("_r.data." + v.name + "." + _efn + " = " + _efn + "; if (" + _efn + ".tag == Option_Some && " + _efn + ".data.Some.val) _tr_obj_retain(" + _efn + ".data.Some.val); ")
                     else:
                         self.ws("_r.data." + v.name + "." + _efn + " = " + _efn + "; ")
                     j = j + 1
@@ -5049,6 +5059,8 @@ pub class CGenerator:
                         dvs = dvs + "_tr_str_release(" + dfn + "); "
                     elif self.is_heap_class_tn(df.ty.name):
                         dvs = dvs + "_tr_obj_release(" + dfn + ", " + self.obj_drop_fn(df.ty.name) + "); "
+                    elif self._is_opt_obj_ty(df.ty):
+                        dvs = dvs + "if (" + dfn + ".tag == Option_Some && " + dfn + ".data.Some.val) _tr_obj_release(" + dfn + ".data.Some.val, " + self.obj_drop_fn(self.resolve_generic_tyname(df.ty.args.get(0).read().name)) + "); "
                     elif self._is_builtin_coll_tn(df.ty.name) and self.coll_desc(df.ty) != "":
                         dvs = dvs + self.coll_release_stmt(dfn, df.ty) + " "
                     dj = dj + 1
@@ -5071,6 +5083,8 @@ pub class CGenerator:
                             rvs = rvs + "_tr_str_retain(" + rfn + "); "
                         elif self.is_heap_class_tn(rf.ty.name):
                             rvs = rvs + "_tr_obj_retain(" + rfn + "); "
+                        elif self._is_opt_obj_ty(rf.ty):
+                            rvs = rvs + "if (" + rfn + ".tag == Option_Some && " + rfn + ".data.Some.val) _tr_obj_retain(" + rfn + ".data.Some.val); "
                         elif self._is_builtin_coll_tn(rf.ty.name) and self.coll_desc(rf.ty) != "":
                             rvs = rvs + "_tr_coll_retain(" + rfn + "); "
                         rj = rj + 1
@@ -18870,6 +18884,77 @@ pub class CGenerator:
             i = i + 1
 
         if arms.len > 0: self.w(pad + "}\n")
+        mut _gm_ty = hir_expr_type(expr)
+        mut _gm_fresh_enum = self._enum_expr_fresh(expr)
+        if not _gm_fresh_enum and _gm_ty as usize != 0 as usize:
+            match expr.read():
+                case HirExpr.ECall(_gfc, _, _):
+                    match _gfc.read():
+                        case HirExpr.EIdent(_gfn, _, _):
+                            if self.functions.contains(_gfn):
+                                mut _gfd = self.functions.get(_gfn)
+                                if _gfd.class_name == "" and not _gfd.is_extern and not _gfd.is_async and not _gfd.ret_ty.is_borrow: _gm_fresh_enum = true
+                        case _: pass
+                case _: pass
+        if _gm_ty as usize != 0 as usize and (self.enum_owning.contains(_gm_ty.name) or self._enum_is_owning(_gm_ty.name)) and _gm_fresh_enum:
+            mut _gm_ok = true
+            mut _gmi = 0
+            while _gmi < arms.len:
+                mut _gma = arms.get(_gmi)
+                if self._gm_block_has_ctrl(_gma.body): _gm_ok = false
+                match _gma.pat:
+                    case Pattern.PVariantBind(_, _, _gmb):
+                        if self._gm_block_escape(_gma.body, _gmb): _gm_ok = false
+                    case Pattern.PVariantBindMany(_, _, _gmbs):
+                        mut _gbj = 0
+                        while _gbj < _gmbs.len:
+                            if _gmbs.get(_gbj) != "_" and self._gm_block_escape(_gma.body, _gmbs.get(_gbj)): _gm_ok = false
+                            _gbj = _gbj + 1
+                    case Pattern.PBind(_gmb2):
+                        if self._gm_block_escape(_gma.body, _gmb2): _gm_ok = false
+                    case _: pass
+                _gmi = _gmi + 1
+            if _gm_ok: self.w(pad + _gm_ty.name + "_drop(&" + subj + ");\n")
+
+    pub def _gm_block_escape(self, b: HirBlock, nm: str) -> bool:
+        mut i = 0
+        while i < b.stmts.len:
+            match b.stmts.get(i).read():
+                case HirStmt.SAssert(_, _): pass
+                case HirStmt.SLineMarker(_): pass
+                case HirStmt.SPass: pass
+                case HirStmt.SAutoDrop(_, _): pass
+                case _: if self._sa_stmt_escape(b.stmts.get(i), nm): return true
+            i = i + 1
+        return false
+
+    pub def _gm_block_has_ctrl(self, b: HirBlock) -> bool:
+        mut i = 0
+        while i < b.stmts.len:
+            match b.stmts.get(i).read():
+                case HirStmt.SReturn(_): return true
+                case HirStmt.SBreak(_): return true
+                case HirStmt.SContinue: return true
+                case HirStmt.SRaise(_): return true
+                case HirStmt.SIf(_, tb, eb):
+                    if self._gm_block_has_ctrl(tb) or self._gm_block_has_ctrl(eb): return true
+                case HirStmt.SWhile(_, wb):
+                    if self._gm_block_has_ctrl(wb): return true
+                case HirStmt.SFor(_, _, fb):
+                    if self._gm_block_has_ctrl(fb): return true
+                case HirStmt.SForUnpack(_, _, fub):
+                    if self._gm_block_has_ctrl(fub): return true
+                case HirStmt.SMatch(_, ms):
+                    mut mi = 0
+                    while mi < ms.len:
+                        if self._gm_block_has_ctrl(ms.get(mi).body): return true
+                        mi = mi + 1
+                case HirStmt.SUnsafe(ub):
+                    if self._gm_block_has_ctrl(ub): return true
+                case HirStmt.STry(_, _, _): return true
+                case _: pass
+            i = i + 1
+        return false
 
     # -- Program generation ----------------------------------------------------
 

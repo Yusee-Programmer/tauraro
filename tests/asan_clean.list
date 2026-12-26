@@ -294,3 +294,4 @@ list_optres_nested_cycle
 list_optres_edge
 tests/lang/135_proxy.tr
 tests/lang/57_net_https.tr
+tests/regression/opt_class_local_escape.tr

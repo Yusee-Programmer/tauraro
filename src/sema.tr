@@ -7883,6 +7883,28 @@ extend Sema:
             case HirExpr.EMethodCall(obj, m, margs, mt):
                 if (m == "Some" or m == "some") and margs.len == 1 and self._pc_is_ident(obj, "Option"):
                     return ctx == 2 and self._oo_some_payload(margs.get(0), nm, cands)
+                match obj.read():
+                    case HirExpr.EIdent(_o_en, _, _):
+                        if self.enums.contains(_o_en) and not self.classes.contains(_o_en) and self.enums.get(_o_en).generics.len == 0:
+                            mut _o_ed = self.enums.get(_o_en)
+                            mut _o_vi = 0
+                            while _o_vi < _o_ed.variants.len:
+                                mut _o_v = _o_ed.variants.get(_o_vi)
+                                if _o_v.name == m and _o_v.fields.len == margs.len:
+                                    mut _o_ok = true
+                                    mut _o_j = 0
+                                    while _o_j < margs.len:
+                                        mut _o_a = margs.get(_o_j)
+                                        if self._oo_mentions(_o_a, nm):
+                                            mut _o_ft = _o_v.fields.get(_o_j).ty
+                                            if _o_ft as usize != 0 as usize and _o_ft.read().name == "Option" and _o_ft.read().args.len == 1 and not _o_ft.read().is_borrow and not _o_ft.read().args.get(0).read().is_borrow and _o_ft.read().args.get(0).read().args.len == 0 and self._opt_obj_class_ok(_o_ft.read().args.get(0).read().name) and self._oo_chain(_o_a, nm) and self._oo_links_ok(_o_a, nm, cands):
+                                                pass
+                                            elif not self._oo_expr(_o_a, nm, 5, cands):
+                                                _o_ok = false
+                                        _o_j = _o_j + 1
+                                    return _o_ok
+                                _o_vi = _o_vi + 1
+                    case _: pass
                 if self._oo_chain(obj, nm):
                     match obj.read():
                         case HirExpr.EIdent(_, _, _): return margs.len == 0 and (m == "is_some" or m == "is_none")
@@ -8018,8 +8040,35 @@ extend Sema:
     pub def _oo_ret_str_read(self, rv: Pointer[HirExpr], nm: str) -> bool:
         if rv as usize == 0 as usize or not self.opt_own.contains(self.oo_cur + ":" + nm): return false
         match rv.read():
-            case HirExpr.EPropAccess(_, _, _):
-                return hir_expr_type(rv).name == "str" and self._oo_chain(rv, nm) and not self._oo_has_index(rv)
+            case HirExpr.EPropAccess(ro, rp, _):
+                mut _rty = hir_expr_type(rv)
+                if _rty.name == "str" and self._oo_chain(rv, nm) and not self._oo_has_index(rv): return true
+                if (rp == "value" or rp == "val") and self._pc_is_ident(ro, nm) and _rty.args.len == 0 and self._opt_obj_class_ok(_rty.name): return true
+                return false
+            case HirExpr.EMethodCall(rmo, rmm, rma, _):
+                match rmo.read():
+                    case HirExpr.EIdent(ren, _, _):
+                        if self.enums.contains(ren) and not self.classes.contains(ren) and self.enums.get(ren).generics.len == 0:
+                            mut _red = self.enums.get(ren)
+                            mut _rvi = 0
+                            while _rvi < _red.variants.len:
+                                mut _rvv = _red.variants.get(_rvi)
+                                if _rvv.name == rmm and _rvv.fields.len == rma.len:
+                                    mut _rm_ok = true
+                                    mut _rmj = 0
+                                    while _rmj < rma.len:
+                                        mut _ra = rma.get(_rmj)
+                                        if self._oo_mentions(_ra, nm):
+                                            mut _rft = _rvv.fields.get(_rmj).ty
+                                            if _rft as usize != 0 as usize and _rft.read().name == "Option" and _rft.read().args.len == 1 and not _rft.read().is_borrow and not _rft.read().args.get(0).read().is_borrow and _rft.read().args.get(0).read().args.len == 0 and self._opt_obj_class_ok(_rft.read().args.get(0).read().name) and self._pc_is_ident(_ra, nm):
+                                                pass
+                                            else:
+                                                _rm_ok = false
+                                        _rmj = _rmj + 1
+                                    return _rm_ok
+                                _rvi = _rvi + 1
+                    case _: pass
+                return false
             case _: return false
 
     # A value bound to an owning Option[pn] local: take a reference unless it already carries one.
@@ -12677,6 +12726,7 @@ extend Sema:
                 if fn_ == "str": return true
                 # a builtin collection payload: the ctor retains it, the drop glue releases it
                 if fn_ == "List" or fn_ == "Vec" or fn_ == "Dict" or fn_ == "Map" or (fn_ == "Set" and not self.classes.contains("Set")): return true
+                if fn_ == "Option" and fp.ty as usize != 0 as usize and fp.ty.read().args.len == 1 and not fp.ty.read().is_borrow and not fp.ty.read().args.get(0).read().is_borrow and fp.ty.read().args.get(0).read().args.len == 0 and self._opt_obj_class_ok(fp.ty.read().args.get(0).read().name): return true
                 if self.classes.contains(fn_) and not self.class_method_exists(fn_, "free") and self._is_rc_class(fn_) and self.classes.get(fn_).generics.len == 0: return true
                 fi = fi + 1
             vi = vi + 1
