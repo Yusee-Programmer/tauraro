@@ -262,3 +262,4 @@ tests/lang/112_decimal_rational.tr
 tests/regression/fresh_recv_throws_coll.tr
 tests/lang/146_geo.tr
 tests/regression/ordered_try_obj_arg.tr
+tests/lang/37_btree.tr

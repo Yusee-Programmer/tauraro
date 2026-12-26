@@ -6690,6 +6690,34 @@ pub class CGenerator:
         return "_tr_coll_retain((void*)(" + s + "))"
 
     # `s` (the C for collection expression `e`) as a +1 reference for an owning slot.
+    # A non-`ref` class field whose declared type is a type parameter bound to a builtin collection.
+    pub def _gen_coll_field(self, t: Pointer[HirExpr]) -> bool:
+        if _is_invalid_ptr(t as usize): return false
+        match t.read():
+            case HirExpr.EPropAccess(o, _, ty):
+                if ty.is_borrow or not self.type_subst.contains(ty.name) or self._store_target_is_borrow_field(t): return false
+                if not self.classes.contains(hir_expr_type(o).name): return false
+                mut c = self.type_subst.get(ty.name)
+                if not c.ends_with("*"): return false
+                return c.starts_with("List_") or c.starts_with("Dict_") or c.starts_with("Set_") or c == "TrMap*" or c == "TrIDict*" or c == "_TrSet*" or c == "_TrISet*" or c == "_TrPtrSet*"
+            case _: return false
+
+    # True when each type parameter of generic class `cn` is bound, in the current monomorph, to a scalar,
+    # str, builtin collection or class type: a field of such a type co-owns what was stored into it.
+    pub def _release_ref_args_owned(self, cn: str) -> bool:
+        mut cls = self.classes.get(cn)
+        mut i = 0
+        while i < cls.generics.len:
+            mut g = cls.generics.get(i)
+            if not self.type_subst.contains(g): return false
+            mut c = self.type_subst.get(g)
+            mut ok = c == "long long" or c == "double" or c == "bool" or c == "char" or c == "TrStr"
+            if not ok and c.ends_with("*"):
+                ok = c.starts_with("List_") or c.starts_with("Dict_") or c.starts_with("Set_") or c == "TrMap*" or c == "TrIDict*" or c == "_TrSet*" or c == "_TrISet*" or c == "_TrPtrSet*" or self.classes.contains(c.slice(0, c.len() - 1))
+            if not ok: return false
+            i = i + 1
+        return true
+
     pub def coll_store_val(self, e: Pointer[HirExpr], s: str) -> str:
         if self._coll_expr_fresh(e): return s
         return "((" + self.type_to_c(hir_expr_type(e)) + ")_tr_coll_retain(" + s + "))"
@@ -9387,6 +9415,22 @@ pub class CGenerator:
                 case HirExpr.ECast(_cf_inner, _):
                     if _is_str_type(self.resolve_generic_prim(hir_expr_type(_cf_inner).name)):
                         return "_tr_str_release(" + self.gen_expr(_cf_inner) + ")"
+                case _: pass
+
+        # `_tr_release_ref(obj as Pointer[char])`: a std container that keeps the only reference to an
+        # instance behind a raw pointer gives it up (drop glue runs on the last one). The runtime's
+        # function of that name does nothing, so other backends keep the object (a leak).
+        if base_callee == "_tr_release_ref" and args.len == 1:
+            match args.get(0).read():
+                case HirExpr.ECast(_rr_inner, _):
+                    mut _rr_tn = self.mono_cls_name_for(hir_expr_type(_rr_inner))
+                    # (not is_heap_class_tn: a type held behind Pointer is excluded there)
+                    mut _rr_base = hir_expr_type(_rr_inner).name
+                    if self.classes.contains(_rr_base) and not self.value_types.contains(_rr_base) and not self.has_method(_rr_base, "free"):
+                        # Only when every type argument is one whose store takes a reference; for the
+                        # rest (Weak, Shared, closure, tuple, ..) releasing could free a value in use.
+                        if not self._release_ref_args_owned(_rr_base): return "((void)(" + self.gen_expr(_rr_inner) + "))"
+                        return "_tr_obj_release(" + self.gen_expr(_rr_inner) + ", " + self.obj_drop_fn(_rr_tn) + ")"
                 case _: pass
 
         # Direct calls to legacy runtime helpers (named `_tr_*`) from .tr source
@@ -15261,6 +15305,13 @@ pub class CGenerator:
                             self.w(pad + "{ " + _sx_c + " _sxn" + _sx_n + " = " + _sx_new + "; " + _sx_c + " _sxo" + _sx_n + " = " + _sx_l + "; " + _sx_l + " = _sxn" + _sx_n + "; " + self._sx_release_stmt("_sxo" + _sx_n, _sxt.name) + " }\n")
                             return
                     case _: pass
+                # The same field inside a generic monomorph (`self.val = v` with V = List[int]): its
+                # _trdrop releases the collection, so the store must take a reference too. It did not, and
+                # dropping the instance freed a list the caller still used.
+                if self._gen_coll_field(t):
+                    _assign_rhs = self.coll_store_val(v, _assign_rhs)
+                    self.w(pad + self.gen_expr(t) + " = " + _assign_rhs + ";\n")
+                    return
                 mut _gen_str_field = false
                 if hir_expr_type(t).name != "str" and _is_str_type(self.resolve_generic_prim(hir_expr_type(t).name)):
                     match t.read():

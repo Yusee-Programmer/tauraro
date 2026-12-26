@@ -1,0 +1,78 @@
+# A type-parameter field bound to a collection (`self.val = v`, V = List[int]) was stored without a
+# reference but released with the instance, freeing a list the caller still used. BTreeMap now frees
+# its nodes (they leaked), so its values must own what they hold.
+from std.collections.btree import BTreeMap
+
+class P:
+    pub name: str
+
+class H[V]:
+    pub val: V
+
+extend H[V]:
+    pub def init() -> H[V]:
+        return H[V]()
+    pub def put(self, v: V):
+        self.val = v
+
+def mk(s: str) -> P:
+    mut p: P = P()
+    p.name = s
+    return p
+
+def held():
+    mut xs: List[int] = [7, 8]
+    mut h = H[List[int]].init()
+    h.put(xs)
+    mut h2 = H[List[int]].init()
+    h2.put(xs)
+    print(xs[1])
+
+def lists():
+    mut xs: List[int] = [70, 80]
+    mut l = BTreeMap[int, List[int]].init()
+    l.insert(1, xs)
+    l.insert(2, xs)
+    l.insert(3, xs)
+    mut got: List[int] = l.get(1)
+    l.remove(2)
+    l.remove(1)
+    print(got[0] + xs[1])
+
+def strs():
+    mut m = BTreeMap[str, str].init()
+    mut i = 0
+    while i < 12:
+        m.insert("k" + i.to_str(), "v" + i.to_str())
+        i = i + 1
+    mut got: str = m.get("k3")
+    mut mn: str = m.min()
+    i = 0
+    while i < 12:
+        m.remove("k" + i.to_str())
+        i = i + 2
+    m.remove("k3")
+    print(got + " " + mn + " " + m.len().to_str())
+
+def classes():
+    mut c = BTreeMap[int, P].init()
+    mut kept: P = mk("kept" + 1.to_str())
+    c.insert(1, kept)
+    c.insert(2, mk("two" + 2.to_str()))
+    c.insert(3, mk("three" + 3.to_str()))
+    mut g: P = c.get(2)
+    c.remove(2)
+    print(g.name + " " + kept.name)
+
+def escape() -> P:
+    mut c = BTreeMap[int, P].init()
+    c.insert(1, mk("esc" + 9.to_str()))
+    return c.get(1)
+
+def main():
+    held()
+    lists()
+    strs()
+    classes()
+    mut p: P = escape()
+    print(p.name)

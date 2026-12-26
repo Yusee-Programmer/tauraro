@@ -16,6 +16,8 @@ there is no deprecation period.
 
 ### Fixed
 - Threads: an `UnsafeSendable` instance passed to `Thread.spawn` (or `ThreadPool`/`AsyncPool.spawn`) through a parameter such as `self` now gets the worker's own reference, released when the worker returns. Dropping the object while its thread still ran was a use-after-free; std's `Scheduler` dropped without `stop()` hit it. Its dispatch thread now keeps the scheduler alive until `stop()`.
+- Use-after-free: a generic class field of a type parameter bound to a collection (`self.val = v` with `V = List[int]`) took no reference but was released with the instance, so dropping the instance freed a list the caller still used. `tests/regression/generic_coll_field_btree.tr`.
+- Leak: `std.collections.btree.BTreeMap` never freed its nodes. It now frees them on `remove` and when the map is released (values whose store takes no reference, such as `Weak` or `Shared`, are still left in place).
 - Leak: `xs.append(load()?)` on a field list kept one reference per element forever, and `return V.init(p.x, p.y)` never released the local `p`. `tests/regression/ordered_try_obj_arg.tr`.
 - Leak: a temporary object used only as the receiver of a `throws` method that returns a new collection (`Decimal.parse(..).allocate(3, 2)`) was never released. `tests/regression/fresh_recv_throws_coll.tr`.
 - Use-after-free: `mut n = o.unwrap()` / `o.expect(..)` / `o.value` bound the Option's payload without a reference, so a later `o = None` (an owning Option local releases its old payload on rebind) freed the object `n` still used. Such a local now takes its own reference, released at its scope exit (also in loops with `break`). `tests/regression/option_unwrap_local_owned.tr`.
