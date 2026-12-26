@@ -1487,6 +1487,7 @@ void _tr_cc_collect(void);
 #else
 #  define _tr_cc_active 0
 #  define _tr_cc_register(p, ti)       ((void)0)
+#  define _tr_cc_note_type_fast(ti)    ((void)0)
 #  define _tr_cc_on_free(p)            ((void)0)
 #  define _tr_cc_possible_root(p)      ((void)0)
 #  define _tr_cc_is_white_in_collect(p) (0)
