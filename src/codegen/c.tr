@@ -8703,6 +8703,13 @@ pub class CGenerator:
                     if cd.methods.get(mi).name == m: return not cd.methods.get(mi).is_extern and not cd.methods.get(mi).is_async
                     mi = mi + 1
                 return false
+            case HirExpr.ECall(callee, _, _):
+                match callee.read():
+                    case HirExpr.EIdent(fn_n, _, _):
+                        if not self.functions.contains(fn_n): return false
+                        mut _df = self.functions.get(fn_n)
+                        return _df.class_name == "" and not _df.is_extern and not _df.is_async and not _df.ret_ty.is_borrow
+                    case _: return false
             case _: return false
 
     # The drop function for the Ok payload of a discarded `call(..)?`, or "" when the payload is not
