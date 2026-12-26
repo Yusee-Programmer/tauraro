@@ -278,3 +278,4 @@ tests/regression/result_field_owns.tr
 fresh_list_index_retain_order
 fresh_list_obj_index
 ret_call_str_local
+ret_value_type_method_recv

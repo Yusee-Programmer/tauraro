@@ -1,0 +1,33 @@
+# return d.to_datetime() (a method on a heap class returning a @value_type)
+# kept receiver d alive instead of releasing it after the call.
+from std.encoding.xlsx import XlsxDate
+from std.sys.datetime import DateTime
+
+@value_type
+class Summary:
+    pub total: int
+
+class Record:
+    pub label: str
+    pub count: int
+    pub def to_summary(self) -> Summary:
+        mut s = Summary()
+        s.total = self.label.len() + self.count
+        return s
+
+def conv_date(serial: float) -> DateTime:
+    mut d = XlsxDate.from_serial(serial, false)
+    return d.to_datetime()
+
+def conv_record(n: int) -> Summary:
+    mut r = Record()
+    r.label = "rec-" + n.to_str()
+    r.count = n
+    return r.to_summary()
+
+def main():
+    mut dt = conv_date(45000.0)
+    assert dt.year == 2023
+    mut s = conv_record(5)
+    assert s.total == 10
+    print("ok")

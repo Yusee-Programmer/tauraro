@@ -792,6 +792,21 @@ pub class CGenerator:
                 return true
             case _: return false
 
+    # True for a @value_type whose fields (recursively) are scalars, str, or nested
+    # safe @value_types (no borrow or heap-class pointer that could alias self).
+    pub def _p_safe_ret_value_type(self, tn: str, depth: int) -> bool:
+        if depth > 8: return false
+        if _is_int_type(tn) or _is_float_type(tn) or tn == "bool" or tn == "char" or _is_str_type(tn): return true
+        if not self.value_types.contains(tn) or not self.classes.contains(tn): return false
+        mut vc = self.classes.get(tn)
+        mut fi = 0
+        while fi < vc.fields.len:
+            mut ft = vc.fields.get(fi).ty
+            if ft as usize == 0 as usize or ft.is_borrow: return false
+            if not self._p_safe_ret_value_type(ft.name, depth + 1): return false
+            fi = fi + 1
+        return true
+
     pub def _p_expr_moves_name(self, e: Pointer[HirExpr], nm: str) -> bool:
         if e as usize == 0 as usize: return false
         match e.read():
@@ -864,7 +879,7 @@ pub class CGenerator:
                                     _mk = _mk + 1
                                 mut _mrt = hir_expr_type(e)
                                 mut _mrn = _mrt.name
-                                if _mok and (_is_int_type(_mrn) or _is_float_type(_mrn) or _mrn == "bool" or _mrn == "char" or (self.classes.contains(_mrn) and self.is_heap_class_tn(_mrn) and not _mrt.is_borrow)): return false
+                                if _mok and (_is_int_type(_mrn) or _is_float_type(_mrn) or _mrn == "bool" or _mrn == "char" or (not _mrt.is_borrow and self._p_safe_ret_value_type(_mrn, 0)) or (self.classes.contains(_mrn) and self.is_heap_class_tn(_mrn) and not _mrt.is_borrow)): return false
                         case _: pass
                 if self._p_is_scalar_c_ret(): return false
                 # `return self.points.get(self.index.get(key))`: a str only used as a dict lookup key in
