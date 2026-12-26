@@ -37,3 +37,9 @@ open Tauraro
 #print axioms tryFin_rc_invariant
 #print axioms tryFin_elision_sound
 #print axioms finDropf_ret_wt
+#print axioms MutRef.mut_no_memory_error
+#print axioms MutRef.mut_rc_invariant
+#print axioms MutRef.mut_exclusive
+#print axioms MutRef.mut_region_outlives
+#print axioms MutRef.mutWriteProg_wt
+#print axioms MutRef.mutReborrowProg_wt

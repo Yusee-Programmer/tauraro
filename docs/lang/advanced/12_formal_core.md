@@ -292,10 +292,12 @@ borrow), which is why those rules appear in §3.2. It is *not* cross-checked aga
 Mechanized so far (roadmap 5.3): the first-order core above, in `proof/` (Lean 4), including
 calls, return cleanup chains, `break`/`continue`/`raise`/`?` exits, drop flags and the INV-2′
 cycle lemma. A decidable translation validator for the core calculus's `Stmt`/`FnTab`
-representation (`proof/Tauraro/Validate.lean`, see §8 A1) and verified lowering for
+representation (`proof/Tauraro/Validate.lean`, see §8 A1), verified lowering for
 `try`/`except`/`finally` and `with` resource-scope blocks
-(`proof/Tauraro/TryFinally.lean`) are now mechanized.
+(`proof/Tauraro/TryFinally.lean`), and an exclusive `mut ref` borrow and
+region/outlives core (`proof/Tauraro/MutRef.lean`, proving Aliasing XOR Mutability,
+reborrowing acyclicity, region outlives, refcount preservation, and memory safety)
+are now mechanized.
 Future work, in order of value: exporting `tauraroc`'s live refcount-annotated MIR into
-the validator, `mut ref` borrows and the
-region/outlives core, collections with recursive drop glue, threads; and
+the validator, collections with recursive drop glue, threads; and
 differential-testing the model against `tauraroc` on the reject/accept corpora.
