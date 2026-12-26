@@ -16,6 +16,8 @@ there is no deprecation period.
 
 ### Fixed
 - Threads: an `UnsafeSendable` instance passed to `Thread.spawn` (or `ThreadPool`/`AsyncPool.spawn`) through a parameter such as `self` now gets the worker's own reference, released when the worker returns. Dropping the object while its thread still ran was a use-after-free; std's `Scheduler` dropped without `stop()` hit it. Its dispatch thread now keeps the scheduler alive until `stop()`.
+- Appending a method result that is a class object to a list (`line.append(self.cell_at(r, c))`) no longer takes a second reference that was never dropped.
+- `Cell.as_datetime` (std.encoding.xlsx) no longer leaks its intermediate value.
 - Leak: a list of scalars passed to a function that stores a copy of it (`s.window = window.clone()`) was never released by the caller. `tests/regression/scalar_list_clone_borrow.tr`.
 - Leak: several `std.math.fft` / `std.math.dsp` wrappers (`fftshift`, `FftPlan.forward` / `inverse`, `convolve`, `filtfilt`, `firwin`, `fir_*`, `Biquad.filtfilt`) kept their arguments or intermediate lists alive. `convolve` with an unknown mode now raises before computing anything.
 - Use-after-free: a generic class field of a type parameter bound to a collection (`self.val = v` with `V = List[int]`) took no reference but was released with the instance, so dropping the instance freed a list the caller still used. `tests/regression/generic_coll_field_btree.tr`.

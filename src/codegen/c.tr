@@ -11713,7 +11713,10 @@ pub class CGenerator:
                 # picks correctly, so fresh temps aren't double-counted.
                 if args.len > 0 and self.is_heap_class_tn(self.resolve_generic_tyname(hir_expr_type(args.get(0)).name)):
                     mut _ael = self.obj_retain_wrap(args.get(0), self.gen_expr(args.get(0)), false)
-                    if self._obj_store_needs_retain(args.get(0)): _ael = "_tr_obj_retain(" + _ael + ")"
+                    # `xs.append(self.cell_at(r, c))`: a call that hands out its own reference on every
+                    # return moves it into the slot (retaining again leaked the instance)
+                    mut _ael_own = self._call_plus1(args.get(0)) and self._plain_rc_class_tn(hir_expr_type(args.get(0)).name)
+                    if self._obj_store_needs_retain(args.get(0)) and not _ael_own: _ael = "_tr_obj_retain(" + _ael + ")"
                     return "List_" + lsfx + "_append(" + obj_s + ", " + _ael + ")"
                 # List[Weak[T]]: each slot owns ONE weak handle - a fresh `x.downgrade()` transfers
                 # its handle, any other Weak (local / field / element) is cloned.

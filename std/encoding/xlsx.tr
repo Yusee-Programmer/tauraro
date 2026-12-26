@@ -603,7 +603,8 @@ extend Cell:
     # Date cell as a DateTime (wall-clock fields, tagged UTC).
     pub def as_datetime(self) -> DateTime:
         mut d = XlsxDate.from_serial(self.num, self.d1904)
-        return d.to_datetime()
+        mut r = d.to_datetime()
+        return r
 
 # One run of a rich-text string.
 pub class TextRun:

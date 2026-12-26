@@ -265,3 +265,5 @@ tests/regression/ordered_try_obj_arg.tr
 tests/lang/37_btree.tr
 tests/lang/125_fft.tr
 tests/regression/scalar_list_clone_borrow.tr
+tests/lang/139_xlsx.tr
+tests/regression/append_method_result_obj.tr

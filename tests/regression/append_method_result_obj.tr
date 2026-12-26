@@ -1,0 +1,57 @@
+# `xs.append(o.m())` where m returns a counted reference: the list takes over
+# that reference. Every shape of return (new object, stored element, field,
+# parameter) must stay valid after the source is gone.
+class Item:
+    pub name: str
+    pub def init(name: str) -> Item:
+        mut it = Item()
+        it.name = name
+        return it
+
+class Store:
+    pub items: List[Item]
+    pub one: Item
+    pub def init() -> Store:
+        mut s = Store()
+        s.items = []
+        s.items.append(Item.init("a" + str(1)))
+        s.one = Item.init("b" + str(2))
+        return s
+    pub def fresh(self) -> Item:
+        return Item.init("c" + str(3))
+    pub def at(self, i: int) -> Item:
+        return self.items[i]
+    pub def get(self) -> Item:
+        return self.one
+    pub def echo(self, x: Item) -> Item:
+        return x
+    pub def pick(self, i: int) -> Item:
+        if i < self.items.len(): return self.items[i]
+        return self.fresh()
+    pub def via_get(self) -> Item:
+        return self.items.get(0)
+    pub def via_local(self) -> Item:
+        mut x = self.items[0]
+        return x
+
+def collect() -> List[Item]:
+    mut s = Store.init()
+    mut arg = Item.init("d" + str(4))
+    mut out: List[Item] = []
+    for i in range(3):
+        out.append(s.fresh())
+        out.append(s.at(0))
+        out.append(s.get())
+        out.append(s.echo(arg))
+        out.append(s.pick(0))
+        out.append(s.pick(9))
+        out.append(s.via_get())
+        out.append(s.via_local())
+    return out
+
+def main():
+    mut out = collect()
+    mut joined = ""
+    for it in out: joined = joined + it.name
+    print(out.len())
+    print(joined)
