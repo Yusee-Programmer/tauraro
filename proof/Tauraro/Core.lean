@@ -22,7 +22,16 @@
     put on the pending list (the cleanup chain): owned slots are released,
     non-owning slots are no-op markers;
   * releasing a cell to zero frees it and schedules the release of its owned
-    field (drop glue) on the pending list, processed by later machine steps.
+    field (drop glue) on the pending list, processed by later machine steps;
+  * non-local exits: entering a loop pushes a loop-end marker `lend x body`
+    after its body (the back edge). `brk ds` / `cont ds` run the flag-guarded
+    releases `dropf d` of the exited scope's locals `ds`, then jump past /
+    to the innermost marker (`atLend`). `raise e x` is the error exit of a
+    `throws` function: `e := Err(move x)` (a fresh cell whose field owns the
+    payload) and `ret e`. `qm r` (`r?`) returns `r` if it is an error and
+    goes on otherwise. The typing indexes statement lists by the stack of
+    enclosing loop invariants, so that an exit's releases are checked to
+    bring the frame exactly to the loop's invariant context.
 
   Every heap access that hits a freed address, and every release of a freed
   address, steps to the distinguished configuration `err`. Addresses are

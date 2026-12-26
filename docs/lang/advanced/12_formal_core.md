@@ -11,12 +11,14 @@
 > for a first-order fragment of §1-§4 -- heap cells with refcounts and one owning field,
 > owned locals, shared borrows, explicit dup/drop/move/store/load, `if`, loops, function
 > calls whose parameters borrow / copy (retain) / move, returned owned values, `return`
-> from any depth with its cleanup chain, and drop flags for maybe-moved locals --
+> from any depth with its cleanup chain, `break`/`continue` (flag-guarded release of the
+> exited scope's locals, then the jump), `raise`/`?` as error returns that move the payload
+> to the receiver, and drop flags for maybe-moved locals --
 > THM-1/INV-1 (a well-typed program never touches a freed cell or frees twice), the
 > refcount invariant across all stack frames, INV-2 for programs without field stores,
 > INV-2′ (every survivor is reachable from a cycle of field references, so a heap with no
 > field cycle leaks nothing), and THM-3/THM-ELISION (the borrowed program and its pure-ARC
-> translation produce the same observable trace). `break`/`continue`/`raise`/`?`, `mut ref`
+> translation produce the same observable trace). `try`/`except`/`finally`, `mut ref`
 > borrows, regions/outlives, collections, closures, threads and the link to the compiler
 > (§8 A1) are **not** mechanized; the rest of this page remains a paper argument.
 > The model is a *faithful abstraction* of the compiler, not the compiler: where the
@@ -282,8 +284,9 @@ borrow), which is why those rules appear in §3.2. It is *not* cross-checked aga
 `tauraroc` automatically; the relation to the compiler is the one in §8 A1.
 
 Mechanized so far (roadmap 5.3): the first-order core above, in `proof/` (Lean 4), including
-calls, return cleanup chains, drop flags and the INV-2′ cycle lemma. Future work, in order of
-value: translation validation (check the compiler's refcount-annotated MIR against a decidable
-version of the typing judgment), `break`/`continue`/`raise`/`?` exits, `mut ref` borrows and the
+calls, return cleanup chains, `break`/`continue`/`raise`/`?` exits, drop flags and the INV-2′
+cycle lemma. Future work, in order of value: translation validation (check the compiler's
+refcount-annotated MIR against a decidable version of the typing judgment),
+`try`/`except`/`finally` handlers, `mut ref` borrows and the
 region/outlives core, collections with recursive drop glue, threads; and
 differential-testing the model against `tauraroc` on the reject/accept corpora.

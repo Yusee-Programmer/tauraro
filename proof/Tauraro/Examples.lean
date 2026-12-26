@@ -3,7 +3,10 @@
   programs and the judgment rejects them; a well-typed program with calls
   (borrowed and consumed parameters), early returns from inside a branch and
   from inside a loop, and a drop flag runs as expected, with and without
-  elision. Runs are checked by evaluation in the kernel (`rfl`).
+  elision; a loop left by `continue` and `break` releasing its scope-local
+  temporary; a `break` that leaks is rejected; an error raised from inside a
+  loop in a callee and propagated with `?` through a second function. Runs
+  are checked by evaluation in the kernel (`rfl`).
 -/
 import Tauraro.Elision
 import Tauraro.Leak
@@ -218,5 +221,172 @@ example : (stepN exF 6 120 (Conf.init exProg)).obs =
 
 example (n : Nat) : stepN exF 6 n (Conf.init exProg) ≠ Conf.err :=
   no_memory_error exF_ok exProg_wt n
+
+
+/-! ## Non-local exits: `break` / `continue`, `raise` / `?` -/
+
+/-- A loop whose body allocates a scope-local temporary `2`: the first
+    iteration `continue`s (releasing `2`), the second prints `2` and `break`s
+    (releasing `2`). Locals `0` and `1` outlive the loop. -/
+def bcProg : List Stmt :=
+  [ alloc 0 1, alloc 1 2,
+    loop 0 [ alloc 2 5,
+             ite 1 [write 1 0, cont [2]] [],
+             print 2,
+             brk [2] ],
+    drop 1, drop 0 ]
+
+theorem bcProg_wt : WT noFns 6 Ctx.empty bcProg Ctx.empty := by
+  unfold bcProg
+  refine .alloc (by decide) rfl ?_
+  refine .alloc (by decide) (by simp [upd, Ctx.empty]) ?_
+  refine .loop (Γi := upd (upd Ctx.empty 0 (some .own)) 1 (some .own))
+    (Γb := upd (upd Ctx.empty 0 (some .own)) 1 (some .own))
+    (Sub.refl _) (by intro y hy; revert hy; revert y; ctxcases) (by simp [Usable, upd])
+    ?_ (Sub.refl _) ?_
+  · refine .alloc (by decide) (by simp [upd, Ctx.empty]) ?_
+    refine .ite (Γj := upd (upd (upd Ctx.empty 0 (some .own)) 1 (some .own)) 2 (some .own))
+      (by simp [Usable, upd])
+      (.write (by simp [upd]) (by ctxcases)
+        (.cont (by intro y l; revert y; ctxcases) (by simp [upd])
+          (by intro y; left; revert y; simp only [clr]; ctxcases) rfl))
+      .nil (Sub.refl _) (Sub.refl _) (by intro y hy; revert hy; revert y; ctxcases) ?_
+    refine .print (by simp [Usable, upd]) ?_
+    exact .brk (by intro y l; revert y; ctxcases) (by simp [upd])
+      (by intro y; left; revert y; simp only [clr]; ctxcases) rfl
+  · refine .drop (by simp [upd]) (by ctxcases) ?_
+    refine .drop (by simp [upd]) (by ctxcases) ?_
+    have fin : ∀ Γ : Ctx, Γ = Ctx.empty → WT noFns 6 Γ [] Ctx.empty := fun Γ e => e ▸ .nil
+    apply fin
+    funext y; revert y; ctxcases
+
+/-- Prints 5 once and finishes. -/
+example : (stepN noFns 6 60 (Conf.init bcProg)).obs = .trace [5] true := rfl
+
+/-- Every cell (both temporaries released by the exits, and the two outer
+    locals) is freed. -/
+example : (match stepN noFns 6 60 (Conf.init bcProg) with
+    | .run s _ => (List.range 5).map s.H
+    | _ => []) = List.replicate 5 none := rfl
+
+example : (stepN noFns 6 60 (Conf.init (arcL bcProg))).obs = .trace [5] true := rfl
+
+/-- A `break` that forgets to release the loop body's local `1`: it runs to
+    completion but leaks the cell. -/
+def leakBrk : List Stmt := [alloc 0 1, loop 0 [alloc 1 5, brk []], drop 0]
+
+example : (match stepN noFns 6 20 (Conf.init leakBrk) with
+    | .run s k => (k.isEmpty, (s.H 1).isSome)
+    | _ => (false, false)) = (true, true) := rfl
+
+/-- It is rejected: with an empty final context the loop invariant has `1`
+    dead, and `break []` would leave `1` owned. (`brk [1]` is accepted.) -/
+example (F : FnTab) (N : Nat) : ¬ WT F N Ctx.empty leakBrk Ctx.empty := by
+  intro h
+  cases h with
+  | alloc _ _ h =>
+    cases h with
+    | loop _ _ _ hb _ hk =>
+      cases hk with
+      | drop _ _ hk =>
+        have e1 := congrFun hk.nil_inv 1
+        cases hb with
+        | alloc _ _ hb =>
+          cases hb with
+          | brk _ _ hsub _ =>
+            have h1 := hsub 1
+            simp only [clr, upd_same] at h1
+            simp only [upd, Ctx.empty] at e1
+            simp at e1
+            rw [← e1] at h1
+            simp at h1
+
+/-- `fail(p: borrowed, q: consumed)`: a function temporary `2`, then a loop
+    whose body allocates `3` and raises `q` (`raise 4 1` builds the error cell
+    `4` holding `q`). The raise leaves from inside the loop: `2` and `3` are
+    released by the cleanup chain, `q` is moved into the error. -/
+def failFn : FnDef :=
+  ⟨[(0, .bor), (1, .mov)],
+   [ alloc 2 3,
+     loop 1 [alloc 3 4, raise 4 1],
+     drop 2, alloc 5 0, ret 5 ]⟩
+
+/-- `mid(p: borrowed)`: calls `fail` and propagates its error with `?`. -/
+def midFn : FnDef := ⟨[(0, .bor)], [alloc 1 1, call 2 0 [0, 1], qm 2, ret 2]⟩
+
+def rxF : FnTab := fun f => if f = 0 then some failFn else if f = 1 then some midFn else none
+
+/-- `main`: receives the propagated error, reads its payload, releases all. -/
+def rxProg : List Stmt := [alloc 0 7, call 1 1 [0], load 2 1, print 2, drop 2, drop 1, drop 0]
+
+theorem failFn_ok : FnOK rxF 6 failFn := by
+  refine ⟨by decide, by decide, ?_⟩
+  simp only [failFn, paramCtx, paramCtxAux, modeTy]
+  refine .alloc (by decide) (by simp [upd, Ctx.empty]) ?_
+  refine .loop (Γi := upd (upd (upd Ctx.empty 0 (some .par)) 1 (some .own)) 2 (some .own))
+    (Γb := upd (upd (upd Ctx.empty 0 (some .par)) 1 (some .own)) 2 (some .own))
+    (Sub.refl _) (by intro y hy; revert hy; revert y; ctxcases) (by simp [Usable, upd])
+    ?_ (Sub.refl _) ?_
+  · refine .alloc (by decide) (by simp [upd, Ctx.empty]) ?_
+    exact .raise (by decide) (by simp [upd, Ctx.empty]) (by simp [upd])
+      (by intro y l; revert y; ctxcases) rfl
+  · refine .drop (by simp [upd]) (by ctxcases) ?_
+    refine .alloc (by decide) (by simp [upd, Ctx.empty]) ?_
+    exact .ret (by simp [upd]) (by ctxcases) rfl
+
+theorem midFn_ok : FnOK rxF 6 midFn := by
+  refine ⟨by decide, by decide, ?_⟩
+  simp only [midFn, paramCtx, paramCtxAux, modeTy]
+  refine .alloc (by decide) (by simp [upd, Ctx.empty]) ?_
+  refine .call failFn (by simp [rxF]) rfl
+    (by simp [failFn, ArgsOK, movArgs, Usable, upd]; ctxcases) (by decide)
+    (by simp [failFn, afterArgs, upd, Ctx.empty]) ?_
+  simp only [failFn, List.zip, List.zipWith, afterArgs, if_neg (show Mode.bor ≠ Mode.mov by decide),
+    if_pos rfl]
+  refine .qm (by simp [upd]) (by intro y l; revert y; ctxcases) ?_
+  exact .ret (by simp [upd]) (by ctxcases) rfl
+
+theorem rxF_ok : FnsOK rxF 6 := by
+  intro f fd h
+  simp only [rxF] at h
+  split at h
+  · cases h; exact failFn_ok
+  · split at h
+    · cases h; exact midFn_ok
+    · cases h
+
+theorem rxProg_wt : WT rxF 6 Ctx.empty rxProg Ctx.empty := by
+  unfold rxProg
+  refine .alloc (by decide) rfl ?_
+  refine .call midFn (by simp [rxF]) rfl
+    (by simp [midFn, ArgsOK, movArgs, Usable, upd]) (by decide)
+    (by simp [midFn, afterArgs, upd, Ctx.empty]) ?_
+  simp only [midFn, List.zip, List.zipWith, afterArgs, if_neg (show Mode.bor ≠ Mode.mov by decide)]
+  refine .load (by decide) (by simp [upd, Ctx.empty]) (by simp [Usable, upd]) ?_
+  refine .print (by simp [Usable, upd]) ?_
+  refine .drop (by simp [upd]) (by ctxcases) ?_
+  refine .drop (by simp [upd]) (by ctxcases) ?_
+  refine .drop (by simp [upd]) (by ctxcases) ?_
+  have fin : ∀ Γ : Ctx, Γ = Ctx.empty → WT rxF 6 Γ [] Ctx.empty := fun Γ e => e ▸ .nil
+  apply fin
+  funext y; revert y; ctxcases
+
+/-- Prints the payload `1` of the propagated error and finishes. -/
+example : (stepN rxF 6 100 (Conf.init rxProg)).obs = .trace [1] true := rfl
+
+/-- All five cells (main's local, `q`, both callee temporaries, the error
+    cell) are freed: the temporaries by the raise's cleanup chain, the error
+    cell and its payload by `main`. -/
+example : (match stepN rxF 6 100 (Conf.init rxProg) with
+    | .run s _ => (List.range 6).map s.H
+    | _ => []) = List.replicate 6 none := rfl
+
+example : (stepN (arcF rxF) 6 100 (Conf.init (arcL rxProg))).obs = .trace [1] true := rfl
+
+example (n : Nat) : stepN rxF 6 n (Conf.init rxProg) ≠ Conf.err :=
+  no_memory_error rxF_ok rxProg_wt n
+
+example (n : Nat) : stepN noFns 6 n (Conf.init bcProg) ≠ Conf.err :=
+  no_memory_error (noFns_ok 6) bcProg_wt n
 
 end Tauraro

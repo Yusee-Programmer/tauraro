@@ -2,8 +2,12 @@
   INV-1 (no use-after-free / no double free) and the reference-count
   invariant, by preservation of `Good` under every machine step: the
   straight-line statements, branches and loops with drop-flag joins,
-  conditional drops, calls with per-argument modes, and returns (from any
-  nesting depth) with their cleanup chains.
+  conditional drops, calls with per-argument modes, returns (from any
+  nesting depth) with their cleanup chains, and the non-local exits
+  `break` / `continue` (to the innermost loop-end marker), `raise` and `?`.
+  The running continuation is typed segment-wise (`KT`): the dead rest of a
+  segment after an exit is untyped, the continuation past each loop-end
+  marker is typed from that loop's invariant.
 -/
 import Tauraro.Call
 

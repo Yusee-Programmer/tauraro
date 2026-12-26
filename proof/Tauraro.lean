@@ -3,6 +3,7 @@ import Tauraro.Count
 import Tauraro.Base
 import Tauraro.Call
 import Tauraro.Safety
+import Tauraro.Exit
 import Tauraro.Elision
 import Tauraro.Leak
 import Tauraro.Cycle
