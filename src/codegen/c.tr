@@ -11439,7 +11439,7 @@ pub class CGenerator:
                 self.wrap_obj_drops.push("@raw:if (" + ootmp_s + ".tag == Option_Some && " + ootmp_s + ".data.Some.val) { _tr_str_release(*(TrStr*)" + ootmp_s + ".data.Some.val); _tr_free(" + ootmp_s + ".data.Some.val); }")
                 a_s = ootmp_s
                 did_hoist = true
-            elif my_fn != "" and (self.borrow_param.contains(my_fn + "#" + i.to_str()) or self.borrow_param.contains("@keepopt:" + my_fn + "#" + i.to_str())) and self._res_ctor_arg(a) as usize != 0 as usize:
+            elif my_fn != "" and (self.borrow_param.contains(my_fn + "#" + i.to_str()) or self.borrow_param.contains("@keepopt:" + my_fn + "#" + i.to_str()) or self.borrow_param.contains("@keepres:" + my_fn + "#" + i.to_str())) and self._res_ctor_arg(a) as usize != 0 as usize:
                 # `Ok(x)` / `Err(x)` / `Result.Ok(x)` handed to a parameter the callee only borrows:
                 # the constructor owns its payload (f283de4c retains borrowed class payloads), so
                 # release it after the call. Read the payload type directly from the constructor
@@ -11465,7 +11465,7 @@ pub class CGenerator:
                     else: self.wrap_obj_drops.push("@raw:if (" + rstmp_c + ".tag != Result_Err) { " + _rc_drop + " }")
                     a_s = rstmp_c
                     did_hoist = true
-            elif my_fn != "" and self.borrow_param.contains(my_fn + "#" + i.to_str()) and hir_expr_type(a).name == "Result" and hir_expr_type(a).args.len == 2 and self._fresh_throws_result(a):
+            elif my_fn != "" and (self.borrow_param.contains(my_fn + "#" + i.to_str()) or self.borrow_param.contains("@keepres:" + my_fn + "#" + i.to_str())) and hir_expr_type(a).name == "Result" and hir_expr_type(a).args.len == 2 and self._fresh_throws_result(a):
                 # A fresh Result (a `throws` call's) handed to a parameter the callee only borrows (`ok(f()?)`-style
                 # helpers that return `r.ok` retained): release its payload after the statement.
                 mut rstmp = "_ars" + self.next_temp()

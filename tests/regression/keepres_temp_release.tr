@@ -1,0 +1,68 @@
+class P:
+    pub v: int
+
+def mk(v: int) -> P:
+    mut p = P()
+    p.v = v
+    return p
+
+class Slot:
+    pub r: Result[P, str]
+    pub er: Result[int, P]
+    pub o: Option[P]
+
+@value_type
+class VtOpt:
+    pub o: Option[P]
+
+extend VtOpt:
+    pub def make(o: Option[P]) -> VtOpt:
+        mut v = VtOpt()
+        v.o = o
+        return v
+
+def keep_res(s: Slot, r: Result[P, str]) -> int:
+    s.r = r
+    match r:
+        case Result.Ok(p): return p.v
+        case Result.Err(_): return -1
+
+def keep_err(s: Slot, r: Result[int, P]) -> int:
+    s.er = r
+    match r:
+        case Result.Ok(n): return n
+        case Result.Err(p): return p.v
+
+def keep_opt(s: Slot, o: Option[P]) -> int:
+    s.o = o
+    match o:
+        case Option.Some(p): return p.v
+        case Option.None: return -1
+
+def id_res(r: Result[P, str]) -> Result[P, str]:
+    return r
+
+def take_ok(r: Result[P, str]) -> P:
+    match r:
+        case Result.Ok(p): return p
+        case Result.Err(_): return mk(-1)
+
+def main():
+    mut s = Slot()
+    mut a = keep_res(s, Result.Ok(mk(1)))
+    mut b = id_res(Result.Ok(mk(2)))
+    mut c = keep_err(s, Result.Err(mk(3)))
+    mut d = keep_opt(s, Option.Some(mk(4)))
+    mut vt = VtOpt.make(Option.Some(mk(5)))
+    mut t = take_ok(Result.Ok(mk(6)))
+    assert a == 1
+    match b:
+        case Result.Ok(p): assert p.v == 2
+        case Result.Err(_): assert false
+    assert c == 3
+    assert d == 4
+    match vt.o:
+        case Option.Some(p): assert p.v == 5
+        case Option.None: assert false
+    assert t.v == 6
+    print("keepres_temp_release ok")

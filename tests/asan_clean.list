@@ -296,3 +296,4 @@ tests/lang/135_proxy.tr
 tests/lang/57_net_https.tr
 tests/regression/opt_class_local_escape.tr
 tests/regression/value_type_owning_fields.tr
+tests/regression/keepres_temp_release.tr
