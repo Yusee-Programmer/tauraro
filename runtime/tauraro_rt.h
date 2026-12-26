@@ -988,11 +988,27 @@ static inline void* _tr_rz_alloc(size_t n) {
     void* p = _tr_fl_get(n);
     return p ? p : malloc(n);
 }
+static inline char* _tr_rz_strdup(const char* s) {
+    if (!s) return NULL;
+    size_t n = strlen(s) + 1;
+    char* p = (char*)_tr_rz_alloc(n);
+    if (__builtin_expect(!p, 0)) _TR_OOM_ABORT();
+    memcpy(p, s, n);
+    return p;
+}
 #else
 #  define _tr_rz_free(p)    TAURARO_FREE(p)
 #  define _tr_rz_free_sz(p, n) TAURARO_FREE(p)
 #  define _tr_rz_zalloc(n)  TAURARO_CALLOC(1, (n))
 #  define _tr_rz_alloc(n)   TAURARO_ALLOC(n)
+static inline char* _tr_rz_strdup(const char* s) {
+    if (!s) return NULL;
+    size_t n = strlen(s) + 1;
+    char* p = (char*)TAURARO_ALLOC(n);
+    if (__builtin_expect(!p, 0)) _TR_OOM_ABORT();
+    memcpy(p, s, n);
+    return p;
+}
 #endif
 
 // Wrappers for core library to avoid signature conflicts
@@ -9397,7 +9413,7 @@ static inline void List_str_free(List_str* l) { if(l && _tr_coll_last_ref(&l->__
  * Parallel to List_str (char**); element is the 16-byte TrStr fat
  * pointer. append() retains, free() releases every element. */
 typedef struct { TrStr* data; size_t len; size_t capacity; size_t __rc; } List_TrStr;
-static inline List_TrStr* List_TrStr_new(void) { List_TrStr* l=(List_TrStr*)malloc(sizeof(List_TrStr)); l->__rc=0; _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_LIST_INC(); l->data=(TrStr*)malloc(sizeof(TrStr)*8); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
+static inline List_TrStr* List_TrStr_new(void) { List_TrStr* l=(List_TrStr*)_tr_rz_alloc(sizeof(List_TrStr)); l->__rc=0; _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_LIST_INC(); l->data=(TrStr*)_tr_rz_alloc(sizeof(TrStr)*8); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
 static inline void List_TrStr_append(List_TrStr* l, TrStr val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(TrStr*)realloc(l->data,sizeof(TrStr)*l->capacity); } l->data[l->len++]=_tr_str_retain(val); }
 static inline TrStr List_TrStr_pop(List_TrStr* l) { if(!l||l->len==0) return _tr_str_lit(""); l->len--; return l->data[l->len]; }
 static inline void List_TrStr_free(List_TrStr* l) { if(l && _tr_coll_last_ref(&l->__rc)){ _TR_MEMCOUNT_LIST_DEC(); for(size_t i=0;i<l->len;i++) _tr_str_release(l->data[i]); _tr_free(l->data); _tr_free(l); } }
