@@ -1644,7 +1644,7 @@ static inline void _tr_str_release(TrStr s) {
     if (s.rc) {
         if (_TR_RC_DEC1((size_t*)s.rc) == 0) {
             _TR_MEMCOUNT_STR_DEC();
-            _tr_rz_free_sz(s.data, s.len + 1);
+            _tr_rz_free(s.data);
             _tr_rz_free_sz((void*)s.rc, sizeof(long));
         }
     }
