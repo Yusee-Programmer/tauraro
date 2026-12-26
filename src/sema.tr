@@ -3026,6 +3026,12 @@ extend Sema:
                             match idx2.read():
                                 case Expr.EIdent(en2):
                                     if en2 == "void": self.error("[N-4] 'void' is not a valid element type for " + bn2 + " (in a type argument of a constructor call).\n      FIX: name the element type, e.g. " + bn2 + "[int].")
+                                    if (bn2 == "List" or bn2 == "Vec") and not self.classes.contains(bn2): self.check_list_elem_supported(bn2, en2)
+                                case Expr.EIndex(ebo2, _):
+                                    if (bn2 == "List" or bn2 == "Vec") and not self.classes.contains(bn2):
+                                        match ebo2.read():
+                                            case Expr.EIdent(en3): self.check_list_elem_supported(bn2, en3)
+                                            case _: pass
                                 case _: pass
                     case _: pass
             case _: pass
@@ -3271,6 +3277,8 @@ extend Sema:
             return
         if self.classes.contains(t.name) and t.args.len > 0:
             self.check_generic_class_list_option(t.name, t.args)
+        if (t.name == "List" or t.name == "Vec") and not self.classes.contains(t.name) and t.args.len > 0 and not _is_invalid_ptr(t.args.get(0) as usize):
+            self.check_list_elem_supported(t.name, t.args.get(0).read().name)
         mut ai = 0
         while ai < t.args.len:
             if t.args.get(ai).read().name == "void" and (t.name == "List" or t.name == "Vec" or t.name == "Dict" or t.name == "Map" or t.name == "Set" or t.name == "Option"):
@@ -13071,6 +13079,14 @@ extend Sema:
             ei = ei + 1
         self.errors.push(full)
 
+    # [G-1] A list or vec of Option / Result values is not supported (the C backend
+    # stores elements in List_ptr, which cannot hold tagged Option / Result structs).
+    pub def check_list_elem_supported(self, container_n: str, elem_n: str):
+        if self.infer_mode: return
+        mut an = self._resolve_alias_name(elem_n)
+        if an == "Option" or an == "Result":
+            self._emit_error_once("[G-1] " + container_n + "[" + an + "[..]] is not supported: a list of " + an + " values is not supported.\n      FIX: wrap the value in a class (`class Slot: pub v: " + an + "[..]`) and use " + container_n + "[Slot] instead.")
+
     pub def check_generic_class_list_option(self, cls_name: str, arg_tys: Vec[Pointer[AstType]]):
         if self.infer_mode or not self.classes.contains(cls_name): return
         mut cd = self.classes.get(cls_name)
@@ -20458,6 +20474,8 @@ extend Sema:
                             container_ty.args.push(generic_arg_ty)
                         else:
                             container_ty.args.push(box_asttype(AstType.init(generic_arg_n)))
+                        if (eff_ty_n == "List" or eff_ty_n == "Vec") and not self.classes.contains(eff_ty_n) and container_ty.args.len > 0 and not _is_invalid_ptr(container_ty.args.get(0) as usize):
+                            self.check_list_elem_supported(eff_ty_n, container_ty.args.get(0).read().name)
                         if obj_name == "alloc" or obj_name == "dealloc" or obj_name == "resize" or obj_name == "copy":
                              return box_hirexpr(HirExpr.EIndex(hexpr_obj, self.lower_index_operand(idx_inner, hexpr_obj), container_ty))
                         return box_hirexpr(HirExpr.EIdent(eff_ty_n, container_ty, false))
@@ -20629,6 +20647,7 @@ extend Sema:
                 if hitems.len > 0:
                     list_ty.args = Vec[Pointer[AstType]].init(1)
                     list_ty.args.push(box_asttype(hir_expr_type(hitems.get(0))))
+                    self.check_list_elem_supported("List", list_ty.args.get(0).read().name)
                 elif self.list_hint as usize != 0 as usize:
                     # empty `[]` passed straight to a List[T] parameter
                     list_ty = self.list_hint.read()
