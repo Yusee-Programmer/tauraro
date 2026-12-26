@@ -99,6 +99,11 @@
 #  include <math.h>
 #  include <stdatomic.h>
 #  include <ctype.h>
+#  if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(TAURARO_BARE)
+#    include <immintrin.h>
+#  elif defined(__SSE2__) && !defined(TAURARO_BARE)
+#    include <emmintrin.h>
+#  endif
 #  if defined(__wasi__)
      /* wasi-libc ships <pthread.h> (types + single-threaded stub functions). The
       * runtime's async scheduler/timers/TLS use raw pthread_* directly, so pull the
@@ -988,11 +993,27 @@ static inline void* _tr_rz_alloc(size_t n) {
     void* p = _tr_fl_get(n);
     return p ? p : malloc(n);
 }
+static inline char* _tr_rz_strdup(const char* s) {
+    if (!s) return NULL;
+    size_t n = strlen(s) + 1;
+    char* p = (char*)_tr_rz_alloc(n);
+    if (__builtin_expect(!p, 0)) _TR_OOM_ABORT();
+    memcpy(p, s, n);
+    return p;
+}
 #else
 #  define _tr_rz_free(p)    TAURARO_FREE(p)
 #  define _tr_rz_free_sz(p, n) TAURARO_FREE(p)
 #  define _tr_rz_zalloc(n)  TAURARO_CALLOC(1, (n))
 #  define _tr_rz_alloc(n)   TAURARO_ALLOC(n)
+static inline char* _tr_rz_strdup(const char* s) {
+    if (!s) return NULL;
+    size_t n = strlen(s) + 1;
+    char* p = (char*)TAURARO_ALLOC(n);
+    if (__builtin_expect(!p, 0)) _TR_OOM_ABORT();
+    memcpy(p, s, n);
+    return p;
+}
 #endif
 
 // Wrappers for core library to avoid signature conflicts
@@ -1167,6 +1188,118 @@ _TR_XLINK void* _tr_checked_alloc(size_t sz) {
 int _tr_mt_active = 0;
 #else
 extern int _tr_mt_active;
+#endif
+
+/* Compact 8-byte slab pool for TrStr refcounts (long).
+ * On 64-bit glibc each malloc(sizeof(long)) consumes a 32-byte chunk (4x bloat);
+ * packing refcounts into 32 KB slabs stores 4095 refcounts per slab at 8.0 B/rc
+ * while keeping TrStr.rc completely separate from TrStr.data.
+ * Disabled under ASan/UBSan/debug/TAURARO_NO_FREELIST/TAURARO_MEMCOUNT so every
+ * refcount stays individually tracked by sanitizers and leak detectors. */
+#if defined(_TR_FL) && !defined(TAURARO_MEMCOUNT)
+#define _TR_RC_SLAB_SLOTS 4095u
+typedef struct _TrRcSlab {
+    struct _TrRcSlab* next;
+    long slots[_TR_RC_SLAB_SLOTS];
+} _TrRcSlab;
+long* _tr_rc_slab_alloc_slow(void);
+void  _tr_rc_slab_free_mt(long* r);
+#ifdef _TR_MAIN
+static _TrRcSlab* _tr_rc_slabs = NULL;
+static long* _tr_rc_free_head = NULL;
+static long* _tr_rc_bump = NULL;
+static long* _tr_rc_end = NULL;
+static pthread_mutex_t _tr_rc_mu = PTHREAD_MUTEX_INITIALIZER;
+static int _tr_rc_atexit_reg = 0;
+static void _tr_rc_slab_cleanup(void) {
+    _TrRcSlab* s = _tr_rc_slabs;
+    while (s) { _TrRcSlab* nx = s->next; free(s); s = nx; }
+    _tr_rc_slabs = NULL; _tr_rc_free_head = NULL; _tr_rc_bump = NULL; _tr_rc_end = NULL;
+}
+long* _tr_rc_slab_alloc_slow(void) {
+    if (__builtin_expect(!_tr_mt_active, 1)) {
+        if (_tr_rc_free_head) {
+            long* p = _tr_rc_free_head;
+            _tr_rc_free_head = *(long**)p;
+            *p = 1;
+            return p;
+        }
+        if (_tr_rc_bump < _tr_rc_end) {
+            long* p = _tr_rc_bump++;
+            *p = 1;
+            return p;
+        }
+        if (!_tr_rc_atexit_reg) { _tr_rc_atexit_reg = 1; atexit(_tr_rc_slab_cleanup); }
+        _TrRcSlab* s = (_TrRcSlab*)malloc(sizeof(_TrRcSlab));
+        if (__builtin_expect(!s, 0)) _TR_OOM_ABORT();
+        s->next = _tr_rc_slabs; _tr_rc_slabs = s;
+        _tr_rc_bump = s->slots + 1;
+        _tr_rc_end = s->slots + _TR_RC_SLAB_SLOTS;
+        s->slots[0] = 1;
+        return &s->slots[0];
+    }
+    pthread_mutex_lock(&_tr_rc_mu);
+    long* p;
+    if (_tr_rc_free_head) {
+        p = _tr_rc_free_head;
+        _tr_rc_free_head = *(long**)p;
+    } else if (_tr_rc_bump < _tr_rc_end) {
+        p = _tr_rc_bump++;
+    } else {
+        if (!_tr_rc_atexit_reg) { _tr_rc_atexit_reg = 1; atexit(_tr_rc_slab_cleanup); }
+        _TrRcSlab* s = (_TrRcSlab*)malloc(sizeof(_TrRcSlab));
+        if (__builtin_expect(!s, 0)) { pthread_mutex_unlock(&_tr_rc_mu); _TR_OOM_ABORT(); }
+        s->next = _tr_rc_slabs; _tr_rc_slabs = s;
+        _tr_rc_bump = s->slots + 1;
+        _tr_rc_end = s->slots + _TR_RC_SLAB_SLOTS;
+        p = &s->slots[0];
+    }
+    pthread_mutex_unlock(&_tr_rc_mu);
+    *p = 1;
+    return p;
+}
+void _tr_rc_slab_free_mt(long* r) {
+    pthread_mutex_lock(&_tr_rc_mu);
+    *(long**)r = _tr_rc_free_head;
+    _tr_rc_free_head = r;
+    pthread_mutex_unlock(&_tr_rc_mu);
+}
+static inline long* _tr_rc_alloc1(void) {
+    if (__builtin_expect(!_tr_mt_active, 1)) {
+        if (_tr_rc_free_head) {
+            long* p = _tr_rc_free_head;
+            _tr_rc_free_head = *(long**)p;
+            *p = 1;
+            return p;
+        }
+        if (__builtin_expect(_tr_rc_bump < _tr_rc_end, 1)) {
+            long* p = _tr_rc_bump++;
+            *p = 1;
+            return p;
+        }
+    }
+    return _tr_rc_slab_alloc_slow();
+}
+static inline void _tr_rc_free1(long* r) {
+    if (__builtin_expect(!_tr_mt_active, 1)) {
+        *(long**)r = _tr_rc_free_head;
+        _tr_rc_free_head = r;
+        return;
+    }
+    _tr_rc_slab_free_mt(r);
+}
+#else
+static inline long* _tr_rc_alloc1(void) { return _tr_rc_slab_alloc_slow(); }
+static inline void  _tr_rc_free1(long* r) { _tr_rc_slab_free_mt(r); }
+#endif
+#else
+static inline long* _tr_rc_alloc1(void) {
+    long* r = (long*)_tr_rz_alloc(sizeof(long));
+    if (__builtin_expect(!r, 0)) _TR_OOM_ABORT();
+    *r = 1;
+    return r;
+}
+static inline void _tr_rc_free1(long* r) { _tr_rz_free_sz((void*)r, sizeof(long)); }
 #endif
 #if defined(__GNUC__) || defined(__clang__)
 #  define _TR_MT_ON() __atomic_store_n(&_tr_mt_active, 1, __ATOMIC_SEQ_CST)
@@ -1627,10 +1760,7 @@ static inline TrStr _tr_str_new(size_t len) {
     d[len] = '\0';
     t.data = d;
     t.len = len;
-    long* r = (long*)_tr_rz_alloc(sizeof(long));
-    if (__builtin_expect(!r, 0)) _TR_OOM_ABORT();
-    *r = 1;
-    t.rc = r;
+    t.rc = _tr_rc_alloc1();
     _TR_MEMCOUNT_STR_INC();
     return t;
 }
@@ -1645,7 +1775,7 @@ static inline void _tr_str_release(TrStr s) {
         if (_TR_RC_DEC1((size_t*)s.rc) == 0) {
             _TR_MEMCOUNT_STR_DEC();
             _tr_rz_free(s.data);
-            _tr_rz_free_sz((void*)s.rc, sizeof(long));
+            _tr_rc_free1(s.rc);
         }
     }
 }
@@ -1686,8 +1816,7 @@ static inline TrStr _tr_str_wrap_impl(char* owned_data) {
     TrStr t;
     t.data = owned_data;
     t.len = owned_data ? strlen(owned_data) : 0;
-    t.rc = (long*)_tr_checked_alloc(sizeof(long));
-    *t.rc = 1;
+    t.rc = _tr_rc_alloc1();
     _TR_MEMCOUNT_STR_INC();
     return t;
 }
@@ -1702,8 +1831,7 @@ _TR_XLINK TrStr _tr_str_wrap_len(char* owned_data, size_t len) {
     TrStr t;
     t.data = owned_data;
     t.len = owned_data ? len : 0;
-    t.rc = (long*)_tr_checked_alloc(sizeof(long));
-    *t.rc = 1;
+    t.rc = _tr_rc_alloc1();
     _TR_MEMCOUNT_STR_INC();
     return t;
 }
@@ -8093,7 +8221,7 @@ static inline int _tr_i64_digits(long long n, char* b) {
 }
 /* Fresh 32-byte buffer holding the decimal form of n (caller owns it). Goes through the small-block
  * reuse cache like other short-lived runtime buffers. */
-_TR_XLINK char* _tr_int_to_str(long long n)   { char* b=(char*)_tr_rz_alloc(32); if (!b) { _TR_OOM_ABORT(); } _tr_i64_digits(n, b); return b; }
+_TR_XLINK char* _tr_int_to_str(long long n)   { char* b=(char*)_tr_rz_alloc(24); if (!b) { _TR_OOM_ABORT(); } _tr_i64_digits(n, b); return b; }
 _TR_XLINK char* _tr_uint_to_str(unsigned long long n) { char* b=(char*)TAURARO_ALLOC(32); snprintf(b,32,"%llu",n); return b; }
 /* Thousands grouping for f"{n:,d}": 1234567 -> "1,234,567" (fresh heap C string). */
 static char* _tr_i64_grouped(long long v) {
@@ -8877,6 +9005,191 @@ static inline void _tr_overflow_trap(const char* op) {
     (void)op;
     _tr_panic("integer overflow (use wrapping_add/_sub/_mul, saturating_* or checked_* for an intended wrap)");
 }
+/* SIMD-accelerated exact overflow-checked sum reduction over an i64 array.
+ * Runtime-dispatches AVX2 on x86-64 CPUs that support it, with SSE2 (v2 8x)
+ * and portable scalar fallbacks. Processes chunks of <= 16384 elements: when
+ * |s| < 2^61 and every element satisfies 0 <= x < 2^48 (verified in parallel
+ * by OR-ing lanes), no intermediate partial sum can ever overflow int64_t in
+ * any order. Otherwise falls back to exact left-to-right __builtin_add_overflow. */
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(TAURARO_BARE)
+static int _tr_cpu_has_avx2_cached = -1;
+static inline int _tr_cpu_has_avx2(void) {
+    int v = __atomic_load_n(&_tr_cpu_has_avx2_cached, __ATOMIC_RELAXED);
+    if (__builtin_expect(v >= 0, 1)) return v;
+    v = __builtin_cpu_supports("avx2") ? 1 : 0;
+    __atomic_store_n(&_tr_cpu_has_avx2_cached, v, __ATOMIC_RELAXED);
+    return v;
+}
+__attribute__((target("avx2")))
+static long long _tr_sum_i64_avx2_checked(long long init, const long long* __restrict__ d, size_t n) {
+    long long s = init;
+    size_t pos = 0;
+    while (pos < n) {
+        size_t end = pos + 16384;
+        if (end > n) end = n;
+        unsigned long long us = (unsigned long long)s;
+        unsigned long long sabs = (s < 0) ? (0ULL - us) : us;
+        if (__builtin_expect(sabs < (1ULL << 61), 1)) {
+            const long long* p = d + pos;
+            const long long* vec_end = d + pos + ((end - pos) & ~(size_t)15);
+            const long long* tail_end = d + end;
+            __m256i s0 = _mm256_setzero_si256(), s1 = _mm256_setzero_si256();
+            __m256i s2 = _mm256_setzero_si256(), s3 = _mm256_setzero_si256();
+            __m256i h0 = _mm256_setzero_si256(), h1 = _mm256_setzero_si256();
+            while (p < vec_end) {
+                __m256i x0 = _mm256_loadu_si256((const __m256i*)p);
+                __m256i x1 = _mm256_loadu_si256((const __m256i*)(p + 4));
+                __m256i x2 = _mm256_loadu_si256((const __m256i*)(p + 8));
+                __m256i x3 = _mm256_loadu_si256((const __m256i*)(p + 12));
+                s0 = _mm256_add_epi64(s0, x0);
+                s1 = _mm256_add_epi64(s1, x1);
+                s2 = _mm256_add_epi64(s2, x2);
+                s3 = _mm256_add_epi64(s3, x3);
+                h0 = _mm256_or_si256(h0, x0);
+                h1 = _mm256_or_si256(h1, x1);
+                h0 = _mm256_or_si256(h0, x2);
+                h1 = _mm256_or_si256(h1, x3);
+                p += 16;
+            }
+            s0 = _mm256_add_epi64(_mm256_add_epi64(s0, s1), _mm256_add_epi64(s2, s3));
+            h0 = _mm256_or_si256(h0, h1);
+            unsigned long long sa[4], ha[4];
+            _mm256_storeu_si256((__m256i*)sa, s0);
+            _mm256_storeu_si256((__m256i*)ha, h0);
+            unsigned long long sum = (sa[0] + sa[1]) + (sa[2] + sa[3]);
+            unsigned long long orv = (ha[0] | ha[1]) | (ha[2] | ha[3]);
+            for (; p < tail_end; p++) {
+                unsigned long long u = (unsigned long long)*p;
+                sum += u;
+                orv |= u;
+            }
+            if (__builtin_expect(orv < (1ULL << 48), 1)) {
+                s = (long long)(us + sum);
+                pos = end;
+                continue;
+            }
+        }
+        for (size_t j = pos; j < end; j++) {
+            long long ov;
+            if (__builtin_expect(__builtin_add_overflow(s, d[j], &ov), 0))
+                _tr_overflow_trap("+");
+            s = ov;
+        }
+        pos = end;
+    }
+    return s;
+}
+__attribute__((target("avx2")))
+static long long _tr_sum_i64_avx2_wrap(long long init, const long long* __restrict__ d, size_t n) {
+    const long long* p = d;
+    const long long* vec_end = d + (n & ~(size_t)15);
+    const long long* tail_end = d + n;
+    __m256i s0 = _mm256_setzero_si256(), s1 = _mm256_setzero_si256();
+    __m256i s2 = _mm256_setzero_si256(), s3 = _mm256_setzero_si256();
+    while (p < vec_end) {
+        s0 = _mm256_add_epi64(s0, _mm256_loadu_si256((const __m256i*)p));
+        s1 = _mm256_add_epi64(s1, _mm256_loadu_si256((const __m256i*)(p + 4)));
+        s2 = _mm256_add_epi64(s2, _mm256_loadu_si256((const __m256i*)(p + 8)));
+        s3 = _mm256_add_epi64(s3, _mm256_loadu_si256((const __m256i*)(p + 12)));
+        p += 16;
+    }
+    s0 = _mm256_add_epi64(_mm256_add_epi64(s0, s1), _mm256_add_epi64(s2, s3));
+    unsigned long long sa[4];
+    _mm256_storeu_si256((__m256i*)sa, s0);
+    unsigned long long sum = (unsigned long long)init + (sa[0] + sa[1]) + (sa[2] + sa[3]);
+    for (; p < tail_end; p++) sum += (unsigned long long)*p;
+    return (long long)sum;
+}
+#endif
+static inline long long _tr_sum_i64_checked(long long init, const long long* __restrict__ d, size_t n) {
+    if (!d || n == 0) return init;
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(TAURARO_BARE)
+    if (__builtin_expect(_tr_cpu_has_avx2(), 1)) return _tr_sum_i64_avx2_checked(init, d, n);
+#endif
+    long long s = init;
+    size_t pos = 0;
+    while (pos < n) {
+        size_t end = pos + 16384;
+        if (end > n) end = n;
+        unsigned long long us = (unsigned long long)s;
+        unsigned long long sabs = (s < 0) ? (0ULL - us) : us;
+        if (__builtin_expect(sabs < (1ULL << 61), 1)) {
+            const long long* p = d + pos;
+            const long long* tail_end = d + end;
+            unsigned long long sum = 0, orv = 0;
+#if defined(__SSE2__) && !defined(TAURARO_BARE)
+            const long long* vec_end = d + pos + ((end - pos) & ~(size_t)7);
+            __m128i s0 = _mm_setzero_si128(), s1 = _mm_setzero_si128();
+            __m128i s2 = _mm_setzero_si128(), s3 = _mm_setzero_si128();
+            __m128i h0 = _mm_setzero_si128(), h1 = _mm_setzero_si128();
+            while (p < vec_end) {
+                __m128i x0 = _mm_loadu_si128((const __m128i*)p);
+                __m128i x1 = _mm_loadu_si128((const __m128i*)(p + 2));
+                __m128i x2 = _mm_loadu_si128((const __m128i*)(p + 4));
+                __m128i x3 = _mm_loadu_si128((const __m128i*)(p + 6));
+                s0 = _mm_add_epi64(s0, x0);
+                s1 = _mm_add_epi64(s1, x1);
+                s2 = _mm_add_epi64(s2, x2);
+                s3 = _mm_add_epi64(s3, x3);
+                h0 = _mm_or_si128(h0, x0);
+                h1 = _mm_or_si128(h1, x1);
+                h0 = _mm_or_si128(h0, x2);
+                h1 = _mm_or_si128(h1, x3);
+                p += 8;
+            }
+            s0 = _mm_add_epi64(_mm_add_epi64(s0, s1), _mm_add_epi64(s2, s3));
+            h0 = _mm_or_si128(h0, h1);
+            unsigned long long sa[2], ha[2];
+            _mm_storeu_si128((__m128i*)sa, s0);
+            _mm_storeu_si128((__m128i*)ha, h0);
+            sum = sa[0] + sa[1];
+            orv = ha[0] | ha[1];
+#endif
+            for (; p < tail_end; p++) {
+                unsigned long long u = (unsigned long long)*p;
+                sum += u;
+                orv |= u;
+            }
+            if (__builtin_expect(orv < (1ULL << 48), 1)) {
+                s = (long long)(us + sum);
+                pos = end;
+                continue;
+            }
+        }
+        for (size_t j = pos; j < end; j++) {
+            long long ov;
+            if (__builtin_expect(__builtin_add_overflow(s, d[j], &ov), 0))
+                _tr_overflow_trap("+");
+            s = ov;
+        }
+        pos = end;
+    }
+    return s;
+}
+static inline long long _tr_sum_i64_wrap(long long init, const long long* __restrict__ d, size_t n) {
+    if (!d || n == 0) return init;
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(TAURARO_BARE)
+    if (__builtin_expect(_tr_cpu_has_avx2(), 1)) return _tr_sum_i64_avx2_wrap(init, d, n);
+#endif
+    unsigned long long sum = (unsigned long long)init;
+    const long long* p = d;
+    const long long* tail_end = d + n;
+#if defined(__SSE2__) && !defined(TAURARO_BARE)
+    const long long* vec_end = d + (n & ~(size_t)3);
+    __m128i s0 = _mm_setzero_si128(), s1 = _mm_setzero_si128();
+    while (p < vec_end) {
+        s0 = _mm_add_epi64(s0, _mm_loadu_si128((const __m128i*)p));
+        s1 = _mm_add_epi64(s1, _mm_loadu_si128((const __m128i*)(p + 2)));
+        p += 4;
+    }
+    s0 = _mm_add_epi64(s0, s1);
+    unsigned long long sa[2];
+    _mm_storeu_si128((__m128i*)sa, s0);
+    sum += sa[0] + sa[1];
+#endif
+    for (; p < tail_end; p++) sum += (unsigned long long)*p;
+    return (long long)sum;
+}
 static inline long long _tr_idiv(long long a, long long b) {
     if (__builtin_expect(b == 0, 0)) _tr_panic("integer division by zero");
     if (__builtin_expect(b == -1, 0)) return (long long)(0ULL - (unsigned long long)a);
@@ -9397,7 +9710,7 @@ static inline void List_str_free(List_str* l) { if(l && _tr_coll_last_ref(&l->__
  * Parallel to List_str (char**); element is the 16-byte TrStr fat
  * pointer. append() retains, free() releases every element. */
 typedef struct { TrStr* data; size_t len; size_t capacity; size_t __rc; } List_TrStr;
-static inline List_TrStr* List_TrStr_new(void) { List_TrStr* l=(List_TrStr*)malloc(sizeof(List_TrStr)); l->__rc=0; _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_LIST_INC(); l->data=(TrStr*)malloc(sizeof(TrStr)*8); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
+static inline List_TrStr* List_TrStr_new(void) { List_TrStr* l=(List_TrStr*)_tr_rz_alloc(sizeof(List_TrStr)); l->__rc=0; _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_LIST_INC(); l->data=(TrStr*)_tr_rz_alloc(sizeof(TrStr)*8); _TR_MEMCOUNT_INC(); l->len=0; l->capacity=8; return l; }
 static inline void List_TrStr_append(List_TrStr* l, TrStr val) { if(l->len==l->capacity){ l->capacity*=2; l->data=(TrStr*)realloc(l->data,sizeof(TrStr)*l->capacity); } l->data[l->len++]=_tr_str_retain(val); }
 static inline TrStr List_TrStr_pop(List_TrStr* l) { if(!l||l->len==0) return _tr_str_lit(""); l->len--; return l->data[l->len]; }
 static inline void List_TrStr_free(List_TrStr* l) { if(l && _tr_coll_last_ref(&l->__rc)){ _TR_MEMCOUNT_LIST_DEC(); for(size_t i=0;i<l->len;i++) _tr_str_release(l->data[i]); _tr_free(l->data); _tr_free(l); } }
@@ -10144,6 +10457,20 @@ static inline List_TrStr* _tr_str_splitv_view(TrStr s, TrStr sep) {
                 if (p < end) p++;
             }
             return l;
+        }
+        if (sl >= 4096) {
+            size_t est = 1;
+            const char* q = sd;
+            while (q < end) {
+                const char* h = (const char*)memchr(q, d0, (size_t)(end - q));
+                if (!h) break;
+                est++;
+                q = h + 1;
+            }
+            if (est > l->capacity) {
+                l->data = (TrStr*)realloc(l->data, sizeof(TrStr) * est);
+                l->capacity = est;
+            }
         }
         while (p < end) {
             while (p < end && *p == d0) p++;

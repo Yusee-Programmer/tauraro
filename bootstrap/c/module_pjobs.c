@@ -9,15 +9,15 @@ __attribute__((malloc,returns_nonnull,hot)) PendingShims* PendingShims_init() {
 #line 111 "src/pjobs.tr"
     PendingShims* p = ((PendingShims*)_tr_obj_alloc(sizeof(PendingShims)));
 #line 112 "src/pjobs.tr"
-    { void* _cfn_t2017 = (void*)((void*)List_TrStr_new()); void* _cfo_t2017 = (void*)(p->cmds); p->cmds = (List_TrStr*)_cfn_t2017; _tr_ar_coll(_cfo_t2017, ({ static const _TrDropDesc _tdd_t2016 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t2016; })); }
+    { void* _cfn_t2026 = (void*)((void*)List_TrStr_new()); void* _cfo_t2026 = (void*)(p->cmds); p->cmds = (List_TrStr*)_cfn_t2026; _tr_ar_coll(_cfo_t2026, ({ static const _TrDropDesc _tdd_t2025 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t2025; })); }
 #line 113 "src/pjobs.tr"
-    { void* _cfn_t2019 = (void*)((void*)List_TrStr_new()); void* _cfo_t2019 = (void*)(p->names); p->names = (List_TrStr*)_cfn_t2019; _tr_ar_coll(_cfo_t2019, ({ static const _TrDropDesc _tdd_t2018 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t2018; })); }
+    { void* _cfn_t2028 = (void*)((void*)List_TrStr_new()); void* _cfo_t2028 = (void*)(p->names); p->names = (List_TrStr*)_cfn_t2028; _tr_ar_coll(_cfo_t2028, ({ static const _TrDropDesc _tdd_t2027 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t2027; })); }
 #line 114 "src/pjobs.tr"
-    { void* _cfn_t2021 = (void*)((void*)List_TrStr_new()); void* _cfo_t2021 = (void*)(p->logs); p->logs = (List_TrStr*)_cfn_t2021; _tr_ar_coll(_cfo_t2021, ({ static const _TrDropDesc _tdd_t2020 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t2020; })); }
+    { void* _cfn_t2030 = (void*)((void*)List_TrStr_new()); void* _cfo_t2030 = (void*)(p->logs); p->logs = (List_TrStr*)_cfn_t2030; _tr_ar_coll(_cfo_t2030, ({ static const _TrDropDesc _tdd_t2029 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t2029; })); }
 #line 115 "src/pjobs.tr"
-    { void* _cfn_t2023 = (void*)((void*)List_TrStr_new()); void* _cfo_t2023 = (void*)(p->sidecars); p->sidecars = (List_TrStr*)_cfn_t2023; _tr_ar_coll(_cfo_t2023, ({ static const _TrDropDesc _tdd_t2022 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t2022; })); }
+    { void* _cfn_t2032 = (void*)((void*)List_TrStr_new()); void* _cfo_t2032 = (void*)(p->sidecars); p->sidecars = (List_TrStr*)_cfn_t2032; _tr_ar_coll(_cfo_t2032, ({ static const _TrDropDesc _tdd_t2031 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t2031; })); }
 #line 116 "src/pjobs.tr"
-    { void* _cfn_t2025 = (void*)((void*)List_TrStr_new()); void* _cfo_t2025 = (void*)(p->keys); p->keys = (List_TrStr*)_cfn_t2025; _tr_ar_coll(_cfo_t2025, ({ static const _TrDropDesc _tdd_t2024 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t2024; })); }
+    { void* _cfn_t2034 = (void*)((void*)List_TrStr_new()); void* _cfo_t2034 = (void*)(p->keys); p->keys = (List_TrStr*)_cfn_t2034; _tr_ar_coll(_cfo_t2034, ({ static const _TrDropDesc _tdd_t2033 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t2033; })); }
 #line 117 "src/pjobs.tr"
     return p;
 }
@@ -42,9 +42,9 @@ __attribute__((hot)) void pj_worker(_TrSharedBox* job) {
             break;
         }
 #line 36 "src/pjobs.tr"
-        long long rc = ({ TrStr _apt_t2026 = _tr_str_retain(((PJob*)(job->data))->blob); TrStr _aet_t2027 = (pj_line(_apt_t2026, i)); __auto_type _wr = (_tr_system(_aet_t2027.data)); _tr_str_release(_apt_t2026); _tr_str_release(_aet_t2027); _wr; });
+        long long rc = ({ TrStr _apt_t2035 = _tr_str_retain(((PJob*)(job->data))->blob); TrStr _aet_t2036 = (pj_line(_apt_t2035, i)); __auto_type _wr = (_tr_system(_aet_t2036.data)); _tr_str_release(_apt_t2035); _tr_str_release(_aet_t2036); _wr; });
 #line 37 "src/pjobs.tr"
-        ({ __auto_type _ord_t2028 = (((PJob*)(job->data))->base); TrStr _at_t2029 = (({ TrStr _tr_cl = (({ TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(i)))); TrStr _tr_cres = _tr_strx_concatv((_ord_t2028), _tr_cr); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(".rc", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _at_t2030 = (_tr_str_wrap(_tr_int_to_str((long long)(rc)))); write_file(_at_t2029, _at_t2030); _tr_str_release(_at_t2029); _tr_str_release(_at_t2030); });
+        ({ __auto_type _ord_t2037 = (((PJob*)(job->data))->base); TrStr _at_t2038 = (({ TrStr _tr_cl = (({ TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(i)))); TrStr _tr_cres = _tr_strx_concatv((_ord_t2037), _tr_cr); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(".rc", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _at_t2039 = (_tr_str_wrap(_tr_int_to_str((long long)(rc)))); write_file(_at_t2038, _at_t2039); _tr_str_release(_at_t2038); _tr_str_release(_at_t2039); });
     }
 #line 38 "src/pjobs.tr"
     _tr_atomic_add(((PJob*)(job->data))->done, (long long)(1LL));
@@ -82,7 +82,7 @@ __attribute__((hot)) long long pjobs_workers(long long njobs) {
 #line 53 "src/pjobs.tr"
     long long w = _tr_cpu_count();
 #line 54 "src/pjobs.tr"
-    long long env = ({ TrStr _at_t2031 = (_tr_str_lit(_tr_getenv(_tr_strz(_tr_str_lit_len("TAURARO_JOBS", 12LL))))); __auto_type _wr = (pj_parse_int(_at_t2031)); _tr_str_release(_at_t2031); _wr; });
+    long long env = ({ TrStr _at_t2040 = (_tr_str_lit(_tr_getenv(_tr_strz(_tr_str_lit_len("TAURARO_JOBS", 12LL))))); __auto_type _wr = (pj_parse_int(_at_t2040)); _tr_str_release(_at_t2040); _wr; });
 #line 55 "src/pjobs.tr"
     if ((env > 0LL)) {
 #line 55 "src/pjobs.tr"
@@ -117,7 +117,7 @@ __attribute__((hot)) List_i64* pjobs_run(List_TrStr* cmds, long long workers, Tr
 #line 67 "src/pjobs.tr"
         while ((k < cmds->len)) {
 #line 68 "src/pjobs.tr"
-            ({ TrStr _aet_t2032 = (List_TrStr_get(cmds, k)); List_i64_append(rcs, _tr_system(_aet_t2032.data)); _tr_str_release(_aet_t2032); });
+            ({ TrStr _aet_t2041 = (List_TrStr_get(cmds, k)); List_i64_append(rcs, _tr_system(_aet_t2041.data)); _tr_str_release(_aet_t2041); });
 #line 69 "src/pjobs.tr"
             k = (k + 1LL);
         }
@@ -133,29 +133,29 @@ __attribute__((hot)) List_i64* pjobs_run(List_TrStr* cmds, long long workers, Tr
 #line 74 "src/pjobs.tr"
         if ((k > 0LL)) {
 #line 74 "src/pjobs.tr"
-            ({ TrStr _ap_t2033 = (_tr_str_lit_len("\n", 1LL)); _tr_str_append(&blob, _ap_t2033); });
+            ({ TrStr _ap_t2042 = (_tr_str_lit_len("\n", 1LL)); _tr_str_append(&blob, _ap_t2042); });
         }
 #line 75 "src/pjobs.tr"
-        ({ TrStr _ap_t2034 = (List_TrStr_get(cmds, k)); _tr_str_append(&blob, _ap_t2034); _tr_str_release(_ap_t2034); });
+        ({ TrStr _ap_t2043 = (List_TrStr_get(cmds, k)); _tr_str_append(&blob, _ap_t2043); _tr_str_release(_ap_t2043); });
 #line 76 "src/pjobs.tr"
         k = (k + 1LL);
     }
 #line 77 "src/pjobs.tr"
     _TrSharedBox* job = _tr_shared_new(((PJob*)_tr_obj_alloc(sizeof(PJob))), _trdrop_PJob);
 #line 78 "src/pjobs.tr"
-    { _TrAtomic* _afn_t2035 = _tr_atomic_new((long long)(0LL)); _TrAtomic* _afo_t2035 = ((PJob*)(job->data))->next; ((PJob*)(job->data))->next = _afn_t2035; _tr_atomic_release(_afo_t2035); }
+    { _TrAtomic* _afn_t2044 = _tr_atomic_new((long long)(0LL)); _TrAtomic* _afo_t2044 = ((PJob*)(job->data))->next; ((PJob*)(job->data))->next = _afn_t2044; _tr_atomic_release(_afo_t2044); }
 #line 79 "src/pjobs.tr"
-    { _TrAtomic* _afn_t2036 = _tr_atomic_new((long long)(cmds->len)); _TrAtomic* _afo_t2036 = ((PJob*)(job->data))->total; ((PJob*)(job->data))->total = _afn_t2036; _tr_atomic_release(_afo_t2036); }
+    { _TrAtomic* _afn_t2045 = _tr_atomic_new((long long)(cmds->len)); _TrAtomic* _afo_t2045 = ((PJob*)(job->data))->total; ((PJob*)(job->data))->total = _afn_t2045; _tr_atomic_release(_afo_t2045); }
 #line 80 "src/pjobs.tr"
-    TrStr _sfo_t2037 = ((PJob*)(job->data))->blob;
+    TrStr _sfo_t2046 = ((PJob*)(job->data))->blob;
     ((PJob*)(job->data))->blob = _tr_str_retain(blob);
-    _tr_str_release(_sfo_t2037);
+    _tr_str_release(_sfo_t2046);
 #line 81 "src/pjobs.tr"
-    TrStr _sfo_t2038 = ((PJob*)(job->data))->base;
+    TrStr _sfo_t2047 = ((PJob*)(job->data))->base;
     ((PJob*)(job->data))->base = _tr_str_retain(rcbase);
-    _tr_str_release(_sfo_t2038);
+    _tr_str_release(_sfo_t2047);
 #line 82 "src/pjobs.tr"
-    { _TrAtomic* _afn_t2039 = _tr_atomic_new((long long)(0LL)); _TrAtomic* _afo_t2039 = ((PJob*)(job->data))->done; ((PJob*)(job->data))->done = _afn_t2039; _tr_atomic_release(_afo_t2039); }
+    { _TrAtomic* _afn_t2048 = _tr_atomic_new((long long)(0LL)); _TrAtomic* _afo_t2048 = ((PJob*)(job->data))->done; ((PJob*)(job->data))->done = _afn_t2048; _tr_atomic_release(_afo_t2048); }
 #line 83 "src/pjobs.tr"
     k = 0LL;
 #line 84 "src/pjobs.tr"
@@ -180,7 +180,7 @@ __attribute__((hot)) List_i64* pjobs_run(List_TrStr* cmds, long long workers, Tr
 #line 92 "src/pjobs.tr"
         if (file_exists(rf)) {
 #line 93 "src/pjobs.tr"
-            ({ TrStr _at_t2040 = (read_file(rf)); List_i64_append(rcs, pj_parse_int(_at_t2040)); _tr_str_release(_at_t2040); });
+            ({ TrStr _at_t2049 = (read_file(rf)); List_i64_append(rcs, pj_parse_int(_at_t2049)); _tr_str_release(_at_t2049); });
 #line 94 "src/pjobs.tr"
             _tr_file_delete(_tr_strz(rf));
         } else {
