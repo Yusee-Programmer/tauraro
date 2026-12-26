@@ -8846,29 +8846,55 @@ static inline bool _tr_contains(const char* haystack, const char* needle) {
 typedef struct _DictNode { char* key; void* value; struct _DictNode* next; size_t hash; size_t klen; } _DictNode;
 typedef struct { _DictNode** buckets; size_t cap; size_t len; size_t __rc; _DictNode* _last; } Dict;
 
-static inline size_t _dict_hash_len(const char* k, size_t* out_len) {
-    size_t h = (size_t)14695981039346656037ULL;
-    const unsigned char* p = (const unsigned char*)k;
-    while (*p) {
-        h ^= (size_t)(*p++);
-        h *= (size_t)1099511628211ULL;
+/* Fast word-at-a-time hash with full avalanche (zero collision clustering on
+ * common prefix/suffix keys like "word_0".."word_N"). */
+static inline __attribute__((always_inline)) size_t _dict_hash_bytes(const char* k, size_t n) {
+    uint64_t h = 0x517cc1b727220a95ULL ^ n;
+    if (__builtin_expect(n >= 8, 1)) {
+        uint64_t w0, w1;
+        memcpy(&w0, k, 8);
+        memcpy(&w1, k + n - 8, 8);
+        h = (w0 ^ __builtin_bswap64(w1)) * 0x9e3779b97f4a7c15ULL;
+        if (__builtin_expect(n <= 16, 1)) {
+            h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ULL;
+            return (size_t)(h ^ (h >> 31));
+        }
+        size_t i = 8;
+        while (i + 8 < n) {
+            uint64_t w; memcpy(&w, k + i, 8);
+            h = (h ^ w) * 0x9e3779b97f4a7c15ULL;
+            i += 8;
+        }
+        h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        return (size_t)(h ^ (h >> 31));
     }
-    *out_len = (size_t)(p - (const unsigned char*)k);
-    /* Final mix so low bits have full avalanche for power-of-2 masking. */
-    h ^= h >> 33;
-    return h;
+    uint64_t w = 0;
+    for (size_t i = 0; i < n; i++) w = (w << 8) | (unsigned char)k[i];
+    h = (h ^ w) * 0xbf58476d1ce4e5b9ULL;
+    return (size_t)(h ^ (h >> 31));
+}
+static inline __attribute__((always_inline)) bool _dict_eq_bytes(const char* a, const char* b, size_t n) {
+    if (__builtin_expect(n >= 8 && n <= 16, 1)) {
+        uint64_t x0, y0, x1, y1;
+        memcpy(&x0, a, 8); memcpy(&y0, b, 8);
+        memcpy(&x1, a + n - 8, 8); memcpy(&y1, b + n - 8, 8);
+        return (x0 == y0) & (x1 == y1);
+    }
+    return memcmp(a, b, n) == 0;
+}
+static inline size_t _dict_hash_len(const char* k, size_t* out_len) {
+    size_t n = strlen(k);
+    *out_len = n;
+    return _dict_hash_bytes(k, n);
 }
 static inline size_t _dict_hash(const char* k, size_t cap) {
-    size_t klen = 0;
-    return _dict_hash_len(k, &klen) & (cap - 1);
+    return _dict_hash_bytes(k, strlen(k)) & (cap - 1);
 }
 static Dict* Dict_new(void) {
     Dict* d = (Dict*)malloc(sizeof(Dict)); d->__rc = 0; _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_DICT_INC();
-    /* Lazy buckets: an empty dict allocates no bucket array (cap=0). */
     d->cap = 0; d->len = 0; d->buckets = NULL; d->_last = NULL;
     return d;
 }
-/* Grow the bucket array (x2, always power of 2) once load factor passes 0.75. */
 static void _dict_rehash(Dict* d) {
     size_t ncap = d->cap * 2;
     size_t mask = ncap - 1;
@@ -8886,75 +8912,87 @@ static void _dict_rehash(Dict* d) {
     _tr_free(d->buckets);
     d->buckets = nb; d->cap = ncap; d->_last = NULL;
 }
-static inline void Dict_set(Dict* d, char* key, void* val) {
-    if (!d || !key) return;
-    _DictNode* ln = d->_last;
-    if (__builtin_expect(ln && ln->key[0] == key[0] && strcmp(ln->key, key) == 0, 0)) {
-        ln->value = val; return;
-    }
+static __attribute__((noinline)) void _dict_insert_new(Dict* d, const char* key, size_t klen, void* val, size_t h) {
     if (__builtin_expect(d->cap == 0, 0)) {
         d->cap = 16;
         d->buckets = (_DictNode**)TAURARO_CALLOC(16, sizeof(_DictNode*));
         _TR_MEMCOUNT_INC();
     }
-    size_t klen = 0;
-    size_t h = _dict_hash_len(key, &klen);
     size_t i = h & (d->cap - 1);
-    _DictNode* n = d->buckets[i];
-    while (n) {
-        if (n->hash == h && n->klen == klen && memcmp(n->key, key, klen) == 0) {
-            n->value = val; d->_last = n; return;
-        }
-        n = n->next;
-    }
-    /* Single allocation holds node + inline NUL-terminated key copy. */
     _DictNode* nd = (_DictNode*)malloc(sizeof(_DictNode) + klen + 1); _TR_MEMCOUNT_INC();
     char* kbuf = (char*)(nd + 1);
-    memcpy(kbuf, key, klen + 1);
+    memcpy(kbuf, key, klen); kbuf[klen] = '\0';
     nd->key = kbuf; nd->value = val; nd->next = d->buckets[i]; nd->hash = h; nd->klen = klen;
     d->buckets[i] = nd; d->_last = nd; d->len++;
-    if (__builtin_expect(d->len > d->cap - (d->cap >> 2), 0)) _dict_rehash(d);
+    if (__builtin_expect(d->len > (d->cap >> 1), 0)) _dict_rehash(d);
 }
-static inline void* Dict_get(Dict* d, char* key) {
-    if (!d || !key || d->cap == 0) return NULL;
+static inline __attribute__((always_inline)) void Dict_set_len(Dict* d, const char* key, size_t klen, void* val) {
+    if (__builtin_expect(!d || !key, 0)) return;
     _DictNode* ln = d->_last;
-    if (__builtin_expect(ln && ln->key[0] == key[0] && strcmp(ln->key, key) == 0, 1)) return ln->value;
-    size_t klen = 0;
-    size_t h = _dict_hash_len(key, &klen);
+    if (__builtin_expect(ln && ln->klen == klen && _dict_eq_bytes(ln->key, key, klen), 1)) {
+        ln->value = val; return;
+    }
+    size_t h = _dict_hash_bytes(key, klen);
+    if (__builtin_expect(d->cap != 0, 1)) {
+        _DictNode* n = d->buckets[h & (d->cap - 1)];
+        while (n) {
+            if (n->hash == h && n->klen == klen && _dict_eq_bytes(n->key, key, klen)) {
+                n->value = val; d->_last = n; return;
+            }
+            n = n->next;
+        }
+    }
+    _dict_insert_new(d, key, klen, val, h);
+}
+static inline __attribute__((always_inline)) void* Dict_get_len(Dict* d, const char* key, size_t klen) {
+    if (__builtin_expect(!d || !key || d->cap == 0, 0)) return NULL;
+    _DictNode* ln = d->_last;
+    if (__builtin_expect(ln && ln->klen == klen && _dict_eq_bytes(ln->key, key, klen), 1)) return ln->value;
+    size_t h = _dict_hash_bytes(key, klen);
     _DictNode* n = d->buckets[h & (d->cap - 1)];
     while (n) {
-        if (n->hash == h && n->klen == klen && memcmp(n->key, key, klen) == 0) {
+        if (n->hash == h && n->klen == klen && _dict_eq_bytes(n->key, key, klen)) {
             d->_last = n; return n->value;
         }
         n = n->next;
     }
     return NULL;
 }
-/* Key PRESENCE — must walk the chain, NOT test the value. */
-static inline bool Dict_has(Dict* d, char* key) {
-    if (!d || !key || d->cap == 0) return false;
+static inline __attribute__((always_inline)) bool Dict_has_len(Dict* d, const char* key, size_t klen) {
+    if (__builtin_expect(!d || !key || d->cap == 0, 0)) return false;
     _DictNode* ln = d->_last;
-    if (__builtin_expect(ln && ln->key[0] == key[0] && strcmp(ln->key, key) == 0, 0)) return true;
-    size_t klen = 0;
-    size_t h = _dict_hash_len(key, &klen);
+    if (__builtin_expect(ln && ln->klen == klen && _dict_eq_bytes(ln->key, key, klen), 0)) return true;
+    size_t h = _dict_hash_bytes(key, klen);
     _DictNode* n = d->buckets[h & (d->cap - 1)];
     while (n) {
-        if (n->hash == h && n->klen == klen && memcmp(n->key, key, klen) == 0) {
+        if (n->hash == h && n->klen == klen && _dict_eq_bytes(n->key, key, klen)) {
             d->_last = n; return true;
         }
         n = n->next;
     }
     return false;
 }
+static inline void Dict_set(Dict* d, char* key, void* val) {
+    if (!d || !key) return;
+    Dict_set_len(d, key, strlen(key), val);
+}
+static inline void* Dict_get(Dict* d, char* key) {
+    if (!d || !key) return NULL;
+    return Dict_get_len(d, key, strlen(key));
+}
+static inline bool Dict_has(Dict* d, char* key) {
+    if (!d || !key) return false;
+    return Dict_has_len(d, key, strlen(key));
+}
 static long long Dict_len(Dict* d) { return d ? (long long)d->len : 0LL; }
 static void Dict_remove(Dict* d, char* key) {
     if (!d || !key || d->cap == 0) return;
-    size_t klen = 0;
-    size_t h = _dict_hash_len(key, &klen);
+    size_t klen = strlen(key);
+    size_t h = _dict_hash_bytes(key, klen);
     size_t i = h & (d->cap - 1);
     _DictNode* n = d->buckets[i]; _DictNode* prev = NULL;
     while (n) {
-        if (n->hash == h && n->klen == klen && memcmp(n->key, key, klen) == 0) {
+        if (n->hash == h && n->klen == klen && _dict_eq_bytes(n->key, key, klen)) {
             if (prev) prev->next = n->next; else d->buckets[i] = n->next;
             if (d->_last == n) d->_last = NULL;
             _tr_free(n);
@@ -9013,6 +9051,10 @@ static inline void   _tr_dict_set_impl(TrMap* d, char* k, void* v) { if(d) Dict_
 #define _tr_dict_set(d, k, v) _tr_dict_set_impl((d), (k), (void*)(uintptr_t)(v))
 static inline void*  _tr_dict_get(TrMap* d, char* k) { return d?Dict_get(d,k):NULL; }
 static inline bool   _tr_dict_contains(TrMap* d, char* k) { return d&&Dict_has(d,k); }
+static inline __attribute__((always_inline)) void* _tr_dict_getv(TrMap* d, TrStr k) { return d ? Dict_get_len(d, k.data, k.len) : NULL; }
+static inline __attribute__((always_inline)) bool  _tr_dict_containsv(TrMap* d, TrStr k) { return d && Dict_has_len(d, k.data, k.len); }
+static inline __attribute__((always_inline)) void  _tr_dict_setv_impl(TrMap* d, TrStr k, void* v) { if (d) Dict_set_len(d, k.data, k.len, v); }
+#define _tr_dict_setv(d, k, v) _tr_dict_setv_impl((d), (k), (void*)(uintptr_t)(v))
 static inline void _tr_dict_remove_fn(TrMap* d, char* k) { if (d) Dict_remove(d, k); }
 #define _tr_dict_remove(d, k) _tr_dict_remove_fn((d), (k))
 static inline long long _tr_dict_len(TrMap* d) { return Dict_len(d); }

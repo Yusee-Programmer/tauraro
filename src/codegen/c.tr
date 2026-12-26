@@ -9183,6 +9183,8 @@ pub class CGenerator:
                         _in_int_key = true
                 if _in_int_key:
                     return "_tr_idict_contains(" + rs + ", " + ls + ")"
+                if _is_str_type(self.resolve_generic_prim(hir_expr_type(l).name)):
+                    return "_tr_dict_containsv(" + rs + ", " + ls + ")"
                 return "_tr_dict_contains(" + rs + ", " + self.strz(ls) + ")"
             if rt_n == "Set":
                 # int-keyed set -> _tr_iset_contains; str-keyed set -> _tr_set_contains.
@@ -11037,6 +11039,15 @@ pub class CGenerator:
                 self.wrap_temp_names.push(tmp)
                 return self.strz(tmp)
             return self.strz(e_s)
+        return e_s
+
+    pub def dict_key_trstr(self, e: Pointer[HirExpr]) -> str:
+        mut e_s = self.gen_expr(e)
+        if self._is_fresh_str_expr(e):
+            mut tmp = "_dkt" + self.next_temp()
+            self.wrap_temp_decls.push("TrStr " + tmp + " = (" + e_s + ")")
+            self.wrap_temp_names.push(tmp)
+            return tmp
         return e_s
 
     # Dict value arg: TrMap values are void*, so str-typed values must be boxed.
@@ -13638,9 +13649,13 @@ pub class CGenerator:
                     if c_ty_c != "void" and c_ty_c != "":
                         return "((" + c_ty_c + ")(uintptr_t)" + iget_r + ")"
                     return iget_r
-                mut mget_fn = "_tr_dict_get("
-                if method == "get_index": mget_fn = "_tr_dict_index("
-                mut mget_r = mget_fn + obj_s + ", " + self.dict_key_arg(args.get(0)) + ")"
+                mut mget_r = ""
+                if method != "get_index" and _is_str_type(self.resolve_generic_prim(hir_expr_type(args.get(0)).name)):
+                    mget_r = "_tr_dict_getv(" + obj_s + ", " + self.dict_key_trstr(args.get(0)) + ")"
+                else:
+                    mut mget_fn = "_tr_dict_get("
+                    if method == "get_index": mget_fn = "_tr_dict_index("
+                    mget_r = mget_fn + obj_s + ", " + self.dict_key_arg(args.get(0)) + ")"
                 if _is_str_type(_get_vty):
                     if self.eliding_get_retain: return "_tr_str_unbox(" + mget_r + ")"
                     return "_tr_str_retain(_tr_str_unbox(" + mget_r + "))"
@@ -13651,9 +13666,13 @@ pub class CGenerator:
                 return mget_r
             if method == "set" or method == "insert":
                 if is_idict: return self.dict_set_call(obj, obj_s, true, self.gen_expr(args.get(0)), self.dict_val_arg(args.get(1)))
+                if self._dict_val_kind(obj) == "" and _is_str_type(self.resolve_generic_prim(hir_expr_type(args.get(0)).name)):
+                    return "_tr_dict_setv(" + obj_s + ", " + self.dict_key_trstr(args.get(0)) + ", " + self.dict_val_arg(args.get(1)) + ")"
                 return self.dict_set_call(obj, obj_s, false, self.dict_key_arg(args.get(0)), self.dict_val_arg(args.get(1)))
             if method == "contains" or method == "has":
                 if is_idict: return "_tr_idict_contains(" + obj_s + ", " + self.gen_args(args) + ")"
+                if _is_str_type(self.resolve_generic_prim(hir_expr_type(args.get(0)).name)):
+                    return "_tr_dict_containsv(" + obj_s + ", " + self.dict_key_trstr(args.get(0)) + ")"
                 return "_tr_dict_contains(" + obj_s + ", " + self.dict_key_arg(args.get(0)) + ")"
             if method == "remove":
                 mut _rk = self._dict_val_kind(obj)
@@ -14577,6 +14596,7 @@ pub class CGenerator:
         self.wrap_obj_drops = Vec[str].init(0)
         mut ks = ""
         if int_key: ks = self.gen_expr(key)
+        elif _is_str_type(self.resolve_generic_prim(hir_expr_type(key).name)): ks = self.dict_key_trstr(key)
         else: ks = self.dict_key_arg(key)
         mut mark = self.wrap_temp_decls.len
         mut vs = self.dict_val_arg(val)
@@ -14585,6 +14605,8 @@ pub class CGenerator:
             ks = self.hoist_at(mark, ks)
         mut call = ""
         if int_key: call = "_tr_idict_set(" + tmp + ", " + ks + ", " + vs + ")"
+        elif _is_str_type(self.resolve_generic_prim(hir_expr_type(key).name)):
+            call = "_tr_dict_setv(" + tmp + ", " + ks + ", " + vs + ")"
         else: call = "_tr_dict_set(" + tmp + ", " + ks + ", " + vs + ")"
         mut out = self.flush_wraps(call, true)
         self.wrap_temp_decls = sv_d
