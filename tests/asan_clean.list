@@ -271,3 +271,4 @@ tests/lang/137_qr_color.tr
 tests/regression/temp_list_elem_method.tr
 tests/regression/elem_read_args_release_list.tr
 tests/regression/result_borrowed_class_payload.tr
+tests/regression/generic_opt_field_owns.tr

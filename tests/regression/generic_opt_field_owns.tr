@@ -1,0 +1,89 @@
+# `self.val = v` in a generic monomorph whose type parameter is Option[P], Shared[P] or a closure took no
+# reference, while the monomorph's drop glue released the field: dropping the instance freed a value the
+# caller still used. A Weak handle read from a field or element now gets its own handle.
+class P:
+    pub name: str
+
+class Q:
+    pub id: int
+    pub tag: str
+
+class H[T]:
+    pub val: T
+
+extend H[T]:
+    pub def init() -> H[T]:
+        return H[T]()
+    pub def put(self, v: T):
+        self.val = v
+    pub def get(self) -> T:
+        return self.val
+
+def setv[T](h: H[T], v: T):
+    h.val = v
+
+def mk(s: str) -> P:
+    mut p: P = P()
+    p.name = s
+    return p
+
+def options():
+    mut p: P = mk("a" + 1.to_str())
+    mut o: Option[P] = Some(p)
+    mut q: Q = Q()
+    q.tag = "q" + 2.to_str()
+    mut oq: Option[Q] = Some(q)
+    mut h = H[Option[P]].init()
+    mut h2 = H[Option[P]].init()
+    mut hq = H[Option[Q]].init()
+    h.put(o)
+    h.put(o)
+    setv(h2, o)
+    hq.put(oq)
+    mut g = h.get()
+    h2.put(g)
+    h.val = h2.val
+    print(p.name + q.tag)
+
+def shareds():
+    mut o: Shared[P] = Shared[P].init(mk("s" + 1.to_str()))
+    mut h = H[Shared[P]].init()
+    mut h2 = H[Shared[P]].init()
+    h.put(o)
+    h.put(o)
+    setv(h2, o)
+    mut g = h.get()
+    h2.put(g)
+    print("ok")
+
+def closures():
+    mut p: P = mk("f" + 1.to_str())
+    mut o = lambda a: a + p.name.len()
+    mut h = H[def(int) -> int].init()
+    mut h2 = H[def(int) -> int].init()
+    h.put(o)
+    h.put(o)
+    setv(h2, o)
+    print(o(1))
+
+def weaks():
+    mut p: Shared[P] = Shared[P].init(mk("w" + 1.to_str()))
+    mut w: Weak[P] = p.downgrade()
+    mut h = H[Weak[P]].init()
+    h.put(w)
+    setv(h, w)
+    mut xs: List[Weak[P]] = []
+    xs.append(w)
+    mut g = xs[0]
+    mut g2: Weak[P] = h.val
+    print(p.name)
+
+def main():
+    options()
+    options()
+    shareds()
+    shareds()
+    closures()
+    closures()
+    weaks()
+    weaks()
