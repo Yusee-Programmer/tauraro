@@ -243,3 +243,4 @@ tests/regression/option_some_local_alias.tr
 tests/regression/dict_bare_get_str.tr
 tests/regression/dict_bare_owned_strs.tr
 tests/regression/opt_class_local_owns.tr
+tests/regression/option_unwrap_local_owned.tr

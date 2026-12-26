@@ -1,0 +1,30 @@
+# `mut n = o.unwrap()` / `o.value` binds the Option's payload; a later `o = None` (an owning Option local releases its
+# old payload on rebind) used to free the object `n` still pointed at (heap use-after-free). The local now takes its
+# own reference, released at its scope exit -- also inside a loop with `break`.
+pub class Node:
+    pub v: int
+
+def f() -> int:
+    mut o: Option[Node] = Option.Some(Node())
+    mut n = o.unwrap()
+    n.v = 5
+    o = None
+    return n.v
+
+def g() -> int:
+    mut tot = 0
+    mut i = 0
+    while i < 4:
+        mut o: Option[Node] = Option.Some(Node())
+        mut n = o.value
+        n.v = i
+        o = None
+        tot = tot + n.v
+        if i == 2: break
+        i = i + 1
+    return tot
+
+def main():
+    assert f() == 5
+    assert g() == 3
+    print("option_unwrap_local_owned: ok")

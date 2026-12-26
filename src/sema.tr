@@ -8653,7 +8653,9 @@ extend Sema:
                         mut cn = hir_expr_type(lv).name
                         if self.classes.contains(cn) and self._is_rc_class(cn) and self.classes.get(cn).generics.len == 0 and not self.class_has_free(cn):
                             # (a `break`/`continue` leaving this block would skip the scope-exit release: not covered)
-                            if not self._is_fresh_owned_producer(lv, cn) and self._ident_rebound_fresh(fbody, ln, cn) and not self._blk_has_loop_exit(b): hp.ret_owned_locals.push(key + "|" + ln + "|" + cn)
+                            # (also a local bound to an Option's payload -- `mut n = o.unwrap()` / `o.value`: the Option may
+                            # release that payload on its next rebind while `n` still points at it)
+                            if not self._is_fresh_owned_producer(lv, cn) and ((self._ident_rebound_fresh(fbody, ln, cn) and not self._blk_has_loop_exit(b)) or self._opt_payload_read(lv)): hp.ret_owned_locals.push(key + "|" + ln + "|" + cn)
                 case HirStmt.SIf(_, tb, eb):
                     self._rebind_owned_scan(hp, key, tb, fbody)
                     self._rebind_owned_scan(hp, key, eb, fbody)
@@ -8668,6 +8670,16 @@ extend Sema:
                         ai = ai + 1
                 case _: pass
             i = i + 1
+
+    # `o.unwrap()` / `o.expect(..)` / `o.value` of an Option-typed expression.
+    pub def _opt_payload_read(self, e: Pointer[HirExpr]) -> bool:
+        if e as usize == 0 as usize or _is_invalid_ptr(e as usize): return false
+        match e.read():
+            case HirExpr.EMethodCall(o, m, _, _):
+                return (m == "unwrap" or m == "expect") and hir_expr_type(o).name == "Option"
+            case HirExpr.EPropAccess(o2, f, _):
+                return (f == "value" or f == "val") and hir_expr_type(o2).name == "Option"
+            case _: return false
 
     # True when `b` has a `break` / `continue` that leaves it (nested loops excluded), or a try block.
     pub def _blk_has_loop_exit(self, b: HirBlock) -> bool:
