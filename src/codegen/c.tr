@@ -8409,6 +8409,19 @@ pub class CGenerator:
                                 return "_tr_owned_spawn_tramp, _tr_owned_spawn_pack(" + fnref + ", " + arg_s + ", " + self.obj_drop_fn(tn) + ")"
                     case _: pass
             case _: pass
+        # `Thread.spawn(loop, self)` / `Thread.spawn(work, obj)`: a refcounted instance passed by a borrowed place
+        # (not moved into the thread) gets a reference of the worker's own, released after it returns, so the
+        # spawning scope may drop its handle while the thread still runs (the dispatch thread of a Scheduler
+        # dropped without stop() read freed memory before). Same contract as an Arc cloned into a thread.
+        mut _sot = self.resolve_generic_tyname(hir_expr_type(a).name)
+        if arg_s.starts_with("(void*)(") and self.is_heap_class_tn(_sot) and not self.has_method(_sot, "free") and not self._is_generic_tmpl(_sot):
+            mut _sob = false
+            match a.read():
+                case HirExpr.EIdent(_, _, _): _sob = true
+                case HirExpr.EPropAccess(_, _, _): _sob = true
+                case _: pass
+            if _sob:
+                return "_tr_owned_spawn_tramp, _tr_owned_spawn_pack(" + fnref + ", _tr_obj_retain(" + arg_s + "), " + self.obj_drop_fn(_sot) + ")"
         return fnref + ", " + arg_s
 
     pub def gen_err_conv(self, inner: Pointer[HirExpr], conv: Pointer[HirExpr], qn: str) -> str:

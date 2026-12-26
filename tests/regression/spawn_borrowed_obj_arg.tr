@@ -1,0 +1,37 @@
+# An UnsafeSendable instance passed to Thread.spawn by a borrowed place (a parameter such as `self`) gets the
+# worker's own reference: the caller may drop the object while the thread still reads it. Before, a
+# Scheduler dropped without stop() (its dispatch thread reads `self`) was a use-after-free.
+from std.async.thread import Thread
+from std.async.sched import Scheduler
+
+class Box implements Sendable, UnsafeSendable:
+    pub n: int
+    pub tag: str
+
+def work(b: Box) -> void:
+    Thread.sleep(30)
+    print(b.tag + " " + str(b.n))
+
+extend Box:
+    pub def start(self) -> Thread:
+        return Thread.spawn(work, self)
+
+def launch() -> Thread:
+    mut b = Box()
+    b.n = 7
+    b.tag = "box-" + str(b.n)
+    return b.start()                 # `b` is released here; the worker keeps its own reference
+
+def tick() -> void:
+    pass
+
+def main() -> int:
+    mut t = launch()
+    t.join()
+    mut s = Scheduler.init()
+    s.every(5, tick, false)
+    s.run()
+    Thread.sleep(20)
+    s.stop()
+    print("stopped")
+    return 0

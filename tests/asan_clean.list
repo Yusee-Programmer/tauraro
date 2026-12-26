@@ -257,3 +257,4 @@ tests/regression/atomic_closure_capture.tr
 tests/regression/fresh_list_elem_field.tr
 tests/regression/with_self_shared_return.tr
 tests/regression/method_tuple_fresh.tr
+tests/regression/spawn_borrowed_obj_arg.tr
