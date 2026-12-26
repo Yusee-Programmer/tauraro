@@ -6327,6 +6327,10 @@ __attribute__((hot)) void Sema_check_call_fn_args(Sema* self, TrStr fname, List_
 __attribute__((hot)) AstType* Sema_closure_return_type(Sema* self, HirBlock* block);
 __attribute__((hot)) void Sema_check_call_bounds(Sema* self, TrStr fname, List_ptr* hargs);
 __attribute__((hot)) AstType* Sema__subst_ret_generics(Sema* self, AstType* ty, List_TrStr* generics, List_ptr* concrete);
+__attribute__((hot)) TrStr Sema__resolve_alias_name(Sema* self, TrStr n);
+__attribute__((hot)) void Sema__emit_error_once(Sema* self, TrStr msg);
+__attribute__((hot)) void Sema_check_list_elem_supported(Sema* self, TrStr container_n, TrStr elem_n);
+__attribute__((hot)) void Sema_check_generic_class_list_option(Sema* self, TrStr cls_name, List_ptr* arg_tys);
 __attribute__((hot)) void Sema_check_class_bounds(Sema* self, TrStr cls_name, List_ptr* arg_tys);
 __attribute__((hot)) void Sema__check_ty_arity(Sema* self, AstType** tp, TrStr where_, long long line);
 __attribute__((hot)) void Sema__check_fn_arities(Sema* self, FunctionDef* f, TrStr owner);
@@ -7333,7 +7337,6 @@ __attribute__((hot)) TrStr CGenerator_list_sfx(CGenerator* self, TrStr elem_sfx)
 __attribute__((hot)) TrStr CGenerator_type_args_suffix(CGenerator* self, List_ptr* args);
 __attribute__((hot)) TrStr CGenerator_synth_class_suffix(CGenerator* self, HirClass* ucls);
 __attribute__((hot)) void CGenerator__ensure_byval_def(CGenerator* self, TrStr n);
-__attribute__((hot)) void CGenerator__reject_list_of_option(CGenerator* self, HirClass* cls, List_ptr* type_args);
 __attribute__((hot)) TrStr CGenerator_ensure_array_type(CGenerator* self, AstType* ty);
 __attribute__((hot)) TrStr CGenerator_mono_cprefix(CGenerator* self, AstType* t);
 __attribute__((hot)) void CGenerator_capture_local_mono(CGenerator* self, TrStr name, AstType* ty, HirExpr* v);
@@ -7530,6 +7533,8 @@ __attribute__((hot)) bool CGenerator__store_is_fnval_field(CGenerator* self, Hir
 __attribute__((hot)) bool CGenerator__store_is_weak_field(CGenerator* self, HirExpr* t);
 __attribute__((hot)) bool CGenerator__shared_needs_clone(CGenerator* self, HirExpr* e);
 __attribute__((hot)) bool CGenerator__is_downgrade_call(CGenerator* self, HirExpr* e);
+__attribute__((hot)) bool CGenerator__store_is_res_field(CGenerator* self, HirExpr* t);
+__attribute__((hot)) bool CGenerator__is_fresh_res_store_rhs(CGenerator* self, HirExpr* v);
 __attribute__((hot)) bool CGenerator__store_is_opt_obj_field(CGenerator* self, HirExpr* t);
 __attribute__((hot)) bool CGenerator__opt_assign_some_owned_local(CGenerator* self, HirExpr* t, HirExpr* v);
 __attribute__((hot)) bool CGenerator__is_fresh_some(CGenerator* self, HirExpr* e);
@@ -7597,6 +7602,11 @@ __attribute__((hot)) TrStr CGenerator_box_value(CGenerator* self, TrStr s, TrStr
 __attribute__((hot)) TrStr CGenerator_take_payload(CGenerator* self, TrStr slot, TrStr tn);
 __attribute__((hot)) bool CGenerator__fresh_throws_result(CGenerator* self, HirExpr* a);
 __attribute__((hot)) TrStr CGenerator__res_payload_drop(CGenerator* self, TrStr slot, AstType* t);
+__attribute__((hot)) TrStr CGenerator__res_slot_retain(CGenerator* self, TrStr slot, AstType* t);
+__attribute__((hot)) TrStr CGenerator__res_drop_stmt(CGenerator* self, TrStr expr, AstType* rty);
+__attribute__((hot)) TrStr CGenerator__res_retain_stmt(CGenerator* self, TrStr expr, AstType* rty);
+__attribute__((hot)) AstType* CGenerator__res_expr_ty(CGenerator* self, HirExpr* e);
+__attribute__((hot)) bool CGenerator__res_return_needs_retain(CGenerator* self, HirExpr* e);
 __attribute__((hot)) TrStr CGenerator_payload_free_stmt(CGenerator* self, TrStr slot, TrStr tn);
 __attribute__((hot)) TrStr CGenerator_unwrap_voidp_as(CGenerator* self, TrStr expr_s, AstType* ty);
 __attribute__((hot)) TrStr CGenerator_chan_str_pack(CGenerator* self, HirExpr* e);
