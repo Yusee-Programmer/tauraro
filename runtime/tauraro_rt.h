@@ -1184,6 +1184,118 @@ int _tr_mt_active = 0;
 #else
 extern int _tr_mt_active;
 #endif
+
+/* Compact 8-byte slab pool for TrStr refcounts (long).
+ * On 64-bit glibc each malloc(sizeof(long)) consumes a 32-byte chunk (4x bloat);
+ * packing refcounts into 32 KB slabs stores 4095 refcounts per slab at 8.0 B/rc
+ * while keeping TrStr.rc completely separate from TrStr.data.
+ * Disabled under ASan/UBSan/debug/TAURARO_NO_FREELIST/TAURARO_MEMCOUNT so every
+ * refcount stays individually tracked by sanitizers and leak detectors. */
+#if defined(_TR_FL) && !defined(TAURARO_MEMCOUNT)
+#define _TR_RC_SLAB_SLOTS 4095u
+typedef struct _TrRcSlab {
+    struct _TrRcSlab* next;
+    long slots[_TR_RC_SLAB_SLOTS];
+} _TrRcSlab;
+long* _tr_rc_slab_alloc_slow(void);
+void  _tr_rc_slab_free_mt(long* r);
+#ifdef _TR_MAIN
+static _TrRcSlab* _tr_rc_slabs = NULL;
+static long* _tr_rc_free_head = NULL;
+static long* _tr_rc_bump = NULL;
+static long* _tr_rc_end = NULL;
+static pthread_mutex_t _tr_rc_mu = PTHREAD_MUTEX_INITIALIZER;
+static int _tr_rc_atexit_reg = 0;
+static void _tr_rc_slab_cleanup(void) {
+    _TrRcSlab* s = _tr_rc_slabs;
+    while (s) { _TrRcSlab* nx = s->next; free(s); s = nx; }
+    _tr_rc_slabs = NULL; _tr_rc_free_head = NULL; _tr_rc_bump = NULL; _tr_rc_end = NULL;
+}
+long* _tr_rc_slab_alloc_slow(void) {
+    if (__builtin_expect(!_tr_mt_active, 1)) {
+        if (_tr_rc_free_head) {
+            long* p = _tr_rc_free_head;
+            _tr_rc_free_head = *(long**)p;
+            *p = 1;
+            return p;
+        }
+        if (_tr_rc_bump < _tr_rc_end) {
+            long* p = _tr_rc_bump++;
+            *p = 1;
+            return p;
+        }
+        if (!_tr_rc_atexit_reg) { _tr_rc_atexit_reg = 1; atexit(_tr_rc_slab_cleanup); }
+        _TrRcSlab* s = (_TrRcSlab*)malloc(sizeof(_TrRcSlab));
+        if (__builtin_expect(!s, 0)) _TR_OOM_ABORT();
+        s->next = _tr_rc_slabs; _tr_rc_slabs = s;
+        _tr_rc_bump = s->slots + 1;
+        _tr_rc_end = s->slots + _TR_RC_SLAB_SLOTS;
+        s->slots[0] = 1;
+        return &s->slots[0];
+    }
+    pthread_mutex_lock(&_tr_rc_mu);
+    long* p;
+    if (_tr_rc_free_head) {
+        p = _tr_rc_free_head;
+        _tr_rc_free_head = *(long**)p;
+    } else if (_tr_rc_bump < _tr_rc_end) {
+        p = _tr_rc_bump++;
+    } else {
+        if (!_tr_rc_atexit_reg) { _tr_rc_atexit_reg = 1; atexit(_tr_rc_slab_cleanup); }
+        _TrRcSlab* s = (_TrRcSlab*)malloc(sizeof(_TrRcSlab));
+        if (__builtin_expect(!s, 0)) { pthread_mutex_unlock(&_tr_rc_mu); _TR_OOM_ABORT(); }
+        s->next = _tr_rc_slabs; _tr_rc_slabs = s;
+        _tr_rc_bump = s->slots + 1;
+        _tr_rc_end = s->slots + _TR_RC_SLAB_SLOTS;
+        p = &s->slots[0];
+    }
+    pthread_mutex_unlock(&_tr_rc_mu);
+    *p = 1;
+    return p;
+}
+void _tr_rc_slab_free_mt(long* r) {
+    pthread_mutex_lock(&_tr_rc_mu);
+    *(long**)r = _tr_rc_free_head;
+    _tr_rc_free_head = r;
+    pthread_mutex_unlock(&_tr_rc_mu);
+}
+static inline long* _tr_rc_alloc1(void) {
+    if (__builtin_expect(!_tr_mt_active, 1)) {
+        if (_tr_rc_free_head) {
+            long* p = _tr_rc_free_head;
+            _tr_rc_free_head = *(long**)p;
+            *p = 1;
+            return p;
+        }
+        if (__builtin_expect(_tr_rc_bump < _tr_rc_end, 1)) {
+            long* p = _tr_rc_bump++;
+            *p = 1;
+            return p;
+        }
+    }
+    return _tr_rc_slab_alloc_slow();
+}
+static inline void _tr_rc_free1(long* r) {
+    if (__builtin_expect(!_tr_mt_active, 1)) {
+        *(long**)r = _tr_rc_free_head;
+        _tr_rc_free_head = r;
+        return;
+    }
+    _tr_rc_slab_free_mt(r);
+}
+#else
+static inline long* _tr_rc_alloc1(void) { return _tr_rc_slab_alloc_slow(); }
+static inline void  _tr_rc_free1(long* r) { _tr_rc_slab_free_mt(r); }
+#endif
+#else
+static inline long* _tr_rc_alloc1(void) {
+    long* r = (long*)_tr_rz_alloc(sizeof(long));
+    if (__builtin_expect(!r, 0)) _TR_OOM_ABORT();
+    *r = 1;
+    return r;
+}
+static inline void _tr_rc_free1(long* r) { _tr_rz_free_sz((void*)r, sizeof(long)); }
+#endif
 #if defined(__GNUC__) || defined(__clang__)
 #  define _TR_MT_ON() __atomic_store_n(&_tr_mt_active, 1, __ATOMIC_SEQ_CST)
 #  define _TR_RC_INC(p) do { if (__builtin_expect(__atomic_load_n(&_tr_mt_active, __ATOMIC_RELAXED), 0)) __atomic_add_fetch((p), 1, __ATOMIC_RELAXED); else (*(p))++; } while (0)
@@ -1643,10 +1755,7 @@ static inline TrStr _tr_str_new(size_t len) {
     d[len] = '\0';
     t.data = d;
     t.len = len;
-    long* r = (long*)_tr_rz_alloc(sizeof(long));
-    if (__builtin_expect(!r, 0)) _TR_OOM_ABORT();
-    *r = 1;
-    t.rc = r;
+    t.rc = _tr_rc_alloc1();
     _TR_MEMCOUNT_STR_INC();
     return t;
 }
@@ -1661,7 +1770,7 @@ static inline void _tr_str_release(TrStr s) {
         if (_TR_RC_DEC1((size_t*)s.rc) == 0) {
             _TR_MEMCOUNT_STR_DEC();
             _tr_rz_free(s.data);
-            _tr_rz_free_sz((void*)s.rc, sizeof(long));
+            _tr_rc_free1(s.rc);
         }
     }
 }
@@ -1702,8 +1811,7 @@ static inline TrStr _tr_str_wrap_impl(char* owned_data) {
     TrStr t;
     t.data = owned_data;
     t.len = owned_data ? strlen(owned_data) : 0;
-    t.rc = (long*)_tr_checked_alloc(sizeof(long));
-    *t.rc = 1;
+    t.rc = _tr_rc_alloc1();
     _TR_MEMCOUNT_STR_INC();
     return t;
 }
@@ -1718,8 +1826,7 @@ _TR_XLINK TrStr _tr_str_wrap_len(char* owned_data, size_t len) {
     TrStr t;
     t.data = owned_data;
     t.len = owned_data ? len : 0;
-    t.rc = (long*)_tr_checked_alloc(sizeof(long));
-    *t.rc = 1;
+    t.rc = _tr_rc_alloc1();
     _TR_MEMCOUNT_STR_INC();
     return t;
 }
@@ -8109,7 +8216,7 @@ static inline int _tr_i64_digits(long long n, char* b) {
 }
 /* Fresh 32-byte buffer holding the decimal form of n (caller owns it). Goes through the small-block
  * reuse cache like other short-lived runtime buffers. */
-_TR_XLINK char* _tr_int_to_str(long long n)   { char* b=(char*)_tr_rz_alloc(32); if (!b) { _TR_OOM_ABORT(); } _tr_i64_digits(n, b); return b; }
+_TR_XLINK char* _tr_int_to_str(long long n)   { char* b=(char*)_tr_rz_alloc(24); if (!b) { _TR_OOM_ABORT(); } _tr_i64_digits(n, b); return b; }
 _TR_XLINK char* _tr_uint_to_str(unsigned long long n) { char* b=(char*)TAURARO_ALLOC(32); snprintf(b,32,"%llu",n); return b; }
 /* Thousands grouping for f"{n:,d}": 1234567 -> "1,234,567" (fresh heap C string). */
 static char* _tr_i64_grouped(long long v) {
@@ -10160,6 +10267,20 @@ static inline List_TrStr* _tr_str_splitv_view(TrStr s, TrStr sep) {
                 if (p < end) p++;
             }
             return l;
+        }
+        if (sl >= 4096) {
+            size_t est = 1;
+            const char* q = sd;
+            while (q < end) {
+                const char* h = (const char*)memchr(q, d0, (size_t)(end - q));
+                if (!h) break;
+                est++;
+                q = h + 1;
+            }
+            if (est > l->capacity) {
+                l->data = (TrStr*)realloc(l->data, sizeof(TrStr) * est);
+                l->capacity = est;
+            }
         }
         while (p < end) {
             while (p < end && *p == d0) p++;
