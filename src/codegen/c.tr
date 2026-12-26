@@ -831,6 +831,9 @@ pub class CGenerator:
                                         case HirExpr.ELitFloat(_, _): pass
                                         case HirExpr.ELitStr(_, _, _): pass
                                         case HirExpr.ELitBool(_, _): pass
+                                        # `return V.init(p.x, p.y)`: a scalar field is copied, so `p` is released
+                                        case HirExpr.EPropAccess(_, _, sfty):
+                                            if not (_is_int_type(sfty.name) or _is_float_type(sfty.name) or sfty.name == "bool" or sfty.name == "char"): s_ok = false
                                         case _: s_ok = false
                                     s_k = s_k + 1
                                 if s_ok: return false
@@ -10171,9 +10174,33 @@ pub class CGenerator:
             self.wrap_temp_decls.push(self.type_to_c(ty) + " " + t + " = (" + a_s + ")")
             self.wrap_obj_names.push(t)
             self.wrap_obj_drops.push(self.obj_drop_fn(ty.name))
+        elif own_fresh and self._is_try_fresh_obj(a):
+            # `xs.append(load()?)`: the Ok payload is the caller's reference. Bound here and then stored
+            # through an identifier (which retains), so the temporary releases its own.
+            self.wrap_temp_decls.push(self.type_to_c(ty) + " " + t + " = (" + a_s + ")")
+            self.wrap_obj_names.push(t)
+            self.wrap_obj_drops.push(self.obj_drop_fn(ty.name))
         else:
             self.wrap_temp_decls.push("__auto_type " + t + " = (" + a_s + ")")
         return box_hirexpr(HirExpr.EIdent(t, ty, false))
+
+    # `f()?` / `x.m()?` yielding a refcounted class without a hand-written free(): every `throws` return
+    # hands out a reference of its own.
+    pub def _is_try_fresh_obj(self, e: Pointer[HirExpr]) -> bool:
+        if _is_invalid_ptr(e as usize): return false
+        mut tn = self.resolve_generic_tyname(hir_expr_type(e).name)
+        if not self.is_heap_class_tn(tn) or not self._plain_rc_class_tn(tn): return false
+        match e.read():
+            case HirExpr.ETryExpr(x, _):
+                if _is_invalid_ptr(x as usize): return false
+                match x.read():
+                    case HirExpr.ECall(callee, _, _):
+                        match callee.read():
+                            case HirExpr.EIdent(_, _, _): return true
+                            case _: return false
+                    case HirExpr.EMethodCall(_, _, _, _): return true
+                    case _: return false
+            case _: return false
 
     # A fresh owned `str` receiver (`f().replace(a, b)`): the string methods copy, so the temporary can be
     # released after the statement.
