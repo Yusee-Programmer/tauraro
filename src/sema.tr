@@ -867,6 +867,15 @@ extend Sema:
         match e.read():
             case Expr.EIdent(n): return box_asttype(AstType.init(n))
             case Expr.EIndex(_, _): return self.build_ast_type(e)
+            case Expr.ETypeArg(t): return box_asttype(t.read())
+            # `(int, str)` as a type argument (`BTreeMap[int, (int, str)]`) is a tuple type
+            case Expr.ETuple(elems):
+                mut tt = AstType.init("Tuple")
+                mut i = 0
+                while i < elems.len:
+                    tt.args.push(self._targ_of(elems.get(i)))
+                    i = i + 1
+                return box_asttype(tt)
             case _: return box_asttype(AstType.init("void"))
 
     pub def init() -> Sema:

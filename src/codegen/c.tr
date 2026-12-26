@@ -14,6 +14,7 @@ from mir import lower_program, compute_mir_summaries, perceus_fn_info, perceus_d
 
 extern "C":
     def _tr_float_to_c_lit(n: float) -> str
+    def _tr_exit(code: int)
 
 # --- Helpers ------------------------------------------------------------------
 
@@ -1649,6 +1650,10 @@ pub class CGenerator:
             elif cv == "short": actual_n = "i16"
             elif cv == "signed char": actual_n = "i8"
             elif cv == "float": actual_n = "f32"
+            # a struct held by value (tuple, closure, enum, @value_type class): the list of that struct
+            elif cv == "TrTuple": return "TrTuple"
+            elif cv == "TrFnVal": return "TrFnVal"
+            elif self.enums.contains(cv) or self.value_types.contains(cv): actual_n = cv
         # Builtin tuple as a list element: stored by value as TrTuple.
         # List_TrTuple is predefined in the runtime header, so no ensure here.
         if actual_n == "Tuple" or actual_n == "tuple":
@@ -1784,6 +1789,59 @@ pub class CGenerator:
             sfx = sfx + self.type_suffix(tn)
             gi = gi + 1
         return sfx
+
+    # Emit the definition of enum / @value_type struct `n` into the current (mono) buffer, its by-value
+    # members first. Both definitions are guarded, so the later ordinary emission is a no-op.
+    pub def _ensure_byval_def(self, n: str):
+        if self.enums.contains(n) and not self.classes.contains(n):
+            if self.mono_done.contains("byval_" + n): return
+            self.mono_done.insert("byval_" + n, true)
+            mut e = self.enums.get(n)
+            mut i = 0
+            while i < e.variants.len:
+                mut v = e.variants.get(i)
+                mut j = 0
+                while j < v.fields.len:
+                    self._ensure_byval_def(v.fields.get(j).ty.name)
+                    j = j + 1
+                i = i + 1
+            self.gen_enum_type(e)
+            self.w("typedef struct List_" + n + " List_" + n + ";\n")
+            self.value_list_elems.push(n)
+        elif self.value_types.contains(n) and self.classes.contains(n) and self.classes.get(n).generics.len == 0:
+            if self.mono_done.contains("byval_" + n): return
+            self.mono_done.insert("byval_" + n, true)
+            mut c = self.classes.get(n)
+            mut fi = 0
+            while fi < c.fields.len:
+                self._ensure_byval_def(c.fields.get(fi).ty.name)
+                fi = fi + 1
+            self.gen_class_struct(c)
+            self.w("typedef struct List_" + n + " List_" + n + ";\n")
+            self.value_list_elems.push(n)
+
+    # A list of Option / Result values is not supported. A generic class whose method fills a `List[T]`
+    # parameter (BTreeMap.values) cannot take such a type argument: say so, instead of emitting C that
+    # the C compiler rejects.
+    pub def _reject_list_of_option(self, cls: HirClass, type_args: Vec[Pointer[AstType]]):
+        mut gi = 0
+        while gi < cls.generics.len and gi < type_args.len:
+            mut gp = cls.generics.get(gi)
+            mut an = self.resolve_ty_names(type_args.get(gi).read()).name
+            if an == "Option" or an == "Result":
+                mut mi = 0
+                while mi < cls.methods.len:
+                    mut m = cls.methods.get(mi)
+                    mut pi = 0
+                    while pi < m.params.len:
+                        mut pt = m.params.get(pi).ty
+                        if (pt.name == "mut_ref" or pt.name == "ref") and pt.args.len > 0: pt = pt.args.get(0).read()
+                        if (pt.name == "List" or pt.name == "Vec") and pt.args.len > 0 and pt.args.get(0).read().name == gp:
+                            print("error: [G-1] " + cls.name + " cannot take " + an + "[..] as its type parameter " + gp + ": its method '" + m.name + "' uses List[" + gp + "], and a list of " + an + " values is not supported.\n  = help: wrap the value in a class (`class Slot: pub v: " + an + "[..]`) and use that class instead.")
+                            _tr_exit(1)
+                        pi = pi + 1
+                    mi = mi + 1
+            gi = gi + 1
 
     # Ensure a monomorphized version of cls is generated into mono_buf.
     # Safe to call multiple times - guarded by mono_done map.
@@ -2179,6 +2237,14 @@ pub class CGenerator:
         while _fpi < cls.fields.len:
             _fld_c_tys.push(self.type_to_c(cls.fields.get(_fpi).ty))
             _fpi = _fpi + 1
+
+        # A type argument that is an enum or @value_type struct is held BY VALUE in this mono's fields and
+        # signatures, so its definition must come first (the usual one is emitted after the monos).
+        mut _bvi = 0
+        while _bvi < resolved_args.len:
+            self._ensure_byval_def(resolved_args.get(_bvi))
+            _bvi = _bvi + 1
+        self._reject_list_of_option(cls, type_args)
 
         # Forward declaration
         self.w("typedef struct " + mono_name + " " + mono_name + ";\n")
@@ -4306,7 +4372,11 @@ pub class CGenerator:
             _mti_fin = ", _trfin_" + mono
         self.w("static const TrTypeInfo _trti_" + mono + " = { \"" + mono + "\", _tr_obj_retain, _trrel_" + mono + ", _trdrop_" + mono + ", " + _mti_trace + ", " + _mti_flags + ", (uint32_t)sizeof(" + mono + ")" + _mti_fin + " };\n\n")
 
-    pub def gen_enum_struct(self, e: HirEnum):
+    # The tag enum and tagged-union struct of `e` (guarded: a generic monomorph holding `e` by value
+    # emits them early, see _ensure_byval_def).
+    pub def gen_enum_type(self, e: HirEnum):
+        self.ws("#ifndef " + e.name + "_STRUCT_DEFINED\n")
+        self.ws("#define " + e.name + "_STRUCT_DEFINED\n")
         # Emit tag constants
         self.ws("typedef enum {\n")
         mut i = 0
@@ -4344,10 +4414,14 @@ pub class CGenerator:
                     self.ws("        } " + v.name + ";\n")
                 i = i + 1
             self.ws("    } data;\n")
-        self.ws("} " + e.name + ";\n\n")
+        self.ws("} " + e.name + ";\n")
+        self.ws("#endif\n\n")
+
+    pub def gen_enum_struct(self, e: HirEnum):
+        self.gen_enum_type(e)
 
         # Emit constructor macros for each variant
-        i = 0
+        mut i = 0
         while i < e.variants.len:
             mut v = e.variants.get(i)
             if v.fields.len == 0:
@@ -18428,6 +18502,12 @@ pub class CGenerator:
         self.buf           = StringBuilder.init(4096)
         self.struct_buf    = StringBuilder.init(16384)
         self.list_types_buf = StringBuilder.init(2048)
+        # a by-value list type ensured while the monomorphs were scanned went into the buffer just
+        # replaced: emit_list_fwd_decls emits it again, into the header
+        mut _vle = 0
+        while _vle < self.value_list_elems.len:
+            if self.list_type_done.contains(self.value_list_elems.get(_vle)): self.list_type_done.remove(self.value_list_elems.get(_vle))
+            _vle = _vle + 1
 
         mut out = StringBuilder.init(65536)
         out.append("#pragma once\n")

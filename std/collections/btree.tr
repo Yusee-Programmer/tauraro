@@ -222,6 +222,16 @@ extend BTreeMap[K, V]:
         # SAFETY: cur is a heap node reached by walking from the live tree root.
         unsafe: return cur
 
+    # Detach the minimum node of the non-empty subtree n (without freeing it); returns the
+    # rebalanced rest (the caller takes the detached node with _min_node(n) before this call).
+    pub unsafe def _unlink_min(self, n: Pointer[BTreeNode[K, V]]) -> Pointer[BTreeNode[K, V]]:
+        mut node = n.read()
+        if node.left as int == 0:
+            unsafe: return node.right
+        node.left = self._unlink_min(node.left)
+        unsafe: n.write(node)
+        unsafe: return self._rebalance(n)
+
     pub unsafe def _remove_node(self, n: Pointer[BTreeNode[K, V]], key: K) -> Pointer[BTreeNode[K, V]]:
         if n as int == 0:
             # SAFETY: n is null here (the base case) — returning it is trivially sound.
@@ -251,16 +261,17 @@ extend BTreeMap[K, V]:
                     # freeing n above does not touch it.
                     unsafe: return child
             else:
-                # Two children: replace with the in-order successor (min of
-                # right subtree), then delete that successor from the right
-                # subtree.
+                # Two children: the in-order successor (min of the right subtree) takes this
+                # node's place. The nodes are relinked, so no key or value is copied.
                 mut succ = self._min_node(node.right)
-                mut succ_key = succ.read().key
-                mut succ_val = succ.read().val
-                node.right = self._remove_node(node.right, succ_key)
-                node.key = succ_key
-                node.val = succ_val
-                unsafe: n.write(node)
+                mut right = self._unlink_min(node.right)
+                mut snode = succ.read()
+                snode.left = node.left
+                snode.right = right
+                unsafe: succ.write(snode)
+                self._free_node(n)
+                self.count = self.count - 1
+                unsafe: return self._rebalance(succ)
         # SAFETY: return value is a heap node from the live tree.
         unsafe: return self._rebalance(n)
 

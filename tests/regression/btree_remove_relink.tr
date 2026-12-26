@@ -1,0 +1,75 @@
+# BTreeMap.remove of a node with two children copied the successor's key and value out of a node it then
+# freed; it now relinks the nodes.
+from std.collections.btree import BTreeMap
+
+class P:
+    pub name: str
+
+@value_type
+class Val:
+    pub a: int
+    pub s: str
+
+extend Val:
+    pub def init(a: int, s: str) -> Val:
+        mut v: Val = Val()
+        v.a = a
+        v.s = s
+        return v
+
+@value_type
+class Vo:
+    pub p: P
+
+extend Vo:
+    pub def init(p: P) -> Vo:
+        mut v: Vo = Vo()
+        v.p = p
+        return v
+
+enum E:
+    A(P)
+    B
+    C(str)
+
+def mk(s: str) -> P:
+    mut p: P = P()
+    p.name = s
+    return p
+
+def show_cls(x: P, i: int) -> str:
+    return "" + x.name
+
+def put_cls(m: BTreeMap[int, P], i: int):
+    mut v: P = mk("v" + i.to_str())
+    m.insert(i, v)
+    m.insert(i, v)
+
+def run_cls():
+    mut m = BTreeMap[int, P].init()
+    mut k = 0
+    while k < 20:
+        put_cls(m, (k * 7) % 20)
+        k = k + 1
+    put_cls(m, 5)
+    mut j = 0
+    while j < 20:
+        if j % 2 == 0: m.remove(j)
+        j = j + 1
+    m.remove(7)
+    m.remove(9)
+    put_cls(m, 9)
+    mut ks = m.keys()
+    assert ks.len() == 9
+    mut i = 0
+    while i < ks.len():
+        mut x: P = m.get(ks[i])
+        assert show_cls(x, ks[i]) == "v" + (ks[i]).to_str()
+        i = i + 1
+    mut vs = m.values()
+    assert vs.len() == 9
+    print("cls ok")
+
+def main():
+    run_cls()
+    run_cls()

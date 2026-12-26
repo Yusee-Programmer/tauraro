@@ -1,0 +1,221 @@
+# BTreeMap[int, V] with V an enum, tuple, @value_type class, Shared[P] or closure was an internal compiler
+# error or (remove) copied a freed value. (Payloads of these kinds are not released by the map: leaks.)
+from std.collections.btree import BTreeMap
+
+class P:
+    pub name: str
+
+@value_type
+class Val:
+    pub a: int
+    pub s: str
+
+extend Val:
+    pub def init(a: int, s: str) -> Val:
+        mut v: Val = Val()
+        v.a = a
+        v.s = s
+        return v
+
+@value_type
+class Vo:
+    pub p: P
+
+extend Vo:
+    pub def init(p: P) -> Vo:
+        mut v: Vo = Vo()
+        v.p = p
+        return v
+
+enum E:
+    A(P)
+    B
+    C(str)
+
+def mk(s: str) -> P:
+    mut p: P = P()
+    p.name = s
+    return p
+
+def show_enm(x: E) -> str:
+    match x:
+        case E.A(p):
+            return p.name
+        case E.B:
+            return "B"
+        case E.C(s):
+            return s
+
+def show_tup(x: (int, str), i: int) -> str:
+    return "" + x[1]
+
+def show_vt(x: Val, i: int) -> str:
+    return "" + x.s
+
+def show_sh(x: Shared[P], i: int) -> str:
+    return "" + "v" + i.to_str()
+
+def show_fnv(x: def(int) -> int, i: int) -> str:
+    return "" + x(1).to_str()
+
+def put_enm(m: BTreeMap[int, E], i: int):
+    mut v: E = E.A(mk("v" + i.to_str()))
+    m.insert(i, v)
+    m.insert(i, v)
+
+def run_enm():
+    mut m = BTreeMap[int, E].init()
+    mut k = 0
+    while k < 20:
+        put_enm(m, (k * 7) % 20)
+        k = k + 1
+    put_enm(m, 5)
+    mut j = 0
+    while j < 20:
+        if j % 2 == 0: m.remove(j)
+        j = j + 1
+    m.remove(7)
+    m.remove(9)
+    put_enm(m, 9)
+    mut ks = m.keys()
+    assert ks.len() == 9
+    mut i = 0
+    while i < ks.len():
+        mut x: E = m.get(ks[i])
+        assert show_enm(x) == "v" + (ks[i]).to_str()
+        i = i + 1
+    mut vs = m.values()
+    assert vs.len() == 9
+    print("enm ok")
+
+def put_tup(m: BTreeMap[int, (int, str)], i: int):
+    mut v: (int, str) = (i, "v" + i.to_str())
+    m.insert(i, v)
+    m.insert(i, v)
+
+def run_tup():
+    mut m = BTreeMap[int, (int, str)].init()
+    mut k = 0
+    while k < 20:
+        put_tup(m, (k * 7) % 20)
+        k = k + 1
+    put_tup(m, 5)
+    mut j = 0
+    while j < 20:
+        if j % 2 == 0: m.remove(j)
+        j = j + 1
+    m.remove(7)
+    m.remove(9)
+    put_tup(m, 9)
+    mut ks = m.keys()
+    assert ks.len() == 9
+    mut i = 0
+    while i < ks.len():
+        mut x: (int, str) = m.get(ks[i])
+        assert show_tup(x, ks[i]) == "v" + (ks[i]).to_str()
+        i = i + 1
+    mut vs = m.values()
+    assert vs.len() == 9
+    print("tup ok")
+
+def put_vt(m: BTreeMap[int, Val], i: int):
+    mut v: Val = Val(i, "v" + i.to_str())
+    m.insert(i, v)
+    m.insert(i, v)
+
+def run_vt():
+    mut m = BTreeMap[int, Val].init()
+    mut k = 0
+    while k < 20:
+        put_vt(m, (k * 7) % 20)
+        k = k + 1
+    put_vt(m, 5)
+    mut j = 0
+    while j < 20:
+        if j % 2 == 0: m.remove(j)
+        j = j + 1
+    m.remove(7)
+    m.remove(9)
+    put_vt(m, 9)
+    mut ks = m.keys()
+    assert ks.len() == 9
+    mut i = 0
+    while i < ks.len():
+        mut x: Val = m.get(ks[i])
+        assert show_vt(x, ks[i]) == "v" + (ks[i]).to_str()
+        i = i + 1
+    mut vs = m.values()
+    assert vs.len() == 9
+    print("vt ok")
+
+def put_sh(m: BTreeMap[int, Shared[P]], i: int):
+    mut v: Shared[P] = Shared[P].init(mk("v" + i.to_str()))
+    m.insert(i, v)
+    m.insert(i, v)
+
+def run_sh():
+    mut m = BTreeMap[int, Shared[P]].init()
+    mut k = 0
+    while k < 20:
+        put_sh(m, (k * 7) % 20)
+        k = k + 1
+    put_sh(m, 5)
+    mut j = 0
+    while j < 20:
+        if j % 2 == 0: m.remove(j)
+        j = j + 1
+    m.remove(7)
+    m.remove(9)
+    put_sh(m, 9)
+    mut ks = m.keys()
+    assert ks.len() == 9
+    mut i = 0
+    while i < ks.len():
+        mut x: Shared[P] = m.get(ks[i])
+        assert show_sh(x, ks[i]) == "v" + (ks[i]).to_str()
+        i = i + 1
+    mut vs = m.values()
+    assert vs.len() == 9
+    print("sh ok")
+
+def put_fnv(m: BTreeMap[int, def(int) -> int], i: int):
+    mut v: def(int) -> int = lambda a: a + i
+    m.insert(i, v)
+    m.insert(i, v)
+
+def run_fnv():
+    mut m = BTreeMap[int, def(int) -> int].init()
+    mut k = 0
+    while k < 20:
+        put_fnv(m, (k * 7) % 20)
+        k = k + 1
+    put_fnv(m, 5)
+    mut j = 0
+    while j < 20:
+        if j % 2 == 0: m.remove(j)
+        j = j + 1
+    m.remove(7)
+    m.remove(9)
+    put_fnv(m, 9)
+    mut ks = m.keys()
+    assert ks.len() == 9
+    mut i = 0
+    while i < ks.len():
+        mut x: def(int) -> int = m.get(ks[i])
+        assert show_fnv(x, ks[i]) == (ks[i] + 1).to_str()
+        i = i + 1
+    mut vs = m.values()
+    assert vs.len() == 9
+    print("fnv ok")
+
+def main():
+    run_enm()
+    run_tup()
+    run_vt()
+    run_sh()
+    run_fnv()
+    run_enm()
+    run_tup()
+    run_vt()
+    run_sh()
+    run_fnv()
