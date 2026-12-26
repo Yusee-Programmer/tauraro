@@ -10264,6 +10264,11 @@ pub class CGenerator:
         if not call_ty.is_borrow and self._is_builtin_coll_tn(call_ty.name):
             mut _fcr_k = hir_expr_type(obj).name + "." + method
             _fresh_coll_res = self.coll_fresh.contains(_fcr_k) and self.coll_fresh.get(_fcr_k)
+        # the same for a `throws` method returning a fresh collection: its Ok payload is the caller's
+        # (`make().parts(3)` leaked the receiver)
+        if call_ty.name == "Result" and call_ty.args.len == 2 and self._is_builtin_coll_tn(call_ty.args.get(0).read().name):
+            mut _fcr_tk = hir_expr_type(obj).name + "." + method
+            _fresh_coll_res = self.coll_fresh.contains(_fcr_tk) and self.coll_fresh.get(_fcr_tk) and self._result_independent_of_recv(call_ty.args.get(1).read())
         if self._is_fresh_obj_expr(obj) and (_fresh_coll_res or self._result_independent_of_recv(call_ty) or (call_ty.name == "Option" and self.opt_owned.contains(hir_expr_type(obj).name + "." + method) and self.opt_owned.get(hir_expr_type(obj).name + "." + method))):
             obj = self.order_operand(obj, true)
         elif self._is_builtin_coll_tn(hir_expr_type(obj).name) and self._coll_expr_fresh(obj) and self.coll_desc(hir_expr_type(obj)) != "":

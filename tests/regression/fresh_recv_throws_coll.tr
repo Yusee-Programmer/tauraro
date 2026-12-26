@@ -1,0 +1,29 @@
+# A fresh instance used only as the receiver of a `throws` method returning a fresh collection is
+# released after the statement (`Decimal.parse(..).allocate(3, 2)` leaked the receiver).
+class R:
+    pub n: int
+    pub name: str
+
+extend R:
+    pub def make(n: int) -> R:
+        mut r = R()
+        r.n = n
+        r.name = "abc" + n.to_str()
+        return r
+    pub def parts(self, k: int) throws str -> List[int]:
+        if k <= 0: raise("bad")
+        mut out: List[int] = []
+        out.append(self.n)
+        return out
+    pub def names(self) throws str -> List[str]:
+        mut out: List[str] = []
+        out.append(self.name)
+        return out
+
+def main():
+    mut p: Result[List[int], str] = R.make(5).parts(3)
+    print(p.ok[0])
+    mut e: Result[List[int], str] = R.make(6).parts(0)
+    print(e.err)
+    mut q: Result[List[str], str] = R.make(7).names()
+    print(q.ok[0])

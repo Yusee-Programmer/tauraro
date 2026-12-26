@@ -258,3 +258,5 @@ tests/regression/fresh_list_elem_field.tr
 tests/regression/with_self_shared_return.tr
 tests/regression/method_tuple_fresh.tr
 tests/regression/spawn_borrowed_obj_arg.tr
+tests/lang/112_decimal_rational.tr
+tests/regression/fresh_recv_throws_coll.tr
