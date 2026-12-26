@@ -1,0 +1,44 @@
+mut live: int = 0
+
+pub class GNode:
+    pub v: int
+    pub kids: List[Option[GNode]]
+    def __del__(self):
+        live = live - 1
+
+def gnode(v: int) -> GNode:
+    mut n = GNode()
+    n.v = v
+    n.kids = []
+    live = live + 1
+    return n
+
+def run_nested():
+    mut ll: List[List[Option[str]]] = []
+    mut row: List[Option[str]] = [Some("a" + "1"), None, Some("b" + "2")]
+    ll.push(row)
+    ll.push([Some("c" + "3")])
+    assert ll[0][0].unwrap() == "a1"
+    assert ll[1][0].unwrap() == "c3"
+
+    mut d: Dict[str, List[Option[str]]] = {}
+    d["k"] = [Some("d" + "4"), None]
+    assert d["k"][0].unwrap() == "d4"
+
+    mut dr: Dict[str, List[Result[int, str]]] = {}
+    dr["r"] = [Ok(9), Err("e" + "9")]
+    assert dr["r"][0].unwrap() == 9
+    assert dr["r"][1].unwrap_err() == "e9"
+
+def run_cycle():
+    mut a = gnode(1)
+    mut b = gnode(2)
+    a.kids.push(Some(b))
+    b.kids.push(Some(a))
+    assert live == 2
+
+def main() -> int:
+    run_nested()
+    run_cycle()
+    print("ok")
+    return 0

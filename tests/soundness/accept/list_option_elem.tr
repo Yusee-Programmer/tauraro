@@ -1,0 +1,6 @@
+# List[Option[T]] is supported via List_Option + _TrValOps vtables.
+def main() -> int:
+    mut xs: List[Option[int]] = []
+    xs.push(Some(1))
+    print(xs.len)
+    return 0

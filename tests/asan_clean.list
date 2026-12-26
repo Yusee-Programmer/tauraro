@@ -286,3 +286,9 @@ tests/lang/47_text.tr
 tests/lang/151_compiler_fixes3.tr
 tests/lang/148_otel.tr
 tests/regression/btree_value_kinds.tr
+list_option_prims
+list_option_owning
+list_result_all
+list_optres_generics
+list_optres_nested_cycle
+list_optres_edge

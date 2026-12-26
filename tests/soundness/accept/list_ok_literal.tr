@@ -1,0 +1,5 @@
+# List literal [Ok(1)] is supported via List_Result + _TrValOps vtables.
+def main() -> int:
+    mut xs = [Ok(1)]
+    print(xs.len)
+    return 0

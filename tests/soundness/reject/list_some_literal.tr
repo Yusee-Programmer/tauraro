@@ -1,7 +1,0 @@
-# EXPECT: [G-1]
-# EXPECT-TEXT: List[Option[..]] is not supported
-# List literal [Some(1)] must be rejected in sema with a clear [G-1] instead of late [C-1].
-def main() -> int:
-    mut xs = [Some(1)]
-    print(xs.len)
-    return 0

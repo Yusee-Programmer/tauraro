@@ -1,6 +1,4 @@
-# EXPECT: [G-1]
-# EXPECT-TEXT: cannot take Option[..]
-# A generic class whose method uses List[T] cannot be instantiated with Option[..]; caught by --check.
+# Generic class whose method uses List[T] can be instantiated with Option[..].
 class Box[T]:
     pub x: int
 

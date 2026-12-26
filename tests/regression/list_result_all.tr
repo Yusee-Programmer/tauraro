@@ -1,0 +1,123 @@
+mut live: int = 0
+
+pub class Item:
+    pub v: int
+    pub s: str
+    def __del__(self):
+        live = live - 1
+
+def item(v: int, s: str) -> Item:
+    mut it = Item()
+    it.v = v
+    it.s = s
+    live = live + 1
+    return it
+
+@value_type
+class Pair:
+    pub a: int
+    pub s: str
+
+def pair(a: int, s: str) -> Pair:
+    mut p = Pair()
+    p.a = a
+    p.s = s
+    return p
+
+def count_ok_is(xs: List[Result[int, str]]) -> int:
+    mut c = 0
+    for x in xs:
+        if x.is_ok:
+            c = c + 1
+    return c
+
+def make_res_is() -> Vec[Result[int, str]]:
+    mut v: Vec[Result[int, str]] = Vec[Result[int, str]].init(4)
+    v.push(Ok(10))
+    v.push(Err("bad" + "1"))
+    v.push(Ok(20))
+    return v
+
+def run_basic():
+    mut xs: List[Result[int, str]] = []
+    xs.push(Ok(1))
+    xs.push(Err("e" + "1"))
+    xs.push(Ok(2))
+    assert count_ok_is(xs) == 2
+    assert xs[0].unwrap() == 1
+    assert xs[1].unwrap_err() == "e1"
+
+    xs[0] = xs[0]
+    xs[1] = Ok(5)
+    xs[2] = Err("e" + "2")
+    mut p = xs.pop()
+    assert p.is_err and p.unwrap_err() == "e2"
+    xs.insert(0, Err("head" + "err"))
+    xs.remove(1)
+    mut cl = xs.clone()
+    mut rv = cl.reversed()
+    rv.reverse()
+    mut sl = xs.slice(0, 2)
+    xs.extend(sl)
+    xs.clear()
+
+    mut lit = [Ok(3), Err("a" + "b"), Ok(4)]
+    assert count_ok_is(lit) == 2
+
+    mut v = make_res_is()
+    assert count_ok_is(v) == 2
+
+    mut ii: List[Result[int, int]] = [Ok(1), Err(2), Ok(3)]
+    assert ii[0].unwrap() == 1 and ii[1].unwrap_err() == 2
+
+    mut ss: List[Result[str, str]] = [Ok("ok" + "1"), Err("er" + "1")]
+    ss.push(ss[0])
+    ss.push(ss[1])
+    ss[0] = ss[1]
+    assert ss[0].unwrap_err() == "er1"
+    assert ss[2].unwrap() == "ok1"
+    mut sp = ss.pop()
+    assert sp.unwrap_err() == "er1"
+
+def run_item():
+    mut xs: List[Result[Item, str]] = []
+    mut a = item(1, "a" + "1")
+    xs.push(Ok(a))
+    xs.push(Err("e" + "x"))
+    xs.push(Ok(item(2, "b" + "2")))
+    assert live == 2
+    xs[0] = xs[0]
+    xs[1] = Ok(item(3, "c" + "3"))
+    assert live == 3
+    mut ys = xs.clone()
+    ys.clear()
+    xs.remove(0)
+    assert live == 3
+    xs.clear()
+    assert live == 1
+
+    mut es: List[Result[str, Item]] = []
+    es.push(Ok("fine" + "1"))
+    es.push(Err(item(9, "err" + "9")))
+    assert live == 2
+    es.clear()
+    assert live == 1
+
+def run_coll_vt():
+    mut p = pair(7, "vt7")
+    mut vts: List[Result[Pair, str]] = [Ok(p), Err("no" + "pe")]
+    assert vts[0].unwrap().s == "vt7"
+    assert vts[1].unwrap_err() == "nope"
+
+    mut l: List[int] = [1, 2]
+    mut cs: List[Result[List[int], str]] = [Ok(l), Err("fail"), Ok([3, 4, 5])]
+    assert cs[0].unwrap().len == 2
+    assert cs[2].unwrap().len == 3
+
+def main() -> int:
+    run_basic()
+    run_item()
+    assert live == 0
+    run_coll_vt()
+    print("ok")
+    return 0

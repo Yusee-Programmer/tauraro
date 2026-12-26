@@ -1,0 +1,99 @@
+def sum_opts(xs: List[Option[int]]) -> int:
+    mut total = 0
+    for x in xs:
+        if x.is_some:
+            total = total + x.unwrap()
+    return total
+
+def make_opts() -> Vec[Option[int]]:
+    mut v: Vec[Option[int]] = Vec[Option[int]].init(4)
+    v.push(Some(10))
+    v.push(None)
+    v.push(Some(20))
+    return v
+
+class Holder:
+    pub xs: List[Option[int]]
+
+def make_holder() -> Holder:
+    mut h = Holder()
+    h.xs = []
+    return h
+
+def main() -> int:
+    mut xs: List[Option[int]] = []
+    xs.push(Some(1))
+    xs.push(None)
+    xs.append(Some(2))
+    assert xs.len == 3
+    assert xs[0].is_some and xs[0].unwrap() == 1
+    assert xs[1].is_none
+    assert xs[2].unwrap() == 2
+    assert sum_opts(xs) == 3
+
+    xs[1] = Some(5)
+    assert xs[1].unwrap() == 5
+    xs.set(2, None)
+    assert xs[2].is_none
+    xs[0] = xs[0]
+    assert xs[0].unwrap() == 1
+
+    mut p = xs.pop()
+    assert p.is_none
+    assert xs.len == 2
+
+    xs.insert(1, Some(9))
+    assert xs.len == 3 and xs[1].unwrap() == 9
+    xs.remove(0)
+    assert xs.len == 2 and xs[0].unwrap() == 9
+
+    mut sl = xs.slice(0, 1)
+    assert sl.len == 1 and sl[0].unwrap() == 9
+    mut cl = xs.clone()
+    assert cl.len == 2 and cl[0].unwrap() == 9 and cl[1].unwrap() == 5
+    mut rv = cl.reversed()
+    assert rv[0].unwrap() == 5 and rv[1].unwrap() == 9
+    rv.reverse()
+    assert rv[0].unwrap() == 9
+
+    xs.extend(rv)
+    assert xs.len == 4
+    xs.clear()
+    assert xs.is_empty()
+
+    mut lit = [Some(3), None, Some(4)]
+    assert sum_opts(lit) == 7
+    mut lit2: List[Option[int]] = [None, Some(8)]
+    assert sum_opts(lit2) == 8
+
+    mut v = make_opts()
+    assert sum_opts(v) == 30
+
+    mut fs: List[Option[float]] = [Some(1.5), None, Some(2.5)]
+    assert fs[0].unwrap() == 1.5 and fs[1].is_none and fs[2].unwrap() == 2.5
+
+    mut bs: List[Option[bool]] = [Some(true), None, Some(false)]
+    assert bs[0].unwrap() == true and bs[1].is_none and bs[2].unwrap() == false
+
+    mut h = make_holder()
+    h.xs.push(Some(42))
+    h.xs.push(None)
+    assert sum_opts(h.xs) == 42
+
+    mut en_sum = 0
+    for i, item in enumerate(lit):
+        if item.is_some:
+            en_sum = en_sum + i + item.unwrap()
+    assert en_sum == 9
+
+    mut comp = [Some(i * 2) for i in range(3)]
+    assert comp.len == 3 and comp[2].unwrap() == 4
+
+    mut lit_sum = 0
+    for x in [Some(10), None, Some(5)]:
+        if x.is_some:
+            lit_sum = lit_sum + x.unwrap()
+    assert lit_sum == 15
+
+    print("ok")
+    return 0

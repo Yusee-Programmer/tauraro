@@ -1,0 +1,6 @@
+# List[Result[T, E]] is supported via List_Result + _TrValOps vtables.
+def main() -> int:
+    mut xs: List[Result[int, str]] = []
+    xs.push(Ok(1))
+    print(xs.len)
+    return 0

@@ -1,0 +1,81 @@
+mut live: int = 0
+
+pub class Node:
+    pub v: int
+    def __del__(self):
+        live = live - 1
+
+def node(v: int) -> Node:
+    mut n = Node()
+    n.v = v
+    live = live + 1
+    return n
+
+class Box[T]:
+    pub items: List[T]
+    def push_item(self, x: T):
+        self.items.push(x)
+    def fill(self, out: mut ref List[T]):
+        for x in self.items:
+            out.push(x)
+
+def count_items[T](xs: List[T]) -> int:
+    mut n = 0
+    for _ in xs:
+        n = n + 1
+    return n
+
+def run_box():
+    mut bi = Box[Option[int]]()
+    bi.items = []
+    bi.push_item(Some(1))
+    bi.push_item(None)
+    bi.push_item(Some(3))
+    mut out_i: List[Option[int]] = []
+    bi.fill(out_i)
+    assert out_i.len == 3 and out_i[0].unwrap() == 1 and out_i[1].is_none and out_i[2].unwrap() == 3
+    assert count_items(out_i) == 3
+
+    mut bs = Box[Option[str]]()
+    bs.items = []
+    bs.push_item(Some("a" + "b"))
+    bs.push_item(None)
+    bs.push_item(Some("c" + "d"))
+    mut out_s: List[Option[str]] = []
+    bs.fill(out_s)
+    assert out_s.len == 3 and out_s[0].unwrap() == "ab" and out_s[2].unwrap() == "cd"
+    assert count_items(out_s) == 3
+
+    mut bn = Box[Option[Node]]()
+    bn.items = []
+    bn.push_item(Some(node(1)))
+    bn.push_item(None)
+    bn.push_item(Some(node(2)))
+    assert live == 2
+    mut out_n: List[Option[Node]] = []
+    bn.fill(out_n)
+    assert live == 2 and out_n.len == 3
+
+    mut br = Box[Result[int, str]]()
+    br.items = []
+    br.push_item(Ok(10))
+    br.push_item(Err("err" + "1"))
+    mut out_r: List[Result[int, str]] = []
+    br.fill(out_r)
+    assert out_r.len == 2 and out_r[0].unwrap() == 10 and out_r[1].unwrap_err() == "err1"
+    assert count_items(out_r) == 2
+
+    mut brn = Box[Result[Node, str]]()
+    brn.items = []
+    brn.push_item(Ok(node(7)))
+    brn.push_item(Err("bad" + "7"))
+    assert live == 3
+    mut out_rn: List[Result[Node, str]] = []
+    brn.fill(out_rn)
+    assert live == 3 and out_rn.len == 2
+
+def main() -> int:
+    run_box()
+    assert live == 0
+    print("ok")
+    return 0

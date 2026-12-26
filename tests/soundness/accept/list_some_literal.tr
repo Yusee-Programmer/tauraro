@@ -1,0 +1,5 @@
+# List literal [Some(1)] is supported via List_Option + _TrValOps vtables.
+def main() -> int:
+    mut xs = [Some(1)]
+    print(xs.len)
+    return 0

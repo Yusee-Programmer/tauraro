@@ -1,0 +1,137 @@
+mut live: int = 0
+
+pub class Node:
+    pub v: int
+    pub name: str
+    def __del__(self):
+        live = live - 1
+
+def node(v: int, name: str) -> Node:
+    mut n = Node()
+    n.v = v
+    n.name = name
+    live = live + 1
+    return n
+
+@value_type
+class Pair:
+    pub a: int
+    pub s: str
+
+def pair(a: int, s: str) -> Pair:
+    mut p = Pair()
+    p.a = a
+    p.s = s
+    return p
+
+enum Tag:
+    Empty
+    Text(s: str)
+    Num(n: int)
+
+def count_somes(xs: List[Option[str]]) -> int:
+    mut c = 0
+    for x in xs:
+        if x.is_some:
+            c = c + 1
+    return c
+
+def make_node_opts() -> List[Option[Node]]:
+    mut xs: List[Option[Node]] = []
+    xs.push(Some(node(1, "a" + "1")))
+    xs.push(None)
+    xs.push(Some(node(2, "b" + "2")))
+    return xs
+
+def run_str():
+    mut xs: List[Option[str]] = []
+    mut base = "he" + "llo"
+    xs.push(Some(base))
+    xs.push(Some("a" + "b"))
+    xs.push(None)
+    xs.push(Some("world"))
+    assert count_somes(xs) == 3
+    assert xs[0].unwrap() == "hello"
+    assert xs[1].unwrap() == "ab"
+    assert xs[2].is_none
+
+    xs[0] = xs[0]
+    xs.push(xs[1])
+    xs[2] = Some("c" + "d")
+    xs[1] = None
+    assert xs[0].unwrap() == "hello"
+    assert xs[1].is_none
+    assert xs[2].unwrap() == "cd"
+    assert xs[4].unwrap() == "ab"
+
+    mut ys = xs.clone()
+    mut zs = xs.reversed()
+    mut sl = xs.slice(1, 4)
+    assert ys.len == 5 and zs.len == 5 and sl.len == 3
+    xs.insert(0, Some("pre" + "fix"))
+    xs.remove(1)
+    mut p = xs.pop()
+    assert p.unwrap() == "ab"
+    xs.extend(sl)
+    xs.clear()
+    assert xs.is_empty()
+
+    mut lit = [Some("x" + "1"), None, Some("y" + "2")]
+    assert count_somes(lit) == 2
+
+    mut fs = 0
+    for x in [Some("m" + "1"), None, Some("n" + "2")]:
+        if x.is_some:
+            fs = fs + x.unwrap().len()
+    assert fs == 4
+
+def run_node():
+    mut xs = make_node_opts()
+    assert live == 2
+    mut n = node(3, "c" + "3")
+    xs.push(Some(n))
+    assert live == 3
+    xs[0] = xs[0]
+    assert live == 3
+    xs[1] = Some(node(4, "d" + "4"))
+    assert live == 4
+    xs[0] = None
+    assert live == 3
+    mut ys = xs.clone()
+    assert live == 3
+    mut p = ys.pop()
+    assert p.unwrap().v == 3
+    ys.remove(0)
+    ys.clear()
+    assert live == 3
+    xs.clear()
+    assert live == 1
+
+def run_vt_enum_coll_nested():
+    mut p1 = pair(1, "p1")
+    mut vts: List[Option[Pair]] = [Some(p1), None, Some(pair(2, "p2"))]
+    assert vts[0].unwrap().s == "p1"
+    assert vts[2].unwrap().s == "p2"
+    vts[0] = vts[2]
+    assert vts[0].unwrap().a == 2
+
+    mut t1 = Tag.Text("t1")
+    mut ens: List[Option[Tag]] = [Some(t1), Some(Tag.Empty), None, Some(Tag.Text("t" + "2"))]
+    assert ens.len == 4
+    ens.remove(0)
+
+    mut inner: List[int] = [1, 2, 3]
+    mut colls: List[Option[List[int]]] = [Some(inner), None, Some([4, 5])]
+    assert colls[0].unwrap().len == 3
+    assert colls[2].unwrap()[1] == 5
+
+    mut nested: List[Option[Option[str]]] = [Some(Some("deep" + "1")), Some(None), None, Some(Some("deep" + "2"))]
+    assert nested.len == 4
+
+def main() -> int:
+    run_str()
+    run_node()
+    assert live == 0
+    run_vt_enum_coll_nested()
+    print("ok")
+    return 0

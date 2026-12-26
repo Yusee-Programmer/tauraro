@@ -1,0 +1,6 @@
+# BTreeMap[int, Option[int]] is supported via List_Option + _TrValOps vtables.
+from std.collections.btree import BTreeMap
+
+def main() -> int:
+    mut m: BTreeMap[int, Option[int]] = BTreeMap[int, Option[int]]()
+    return 0

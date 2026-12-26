@@ -1,0 +1,65 @@
+mut live: int = 0
+
+pub class Node:
+    pub v: int
+    def __del__(self):
+        live = live - 1
+
+def node(v: int) -> Node:
+    mut n = Node()
+    n.v = v
+    live = live + 1
+    return n
+
+def make_opt_list() -> List[Option[str]]:
+    mut r: List[Option[str]] = [Some("ret" + "1"), None, Some("ret" + "2")]
+    return r
+
+def make_res_list() -> List[Result[Node, str]]:
+    mut r: List[Result[Node, str]] = [Ok(node(10)), Err("er" + "10")]
+    return r
+
+def run_edges():
+    # Unannotated literals in every order
+    mut a = [Some("a" + "1"), None]
+    mut b = [None, Some("b" + "2")]
+    mut c = [Ok(1), Err("e" + "1")]
+    mut d = [Err("e" + "2"), Ok(2)]
+    assert a.len == 2 and b.len == 2 and c.len == 2 and d.len == 2
+    assert a[0].unwrap() == "a1" and b[1].unwrap() == "b2"
+    assert c[0].unwrap() == 1 and c[1].unwrap_err() == "e1"
+    assert d[0].unwrap_err() == "e2" and d[1].unwrap() == 2
+
+    # Discarded pop() releases owning payload
+    a.pop()
+    a.pop()
+    assert a.len == 0
+    mut ns: List[Result[Node, str]] = [Ok(node(1)), Err("x" + "1"), Ok(node(2))]
+    assert live == 2
+    ns.pop()
+    assert live == 1
+    ns.pop()
+    ns.pop()
+    assert live == 0
+
+    # Return from function
+    mut ro = make_opt_list()
+    assert ro.len == 3 and ro[0].unwrap() == "ret1" and ro[1].is_none and ro[2].unwrap() == "ret2"
+    mut rr = make_res_list()
+    assert live == 1 and rr[0].unwrap().v == 10 and rr[1].unwrap_err() == "er10"
+
+    # Reassign (SAssign) with literal
+    rr = [Err("re" + "1"), Ok(node(99))]
+    assert live == 2 and rr[0].unwrap_err() == "re1" and rr[1].unwrap().v == 99
+
+    # Inline literal iteration
+    mut n_some = 0
+    for x in [Some("z" + "1"), None, Some("z" + "2")]:
+        if x.is_some: n_some = n_some + 1
+    assert n_some == 2
+
+def main() -> int:
+    run_edges()
+    assert live == 0
+    print("ok")
+    return 0

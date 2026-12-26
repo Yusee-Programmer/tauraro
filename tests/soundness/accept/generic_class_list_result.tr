@@ -1,6 +1,4 @@
-# EXPECT: [G-1]
-# EXPECT-TEXT: cannot take Result[..]
-# A generic class whose method uses List[T] cannot be instantiated with Result[..]; caught by --check.
+# Generic class whose method uses List[T] can be instantiated with Result[..].
 class Box[T]:
     pub x: int
 
