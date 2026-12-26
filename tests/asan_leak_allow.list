@@ -18,7 +18,6 @@
 # tests/asan_clean.list and is gated in CI.  Remove a line when its test becomes leak-free.
 135_proxy
 148_otel
-151_compiler_fixes3
 57_net_https
 84_free_class_move
 175_user_free_drops

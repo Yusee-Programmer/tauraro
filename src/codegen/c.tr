@@ -2416,6 +2416,7 @@ pub class CGenerator:
                             self.emitted_fns.insert(vtbl_done_key, true)
                             self.emitted_fns.insert(vtbl_full_key, true)
                             self.w("typedef struct _" + mono_iface_name + "_vtable {\n")
+                            self.w("    void (*__drop)(void* self);\n")
                             mut vmi = 0
                             while vmi < m_iface.methods.len:
                                 mut vm2 = m_iface.methods.get(vmi)
@@ -2435,8 +2436,15 @@ pub class CGenerator:
                         mut wrap_done_key = "iface_wrap_" + mono_name + "_" + mono_iface_name
                         if not self.emitted_fns.contains(wrap_done_key):
                             self.emitted_fns.insert(wrap_done_key, true)
+                            mut _idrop_m = "NULL"
+                            if not _mono_vt and not self._cls_has_method(cls, "free") and not self.raw_aliased.contains(cls.name):
+                                _idrop_m = "_tr_ifdrop_" + mono_name
+                                if not self.emitted_fns.contains("ifdrop_" + mono_name):
+                                    self.emitted_fns.insert("ifdrop_" + mono_name, true)
+                                    self.w("static inline void " + _idrop_m + "(void* _p) { _tr_obj_release(_p, _trdrop_" + mono_name + "); }\n")
                             self.w("static inline " + mono_iface_name + "_obj " + mono_name + "_as_" + mono_iface_name + "(" + mono_name + "* self) {\n")
                             self.w("    static const " + mono_iface_name + "_vtable _vtbl_" + mono_name + "_" + mono_iface_name + " = {\n")
+                            self.w("        .__drop = " + _idrop_m + ",\n")
                             mut wm_i = 0
                             while wm_i < m_iface.methods.len:
                                 mut wm2 = m_iface.methods.get(wm_i)
@@ -4561,6 +4569,7 @@ pub class CGenerator:
         if self.emitted_fns.contains("iface_vtable_full_" + iface.name): return
         self.emitted_fns.insert("iface_vtable_full_" + iface.name, true)
         self.ws("typedef struct _" + iface.name + "_vtable {\n")
+        self.ws("    void (*__drop)(void* self);\n")
         mut i = 0
         while i < iface.methods.len:
             mut m = iface.methods.get(i)
@@ -4603,6 +4612,7 @@ pub class CGenerator:
         if not self.emitted_fns.contains("iface_obj_" + mono_iface_name):
             self.emitted_fns.insert("iface_obj_" + mono_iface_name, true)
             s = s + "typedef struct _" + mono_iface_name + "_vtable {\n"
+            s = s + "    void (*__drop)(void* self);\n"
             mut vi = 0
             while vi < iface.methods.len:
                 mut vm = iface.methods.get(vi)
@@ -4618,8 +4628,15 @@ pub class CGenerator:
                 vi = vi + 1
             s = s + "} " + mono_iface_name + "_vtable;\n\n"
             s = s + "typedef struct { " + mono_iface_name + "_vtable* vtable; void* data; } " + mono_iface_name + "_obj;\n\n"
+        mut _idrop_c = "NULL"
+        if self.is_heap_class_tn(cls_name):
+            _idrop_c = "_tr_ifdrop_" + cls_name
+            if not self.emitted_fns.contains("ifdrop_" + cls_name):
+                self.emitted_fns.insert("ifdrop_" + cls_name, true)
+                s = s + "static inline void " + _idrop_c + "(void* _p) { _tr_obj_release(_p, " + self.obj_drop_fn(cls_name) + "); }\n"
         s = s + "static inline " + mono_iface_name + "_obj " + cls_name + "_as_" + mono_iface_name + "(" + cls_name + "* self) {\n"
         s = s + "    static const " + mono_iface_name + "_vtable _vtbl_" + cls_name + "_" + mono_iface_name + " = {\n"
+        s = s + "        .__drop = " + _idrop_c + ",\n"
         mut mi = 0
         while mi < iface.methods.len:
             mut m = iface.methods.get(mi)
@@ -6595,6 +6612,7 @@ pub class CGenerator:
                     return "List_ptr_free_obj(" + fld_c + ", " + self.obj_drop_fn(et) + ")"
                 if et == "Weak": return "List_ptr_free_weak(" + fld_c + ")"
                 if et == "Shared": return "List_ptr_free_shared(" + fld_c + ")"
+                if self.interfaces.contains(et): return "List_ptr_free_iface(" + fld_c + ")"
                 if _is_str_type(et): return "List_TrStr_free(" + fld_c + ")"
                 return "List_" + self.list_sfx(self.list_elem_suffix(et)) + "_free(" + fld_c + ")"
             return "List_ptr_free(" + fld_c + ")"
@@ -6681,6 +6699,8 @@ pub class CGenerator:
             if sfx == "TrFnVal": return self._dd_mk("_TR_DK_LIST_FNVAL", "0", "0", decls)
             if sfx == "TrTuple": return ""
             if sfx != "ptr": return self._dd_mk("_TR_DK_LIST_FLAT", "0", "0", decls)
+            if self.interfaces.contains(et.name):
+                return self._dd_mk("_TR_DK_LIST_PTR", self._dd_mk("_TR_DK_IFACE_BOX", "0", "0", decls), "0", decls)
             mut le = self._dd_elem(et, decls)
             return self._dd_mk("_TR_DK_LIST_PTR", le, "0", decls)
         if n == "Dict" or n == "Map":
@@ -11998,7 +12018,10 @@ pub class CGenerator:
                         if self._obj_store_needs_retain(args.get(0)): _ifa = "_tr_obj_retain(" + _ifa + ")"
                     _ifa = self.iface_wrap_to(_oty_i.args.get(0).read(), args.get(0), _ifa)
                     mut _ifb = "_ifb" + self.next_temp()
-                    return "List_" + lsfx + "_append(" + obj_s + ", ({ " + _ifc + "* " + _ifb + " = (" + _ifc + "*)_tr_checked_alloc(sizeof(" + _ifc + ")); *" + _ifb + " = (" + _ifa + "); (void*)" + _ifb + "; }))"
+                    mut _ifret = ""
+                    if self.interfaces.contains(hir_expr_type(args.get(0)).name):
+                        _ifret = "if (" + _ifb + "->vtable && " + _ifb + "->vtable->__drop && " + _ifb + "->data) _tr_obj_retain(" + _ifb + "->data); "
+                    return "List_" + lsfx + "_append(" + obj_s + ", ({ " + _ifc + "* " + _ifb + " = (" + _ifc + "*)_tr_checked_alloc(sizeof(" + _ifc + ")); *" + _ifb + " = (" + _ifa + "); " + _ifret + "(void*)" + _ifb + "; }))"
                 # Heap-class element: the list holds a reference. Retain an ALIAS
                 # (a local/field); MOVE a fresh ctor result (rc=1) — obj_retain_wrap
                 # picks correctly, so fresh temps aren't double-counted.
@@ -14731,6 +14754,7 @@ pub class CGenerator:
                         if self.is_heap_class_tn(_elt): _lsfx = "ptr@" + _elt
                         if _elt == "Weak": _lsfx = "weak@"
                         if _elt == "Shared": _lsfx = "shared@"
+                        if self.interfaces.contains(_elt): _lsfx = "iface@"
                     self.coll_local_sfx.insert(n, _lsfx)
                 elif (not _init_is_borrow) and (ty.name == "Dict" or ty.name == "Map" or ty.name == "Set") and (c_ty == "TrIDict*" or c_ty == "_TrISet*"):
                     self.coll_local_idict.insert(n, true)
@@ -16388,6 +16412,8 @@ pub class CGenerator:
                             self.w(pad + "List_ptr_free_weak(" + _safe_c_varname(adn) + ");\n")
                         elif _ad_sfx == "shared@":
                             self.w(pad + "List_ptr_free_shared(" + _safe_c_varname(adn) + ");\n")
+                        elif _ad_sfx == "iface@":
+                            self.w(pad + "List_ptr_free_iface(" + _safe_c_varname(adn) + ");\n")
                         elif _ad_sfx.len() > 4 and _ad_sfx.slice(0, 4) == "ptr@":
                             # Heap-class-element list: release each owned element.
                             self.w(pad + "List_ptr_free_obj(" + _safe_c_varname(adn) + ", " + self.obj_drop_fn(_ad_sfx.slice(4, _ad_sfx.len())) + ");\n")

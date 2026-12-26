@@ -11767,6 +11767,22 @@ static inline void List_ptr_free_weak(List_ptr* l) {
     for (size_t i=0;i<l->len;i++) _tr_weak_drop((_TrWeakBox*)l->data[i]);
     List_ptr_free(l);
 }
+/* Boxed interface fat pointer: vtable's first slot is __drop (NULL for non-RC types). */
+typedef struct { void (*__drop)(void*); } _TrIfaceDropVtbl;
+typedef struct { _TrIfaceDropVtbl* vtable; void* data; } _TrIfaceDropBox;
+static inline void _tr_iface_box_free(void* bp) {
+    if (!bp) return;
+    _TrIfaceDropBox* _ib = (_TrIfaceDropBox*)bp;
+    if (_ib->vtable && _ib->vtable->__drop && _ib->data) _ib->vtable->__drop(_ib->data);
+    _tr_free(bp);
+}
+/* List[Interface]: every slot owns a heap-boxed fat pointer whose data is retained. */
+static inline void List_ptr_free_iface(List_ptr* l) {
+    if (!l || !_tr_coll_last_ref(&l->__rc)) return;
+    l->__rc = 0;   /* last reference: List_ptr_free below frees */
+    for (size_t i=0;i<l->len;i++) _tr_iface_box_free(l->data[i]);
+    List_ptr_free(l);
+}
 
 /* Set[HeapClass] — hash set of heap instances keyed by POINTER IDENTITY. The set
    OWNS each element (add retains); _tr_pset_free_obj releases them on teardown. */
@@ -11925,7 +11941,8 @@ enum {
     _TR_DK_IDICT,        /* TrIDict/_TrISet (int keys): values described by e */
     _TR_DK_PSET,         /* _TrPtrSet: elements described by e */
     _TR_DK_SHARED,       /* Shared[T] handle */
-    _TR_DK_WEAK          /* Weak[T] handle */
+    _TR_DK_WEAK,         /* Weak[T] handle */
+    _TR_DK_IFACE_BOX     /* heap-boxed interface fat pointer */
 };
 static void _tr_drop_val(void* p, const _TrDropDesc* d) {
     if (!p || !d) return;
@@ -11934,6 +11951,7 @@ static void _tr_drop_val(void* p, const _TrDropDesc* d) {
     case _TR_DK_STRBOX: _tr_str_release(*(TrStr*)p); _tr_free(p); return;
     case _TR_DK_SHARED: _tr_shared_drop((_TrSharedBox*)p); return;
     case _TR_DK_WEAK: _tr_weak_drop((_TrWeakBox*)p); return;
+    case _TR_DK_IFACE_BOX: _tr_iface_box_free(p); return;
     case _TR_DK_LIST_STR: List_TrStr_free((List_TrStr*)p); return;
     case _TR_DK_LIST_FNVAL: List_TrFnVal_free((List_TrFnVal*)p); return;
     case _TR_DK_LIST_FLAT: {

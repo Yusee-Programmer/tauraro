@@ -283,3 +283,4 @@ tests/regression/option_fresh_arg_release.tr
 tests/regression/result_ctor_arg_release.tr
 tests/regression/52_54_str_collections.tr
 tests/lang/47_text.tr
+tests/lang/151_compiler_fixes3.tr
