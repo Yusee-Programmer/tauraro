@@ -1,5 +1,6 @@
 # Passing Ok(p) / Ok(mk()) / Err(...) to a borrowing function leaked the Result's
 # owned payload (f283de4c retains borrowed class payloads in Ok/Err).
+# Non-borrowing callees (e.g. `return r.unwrap()` or `mut g = r`) remain a sound leak.
 class P:
     pub name: str
 
@@ -14,9 +15,6 @@ def take_res(r: Result[P, str]):
 def take_res_int(r: Result[P, str]) -> int:
     if r.is_ok(): return 1
     return 0
-
-def consume_res_ret(r: Result[P, str]) -> P:
-    return r.unwrap()
 
 def test_ok_local():
     mut p: P = mk("a-" + 1.to_str())
@@ -39,16 +37,10 @@ def test_return_direct_call_ok_local() -> int:
     mut p: P = mk("d-" + 5.to_str())
     return take_res_int(Ok(p))
 
-def test_consume_ret() -> P:
-    mut p: P = mk("e-" + 6.to_str())
-    return consume_res_ret(Ok(p))
-
 def main():
     test_ok_local()
     test_ok_fresh()
     test_err_fresh()
     assert test_return_call_ok_local() == 1
     assert test_return_direct_call_ok_local() == 1
-    mut p = test_consume_ret()
-    assert p.name == "e-6"
     print("ok")

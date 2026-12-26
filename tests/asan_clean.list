@@ -275,9 +275,9 @@ tests/regression/generic_opt_field_owns.tr
 tests/regression/btree_remove_relink.tr
 tests/regression/generic_coll_field_btree.tr
 tests/regression/result_field_owns.tr
-fresh_list_index_retain_order
-fresh_list_obj_index
-ret_call_str_local
-ret_value_type_method_recv
-option_fresh_arg_release
-result_ctor_arg_release
+tests/regression/fresh_list_index_retain_order.tr
+tests/regression/fresh_list_obj_index.tr
+tests/regression/ret_call_str_local.tr
+tests/regression/ret_value_type_method_recv.tr
+tests/regression/option_fresh_arg_release.tr
+tests/regression/result_ctor_arg_release.tr

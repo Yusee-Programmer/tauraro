@@ -9026,10 +9026,21 @@ extend Sema:
             while not ksub and kfi < hp.functions.len:
                 mut kf = hp.functions.get(kfi)
                 if kf.class_name == kc.name and not kf.is_async and not kf.is_extern and kf.decorators.len == 0 and kf.params.len > 1 and kf.params.get(0).name == "self":
-                    mut kfpj = 1
-                    while kfpj < kf.params.len:
-                        if self._retain_only_opt_param(kc, kf, kfpj): hp.borrow_params.push("@keepopt:" + kc.name + "." + kf.name + "#" + (kfpj - 1).to_str())
-                        kfpj = kfpj + 1
+                    mut kfn = 0
+                    mut kfmj = 0
+                    while kfmj < kc.methods.len:
+                        if kc.methods.get(kfmj).name == kf.name: kfn = kfn + 1
+                        kfmj = kfmj + 1
+                    mut kffj = 0
+                    while kffj < hp.functions.len:
+                        mut kfo = hp.functions.get(kffj)
+                        if kfo.class_name == kc.name and kfo.name == kf.name: kfn = kfn + 1
+                        kffj = kffj + 1
+                    if kfn == 1:
+                        mut kfpj = 1
+                        while kfpj < kf.params.len:
+                            if self._retain_only_opt_param(kc, kf, kfpj): hp.borrow_params.push("@keepopt:" + kc.name + "." + kf.name + "#" + (kfpj - 1).to_str())
+                            kfpj = kfpj + 1
                 kfi = kfi + 1
             kci = kci + 1
 
@@ -14783,7 +14794,8 @@ extend Sema:
                                         # payload (which it retains if it keeps it): compute it first, then release `r`
                                         mut ret_pay = self._ret_payload_call_names(prim_ret)
                                         mut ret_plain_res_call = prim_ty.name == "Result" and self._result_plain_payloads(prim_ty) and self._ret_user_call_shape(prim_ret)
-                                        if ((ret_is_str_val or ret_is_obj_val or ret_res_nm != "" or ret_scalar_call or ret_pay.len > 0 or self.is_primitive_name(prim_ty.name)) and prim_ty.name != "void" and prim_ty.name != "None" and prim_ty.name != "lambda") or self._ret_scalar_ctor(prim_ret) or ret_plain_res_call:
+                                        mut ret_other_ok = ((ret_is_str_val or ret_is_obj_val or ret_res_nm != "" or ret_scalar_call or ret_pay.len > 0 or self.is_primitive_name(prim_ty.name)) and prim_ty.name != "void" and prim_ty.name != "None" and prim_ty.name != "lambda") or self._ret_scalar_ctor(prim_ret)
+                                        if ret_other_ok or ret_plain_res_call:
                                             mut all_drops = HirBlock.init()
                                             self.append_drops_from_excl_multi(all_drops, ret_from, Vec[str].init(1))
                                             # Drops that were NOT excluded before behave exactly as they
@@ -14820,7 +14832,7 @@ extend Sema:
                                                         if ret_pay.len > 0:
                                                             if adt == "Result" and self.vec_str_contains(ret_pay, adn): keep_d = true
                                                             elif was_excl: keep_d = false
-                                                        elif ret_plain_res_call and was_excl:
+                                                        elif ret_plain_res_call and was_excl and not ret_other_ok:
                                                             if adt == "str": keep_d = true
                                                             else: keep_d = false
                                                     case _: pass
