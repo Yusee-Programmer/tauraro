@@ -1746,6 +1746,185 @@ pub class CGenerator:
 ")
         return true
 
+    pub def _bi_is_i64(self, ty: AstType) -> bool:
+        mut tn = self.resolve_generic_prim(ty.name)
+        return tn == "i64" or tn == "int"
+
+    pub def _bi_is_mod2_expr(self, e: Pointer[HirExpr]) -> str:
+        if e as usize == 0 as usize: return ""
+        match e.read():
+            case HirExpr.EBinOp(op, l, r, _):
+                if op != "%": return ""
+                mut is_two = false
+                match r.read():
+                    case HirExpr.ELitInt(rv, _): is_two = (rv == 2)
+                    case _: pass
+                if not is_two: return ""
+                match l.read():
+                    case HirExpr.EIdent(ln, lty, _):
+                        if self._bi_is_i64(lty) and (not self.global_vars.contains(ln)):
+                            return ln
+                    case _: pass
+                return ""
+            case _: return ""
+
+    pub def _bi_even_var(self, c: Pointer[HirExpr], neg: Vec[bool]) -> str:
+        if c as usize == 0 as usize: return ""
+        match c.read():
+            case HirExpr.EBinOp(op, l, r, _):
+                if op != "==" and op != "!=": return ""
+                mut l_z = false
+                mut r_z = false
+                match l.read():
+                    case HirExpr.ELitInt(lv, _): l_z = (lv == 0)
+                    case _: pass
+                match r.read():
+                    case HirExpr.ELitInt(rv, _): r_z = (rv == 0)
+                    case _: pass
+                mut v = ""
+                if r_z: v = self._bi_is_mod2_expr(l)
+                elif l_z: v = self._bi_is_mod2_expr(r)
+                if v != "":
+                    neg.set(0, op == "!=")
+                    return v
+                return ""
+            case _: return ""
+
+    pub def _bi_is_pure_int(self, e: Pointer[HirExpr], even_var: str) -> bool:
+        if e as usize == 0 as usize: return false
+        match e.read():
+            case HirExpr.ELitInt(_, _): return true
+            case HirExpr.ELitBool(_, _): return true
+            case HirExpr.EIdent(nm, ty, _):
+                if self.global_vars.contains(nm): return false
+                mut tn = self.resolve_generic_prim(ty.name)
+                return tn == "i64" or tn == "int" or tn == "i32" or tn == "u64" or tn == "usize" or tn == "bool"
+            case HirExpr.EUnaryOp(op, x, _):
+                if op == "-" or op == "~" or op == "not":
+                    return self._bi_is_pure_int(x, even_var)
+                return false
+            case HirExpr.EBinOp(op, l, r, _):
+                if (op == "/" or op == "//") and even_var != "":
+                    mut is_x = false
+                    mut is_two = false
+                    match l.read():
+                        case HirExpr.EIdent(ln, _, _): is_x = (ln == even_var)
+                        case _: pass
+                    match r.read():
+                        case HirExpr.ELitInt(rv, _): is_two = (rv == 2)
+                        case _: pass
+                    if is_x and is_two: return true
+                if op == "+" or op == "-" or op == "*" or op == "&" or op == "|" or op == "^" or op == "<<" or op == ">>" or op == "==" or op == "!=" or op == "<" or op == "<=" or op == ">" or op == ">=":
+                    return self._bi_is_pure_int(l, even_var) and self._bi_is_pure_int(r, even_var)
+                return false
+            case _: return false
+
+    pub def _bi_emit_int(self, e: Pointer[HirExpr], even_var: str) -> str:
+        match e.read():
+            case HirExpr.EBinOp(op, l, r, _):
+                if (op == "/" or op == "//") and even_var != "":
+                    mut is_x = false
+                    mut is_two = false
+                    match l.read():
+                        case HirExpr.EIdent(ln, _, _): is_x = (ln == even_var)
+                        case _: pass
+                    match r.read():
+                        case HirExpr.ELitInt(rv, _): is_two = (rv == 2)
+                        case _: pass
+                    if is_x and is_two:
+                        return "((" + even_var + ") >> 1)"
+                if op == "+" or op == "-" or op == "*" or op == "&" or op == "|" or op == "^" or op == "==" or op == "!=" or op == "<" or op == "<=" or op == ">" or op == ">=":
+                    return "(" + self._bi_emit_int(l, even_var) + " " + op + " " + self._bi_emit_int(r, even_var) + ")"
+                return self.gen_expr(e)
+            case HirExpr.EUnaryOp(op, x, _):
+                if op == "-": return "(-" + self._bi_emit_int(x, even_var) + ")"
+                if op == "~": return "(~" + self._bi_emit_int(x, even_var) + ")"
+                if op == "not": return "(!" + self._bi_emit_int(x, even_var) + ")"
+                return self.gen_expr(e)
+            case _:
+                return self.gen_expr(e)
+
+    pub def _try_emit_branchless_int_if(self, c: Pointer[HirExpr], t: HirBlock, e: HirBlock, pad: str) -> bool:
+        if self.closure_env_var != "" or self.in_gpu_block > 0: return false
+        if _is_invalid_ptr(t.stmts as usize) or _is_invalid_ptr(e as usize) or _is_invalid_ptr(e.stmts as usize): return false
+        mut t_idx = -1
+        mut ti = 0
+        while ti < t.stmts.len:
+            match t.stmts.get(ti).read():
+                case HirStmt.SLineMarker(_): pass
+                case HirStmt.SPass: pass
+                case _:
+                    if t_idx >= 0: return false
+                    t_idx = ti
+            ti = ti + 1
+        mut e_idx = -1
+        mut ei = 0
+        while ei < e.stmts.len:
+            match e.stmts.get(ei).read():
+                case HirStmt.SLineMarker(_): pass
+                case HirStmt.SPass: pass
+                case _:
+                    if e_idx >= 0: return false
+                    e_idx = ei
+            ei = ei + 1
+        if t_idx < 0 or e_idx < 0: return false
+        mut t_var = ""
+        mut f_var = ""
+        mut t_ok = false
+        mut f_ok = false
+        mut t_val: Pointer[HirExpr] = 0 as Pointer[HirExpr]
+        mut f_val: Pointer[HirExpr] = 0 as Pointer[HirExpr]
+        match t.stmts.get(t_idx).read():
+            case HirStmt.SAssign(tt, tv):
+                match tt.read():
+                    case HirExpr.EIdent(tnm, tty, _):
+                        if self._bi_is_i64(tty) and (not self.global_vars.contains(tnm)):
+                            t_var = tnm
+                            t_val = tv
+                            t_ok = true
+                    case _: pass
+            case _: pass
+        match e.stmts.get(e_idx).read():
+            case HirStmt.SAssign(ft, fv):
+                match ft.read():
+                    case HirExpr.EIdent(fnm, fty, _):
+                        if self._bi_is_i64(fty) and (not self.global_vars.contains(fnm)):
+                            f_var = fnm
+                            f_val = fv
+                            f_ok = true
+                    case _: pass
+            case _: pass
+        if (not t_ok) or (not f_ok) or t_var != f_var: return false
+        mut neg_v = Vec[bool].init(1)
+        neg_v.push(false)
+        mut ev = self._bi_even_var(c, neg_v)
+        mut cond_neg = neg_v.get(0)
+        mut t_ev = ""
+        mut f_ev = ""
+        if ev != "":
+            if cond_neg: f_ev = ev
+            else: t_ev = ev
+        else:
+            if not self._bi_is_pure_int(c, ""): return false
+        if (not self._bi_is_pure_int(t_val, t_ev)) or (not self._bi_is_pure_int(f_val, f_ev)):
+            return false
+        if (not self._bi_is_i64(hir_expr_type(t_val))) or (not self._bi_is_i64(hir_expr_type(f_val))):
+            return false
+        mut cond_s = ""
+        if ev != "":
+            if cond_neg: cond_s = "((" + ev + " & 1LL) != 0LL)"
+            else: cond_s = "((" + ev + " & 1LL) == 0LL)"
+        else:
+            cond_s = self._bi_emit_int(c, "")
+        mut tv_s = self._bi_emit_int(t_val, t_ev)
+        mut fv_s = self._bi_emit_int(f_val, f_ev)
+        mut bm = "_bm" + self.next_temp()
+        mut bt = "_bt" + self.next_temp()
+        mut bf = "_bf" + self.next_temp()
+        self.w(pad + "{ long long " + bm + " = -(long long)(" + cond_s + "); long long " + bt + " = (long long)(" + tv_s + "); long long " + bf + " = (long long)(" + fv_s + "); " + t_var + " = (" + bf + " ^ ((" + bt + " ^ " + bf + ") & " + bm + ")); }
+")
+        return true
+
     pub def _sv_clone_env(self, env: Map[str, str]) -> Map[str, str]:
         mut ne: Map[str, str] = Map[str, str].init(0)
         mut ks = env.keys()
@@ -18184,6 +18363,8 @@ pub class CGenerator:
                 _assign_rhs = self.iface_wrap_to(hir_expr_type(t), v, _assign_rhs)
                 self.w(pad + self.gen_expr(t) + " = " + _assign_rhs + ";\n")
             case HirStmt.SIf(c, t, e):
+                if self._try_emit_branchless_int_if(c, t, e, pad):
+                    return
                 self.w(pad + "if (" + self.gen_cond_expr(c) + ") {\n")
                 self.gen_block(t, indent + 1)
                 mut cur = e
