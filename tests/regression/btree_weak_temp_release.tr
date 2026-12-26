@@ -1,0 +1,38 @@
+from std.collections.btree import BTreeMap
+
+class P:
+    pub v: int
+
+class Slot:
+    pub w: Weak[P]
+
+def keep_wk(s: Slot, w: Weak[P]):
+    s.w = w
+
+def id_wk(w: Weak[P]) -> Weak[P]:
+    return w
+
+def main():
+    mut p = P()
+    p.v = 42
+    shared s = p
+    mut m = BTreeMap[int, Weak[P]].init()
+    m.insert(2, s.downgrade())
+    m.set(3, s.downgrade())
+    m.insert(2, s.downgrade())
+    m.remove(3)
+    mut sl = Slot()
+    keep_wk(sl, s.downgrade())
+    mut w2 = id_wk(s.downgrade())
+    mut got = m.get(2)
+    match got.upgrade():
+        case Option.Some(sp):
+            assert sp.v == 42
+        case Option.None:
+            assert false
+    match w2.upgrade():
+        case Option.Some(sp2):
+            assert sp2.v == 42
+        case Option.None:
+            assert false
+    print("btree_weak_temp_release ok")

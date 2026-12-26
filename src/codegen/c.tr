@@ -11421,6 +11421,14 @@ pub class CGenerator:
                 self.wrap_obj_drops.push("@coll" + self.coll_desc(hir_expr_type(a)))
                 a_s = cotmp
                 did_hoist = true
+            elif my_fn != "" and (self.borrow_param.contains(my_fn + "#" + i.to_str()) or self.borrow_param.contains("@keepwk:" + my_fn + "#" + i.to_str())) and hir_expr_type(a).name == "Weak" and self._is_downgrade_call(a):
+                # A fresh s.downgrade() handed to a parameter the callee only borrows or clones into a Weak field (@keepwk:): release after the call.
+                mut _wk_tmp = "_awk" + self.next_temp()
+                self.wrap_temp_decls.push("_TrWeakBox* " + _wk_tmp + " = (" + a_s + ")")
+                self.wrap_obj_names.push(_wk_tmp)
+                self.wrap_obj_drops.push("@raw:if (" + _wk_tmp + ") _tr_weak_drop(" + _wk_tmp + ");")
+                a_s = _wk_tmp
+                did_hoist = true
             elif my_fn != "" and (self.borrow_param.contains(my_fn + "#" + i.to_str()) or self.borrow_param.contains("@keepopt:" + my_fn + "#" + i.to_str())) and hir_expr_type(a).name == "Option" and hir_expr_type(a).args.len == 1 and self._is_fresh_some(a):
                 # A fresh Some(mk()) handed to a parameter the callee only borrows, or only stores into
                 # a retaining Option[HeapClass] field (@keepopt:): release the payload after the call.

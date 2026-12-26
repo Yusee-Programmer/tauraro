@@ -9010,6 +9010,8 @@ extend Sema:
                         hp.borrow_params.push("@keepres:" + bk)
                     if self._retain_only_enum_param(hp, bf, bpi, "Option"):
                         hp.borrow_params.push("@keepopt:" + bk)
+                    if self._retain_only_wk_free_param(hp, bf, bpi):
+                        hp.borrow_params.push("@keepwk:" + bk)
                     bpi = bpi + 1
             elif bf.class_name != "" and not bf.is_async and not bf.is_extern and bf.decorators.len == 0 and bf.generics.len == 0 and self._extend_method_exportable(hp, bf):
                 # a method from an `extend C:` block (lowered as a free function of class C): same export as the
@@ -9091,6 +9093,7 @@ extend Sema:
                         if kmoff == 1 and self._retain_only_def_param(km, kpj): hp.borrow_params.push("@keep:" + _kmkey)
                         if (kmoff == 1 and self._retain_only_opt_param(kc, km, kpj)) or self._retain_only_enum_param(hp, km, kpj, "Option"): hp.borrow_params.push("@keepopt:" + _kmkey)
                         if self._retain_only_enum_param(hp, km, kpj, "Result"): hp.borrow_params.push("@keepres:" + _kmkey)
+                        if self._retain_only_wk_method_param(hp, kc, km, kpj, 0, ""): hp.borrow_params.push("@keepwk:" + _kmkey)
                         kpj = kpj + 1
                 kmi = kmi + 1
             # Also scan extend C: methods (lowered into hp.functions with class_name == kc.name).
@@ -9116,6 +9119,7 @@ extend Sema:
                             mut _kkey = kc.name + "." + kf.name + "#" + (kfpj - kfoff).to_str()
                             if (kfoff == 1 and self._retain_only_opt_param(kc, kf, kfpj)) or self._retain_only_enum_param(hp, kf, kfpj, "Option"): hp.borrow_params.push("@keepopt:" + _kkey)
                             if self._retain_only_enum_param(hp, kf, kfpj, "Result"): hp.borrow_params.push("@keepres:" + _kkey)
+                            if self._retain_only_wk_method_param(hp, kc, kf, kfpj, 0, ""): hp.borrow_params.push("@keepwk:" + _kkey)
                             kfpj = kfpj + 1
                 kfi = kfi + 1
             kci = kci + 1
@@ -9282,6 +9286,162 @@ extend Sema:
                                 self.pc_coll_mode = _sv_cm
                         case _: pass
                     if not _match_ok: return false
+            i = i + 1
+        return stores > 0
+
+    pub def _wk_stmt_ok(self, hp: HirProgram, kc: HirClass, st: Pointer[HirStmt], pn: str, pty_name: str, depth: int, seen: str, hits: Vec[int]) -> bool:
+        match st.read():
+            case HirStmt.SUnsafe(ub):
+                return self._wk_block_ok(hp, kc, ub, pn, pty_name, depth, seen, hits)
+            case HirStmt.SIf(ic, tb, eb):
+                if self._om_expr_mentions(ic, pn): return false
+                return self._wk_block_ok(hp, kc, tb, pn, pty_name, depth, seen, hits) and self._wk_block_ok(hp, kc, eb, pn, pty_name, depth, seen, hits)
+            case _: pass
+        if not self._om_stmt_mentions(st, pn): return true
+        match st.read():
+            case HirStmt.SAssign(tgt, val):
+                if self._pc_is_ident(val, pn):
+                    match tgt.read():
+                        case HirExpr.EPropAccess(o, fn, _):
+                            if self._pc_is_ident(o, pn): return false
+                            mut ocn = hir_expr_type(o).name
+                            if not self.classes.contains(ocn): return false
+                            mut oc = self.classes.get(ocn)
+                            mut fi = 0
+                            while fi < oc.fields.len:
+                                mut fld = oc.fields.get(fi)
+                                if fld.name == fn:
+                                    if fld.ty as usize == 0 as usize: return false
+                                    mut _ft = fld.ty.read()
+                                    if _ft.is_borrow: return false
+                                    if _ft.name == pty_name:
+                                        hits.push(1)
+                                        return true
+                                    return false
+                                fi = fi + 1
+                            return false
+                        case _: return false
+                if not self._om_expr_mentions(tgt, pn) and self._wk_fwd_call_ok(hp, kc, val, pn, depth, seen, hits): return true
+                return false
+            case HirStmt.SExpr(e):
+                return self._wk_fwd_call_ok(hp, kc, e, pn, depth, seen, hits)
+            case HirStmt.SReturn(e):
+                return self._wk_fwd_call_ok(hp, kc, e, pn, depth, seen, hits)
+            case HirStmt.SIf(ic, tb, eb):
+                if self._om_expr_mentions(ic, pn): return false
+                return self._wk_block_ok(hp, kc, tb, pn, pty_name, depth, seen, hits) and self._wk_block_ok(hp, kc, eb, pn, pty_name, depth, seen, hits)
+            case HirStmt.SUnsafe(ub):
+                return self._wk_block_ok(hp, kc, ub, pn, pty_name, depth, seen, hits)
+            case _: return false
+
+    pub def _wk_block_ok(self, hp: HirProgram, kc: HirClass, b: HirBlock, pn: str, pty_name: str, depth: int, seen: str, hits: Vec[int]) -> bool:
+        mut i = 0
+        while i < b.stmts.len:
+            if not self._wk_stmt_ok(hp, kc, b.stmts.get(i), pn, pty_name, depth, seen, hits): return false
+            i = i + 1
+        return true
+
+    pub def _wk_fwd_call_ok(self, hp: HirProgram, kc: HirClass, e: Pointer[HirExpr], pn: str, depth: int, seen: str, hits: Vec[int]) -> bool:
+        if e as usize == 0 as usize: return false
+        match e.read():
+            case HirExpr.EMethodCall(obj, m, args, _):
+                if not self._pc_is_ident(obj, "self"): return false
+                mut matched = 0
+                mut ai = 0
+                mut hit_idx = -1
+                while ai < args.len:
+                    if self._om_expr_mentions(args.get(ai), pn):
+                        if not self._pc_is_ident(args.get(ai), pn): return false
+                        matched = matched + 1
+                        hit_idx = ai
+                    ai = ai + 1
+                if matched != 1: return false
+                mut pi = hit_idx + 1
+                mut tag = "|" + m + "#" + pi.to_str() + "|"
+                if seen.find(tag) >= 0: return true
+                if depth >= 3: return false
+                mut mcnt = 0
+                mut mi = 0
+                while mi < kc.methods.len:
+                    if kc.methods.get(mi).name == m: mcnt = mcnt + 1
+                    mi = mi + 1
+                mut fcnt = 0
+                mut fi = 0
+                while fi < hp.functions.len:
+                    if hp.functions.get(fi).class_name == kc.name and hp.functions.get(fi).name == m: fcnt = fcnt + 1
+                    fi = fi + 1
+                if mcnt > 1 or fcnt > 1 or (mcnt == 0 and fcnt == 0): return false
+                mi = 0
+                while mi < kc.methods.len:
+                    mut cm = kc.methods.get(mi)
+                    if cm.name == m:
+                        if pi >= cm.params.len: return false
+                        if not self._retain_only_wk_method_param(hp, kc, cm, pi, depth + 1, seen + tag): return false
+                        hits.push(1)
+                        return true
+                    mi = mi + 1
+                fi = 0
+                while fi < hp.functions.len:
+                    mut cf = hp.functions.get(fi)
+                    if cf.class_name == kc.name and cf.name == m:
+                        if pi >= cf.params.len: return false
+                        if not self._retain_only_wk_method_param(hp, kc, cf, pi, depth + 1, seen + tag): return false
+                        hits.push(1)
+                        return true
+                    fi = fi + 1
+                return false
+            case _: return false
+
+    pub def _retain_only_wk_method_param(self, hp: HirProgram, kc: HirClass, f: HirFunction, pi: int, depth: int, seen: str) -> bool:
+        if f.is_async or f.is_extern or f.decorators.len > 0: return false
+        if f.params.len == 0 or pi >= f.params.len: return false
+        mut pty = f.params.get(pi).ty
+        if pty.is_borrow: return false
+        mut is_tparam = false
+        mut gi = 0
+        while gi < kc.generics.len:
+            if kc.generics.get(gi) == pty.name: is_tparam = true
+            gi = gi + 1
+        if pty.name != "Weak" and not is_tparam: return false
+        mut pn = f.params.get(pi).name
+        if pn == "self": return false
+        mut tag = "|" + f.name + "#" + pi.to_str() + "|"
+        mut hits = Vec[int].init(4)
+        if not self._wk_block_ok(hp, kc, f.body, pn, pty.name, depth, seen + tag, hits): return false
+        return hits.len > 0
+
+    pub def _retain_only_wk_free_param(self, hp: HirProgram, f: HirFunction, pi: int) -> bool:
+        if f.is_async or f.is_extern or f.decorators.len > 0 or f.generics.len > 0: return false
+        if f.params.len == 0 or pi >= f.params.len: return false
+        mut pty = f.params.get(pi).ty
+        if pty.is_borrow or pty.name != "Weak": return false
+        mut pn = f.params.get(pi).name
+        mut stores = 0
+        mut i = 0
+        while i < f.body.stmts.len:
+            mut st = f.body.stmts.get(i)
+            if self._om_stmt_mentions(st, pn):
+                match st.read():
+                    case HirStmt.SAssign(tgt, val):
+                        if not self._pc_is_ident(val, pn): return false
+                        match tgt.read():
+                            case HirExpr.EPropAccess(o, fn, _):
+                                if self._pc_is_ident(o, pn): return false
+                                mut ocn = hir_expr_type(o).name
+                                if not self.classes.contains(ocn): return false
+                                mut oc = self.classes.get(ocn)
+                                mut fi = 0
+                                mut ok = false
+                                while fi < oc.fields.len:
+                                    mut fld = oc.fields.get(fi)
+                                    if fld.name == fn and fld.ty as usize != 0 as usize:
+                                        mut _ft = fld.ty.read()
+                                        if not _ft.is_borrow and _ft.name == "Weak": ok = true
+                                    fi = fi + 1
+                                if not ok: return false
+                                stores = stores + 1
+                            case _: return false
+                    case _: return false
             i = i + 1
         return stores > 0
 
