@@ -25,6 +25,7 @@ def arcS : Stmt → Stmt
   | .endb b => .drop b
   | .ite x s1 s2 => .ite x (arcL s1) (arcL s2)
   | .loop x body => .loop x (arcL body)
+  | .lend x body => .lend x (arcL body)
   | s => s
 def arcL : List Stmt → List Stmt
   | [] => []
@@ -35,6 +36,22 @@ theorem arcL_append (a b : List Stmt) : arcL (a ++ b) = arcL a ++ arcL b := by
   induction a with
   | nil => simp [arcL]
   | cons s ss ih => simp [arcL, ih]
+
+theorem arcS_isLend (s : Stmt) : (arcS s).isLend = s.isLend := by
+  cases s <;> simp [arcS, Stmt.isLend]
+
+theorem atLend_arcL (k : List Stmt) : atLend (arcL k) = arcL (atLend k) := by
+  induction k with
+  | nil => simp [arcL, atLend]
+  | cons s k ih =>
+    simp only [arcL, atLend, arcS_isLend]
+    split <;> simp [arcL, ih]
+
+theorem arcL_dropfs (ds : List Var) (k : List Stmt) :
+    arcL (ds.map .dropf ++ k) = ds.map .dropf ++ arcL k := by
+  induction ds with
+  | nil => rfl
+  | cons d ds ih => simp [arcL, arcS, ih]
 
 def arcMode : Mode → Mode
   | .bor => .cpy
@@ -399,17 +416,35 @@ theorem drop_sim {F N Γf Γ} {s s' : St} (hI : Inv N Γ s) (hfr : FramesOK F N 
   show owners N (upd s.R x none) a + stkOwners N s.stk a = 0
   omega
 
-theorem sim_exec {F N Γf Γ Γe s s' i k} (hF : FnsOK F N) (hk : WT F N Γ (i :: k) Γe)
-    (ht : tgt Γf s.stk Γe) (hI : Inv N Γ s) (hfr : FramesOK F N Γf s.stk) (hp : s.pend = [])
-    (hS : SimSt N s s') :
-    Rel F N Γf (exec F N s i k) (exec (arcF F) N s' (arcS i) (arcL k)) := by
-  have hgood := exec_good hF hk ht hI hfr hp
+/-- Re-testing a loop at its loop-end marker, in lock-step. -/
+theorem sim_lend {F N Γf L Γi Γ Γe s s' x body k} (hl : LoopOK F N L Γi x body) (hs : Sub Γ Γi)
+    (hK : KT F N L Γi k Γe) (ht : tgt Γf s.stk Γe) (hI : Inv N Γ s)
+    (hfr : FramesOK F N Γf s.stk) (hS : SimSt N s s') :
+    Rel F N Γf (exec F N s (.lend x body) k) (exec (arcF F) N s' (.lend x (arcL body)) (arcL k)) := by
+  have hgood := lend_good hl hs hK ht hI hfr
+  obtain ⟨hm, hΓx, _⟩ := hl
+  have hI2 := hI.sub hs hm
+  obtain ⟨a, β, c, hRx, hc⟩ := hI2.slot hΓx
+  have hR' : s'.R x = some (a, true) := by rw [hS.R x, hRx]; rfl
+  have hH' : s'.H a = some { c with rc := c.rc + exc N s a } := by rw [hS.H a, hc]; rfl
+  simp only [exec, hRx, hc, hR', hH'] at hgood ⊢
+  by_cases hv : c.val ≠ 0
+  · simp only [if_pos hv] at hgood ⊢
+    exact ⟨hgood, by simp [arcL_append, arcL, arcS], hS⟩
+  · simp only [if_neg hv] at hgood ⊢
+    exact ⟨hgood, by simp [arcL_append], hS⟩
+
+theorem sim_exec {F N Γf L Γ Γb Γe s s' i k tl} (hF : FnsOK F N) (hk : WTL F N L Γ (i :: k) Γb)
+    (htl : Tl F N L Γb tl Γe) (ht : tgt Γf s.stk Γe) (hI : Inv N Γ s)
+    (hfr : FramesOK F N Γf s.stk) (hp : s.pend = []) (hS : SimSt N s s') :
+    Rel F N Γf (exec F N s i (k ++ tl)) (exec (arcF F) N s' (arcS i) (arcL (k ++ tl))) := by
+  have hgood := exec_good hF hk htl ht hI hfr hp
   have lookR : ∀ {x a β}, s.R x = some (a, β) → s'.R x = some (a, true) := by
     intro x a β h; rw [hS.R x, h]; rfl
   have lookH : ∀ {a c}, s.H a = some c → s'.H a = some { c with rc := c.rc + exc N s a } := by
     intro a c h; rw [hS.H a, h]; rfl
   cases hk with
-  | @alloc _ _ x n _ hx hΓx hk =>
+  | @alloc _ _ _ x n _ hx hΓx hk =>
     simp only [exec, arcS] at hgood ⊢
     have hRx := hI.ctx.ctxNone x hΓx
     have hb := bors_upd_same (v := some (s.next, true)) hx (R := s.R) (by simp [hRx]) (by simp)
@@ -425,7 +460,7 @@ theorem sim_exec {F N Γf Γ Γe s s' i k} (hF : FnsOK F N) (hk : WT F N Γ (i :
       by_cases e : a = s.next
       · subst e; simp [h0]
       · rw [upd_other _ _ e, upd_other _ _ e]; exact hS.H a
-  | @dup _ _ x y _ hy hΓy hΓx hk =>
+  | @dup _ _ _ x y _ hy hΓy hΓx hk =>
     obtain ⟨a, β, c, hRx, hc⟩ := hI.slot hΓx
     have hRy := hI.ctx.ctxNone y hΓy
     simp only [exec, arcS, hRx, hc, lookR hRx, lookH hc] at hgood ⊢
@@ -436,7 +471,7 @@ theorem sim_exec {F N Γf Γ Γe s s' i k} (hF : FnsOK F N) (hk : WT F N Γ (i :
     have := H_upd_simE hS.H (fun _ => rfl) a { c with rc := c.rc + 1 }
     simp only [Nat.add_right_comm c.rc 1] at this
     exact this
-  | @mov _ _ x y _ hy hΓy hΓx hnb hk =>
+  | @mov _ _ _ x y _ hy hΓy hΓx hnb hk =>
     obtain ⟨a, hRx⟩ := hI.ctx.ctxOwn x hΓx
     simp only [exec, arcS, hRx, lookR hRx] at hgood ⊢
     have hxN := hI.ctx.lt hRx
@@ -448,7 +483,7 @@ theorem sim_exec {F N Γf Γ Γe s s' i k} (hF : FnsOK F N) (hk : WT F N Γ (i :
       (fun _ => rfl)) hS.next hS.out hS.pend ?_ hS.stk hS.H⟩
     show ∀ x', upd (upd s'.R x none) y (some (a, true)) x' = _
     exact R_upd_sim (R_upd_sim hS.R x none) y (some (a, true))
-  | @drop _ _ x _ hΓx hnb hk =>
+  | @drop _ _ _ x _ hΓx hnb hk =>
     obtain ⟨a, hRx⟩ := hI.ctx.ctxOwn x hΓx
     cases hrel : release { s with R := upd s.R x none } a with
     | none =>
@@ -457,7 +492,7 @@ theorem sim_exec {F N Γf Γ Γe s s' i k} (hF : FnsOK F N) (hk : WT F N Γ (i :
       obtain ⟨t', hrel', hSt⟩ := drop_sim hI hfr hp hS hRx hnb hrel
       simp only [exec, arcS, hRx, lookR hRx, hrel, hrel'] at hgood ⊢
       exact ⟨hgood, rfl, hSt⟩
-  | @borrow _ _ b x _ hb hΓb hΓx hk =>
+  | @borrow _ _ _ b x _ hb hΓb hΓx hk =>
     obtain ⟨a, hRx⟩ := hI.ctx.ctxOwn x hΓx
     obtain ⟨c, hc⟩ := hI.live_owner hRx
     have hRb := hI.ctx.ctxNone b hΓb
@@ -479,7 +514,7 @@ theorem sim_exec {F N Γf Γ Γe s s' i k} (hF : FnsOK F N) (hk : WT F N Γ (i :
       by_cases e : a' = a
       · subst e; simp [hc]; omega
       · rw [upd_other _ _ e, hS.H a']; simp [e]
-  | @endb _ _ b l _ hΓb hk =>
+  | @endb _ _ _ b l _ hΓb hk =>
     obtain ⟨a, hRb, hΓl, hRl⟩ := hI.ctx.ctxBor b l hΓb
     have hbN := hI.ctx.lt hRb
     obtain ⟨c, hc⟩ := hI.live_owner hRl
@@ -516,13 +551,13 @@ theorem sim_exec {F N Γf Γ Γe s s' i k} (hF : FnsOK F N) (hk : WT F N Γ (i :
     refine ⟨hgood, rfl, hS.next, ?_, hS.pend, hS.R, hS.stk, hS.H⟩
     show c.val :: s'.out = c.val :: s.out
     rw [hS.out]
-  | @write _ _ x n _ hΓx _ hk =>
+  | @write _ _ _ x n _ hΓx _ hk =>
     obtain ⟨a, hRx⟩ := hI.ctx.ctxOwn x hΓx
     obtain ⟨c, hc⟩ := hI.live_owner hRx
     simp only [exec, arcS, hRx, hc, lookR hRx, lookH hc] at hgood ⊢
     refine ⟨hgood, rfl, SimSt.of_exc (exc N s) (fun _ => rfl) hS.next hS.out hS.pend hS.R hS.stk ?_⟩
     exact H_upd_simE hS.H (fun _ => rfl) a { c with val := n }
-  | @store _ _ x y _ hΓx _ hΓy hnby hk =>
+  | @store _ _ _ x y _ hΓx _ hΓy hnby hk =>
     obtain ⟨a, hRx⟩ := hI.ctx.ctxOwn x hΓx
     obtain ⟨b, hRy⟩ := hI.ctx.ctxOwn y hΓy
     obtain ⟨c, hc⟩ := hI.live_owner hRx
@@ -535,7 +570,7 @@ theorem sim_exec {F N Γf Γ Γe s s' i k} (hF : FnsOK F N) (hk : WT F N Γ (i :
     · show gluePend c ++ s'.pend = (gluePend c ++ s.pend).map tr
       rw [List.map_append, gluePend_tr, hS.pend]
     · exact H_upd_simE hS.H (fun _ => rfl) a { c with fld := some b }
-  | @load _ _ x y _ hy hΓy hΓx hk =>
+  | @load _ _ _ x y _ hy hΓy hΓx hk =>
     obtain ⟨a, β, c, hRx, hc⟩ := hI.slot hΓx
     have hRy := hI.ctx.ctxNone y hΓy
     cases hfl : c.fld with
@@ -552,29 +587,24 @@ theorem sim_exec {F N Γf Γ Γe s s' i k} (hF : FnsOK F N) (hk : WT F N Γ (i :
       have := H_upd_simE hS.H (fun _ => rfl) b { cb with rc := cb.rc + 1 }
       simp only [Nat.add_right_comm cb.rc 1] at this
       exact this
-  | @ite _ _ _ _ _ x s1 s2 _ hΓx h1 h2 hs1 hs2 hm hk =>
+  | @ite _ _ _ _ _ _ x s1 s2 _ hΓx h1 h2 hs1 hs2 hm hk =>
     obtain ⟨a, β, c, hRx, hc⟩ := hI.slot hΓx
-    simp only [exec, arcS, hRx, hc, lookR hRx, lookH hc]
-    have e1 : arcL s1 ++ Stmt.nop :: arcL k = arcL (s1 ++ Stmt.nop :: k) := by
-      rw [arcL_append]; rfl
-    have e2 : arcL s2 ++ Stmt.nop :: arcL k = arcL (s2 ++ Stmt.nop :: k) := by
-      rw [arcL_append]; rfl
-    split <;> first
-      | (exfalso; simp_all; done)
-      | exact ⟨⟨_, _, WT.append h1 (WT.nop hs1 hm hk), ht, hI, hfr⟩, e1, hS⟩
-      | exact ⟨⟨_, _, WT.append h2 (WT.nop hs2 hm hk), ht, hI, hfr⟩, e2, hS⟩
-  | @loop _ _ _ _ x body _ hs hm hΓx hb hsb hk =>
+    simp only [exec, arcS, hRx, hc, lookR hRx, lookH hc] at hgood ⊢
+    by_cases hv : c.val ≠ 0
+    · simp only [if_pos hv] at hgood ⊢
+      exact ⟨hgood, by simp [arcL_append, arcL, arcS], hS⟩
+    · simp only [if_neg hv] at hgood ⊢
+      exact ⟨hgood, by simp [arcL_append, arcL, arcS], hS⟩
+  | @loop _ _ _ _ _ x body _ hs hm hΓx hb hsb hk =>
     have hI2 := hI.sub hs hm
     obtain ⟨a, β, c, hRx, hc⟩ := hI2.slot hΓx
-    simp only [exec, arcS, hRx, hc, lookR hRx, lookH hc]
-    have e : arcL body ++ Stmt.loop x (arcL body) :: arcL k =
-        arcL (body ++ Stmt.loop x body :: k) := by
-      rw [arcL_append]; simp [arcL, arcS]
-    split <;> first
-      | (exfalso; simp_all; done)
-      | exact ⟨⟨_, _, WT.append hb (WT.loop hsb hm hΓx hb hsb hk), ht, hI2, hfr⟩, e, hS⟩
-      | exact ⟨⟨_, _, hk, ht, hI2, hfr⟩, rfl, hS⟩
-  | @dropf _ _ x _ hcase hnb hk =>
+    simp only [exec, arcS, hRx, hc, lookR hRx, lookH hc] at hgood ⊢
+    by_cases hv : c.val ≠ 0
+    · simp only [if_pos hv] at hgood ⊢
+      exact ⟨hgood, by simp [arcL_append, arcL, arcS], hS⟩
+    · simp only [if_neg hv] at hgood ⊢
+      exact ⟨hgood, rfl, hS⟩
+  | @dropf _ _ _ x _ hcase hnb hk =>
     cases hRx : s.R x with
     | none =>
       have hRx' : s'.R x = none := by rw [hS.R x, hRx]; rfl
@@ -596,7 +626,7 @@ theorem sim_exec {F N Γf Γ Γe s s' i k} (hF : FnsOK F N) (hk : WT F N Γ (i :
   | nop _ _ _ =>
     simp only [exec, arcS] at hgood ⊢
     exact ⟨hgood, rfl, hS⟩
-  | @call _ _ dst f args _ fd hf hlen hargs hdst hΓd hk' =>
+  | @call _ _ _ dst f args _ fd hf hlen hargs hdst hΓd hk' =>
     obtain ⟨hnd, hpN, _⟩ := hF f fd hf
     have hfA : arcF F f = some (arcFn fd) := by simp [arcF, hf]
     have hlenA : (arcFn fd).params.length = args.length := by simp [arcFn, hlen]
@@ -630,16 +660,16 @@ theorem sim_exec {F N Γf Γ Γe s s' i k} (hF : FnsOK F N) (hk : WT F N Γ (i :
         (fun a => bors N s1.R a + bors N Rc1 a + (stkBors N s.stk a + s.pend.count (a, false)))
         ?_ ?_ ?_ ?_ r2 ?_ r3⟩
       · intro a
-        show bors N Rc1 a + stkBors N (⟨s1.R, k, dst⟩ :: s1.stk) a + s1.pend.count (a, false) = _
+        show bors N Rc1 a + stkBors N (⟨s1.R, k ++ tl, dst⟩ :: s1.stk) a + s1.pend.count (a, false) = _
         simp only [stkBors, r11, r10]; omega
       · show s1'.next = s1.next; rw [r4, r8, hS.next]
       · show s1'.out = s1.out; rw [r5, r9, hS.out]
       · show s1'.pend = s1.pend.map tr; rw [r6, r10, hS.pend]
-      · show ⟨s1'.R, arcL k, dst⟩ :: s1'.stk = (⟨s1.R, k, dst⟩ :: s1.stk).map trF
+      · show ⟨s1'.R, arcL (k ++ tl), dst⟩ :: s1'.stk = (⟨s1.R, k ++ tl, dst⟩ :: s1.stk).map trF
         rw [r7, r11, hS.stk]
         have : s1'.R = trR s1.R := funext r1
         rw [this]; rfl
-  | @ret _ _ x _ hown hnb =>
+  | @ret _ _ _ x _ hown hnb _ =>
     obtain ⟨a, hRx⟩ := hI.ctx.ctxOwn x hown
     have hxN := hI.ctx.lt hRx
     have hbx := bors_upd_same (v := none) hxN (R := s.R) (by simp [hRx]) (by simp)
@@ -653,7 +683,7 @@ theorem sim_exec {F N Γf Γ Γe s s' i k} (hF : FnsOK F N) (hk : WT F N Γ (i :
       have hst' : s'.stk = trF f :: fs.map trF := by rw [hS.stk, hst]; rfl
       have hfr' := hfr
       rw [hst] at hfr'
-      obtain ⟨⟨Γc, _, hdN, hΓcd, _, _, hctxf, _⟩, _⟩ := hfr'
+      obtain ⟨⟨_, Γc, _, hdN, hΓcd, _, _, hctxf, _⟩, _⟩ := hfr'
       have hRd := hctxf.ctxNone _ hΓcd
       have hbd := bors_upd_same (v := some (a, true)) hdN (R := f.R) (by simp [hRd]) (by simp)
       simp only [hst, hst'] at hgood ⊢
@@ -684,6 +714,32 @@ theorem sim_exec {F N Γf Γ Γe s s' i k} (hF : FnsOK F N) (hk : WT F N Γ (i :
         rw [this, slots_trR, hS.pend, List.map_append]
       · rfl
 
+  | @brk L0 Γi _ _ ds _ hnb hpar hsub hnl =>
+    simp only [exec, arcS, atLend_arcL] at hgood ⊢
+    cases h : atLend (k ++ tl) with
+    | nil => simp only [h] at hgood; exact absurd hgood id
+    | cons m k'' =>
+      simp only [h, arcL] at hgood ⊢
+      exact ⟨hgood, by rw [arcL_dropfs]; rfl, hS⟩
+  | @cont L0 Γi _ _ ds _ hnb hpar hsub hnl =>
+    simp only [exec, arcS, atLend_arcL] at hgood ⊢
+    cases h : atLend (k ++ tl) with
+    | nil => simp only [h] at hgood; exact absurd hgood id
+    | cons m k'' =>
+      simp only [h, arcL] at hgood ⊢
+      exact ⟨hgood, by rw [arcL_dropfs]; rfl, hS⟩
+  | @raise _ _ _ e x _ he hΓe hΓx hnb hnl =>
+    simp only [exec, arcS] at hgood ⊢
+    exact ⟨hgood, by simp [arcL, arcS], hS⟩
+  | @qm _ _ _ r _ hown hnb hk =>
+    obtain ⟨a, hRr⟩ := hI.ctx.ctxOwn r hown
+    obtain ⟨c, hc⟩ := hI.live_owner hRr
+    simp only [exec, arcS, hRr, hc, lookR hRr, lookH hc] at hgood ⊢
+    by_cases hv : c.val ≠ 0
+    · simp only [if_pos hv] at hgood ⊢
+      exact ⟨hgood, by simp [arcL, arcS], hS⟩
+    · simp only [if_neg hv] at hgood ⊢
+      exact ⟨hgood, rfl, hS⟩
 
 theorem sim_step {F N Γf c c'} (hF : FnsOK F N) (h : Rel F N Γf c c') :
     Rel F N Γf (step F N c) (step (arcF F) N c') := by
@@ -701,7 +757,7 @@ theorem sim_step {F N Γf c c'} (hF : FnsOK F N) (h : Rel F N Γf c c') :
       obtain ⟨hg, hk', hS⟩ := h
       subst hk'
       have hg' := good_step hF hg
-      obtain ⟨Γ, Γe, hk, ht, hI, hfr⟩ := hg
+      obtain ⟨L, Γ, Γe, hk, ht, hI, hfr⟩ := hg
       cases hp : s.pend with
       | cons e ps =>
         obtain ⟨a, β⟩ := e
@@ -775,7 +831,22 @@ theorem sim_step {F N Γf c c'} (hF : FnsOK F N) (h : Rel F N Γf c c') :
             exact hg'.elim
         | cons i k =>
           simp only [step, hp, hp', arcL]
-          exact sim_exec hF hk ht hI hfr hp hS
+          obtain ⟨k0, tl, Γb, he, hw, htl⟩ := KT_split hk
+          cases k0 with
+          | nil =>
+            cases L with
+            | nil => obtain ⟨rfl, _⟩ := htl; cases he
+            | cons Γi L0 =>
+              obtain ⟨x, body, k'', rfl, hs, hl, hK⟩ := htl
+              simp only [List.nil_append, List.cons.injEq] at he
+              obtain ⟨rfl, rfl⟩ := he
+              rw [hw.nil_inv] at hs
+              simp only [arcS]
+              exact sim_lend hl hs hK ht hI hfr hS
+          | cons j k0' =>
+            simp only [List.cons_append, List.cons.injEq] at he
+            obtain ⟨rfl, rfl⟩ := he
+            exact sim_exec hF hw htl ht hI hfr hp hS
 
 theorem sim_stepN {F N Γf} (hF : FnsOK F N) : ∀ (n : Nat) {c c' : Conf}, Rel F N Γf c c' →
     Rel F N Γf (stepN F N n c) (stepN (arcF F) N n c')

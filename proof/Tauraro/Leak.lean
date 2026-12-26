@@ -13,6 +13,8 @@ def sfS : Stmt → Bool
   | .store _ _ => false
   | .ite _ s1 s2 => sfL s1 && sfL s2
   | .loop _ body => sfL body
+  | .lend _ body => sfL body
+  | .raise _ _ => false   -- stores the payload into the error cell's field
   | _ => true
 def sfL : List Stmt → Bool
   | [] => true
@@ -23,6 +25,21 @@ theorem sfL_append (a b : List Stmt) : sfL (a ++ b) = (sfL a && sfL b) := by
   induction a with
   | nil => simp [sfL]
   | cons s ss ih => simp [sfL, ih, Bool.and_assoc]
+
+theorem sfL_atLend : ∀ {k : List Stmt}, sfL k = true → sfL (atLend k) = true
+  | [], _ => rfl
+  | s :: k, h => by
+    simp only [sfL, Bool.and_eq_true] at h
+    simp only [atLend]
+    split
+    · simp [sfL, h.1, h.2]
+    · exact sfL_atLend h.2
+
+theorem sfL_dropfs (ds : List Var) (k : List Stmt) (h : sfL k = true) :
+    sfL (ds.map .dropf ++ k) = true := by
+  induction ds with
+  | nil => exact h
+  | cons d ds ih => simp [sfL, sfS, ih]
 
 def NoFldH (H : Addr → Option Cell) : Prop := ∀ p c, H p = some c → c.fld = none
 
@@ -150,6 +167,42 @@ theorem exec_sf {F N} (hF : SFtab F) {s : St} {i : Stmt} {k : List Stmt} (hi : s
     · refine ⟨?_, hs, h⟩
       rw [sfL_append, hi]
       simp [sfL, sfS, hi, hk]
+    · exact ⟨hk, hs, h⟩
+  | lend x body =>
+    simp only [sfS] at hi
+    simp only [exec]
+    split <;> try trivial
+    split <;> try trivial
+    split
+    · refine ⟨?_, hs, h⟩
+      rw [sfL_append, hi]
+      simp [sfL, sfS, hi, hk]
+    · exact ⟨hk, hs, h⟩
+  | brk ds =>
+    simp only [exec]
+    have hat := sfL_atLend hk
+    split
+    · rename_i m k' he
+      rw [he] at hat
+      simp only [sfL, Bool.and_eq_true] at hat
+      exact ⟨sfL_dropfs ds _ (by simp [sfL, sfS, hat.2]), hs, h⟩
+    · trivial
+  | cont ds =>
+    simp only [exec]
+    have hat := sfL_atLend hk
+    split
+    · rename_i m k' he
+      rw [he] at hat
+      simp only [sfL, Bool.and_eq_true] at hat
+      exact ⟨sfL_dropfs ds _ (by simp [sfL, sfS, hat.1, hat.2]), hs, h⟩
+    · trivial
+  | raise e x => simp [sfS] at hi
+  | qm r =>
+    simp only [exec]
+    split <;> try trivial
+    split <;> try trivial
+    split
+    · exact ⟨by simp [sfL, sfS, hk], hs, h⟩
     · exact ⟨hk, hs, h⟩
   | dropf x =>
     simp only [exec]

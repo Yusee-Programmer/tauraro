@@ -75,6 +75,30 @@ inductive Stmt where
   | nop                                 -- control-flow join point (no effect)
   | call   (dst : Var) (f : Nat) (args : List Var) -- dst := f(args)
   | ret    (x : Var)                    -- return x (owned); clean up the frame
+  | brk    (ds : List Var)              -- break: flag-guarded release of `ds`, leave the loop
+  | cont   (ds : List Var)              -- continue: flag-guarded release of `ds`, re-test
+  | lend   (x : Var) (body : List Stmt) -- end of a loop iteration (back edge; inserted by
+                                        -- the machine when a loop is entered, never typed
+                                        -- in source): the exit target of `brk` / `cont`
+  | raise  (e x : Var)                  -- e := Err(move x) (fresh cell, tag 1, field = x);
+                                        -- return e (error exit of a `throws` function)
+  | qm     (r : Var)                    -- `r?`: if r is an Err (val ≠ 0) return r, else go on
+
+/-- Loop-end markers (`lend`) in a continuation. -/
+def Stmt.isLend : Stmt → Bool
+  | .lend _ _ => true
+  | _ => false
+
+/-- The suffix of a continuation that starts at its first loop-end marker
+    (`[]` if there is none): the innermost enclosing loop. -/
+def atLend : List Stmt → List Stmt
+  | [] => []
+  | s :: k => if s.isLend then s :: k else atLend k
+
+/-- No loop-end marker at the top level of the list. -/
+def noLend : List Stmt → Bool
+  | [] => true
+  | s :: k => !s.isLend && noLend k
 
 /-- A function: parameter variables with their modes, and a body. -/
 structure FnDef where
@@ -231,7 +255,14 @@ def exec (F : FnTab) (N : Nat) (s : St) : Stmt → List Stmt → Conf
       match s.R x with
       | some (a, _) =>
         match s.H a with
-        | some c => .run s (if c.val ≠ 0 then body ++ (.loop x body :: k) else k)
+        | some c => .run s (if c.val ≠ 0 then body ++ (.lend x body :: k) else k)
+        | none => .err
+      | none => .err
+  | .lend x body, k =>
+      match s.R x with
+      | some (a, _) =>
+        match s.H a with
+        | some c => .run s (if c.val ≠ 0 then body ++ (.lend x body :: k) else k)
         | none => .err
       | none => .err
   | .dropf x, k =>
@@ -263,6 +294,22 @@ def exec (F : FnTab) (N : Nat) (s : St) : Stmt → List Stmt → Conf
         | [] =>
             .run { s with R := fun _ => none, pend := slots N s.R ++ s.pend } []
       | _ => .err
+  | .brk ds, k =>
+      match atLend k with
+      | _ :: k' => .run s (ds.map .dropf ++ .nop :: k')
+      | [] => .err
+  | .cont ds, k =>
+      match atLend k with
+      | m :: k' => .run s (ds.map .dropf ++ .nop :: m :: k')
+      | [] => .err
+  | .raise e x, k => .run s (.alloc e 1 :: .store e x :: .ret e :: k)
+  | .qm r, k =>
+      match s.R r with
+      | some (a, _) =>
+        match s.H a with
+        | some c => .run s (if c.val ≠ 0 then .ret r :: k else k)
+        | none => .err
+      | none => .err
 
 /-- One machine step. Pending releases run before the next statement. Falling
     off the end of a function body (no `ret`) is malformed. -/
@@ -354,49 +401,86 @@ def ArgsOK : Ctx → List ((Var × Mode) × Var) → Prop
       (∀ l, Γ x = some (.bor l) → l ∉ movArgs rest) ∧
       ArgsOK (if m = .mov then upd Γ x none else Γ) rest
 
-/-- `WT F N Γ k Γ'`: the statement list `k`, started with ownership context `Γ`,
-    is well-typed and ends with context `Γ'`. All variables are `< N`. -/
-inductive WT (F : FnTab) (N : Nat) : Ctx → List Stmt → Ctx → Prop where
-  | nil {Γ} : WT F N Γ [] Γ
-  | alloc {Γ Γ' x n k} : x < N → Γ x = none →
-      WT F N (upd Γ x (some .own)) k Γ' → WT F N Γ (.alloc x n :: k) Γ'
-  | dup {Γ Γ' x y k} : y < N → Γ y = none → Usable Γ x →
-      WT F N (upd Γ y (some .own)) k Γ' → WT F N Γ (.dup y x :: k) Γ'
-  | mov {Γ Γ' x y k} : y < N → Γ y = none → Γ x = some .own → NoBor Γ x →
-      WT F N (upd (upd Γ x none) y (some .own)) k Γ' → WT F N Γ (.mov y x :: k) Γ'
-  | drop {Γ Γ' x k} : Γ x = some .own → NoBor Γ x →
-      WT F N (upd Γ x none) k Γ' → WT F N Γ (.drop x :: k) Γ'
-  | borrow {Γ Γ' b x k} : b < N → Γ b = none → Γ x = some .own →
-      WT F N (upd Γ b (some (.bor x))) k Γ' → WT F N Γ (.borrow b x :: k) Γ'
-  | endb {Γ Γ' b l k} : Γ b = some (.bor l) →
-      WT F N (upd Γ b none) k Γ' → WT F N Γ (.endb b :: k) Γ'
-  | print {Γ Γ' x k} : Usable Γ x → WT F N Γ k Γ' → WT F N Γ (.print x :: k) Γ'
-  | write {Γ Γ' x n k} : Γ x = some .own → NoBor Γ x →
-      WT F N Γ k Γ' → WT F N Γ (.write x n :: k) Γ'
-  | store {Γ Γ' x y k} : Γ x = some .own → NoBor Γ x → Γ y = some .own → NoBor Γ y →
-      WT F N (upd Γ y none) k Γ' → WT F N Γ (.store x y :: k) Γ'
-  | load {Γ Γ' x y k} : y < N → Γ y = none → Usable Γ x →
-      WT F N (upd Γ y (some .own)) k Γ' → WT F N Γ (.load y x :: k) Γ'
-  | ite {Γ Γ1 Γ2 Γj Γ' x s1 s2 k} : Usable Γ x → WT F N Γ s1 Γ1 → WT F N Γ s2 Γ2 →
+/-- Clear a list of locals (the context after their flag-guarded releases). -/
+def clr (Γ : Ctx) : List Var → Ctx
+  | [] => Γ
+  | d :: ds => clr (upd Γ d none) ds
+
+/-- `WTL F N L Γ k Γ'`: the statement list `k`, started with ownership context
+    `Γ`, is well-typed and ends with context `Γ'`. All variables are `< N`.
+    `L` is the stack of the enclosing loops' invariant contexts (innermost
+    first): the context in which `break` / `continue` must reach the loop exit
+    / the loop test, after their own releases. -/
+inductive WTL (F : FnTab) (N : Nat) : List Ctx → Ctx → List Stmt → Ctx → Prop where
+  | nil {L Γ} : WTL F N L Γ [] Γ
+  | alloc {L Γ Γ' x n k} : x < N → Γ x = none →
+      WTL F N L (upd Γ x (some .own)) k Γ' → WTL F N L Γ (.alloc x n :: k) Γ'
+  | dup {L Γ Γ' x y k} : y < N → Γ y = none → Usable Γ x →
+      WTL F N L (upd Γ y (some .own)) k Γ' → WTL F N L Γ (.dup y x :: k) Γ'
+  | mov {L Γ Γ' x y k} : y < N → Γ y = none → Γ x = some .own → NoBor Γ x →
+      WTL F N L (upd (upd Γ x none) y (some .own)) k Γ' → WTL F N L Γ (.mov y x :: k) Γ'
+  | drop {L Γ Γ' x k} : Γ x = some .own → NoBor Γ x →
+      WTL F N L (upd Γ x none) k Γ' → WTL F N L Γ (.drop x :: k) Γ'
+  | borrow {L Γ Γ' b x k} : b < N → Γ b = none → Γ x = some .own →
+      WTL F N L (upd Γ b (some (.bor x))) k Γ' → WTL F N L Γ (.borrow b x :: k) Γ'
+  | endb {L Γ Γ' b l k} : Γ b = some (.bor l) →
+      WTL F N L (upd Γ b none) k Γ' → WTL F N L Γ (.endb b :: k) Γ'
+  | print {L Γ Γ' x k} : Usable Γ x → WTL F N L Γ k Γ' → WTL F N L Γ (.print x :: k) Γ'
+  | write {L Γ Γ' x n k} : Γ x = some .own → NoBor Γ x →
+      WTL F N L Γ k Γ' → WTL F N L Γ (.write x n :: k) Γ'
+  | store {L Γ Γ' x y k} : Γ x = some .own → NoBor Γ x → Γ y = some .own → NoBor Γ y →
+      WTL F N L (upd Γ y none) k Γ' → WTL F N L Γ (.store x y :: k) Γ'
+  | load {L Γ Γ' x y k} : y < N → Γ y = none → Usable Γ x →
+      WTL F N L (upd Γ y (some .own)) k Γ' → WTL F N L Γ (.load y x :: k) Γ'
+  | ite {L Γ Γ1 Γ2 Γj Γ' x s1 s2 k} : Usable Γ x → WTL F N L Γ s1 Γ1 → WTL F N L Γ s2 Γ2 →
       Sub Γ1 Γj → Sub Γ2 Γj → MayOK N Γj →
-      WT F N Γj k Γ' → WT F N Γ (.ite x s1 s2 :: k) Γ'
-  | loop {Γ Γi Γb Γ' x body k} : Sub Γ Γi → MayOK N Γi → Usable Γi x →
-      WT F N Γi body Γb → Sub Γb Γi →
-      WT F N Γi k Γ' → WT F N Γ (.loop x body :: k) Γ'
-  | dropf {Γ Γ' x k} : (Γ x = none ∨ Γ x = some .own ∨ Γ x = some .may) → NoBor Γ x →
-      WT F N (upd Γ x none) k Γ' → WT F N Γ (.dropf x :: k) Γ'
-  | nop {Γ Γ2 Γ' k} : Sub Γ Γ2 → MayOK N Γ2 →
-      WT F N Γ2 k Γ' → WT F N Γ (.nop :: k) Γ'
-  | call {Γ Γ' dst f args k} (fd : FnDef) : F f = some fd →
+      WTL F N L Γj k Γ' → WTL F N L Γ (.ite x s1 s2 :: k) Γ'
+  | loop {L Γ Γi Γb Γ' x body k} : Sub Γ Γi → MayOK N Γi → Usable Γi x →
+      WTL F N (Γi :: L) Γi body Γb → Sub Γb Γi →
+      WTL F N L Γi k Γ' → WTL F N L Γ (.loop x body :: k) Γ'
+  | dropf {L Γ Γ' x k} : (Γ x = none ∨ Γ x = some .own ∨ Γ x = some .may) → NoBor Γ x →
+      WTL F N L (upd Γ x none) k Γ' → WTL F N L Γ (.dropf x :: k) Γ'
+  | nop {L Γ Γ2 Γ' k} : Sub Γ Γ2 → MayOK N Γ2 →
+      WTL F N L Γ2 k Γ' → WTL F N L Γ (.nop :: k) Γ'
+  | call {L Γ Γ' dst f args k} (fd : FnDef) : F f = some fd →
       fd.params.length = args.length → ArgsOK Γ (fd.params.zip args) →
       dst < N → afterArgs Γ (fd.params.zip args) dst = none →
-      WT F N (upd (afterArgs Γ (fd.params.zip args)) dst (some .own)) k Γ' →
-      WT F N Γ (.call dst f args :: k) Γ'
-  | ret {Γ Γ' x k} : Γ x = some .own → (∀ y l, Γ y ≠ some (.bor l)) →
-      WT F N Γ (.ret x :: k) Γ'
+      WTL F N L (upd (afterArgs Γ (fd.params.zip args)) dst (some .own)) k Γ' →
+      WTL F N L Γ (.call dst f args :: k) Γ'
+  | ret {L Γ Γ' x k} : Γ x = some .own → (∀ y l, Γ y ≠ some (.bor l)) → noLend k = true →
+      WTL F N L Γ (.ret x :: k) Γ'
+  /-- `break ds`: no live local borrow; the released locals are not borrowed
+      parameters; after releasing `ds`, the context weakens to the loop's
+      invariant `Γi` (so every owning local that is dead after the loop is in
+      `ds`). The rest of the loop body is dead code. -/
+  | brk {L Γi Γ Γ' ds k} : (∀ y l, Γ y ≠ some (.bor l)) → (∀ d ∈ ds, Γ d ≠ some .par) →
+      Sub (clr Γ ds) Γi → noLend k = true → WTL F N (Γi :: L) Γ (.brk ds :: k) Γ'
+  | cont {L Γi Γ Γ' ds k} : (∀ y l, Γ y ≠ some (.bor l)) → (∀ d ∈ ds, Γ d ≠ some .par) →
+      Sub (clr Γ ds) Γi → noLend k = true → WTL F N (Γi :: L) Γ (.cont ds :: k) Γ'
+  /-- `raise e x`: the payload `x` is owned and not lent (it is moved into the
+      fresh error cell `e`); as for `ret`, no local borrow is live. -/
+  | raise {L Γ Γ' e x k} : e < N → Γ e = none → Γ x = some .own →
+      (∀ y l, Γ y ≠ some (.bor l)) → noLend k = true → WTL F N L Γ (.raise e x :: k) Γ'
+  /-- `r?`: `r` is owned (it is returned on the error path) and no local borrow
+      is live (the error path is a `ret`); on the Ok path nothing changes. -/
+  | qm {L Γ Γ' r k} : Γ r = some .own → (∀ y l, Γ y ≠ some (.bor l)) →
+      WTL F N L Γ k Γ' → WTL F N L Γ (.qm r :: k) Γ'
 
-theorem WT.append {F N Γ Γ1 Γ'} {s k : List Stmt} (h1 : WT F N Γ s Γ1) (h2 : WT F N Γ1 k Γ') :
-    WT F N Γ (s ++ k) Γ' := by
+/-- Typing outside any loop (function bodies, the main program). -/
+abbrev WT (F : FnTab) (N : Nat) : Ctx → List Stmt → Ctx → Prop := WTL F N []
+
+/-- A typed list has no loop-end marker at its top level. -/
+theorem WTL.noLend {F N L Γ Γ'} {k : List Stmt} (h : WTL F N L Γ k Γ') : noLend k = true := by
+  induction h <;> simp_all [_root_.Tauraro.noLend, Stmt.isLend]
+
+theorem noLend_append {a b : List Stmt} (ha : noLend a = true) (hb : noLend b = true) :
+    noLend (a ++ b) = true := by
+  induction a with
+  | nil => exact hb
+  | cons s ss ih => simp only [noLend, Bool.and_eq_true] at ha ⊢; exact ⟨ha.1, ih ha.2⟩
+
+theorem WTL.append {F N L Γ Γ1 Γ'} {s k : List Stmt} (h1 : WTL F N L Γ s Γ1)
+    (h2 : WTL F N L Γ1 k Γ') : WTL F N L Γ (s ++ k) Γ' := by
   induction h1 with
   | nil => exact h2
   | alloc a b _ ih => exact .alloc a b (ih h2)
@@ -414,7 +498,11 @@ theorem WT.append {F N Γ Γ1 Γ'} {s k : List Stmt} (h1 : WT F N Γ s Γ1) (h2 
   | dropf a b _ ih => exact .dropf a b (ih h2)
   | nop a b _ ih => exact .nop a b (ih h2)
   | call fd a b c d e _ ih => exact .call fd a b c d e (ih h2)
-  | ret a b => exact .ret a b
+  | ret a b c => exact .ret a b (noLend_append c h2.noLend)
+  | brk a b c d => exact .brk a b c (noLend_append d h2.noLend)
+  | cont a b c d => exact .cont a b c (noLend_append d h2.noLend)
+  | raise a b c d e => exact .raise a b c d (noLend_append e h2.noLend)
+  | qm a b _ ih => exact .qm a b (ih h2)
 
 /-- A function is well-formed: distinct in-range parameters, and a body that
     is well-typed from the parameter context and returns on every path. -/
@@ -495,12 +583,52 @@ def tgt (Γf : Ctx) : List Frame → Ctx → Prop
   | [], Γe => Γe = Γf ∨ Γe = Ctx.empty
   | _ :: _, Γe => Γe = Ctx.dead
 
-/-- Typing of the suspended frames: each continuation is well-typed from its
-    context with the return slot bound, and its locals agree with its context. -/
+/-- The loop facts recorded with a loop-end marker: the invariant context
+    `Γi` admits the drop flags, the test variable is readable, and the body is
+    typed from `Γi` back to (a context weakening to) `Γi`. -/
+def LoopOK (F : FnTab) (N : Nat) (L : List Ctx) (Γi : Ctx) (x : Var) (body : List Stmt) : Prop :=
+  MayOK N Γi ∧ Usable Γi x ∧ ∃ Γb, WTL F N (Γi :: L) Γi body Γb ∧ Sub Γb Γi
+
+/-- Typing of a run-time continuation with loop stack `L`: a typed segment up
+    to the innermost loop-end marker, whose loop facts hold, followed by a
+    continuation of the enclosing loops (`L = []`: plain typing to the frame's
+    final context `Γe`). The dead rest of a segment after `ret` / `brk` /
+    `cont` / `raise` is not typed, but the continuation past the marker is:
+    that is where `brk` / `cont` jump. -/
+def KT (F : FnTab) (N : Nat) : List Ctx → Ctx → List Stmt → Ctx → Prop
+  | [], Γ, k, Γe => WTL F N [] Γ k Γe
+  | Γi :: L, Γ, k, Γe => ∃ k0 x body k' Γb, k = k0 ++ .lend x body :: k' ∧
+      WTL F N (Γi :: L) Γ k0 Γb ∧ Sub Γb Γi ∧ LoopOK F N L Γi x body ∧ KT F N L Γi k' Γe
+
+/-- What follows a typed segment ending in context `Γb` under loop stack `L`. -/
+def Tl (F : FnTab) (N : Nat) : List Ctx → Ctx → List Stmt → Ctx → Prop
+  | [], Γb, tl, Γe => tl = [] ∧ Γb = Γe
+  | Γi :: L, Γb, tl, Γe => ∃ x body k', tl = .lend x body :: k' ∧ Sub Γb Γi ∧
+      LoopOK F N L Γi x body ∧ KT F N L Γi k' Γe
+
+theorem KT_of {F N L Γ Γb Γe} {k tl : List Stmt} (hk : WTL F N L Γ k Γb) (ht : Tl F N L Γb tl Γe) :
+    KT F N L Γ (k ++ tl) Γe := by
+  cases L with
+  | nil => obtain ⟨rfl, rfl⟩ := ht; simpa [KT] using hk
+  | cons Γi L =>
+    obtain ⟨x, body, k', rfl, hs, hl, hK⟩ := ht
+    exact ⟨k, x, body, k', Γb, rfl, hk, hs, hl, hK⟩
+
+theorem KT_split {F N L Γ Γe} {k : List Stmt} (h : KT F N L Γ k Γe) :
+    ∃ k0 tl Γb, k = k0 ++ tl ∧ WTL F N L Γ k0 Γb ∧ Tl F N L Γb tl Γe := by
+  cases L with
+  | nil => exact ⟨k, [], Γe, by simp, h, rfl, rfl⟩
+  | cons Γi L =>
+    obtain ⟨k0, x, body, k', Γb, rfl, hk, hs, hl, hK⟩ := h
+    exact ⟨k0, _, Γb, rfl, hk, x, body, k', rfl, hs, hl, hK⟩
+
+/-- Typing of the suspended frames: each continuation is well-typed (as a
+    run-time continuation, possibly inside loops) from its context with the
+    return slot bound, and its locals agree with its context. -/
 def FramesOK (F : FnTab) (N : Nat) (Γf : Ctx) : List Frame → Prop
   | [] => True
   | f :: fs =>
-    (∃ Γ Γe, f.dst < N ∧ Γ f.dst = none ∧ WT F N (upd Γ f.dst (some .own)) f.k Γe ∧
+    (∃ L Γ Γe, f.dst < N ∧ Γ f.dst = none ∧ KT F N L (upd Γ f.dst (some .own)) f.k Γe ∧
       tgt Γf fs Γe ∧ CtxOK N Γ f.R ∧ ParOK N Γ f.R fs) ∧ FramesOK F N Γf fs
 
 end Tauraro

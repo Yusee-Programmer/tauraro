@@ -144,14 +144,14 @@ theorem pickFn_ok : FnOK exF 6 pickFn := by
   refine .print (by simp [Usable, upd, Ctx.empty]) ?_
   refine .alloc (by decide) (by simp [upd, Ctx.empty]) ?_
   refine .ite (Γj := upd (upd (upd Ctx.empty 0 (some .par)) 1 (some .own)) 2 (some .own))
-    (by simp [Usable, upd]) (.ret (by simp [upd]) (by ctxcases))
+    (by simp [Usable, upd]) (.ret (by simp [upd]) (by ctxcases) rfl)
     (.write (by simp [upd]) (by ctxcases) .nil) (Sub.refl _) (Sub.refl _)
     (by intro y hy; revert hy; revert y; ctxcases) ?_
   refine .loop (Γi := upd (upd (upd Ctx.empty 0 (some .par)) 1 (some .own)) 2 (some .own))
     (Sub.refl _) (by intro y hy; revert hy; revert y; ctxcases) (by simp [Usable, upd])
-    (.ret (by simp [upd]) (by ctxcases)) (Sub.refl _) ?_
+    (.ret (by simp [upd]) (by ctxcases) rfl) (Sub.refl _) ?_
   refine .drop (by simp [upd]) (by ctxcases) ?_
-  exact .ret (by simp [upd]) (by ctxcases)
+  exact .ret (by simp [upd]) (by ctxcases) rfl
 
 theorem exF_ok : FnsOK exF 6 := by
   intro f fd h

@@ -303,11 +303,12 @@ theorem release_ok {N Γ} {s : St} {a : Addr}
 
 /-! ## Good configurations -/
 
-/-- Good configurations: well-typed continuation + ownership invariant +
-    well-typed suspended frames, or a defined abort. `err` is never good.
-    The final context `Γf` of the program is fixed. -/
+/-- Good configurations: well-typed continuation (under the stack `L` of the
+    enclosing loops of the running frame) + ownership invariant + well-typed
+    suspended frames, or a defined abort. `err` is never good. The final
+    context `Γf` of the program is fixed. -/
 def Good (F : FnTab) (N : Nat) (Γf : Ctx) : Conf → Prop
-  | .run s k => ∃ Γ Γe, WT F N Γ k Γe ∧ tgt Γf s.stk Γe ∧ Inv N Γ s ∧ FramesOK F N Γf s.stk
+  | .run s k => ∃ L Γ Γe, KT F N L Γ k Γe ∧ tgt Γf s.stk Γe ∧ Inv N Γ s ∧ FramesOK F N Γf s.stk
   | .abort => True
   | .err => False
 
@@ -378,5 +379,39 @@ theorem inv_retain {N Γ s} (hI : Inv N Γ s) (hp : s.pend = []) {y : Var} (hy :
     by_cases e : a' = a
     · subst e; simp [rcOf, hc] at ho h1 ⊢; omega
     · simp [e, Ne.symm e] at ho ⊢; omega
+
+/-- Clearing locals of a frame (the frame after their flag-guarded releases). -/
+def clrR (R : Var → Option Slot) : List Var → Var → Option Slot
+  | [] => R
+  | d :: ds => clrR (upd R d none) ds
+
+theorem clr_noBorrows {Γ : Ctx} (h : ∀ y l, Γ y ≠ some (.bor l)) :
+    ∀ (ds : List Var) y l, clr Γ ds y ≠ some (.bor l) := by
+  intro ds
+  induction ds generalizing Γ with
+  | nil => exact h
+  | cons d ds ih =>
+    apply ih
+    intro y l; unfold upd; split
+    · simp
+    · exact h y l
+
+/-- The context and the frame after clearing `ds` (no live local borrow) agree. -/
+theorem CtxOK.clr {N Γ R} (h : CtxOK N Γ R) (hnb : ∀ y l, Γ y ≠ some (.bor l)) :
+    ∀ ds : List Var, CtxOK N (_root_.Tauraro.clr Γ ds) (clrR R ds) := by
+  intro ds
+  induction ds generalizing Γ R with
+  | nil => exact h
+  | cons d ds ih =>
+    exact ih (h.upd_none (fun y => hnb y d)) (fun y l => by
+      unfold upd; split
+      · simp
+      · exact hnb y l)
+
+/-- A typed segment followed by its tail is a good run-time continuation. -/
+theorem good_of {F N Γf L Γ Γb Γe} {s : St} {k tl : List Stmt} (hk : WTL F N L Γ k Γb)
+    (htl : Tl F N L Γb tl Γe) (ht : tgt Γf s.stk Γe) (hI : Inv N Γ s)
+    (hfr : FramesOK F N Γf s.stk) : Good F N Γf (.run s (k ++ tl)) :=
+  ⟨L, Γ, Γe, KT_of hk htl, ht, hI, hfr⟩
 
 end Tauraro

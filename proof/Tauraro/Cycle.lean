@@ -106,7 +106,7 @@ theorem leak_only_cycles {F : FnTab} {N : Nat} {P : List Stmt}
       ∃ r m j, 0 < m ∧ fldIter s.H m r = some r ∧ fldIter s.H j r = some a := by
   have hg := good_stepN hF n (good_init hP)
   rw [h] at hg
-  obtain ⟨Γ, _, _, _, hI, _⟩ := hg
+  obtain ⟨_, Γ, _, _, _, hI, _⟩ := hg
   exact cycle_of_parents s.H s.next hI.heapBnd (leak_only_via_fields hF hP n h hfin)
 
 /-- **INV-2 under `[S-2]`.** If the final heap has no cycle of field

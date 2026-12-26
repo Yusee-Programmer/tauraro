@@ -45,15 +45,63 @@ theorem drop_ok {N Γ s} (hI : Inv N Γ s) (hp : s.pend = []) {x : Var} {a : Add
     (fun _ h => (nomark hp h).elim)
   exact ⟨s', hrel, hI', hst⟩
 
-theorem exec_good {F N Γf Γ Γe s i k} (hF : FnsOK F N) (hk : WT F N Γ (i :: k) Γe)
-    (ht : tgt Γf s.stk Γe) (hI : Inv N Γ s) (hfr : FramesOK F N Γf s.stk) (hp : s.pend = []) :
-    Good F N Γf (exec F N s i k) := by
+/-- The flag-guarded releases of an exit (`dropf d` for every `d ∈ ds`) are
+    typed when no local borrow is live and no `d` is a borrowed parameter. -/
+theorem wt_dropfs {F N L} : ∀ (ds : List Var) {Γ Γ' : Ctx} {k : List Stmt},
+    (∀ y l, Γ y ≠ some (.bor l)) → (∀ d ∈ ds, Γ d ≠ some .par) →
+    WTL F N L (clr Γ ds) k Γ' → WTL F N L Γ (ds.map .dropf ++ k) Γ'
+  | [], _, _, _, _, _, h => h
+  | d :: ds, Γ, Γ', k, hnb, hpar, h => by
+    refine .dropf ?_ (fun y => hnb y d) (wt_dropfs ds (fun y l => ?_) (fun d' hd' => ?_) h)
+    · cases hg : Γ d with
+      | none => exact Or.inl rfl
+      | some t =>
+        cases t with
+        | own => exact Or.inr (Or.inl rfl)
+        | may => exact Or.inr (Or.inr rfl)
+        | bor l => exact absurd hg (hnb d l)
+        | par => exact absurd hg (hpar d (List.mem_cons_self _ _))
+    · unfold upd; split
+      · simp
+      · exact hnb y l
+    · unfold upd; split
+      · simp
+      · exact hpar d' (List.mem_cons_of_mem _ hd')
+
+theorem atLend_skip : ∀ {k0 : List Stmt}, noLend k0 = true → ∀ k, atLend (k0 ++ k) = atLend k
+  | [], _, _ => rfl
+  | s :: k0, h, k => by
+    simp only [noLend, Bool.and_eq_true, Bool.not_eq_true'] at h
+    simp only [List.cons_append, atLend, h.1]
+    exact atLend_skip h.2 k
+
+theorem atLend_lend (x : Var) (body k : List Stmt) :
+    atLend (.lend x body :: k) = .lend x body :: k := by simp [atLend, Stmt.isLend]
+
+/-- Entering / re-testing a loop at its loop-end marker. -/
+theorem lend_good {F N Γf L Γi Γ Γe s x body k} (hl : LoopOK F N L Γi x body) (hs : Sub Γ Γi)
+    (hK : KT F N L Γi k Γe) (ht : tgt Γf s.stk Γe) (hI : Inv N Γ s)
+    (hfr : FramesOK F N Γf s.stk) : Good F N Γf (exec F N s (.lend x body) k) := by
+  obtain ⟨hm, hΓx, Γb, hb, hsb⟩ := hl
+  have hI2 := hI.sub hs hm
+  obtain ⟨a, β, c, hRx, hc⟩ := hI2.slot hΓx
+  simp only [exec, hRx, hc]
+  split
+  · exact good_of hb ⟨x, body, k, rfl, hsb, ⟨hm, hΓx, Γb, hb, hsb⟩, hK⟩ ht hI2 hfr
+  · exact ⟨L, Γi, Γe, hK, ht, hI2, hfr⟩
+
+/-- Preservation for one statement `i` at the head of a typed segment `i :: k`
+    followed by the tail `tl` (the enclosing loops' markers and continuations). -/
+theorem exec_good {F N Γf L Γ Γb Γe s i k tl} (hF : FnsOK F N) (hk : WTL F N L Γ (i :: k) Γb)
+    (htl : Tl F N L Γb tl Γe) (ht : tgt Γf s.stk Γe) (hI : Inv N Γ s)
+    (hfr : FramesOK F N Γf s.stk) (hp : s.pend = []) :
+    Good F N Γf (exec F N s i (k ++ tl)) := by
   cases hk with
-  | @alloc _ _ x n _ hx hΓx hk =>
+  | @alloc _ _ _ x n _ hx hΓx hk =>
     have hnb := noBor_of_not_own hI.ctx (x := x) (by simp [hΓx])
     have hRx := hI.ctx.ctxNone x hΓx
-    refine ⟨_, _, hk, ht, ⟨hI.ctx.upd_own hx hnb s.next, hI.par.upd (by simp) _, ?_, ?_, ?_,
-      fun _ h => (nomark hp h).elim⟩, hfr⟩
+    refine good_of hk htl ht ⟨hI.ctx.upd_own hx hnb s.next, hI.par.upd (by simp) _, ?_, ?_, ?_,
+      fun _ h => (nomark hp h).elim⟩ hfr
     · intro a h
       change s.next + 1 ≤ a at h
       show upd s.H s.next _ a = none
@@ -82,11 +130,11 @@ theorem exec_good {F N Γf Γ Γe s i k} (hF : FnsOK F N) (hk : WT F N Γ (i :: 
         have h0 : rcOf s.H s.next = 0 := by simp [rcOf, hI.heapBnd s.next (Nat.le_refl _)]
         simp at ho ⊢; omega
       · simp [e, Ne.symm e] at ho ⊢; omega
-  | @dup _ _ x y _ hy hΓy hΓx hk =>
+  | @dup _ _ _ x y _ hy hΓy hΓx hk =>
     obtain ⟨a, β, c, hRx, hc⟩ := hI.slot hΓx
     simp only [exec, hRx, hc]
-    exact ⟨_, _, hk, ht, inv_retain hI hp hy hΓy hc, hfr⟩
-  | @mov _ _ x y _ hy hΓy hΓx hnb hk =>
+    exact good_of hk htl ht (inv_retain hI hp hy hΓy hc) hfr
+  | @mov _ _ _ x y _ hy hΓy hΓx hnb hk =>
     obtain ⟨a, hRx⟩ := hI.ctx.ctxOwn x hΓx
     simp only [exec, hRx]
     have hxN := hI.ctx.lt hRx
@@ -94,9 +142,9 @@ theorem exec_good {F N Γf Γ Γe s i k} (hF : FnsOK F N) (hk : WT F N Γ (i :: 
     have hΓ1y : upd Γ x none y = none := upd_none_at hΓy
     have hRy := hI.ctx.ctxNone y hΓy
     have hR1y : upd s.R x none y = none := upd_none_at hRy
-    refine ⟨_, _, hk, ht, ⟨ctx1.upd_own hy (noBor_of_not_own ctx1 (by simp [hΓ1y])) a,
+    refine good_of hk htl ht ⟨ctx1.upd_own hy (noBor_of_not_own ctx1 (by simp [hΓ1y])) a,
       (hI.par.upd (by simp) _).upd (by simp) _, hI.heapBnd, hI.rcPos, ?_,
-      fun _ h => (nomark hp h).elim⟩, hfr⟩
+      fun _ h => (nomark hp h).elim⟩ hfr
     intro a'
     show rcOf s.H a' = owners N (upd (upd s.R x none) y (some (a, true))) a' +
       stkOwners N s.stk a' + fields s.H s.next a' + s.pend.count (a', true)
@@ -109,19 +157,18 @@ theorem exec_good {F N Γf Γ Γe s i k} (hF : FnsOK F N) (hk : WT F N Γ (i :: 
     by_cases e : a = a'
     · subst e; simp at ho1 ho2; omega
     · simp [e] at ho1 ho2; omega
-  | @drop _ _ x _ hΓx hnb hk =>
+  | @drop _ _ _ x _ hΓx hnb hk =>
     obtain ⟨a, hRx⟩ := hI.ctx.ctxOwn x hΓx
     obtain ⟨s', hrel, hI', hst⟩ := drop_ok hI hp hRx hnb
     simp only [exec, hRx, hrel]
-    exact ⟨_, _, hk, hst ▸ ht, hI', hst ▸ hfr⟩
-  | @borrow _ _ b x _ hb hΓb hΓx hk =>
+    exact good_of hk htl (hst ▸ ht) hI' (hst ▸ hfr)
+  | @borrow _ _ _ b x _ hb hΓb hΓx hk =>
     obtain ⟨a, hRx⟩ := hI.ctx.ctxOwn x hΓx
     simp only [exec, hRx]
     have hRb := hI.ctx.ctxNone b hΓb
     have hxb : x ≠ b := by intro e; subst e; rw [hΓb] at hΓx; cases hΓx
-    refine ⟨_, _, hk, ht,
-      ⟨hI.ctx.upd_bor hb (noBor_of_not_own hI.ctx (by simp [hΓb])) hxb hΓx hRx,
-       hI.par.upd (by simp) _, hI.heapBnd, hI.rcPos, ?_, fun _ h => (nomark hp h).elim⟩, hfr⟩
+    refine good_of hk htl ht ⟨hI.ctx.upd_bor hb (noBor_of_not_own hI.ctx (by simp [hΓb])) hxb hΓx hRx,
+       hI.par.upd (by simp) _, hI.heapBnd, hI.rcPos, ?_, fun _ h => (nomark hp h).elim⟩ hfr
     intro a'
     show rcOf s.H a' = owners N (upd s.R b (some (a, false))) a' + stkOwners N s.stk a' +
       fields s.H s.next a' + s.pend.count (a', true)
@@ -130,12 +177,12 @@ theorem exec_good {F N Γf Γ Γe s i k} (hF : FnsOK F N) (hk : WT F N Γ (i :: 
     have h1 := hI.rcEq a'
     unfold refs at h1
     simp at ho; omega
-  | @endb _ _ b l _ hΓb hk =>
+  | @endb _ _ _ b l _ hΓb hk =>
     obtain ⟨a, hRb, _, _⟩ := hI.ctx.ctxBor b l hΓb
     simp only [exec, hRb]
     have hbN := hI.ctx.lt hRb
-    refine ⟨_, _, hk, ht, ⟨hI.ctx.upd_none (noBor_of_not_own hI.ctx (by simp [hΓb])),
-      hI.par.upd (by simp) _, hI.heapBnd, hI.rcPos, ?_, fun _ h => (nomark hp h).elim⟩, hfr⟩
+    refine good_of hk htl ht ⟨hI.ctx.upd_none (noBor_of_not_own hI.ctx (by simp [hΓb])),
+      hI.par.upd (by simp) _, hI.heapBnd, hI.rcPos, ?_, fun _ h => (nomark hp h).elim⟩ hfr
     intro a'
     show rcOf s.H a' = owners N (upd s.R b none) a' + stkOwners N s.stk a' +
       fields s.H s.next a' + s.pend.count (a', true)
@@ -147,13 +194,13 @@ theorem exec_good {F N Γf Γ Γe s i k} (hF : FnsOK F N) (hk : WT F N Γ (i :: 
   | print hΓx hk =>
     obtain ⟨a, β, c, hRx, hc⟩ := hI.slot hΓx
     simp only [exec, hRx, hc]
-    exact ⟨_, _, hk, ht, ⟨hI.ctx, hI.par, hI.heapBnd, hI.rcPos, hI.rcEq, hI.mark⟩, hfr⟩
-  | @write _ _ x n _ hΓx _ hk =>
+    exact good_of hk htl ht ⟨hI.ctx, hI.par, hI.heapBnd, hI.rcPos, hI.rcEq, hI.mark⟩ hfr
+  | @write _ _ _ x n _ hΓx _ hk =>
     obtain ⟨a, hRx⟩ := hI.ctx.ctxOwn x hΓx
     obtain ⟨c, hc⟩ := hI.live_owner hRx
     simp only [exec, hRx, hc]
     have ha := hI.lt_next hc
-    refine ⟨_, _, hk, ht, ⟨hI.ctx, hI.par, ?_, ?_, ?_, hI.mark⟩, hfr⟩
+    refine good_of hk htl ht ⟨hI.ctx, hI.par, ?_, ?_, ?_, hI.mark⟩ hfr
     · intro a' h'
       change s.next ≤ a' at h'
       show upd s.H a _ a' = none
@@ -175,14 +222,14 @@ theorem exec_good {F N Γf Γ Γe s i k} (hF : FnsOK F N) (hk : WT F N Γ (i :: 
       by_cases e : a' = a
       · subst e; simp [rcOf, hc] at h1 ⊢; omega
       · simp [e] at h1 ⊢; omega
-  | @store _ _ x y _ hΓx _ hΓy hnby hk =>
+  | @store _ _ _ x y _ hΓx _ hΓy hnby hk =>
     obtain ⟨a, hRx⟩ := hI.ctx.ctxOwn x hΓx
     obtain ⟨b, hRy⟩ := hI.ctx.ctxOwn y hΓy
     obtain ⟨c, hc⟩ := hI.live_owner hRx
     simp only [exec, hRx, hRy, hc]
     have ha := hI.lt_next hc
     have hyN := hI.ctx.lt hRy
-    refine ⟨_, _, hk, ht, ⟨hI.ctx.upd_none hnby, hI.par.upd (by simp) _, ?_, ?_, ?_, ?_⟩, hfr⟩
+    refine good_of hk htl ht ⟨hI.ctx.upd_none hnby, hI.par.upd (by simp) _, ?_, ?_, ?_, ?_⟩ hfr
     · intro a' h'
       change s.next ≤ a' at h'
       show upd s.H a _ a' = none
@@ -218,35 +265,36 @@ theorem exec_good {F N Γf Γ Γe s i k} (hF : FnsOK F N) (hk : WT F N Γ (i :: 
         by_cases eb : b = a' <;> simp [eb] at ho hf ⊢ <;> omega
     · intro a' h'
       exact (nomark hp (mem_gluePend_false.mp h')).elim
-  | @load _ _ x y _ hy hΓy hΓx hk =>
+  | @load _ _ _ x y _ hy hΓy hΓx hk =>
     obtain ⟨a, β, c, hRx, hc⟩ := hI.slot hΓx
     cases hfl : c.fld with
     | none => simp only [exec, hRx, hc, hfl]; trivial
     | some b =>
       obtain ⟨cb, hcb⟩ := hI.live_fld hc hfl
       simp only [exec, hRx, hc, hfl, hcb]
-      exact ⟨_, _, hk, ht, inv_retain hI hp hy hΓy hcb, hfr⟩
-  | @ite _ _ _ _ _ x s1 s2 _ hΓx h1 h2 hs1 hs2 hm hk =>
+      exact good_of hk htl ht (inv_retain hI hp hy hΓy hcb) hfr
+  | @ite _ _ _ _ _ _ x s1 s2 _ hΓx h1 h2 hs1 hs2 hm hk =>
     obtain ⟨a, β, c, hRx, hc⟩ := hI.slot hΓx
     simp only [exec, hRx, hc]
     split
-    · exact ⟨_, _, WT.append h1 (WT.nop hs1 hm hk), ht, hI, hfr⟩
-    · exact ⟨_, _, WT.append h2 (WT.nop hs2 hm hk), ht, hI, hfr⟩
-  | @loop _ _ _ _ x body _ hs hm hΓx hb hsb hk =>
+    · simpa using good_of (WTL.append h1 (WTL.nop hs1 hm hk)) htl ht hI hfr
+    · simpa using good_of (WTL.append h2 (WTL.nop hs2 hm hk)) htl ht hI hfr
+  | @loop _ _ Γi _ _ x body _ hs hm hΓx hb hsb hk =>
+    -- entering the loop pushes its loop-end marker (and its invariant on `L`)
     have hI2 := hI.sub hs hm
     obtain ⟨a, β, c, hRx, hc⟩ := hI2.slot hΓx
     simp only [exec, hRx, hc]
     split
-    · exact ⟨_, _, WT.append hb (WT.loop hsb hm hΓx hb hsb hk), ht, hI2, hfr⟩
-    · exact ⟨_, _, hk, ht, hI2, hfr⟩
-  | @dropf _ _ x _ hcase hnb hk =>
+    · exact good_of hb ⟨x, body, k ++ tl, rfl, hsb, ⟨hm, hΓx, _, hb, hsb⟩, KT_of hk htl⟩ ht hI2 hfr
+    · exact good_of hk htl ht hI2 hfr
+  | @dropf _ _ _ x _ hcase hnb hk =>
     cases hRx : s.R x with
     | none =>
       simp only [exec, hRx]
       have hc := hI.ctx.upd_none hnb
       have hpar := hI.par.upd (x := x) (v := none) (by simp) none
       rw [upd_none_self hRx] at hc hpar
-      exact ⟨_, _, hk, ht, ⟨hc, hpar, hI.heapBnd, hI.rcPos, hI.rcEq, hI.mark⟩, hfr⟩
+      exact good_of hk htl ht ⟨hc, hpar, hI.heapBnd, hI.rcPos, hI.rcEq, hI.mark⟩ hfr
     | some sl =>
       obtain ⟨a, β⟩ := sl
       cases β with
@@ -259,10 +307,10 @@ theorem exec_good {F N Γf Γ Γe s i k} (hF : FnsOK F N) (hk : WT F N Γ (i :: 
       | true =>
         obtain ⟨s', hrel, hI', hst⟩ := drop_ok hI hp hRx hnb
         simp only [exec, hRx, hrel]
-        exact ⟨_, _, hk, hst ▸ ht, hI', hst ▸ hfr⟩
-  | @nop _ _ _ _ hs hm hk =>
-    exact ⟨_, _, hk, ht, hI.sub hs hm, hfr⟩
-  | @call _ _ dst f args _ fd hf hlen hargs hdst hΓd hk =>
+        exact good_of hk htl (hst ▸ ht) hI' (hst ▸ hfr)
+  | @nop _ _ _ _ _ hs hm hk =>
+    exact good_of hk htl ht (hI.sub hs hm) hfr
+  | @call _ _ _ dst f args _ fd hf hlen hargs hdst hΓd hk =>
     obtain ⟨hnd, hpN, hbody⟩ := hF f fd hf
     have hmap : (fd.params.zip args).map (·.1) = fd.params :=
       List.map_fst_zip _ _ (by omega)
@@ -286,7 +334,7 @@ theorem exec_good {F N Γf Γ Γe s i k} (hF : FnsOK F N) (hk : WT F N Γ (i :: 
           omega)
     rw [hmap] at h7
     simp only [exec, hf, hlen, if_true, hbind]
-    refine ⟨paramCtx fd.params, Ctx.dead, hbody, rfl,
+    refine ⟨[], paramCtx fd.params, Ctx.dead, hbody, rfl,
       ⟨h7.ctxOK, ?_, h8, h9, ?_, ?_⟩, ?_⟩
     · intro p hp'
       obtain ⟨a, ha, hpin⟩ := h7.2.2.2.1 p hp'
@@ -301,10 +349,10 @@ theorem exec_good {F N Γf Γ Γe s i k} (hF : FnsOK F N) (hk : WT F N Γ (i :: 
     · intro a h
       change (a, false) ∈ s1.pend at h
       rw [h4] at h; exact (nomark hp h).elim
-    · show FramesOK F N Γf (⟨s1.R, k, dst⟩ :: s1.stk)
+    · show FramesOK F N Γf (⟨s1.R, k ++ tl, dst⟩ :: s1.stk)
       rw [h1]
-      exact ⟨⟨afterArgs Γ (fd.params.zip args), _, hdst, hΓd, hk, ht, h5, h6⟩, hfr⟩
-  | @ret _ _ x _ hown hnb =>
+      exact ⟨⟨L, afterArgs Γ (fd.params.zip args), _, hdst, hΓd, KT_of hk htl, ht, h5, h6⟩, hfr⟩
+  | @ret _ _ _ x _ hown hnb _ =>
     obtain ⟨a, hRx⟩ := hI.ctx.ctxOwn x hown
     have hxN := hI.ctx.lt hRx
     have hpar : ∀ {y a}, s.R y = some (a, false) → 1 ≤ stkOwners N s.stk a :=
@@ -312,11 +360,11 @@ theorem exec_good {F N Γf Γ Γe s i k} (hF : FnsOK F N) (hk : WT F N Γ (i :: 
     cases hst : s.stk with
     | cons f fs =>
       rw [hst] at hfr
-      obtain ⟨⟨Γc, Γe', hdN, hΓcd, hkf, htf, hctxf, hparf⟩, hfr'⟩ := hfr
+      obtain ⟨⟨Lc, Γc, Γe', hdN, hΓcd, hkf, htf, hctxf, hparf⟩, hfr'⟩ := hfr
       simp only [exec, hRx, hst]
       have hRd := hctxf.ctxNone _ hΓcd
       have ho1 := owners_upd hdN f.R (some (a, true))
-      refine ⟨upd Γc f.dst (some .own), Γe', hkf, htf,
+      refine ⟨Lc, upd Γc f.dst (some .own), Γe', hkf, htf,
         ⟨hctxf.upd_own hdN (noBor_of_not_own hctxf (by simp [hΓcd])) a,
          hparf.upd (by simp) _, hI.heapBnd, hI.rcPos, ?_, ?_⟩, hfr'⟩
       · intro a'
@@ -350,7 +398,7 @@ theorem exec_good {F N Γf Γ Γe s i k} (hF : FnsOK F N) (hk : WT F N Γ (i :: 
         omega
     | nil =>
       simp only [exec, hRx, hst]
-      refine ⟨Ctx.empty, Ctx.empty, .nil, Or.inr rfl, ?_, trivial⟩
+      refine ⟨[], Ctx.empty, Ctx.empty, .nil, Or.inr rfl, ?_, trivial⟩
       have hctx : CtxOK N Ctx.empty (fun _ => none) :=
         ⟨fun _ _ => rfl, fun _ _ => rfl, (by intro _ h; cases h), (by intro _ _ h; cases h),
           (by intro _ h; cases h)⟩
@@ -372,13 +420,63 @@ theorem exec_good {F N Γf Γ Γe s i k} (hF : FnsOK F N) (hk : WT F N Γ (i :: 
         have h2 := hpar hy
         rw [hst] at h2
         simp [stkOwners] at h2
+  | @brk L0 Γi _ _ ds _ hnb hpar hsub hnl =>
+    -- jump past the innermost loop-end marker, after the flag-guarded releases
+    obtain ⟨x, body, k', rfl, _, hl, hK⟩ := htl
+    obtain ⟨k0, tl', Γb', rfl, hk0, htl'⟩ := KT_split hK
+    simp only [exec, atLend_skip hnl, atLend_lend]
+    simpa using good_of (wt_dropfs ds hnb hpar (WTL.nop hsub hl.1 hk0)) htl' ht hI hfr
+  | @cont L0 Γi _ _ ds _ hnb hpar hsub hnl =>
+    -- jump to the innermost loop-end marker (the loop test), after the releases
+    obtain ⟨x, body, k', rfl, _, hl, hK⟩ := htl
+    simp only [exec, atLend_skip hnl, atLend_lend]
+    simpa using good_of (L := Γi :: L0)
+      (wt_dropfs ds hnb hpar (WTL.nop hsub hl.1 (WTL.nil (Γ := Γi))))
+      ⟨x, body, k', rfl, Sub.refl _, hl, hK⟩ ht hI hfr
+  | @raise _ _ _ e x _ he hΓe hΓx hnb hnl =>
+    -- `raise e x` = `alloc e 1; store e x; ret e`: the payload moves into the error cell
+    have hxe : x ≠ e := by intro h; subst h; rw [hΓe] at hΓx; cases hΓx
+    have hnb1 : ∀ y l, upd Γ e (some .own) y ≠ some (.bor l) := by
+      intro y l; unfold upd; split
+      · simp
+      · exact hnb y l
+    have hnb2 : ∀ y l, upd (upd Γ e (some .own)) x none y ≠ some (.bor l) := by
+      intro y l; unfold upd; split
+      · simp
+      · exact hnb1 y l
+    simp only [exec]
+    exact good_of (k := .alloc e 1 :: .store e x :: .ret e :: k)
+      (.alloc he hΓe (.store (by simp) (fun y => hnb1 y e) (by rw [upd_other _ _ hxe]; exact hΓx)
+        (fun y => hnb1 y x)
+        (.ret (by rw [upd_other _ _ (Ne.symm hxe)]; simp) hnb2 hnl))) htl ht hI hfr
+  | @qm _ _ _ r _ hown hnb hk =>
+    obtain ⟨a, hRr⟩ := hI.ctx.ctxOwn r hown
+    obtain ⟨c, hc⟩ := hI.live_owner hRr
+    simp only [exec, hRr, hc]
+    split
+    · exact good_of (k := .ret r :: k) (.ret hown hnb hk.noLend) htl ht hI hfr
+    · exact good_of hk htl ht hI hfr
+
+/-- The run-time continuation `[]` is only reachable at a frame's end. -/
+theorem KT_nil {F N L Γ Γe} (h : KT F N L Γ [] Γe) : Γe = Γ := by
+  obtain ⟨k0, tl, Γb, he, hw, htl⟩ := KT_split h
+  cases L with
+  | nil =>
+    obtain ⟨rfl, rfl⟩ := htl
+    rw [List.append_nil] at he; subst he
+    cases hw; rfl
+  | cons _ _ =>
+    obtain ⟨_, _, _, rfl, _⟩ := htl
+    simp at he
+
+theorem WTL.nil_inv {F N L Γ Γ'} (h : WTL F N L Γ [] Γ') : Γ' = Γ := by cases h; rfl
 
 theorem good_step {F N Γf c} (hF : FnsOK F N) (h : Good F N Γf c) : Good F N Γf (step F N c) := by
   cases c with
   | err => exact h
   | abort => trivial
   | run s k =>
-    obtain ⟨Γ, Γe, hk, ht, hI, hfr⟩ := h
+    obtain ⟨L, Γ, Γe, hk, ht, hI, hfr⟩ := h
     cases hp : s.pend with
     | cons e ps =>
       obtain ⟨a, β⟩ := e
@@ -398,10 +496,10 @@ theorem good_step {F N Γf c} (hF : FnsOK F N) (h : Good F N Γf c) : Good F N �
             · simp [Ne.symm e, e] at h1 ⊢; omega)
             (fun a' h' => hI.mark a' (by rw [hp]; exact List.mem_cons_of_mem _ h'))
         simp only [step, hp, hrel]
-        exact ⟨_, _, hk, hst ▸ ht, hI', hst ▸ hfr⟩
+        exact ⟨L, _, _, hk, hst ▸ ht, hI', hst ▸ hfr⟩
       | false =>
         simp only [step, hp]
-        refine ⟨_, _, hk, ht, ⟨hI.ctx, hI.par, hI.heapBnd, hI.rcPos, ?_, ?_⟩, hfr⟩
+        refine ⟨L, _, _, hk, ht, ⟨hI.ctx, hI.par, hI.heapBnd, hI.rcPos, ?_, ?_⟩, hfr⟩
         · intro a'
           have h1 := hI.rcEq a'
           unfold refs at h1 ⊢
@@ -416,20 +514,36 @@ theorem good_step {F N Γf c} (hF : FnsOK F N) (h : Good F N Γf c) : Good F N �
       cases k with
       | nil =>
         cases hst : s.stk with
-        | nil => simp only [step, hp, hst]; exact ⟨_, _, hk, ht, hI, hfr⟩
+        | nil => simp only [step, hp, hst]; exact ⟨L, _, _, hk, ht, hI, hfr⟩
         | cons f fs =>
-          rw [hst] at ht
-          cases hk
+          rw [hst, KT_nil hk] at ht
           change Γ = Ctx.dead at ht
           subst ht
           have := hI.ctx.bnd N (Nat.le_refl _)
           simp [Ctx.dead] at this
-      | cons i k' => simp only [step, hp]; exact exec_good hF hk ht hI hfr hp
+      | cons i k' =>
+        simp only [step, hp]
+        obtain ⟨k0, tl, Γb, he, hw, htl⟩ := KT_split hk
+        cases k0 with
+        | nil =>
+          cases L with
+          | nil => obtain ⟨rfl, _⟩ := htl; cases he
+          | cons Γi L0 =>
+            -- the head is a loop-end marker: re-test the loop
+            obtain ⟨x, body, k'', rfl, hs, hl, hK⟩ := htl
+            simp only [List.nil_append, List.cons.injEq] at he
+            obtain ⟨rfl, rfl⟩ := he
+            rw [hw.nil_inv] at hs
+            exact lend_good hl hs hK ht hI hfr
+        | cons j k0' =>
+          simp only [List.cons_append, List.cons.injEq] at he
+          obtain ⟨rfl, rfl⟩ := he
+          exact exec_good hF hw htl ht hI hfr hp
 
 /-! ## Main theorems -/
 
 theorem good_init {F N Γf P} (hP : WT F N Ctx.empty P Γf) : Good F N Γf (Conf.init P) := by
-  refine ⟨Ctx.empty, Γf, hP, Or.inl rfl, ⟨⟨?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_⟩, trivial⟩
+  refine ⟨[], Ctx.empty, Γf, hP, Or.inl rfl, ⟨⟨?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_⟩, trivial⟩
   · intro x _; rfl
   · intro x _; rfl
   · intro x hx; cases hx
@@ -464,7 +578,7 @@ theorem FramesOK.slot_owned {F N Γf} : ∀ {stk : List Frame}, FramesOK F N Γf
     ∀ f ∈ stk, ∀ x a β, f.R x = some (a, β) → 1 ≤ stkOwners N stk a
   | [], _, f, hf, _, _, _, _ => by cases hf
   | g :: gs, h, f, hf, x, a, β, hx => by
-    obtain ⟨⟨Γ, _, _, _, _, _, hctx, hpar⟩, hgs⟩ := h
+    obtain ⟨⟨_, Γ, _, _, _, _, _, hctx, hpar⟩, hgs⟩ := h
     simp only [stkOwners]
     cases hf with
     | head =>
@@ -501,7 +615,7 @@ theorem rc_invariant {F : FnTab} {N : Nat} {Γf : Ctx} {P : List Stmt}
     (∀ f ∈ s.stk, ∀ x a β, f.R x = some (a, β) → ∃ c, s.H a = some c) := by
   have hg := good_stepN hF n (good_init hP)
   rw [h] at hg
-  obtain ⟨Γ, _, _, _, hI, hfr⟩ := hg
+  obtain ⟨_, Γ, _, _, _, hI, hfr⟩ := hg
   refine ⟨fun a c hc => ⟨?_, hI.rcPos a c hc⟩, fun x a β hx => hI.live_slot hx,
     fun f hf x a β hx => hI.live_stk (hfr.slot_owned f hf x a β hx)⟩
   have := hI.rcEq a
@@ -510,10 +624,10 @@ theorem rc_invariant {F : FnTab} {N : Nat} {Γf : Ctx} {P : List Stmt}
 
 /-- At normal completion with an empty final context, no frame is suspended and
     no local is bound. -/
-theorem final_empty {F N} {s : St} {Γ Γe : Ctx} (hk : WT F N Γ [] Γe)
+theorem final_empty {F N L} {s : St} {Γ Γe : Ctx} (hk : KT F N L Γ [] Γe)
     (ht : tgt Ctx.empty s.stk Γe) (hI : Inv N Γ s) :
     s.stk = [] ∧ ∀ x, s.R x = none := by
-  cases hk
+  rw [KT_nil hk] at ht
   cases hst : s.stk with
   | cons f fs =>
     rw [hst] at ht
@@ -536,7 +650,7 @@ theorem leak_only_via_fields {F : FnTab} {N : Nat} {P : List Stmt}
     ∀ a c, s.H a = some c → ∃ p cp, s.H p = some cp ∧ cp.fld = some a := by
   have hg := good_stepN hF n (good_init hP)
   rw [h] at hg
-  obtain ⟨Γ, Γe, hk, ht, hI, _⟩ := hg
+  obtain ⟨_, Γ, Γe, hk, ht, hI, _⟩ := hg
   rw [hfin.1] at hk
   obtain ⟨hst, hR⟩ := final_empty hk ht hI
   intro a c hc
