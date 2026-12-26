@@ -8843,135 +8843,167 @@ static inline bool _tr_contains(const char* haystack, const char* needle) {
 
 /* ── Dict (hash map: str → void*) ───────────────────────────────────── */
 
-typedef struct _DictNode { char* key; void* value; struct _DictNode* next; } _DictNode;
-typedef struct { _DictNode** buckets; size_t cap; size_t len; size_t __rc; } Dict;
+typedef struct _DictNode { char* key; void* value; struct _DictNode* next; size_t hash; size_t klen; } _DictNode;
+typedef struct { _DictNode** buckets; size_t cap; size_t len; size_t __rc; _DictNode* _last; } Dict;
 
-static size_t _dict_hash(const char* k, size_t cap) {
-    size_t h=5381; unsigned char c;
-    while ((c=(unsigned char)*k++)) h=h*33+c;
-    return h%cap;
+static inline size_t _dict_hash_len(const char* k, size_t* out_len) {
+    size_t h = (size_t)14695981039346656037ULL;
+    const unsigned char* p = (const unsigned char*)k;
+    while (*p) {
+        h ^= (size_t)(*p++);
+        h *= (size_t)1099511628211ULL;
+    }
+    *out_len = (size_t)(p - (const unsigned char*)k);
+    /* Final mix so low bits have full avalanche for power-of-2 masking. */
+    h ^= h >> 33;
+    return h;
+}
+static inline size_t _dict_hash(const char* k, size_t cap) {
+    size_t klen = 0;
+    return _dict_hash_len(k, &klen) & (cap - 1);
 }
 static Dict* Dict_new(void) {
-    Dict* d=(Dict*)malloc(sizeof(Dict)); d->__rc=0; _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_DICT_INC();
-    /* Lazy buckets: an empty dict allocates no bucket array (cap=0). The 16-slot
-       array is created on first insert. Saves one alloc per dict that stays
-       empty - e.g. an HttpRequest's headers/params maps when a handler reads no
-       headers and the route binds no params. All accessors below guard cap==0. */
-    d->cap=0; d->len=0; d->buckets=NULL;
+    Dict* d = (Dict*)malloc(sizeof(Dict)); d->__rc = 0; _TR_MEMCOUNT_INC(); _TR_MEMCOUNT_DICT_INC();
+    /* Lazy buckets: an empty dict allocates no bucket array (cap=0). */
+    d->cap = 0; d->len = 0; d->buckets = NULL; d->_last = NULL;
     return d;
 }
-/* Grow the bucket array (x2) once the load factor passes 0.75, so lookups stay O(1)
- * on average. Without this the 16 initial buckets never grew and a dict with N keys
- * had chains of N/16 (quadratic bulk inserts). */
+/* Grow the bucket array (x2, always power of 2) once load factor passes 0.75. */
 static void _dict_rehash(Dict* d) {
     size_t ncap = d->cap * 2;
+    size_t mask = ncap - 1;
     _DictNode** nb = (_DictNode**)TAURARO_CALLOC(ncap, sizeof(_DictNode*));
     if (!nb) return;
     for (size_t i = 0; i < d->cap; i++) {
         _DictNode* n = d->buckets[i];
         while (n) {
             _DictNode* nx = n->next;
-            size_t j = _dict_hash(n->key, ncap);
+            size_t j = n->hash & mask;
             n->next = nb[j]; nb[j] = n;
             n = nx;
         }
     }
     _tr_free(d->buckets);
-    d->buckets = nb; d->cap = ncap;
+    d->buckets = nb; d->cap = ncap; d->_last = NULL;
 }
-static void Dict_set(Dict* d, char* key, void* val) {
+static inline void Dict_set(Dict* d, char* key, void* val) {
     if (!d || !key) return;
-    if (d->cap==0) { d->cap=16; d->buckets=(_DictNode**)TAURARO_CALLOC(16,sizeof(_DictNode*)); _TR_MEMCOUNT_INC(); }
-    size_t i=_dict_hash(key,d->cap);
-    _DictNode* n=d->buckets[i];
-    while (n) { if (strcmp(n->key,key)==0) { n->value=val; return; } n=n->next; }
-    _DictNode* nd=(_DictNode*)malloc(sizeof(_DictNode)); _TR_MEMCOUNT_INC();
-    nd->key=strdup(key); _TR_MEMCOUNT_INC(); nd->value=val; nd->next=d->buckets[i]; d->buckets[i]=nd; d->len++;
-    if (d->len > d->cap - (d->cap >> 2)) _dict_rehash(d);
+    _DictNode* ln = d->_last;
+    if (__builtin_expect(ln && ln->key[0] == key[0] && strcmp(ln->key, key) == 0, 0)) {
+        ln->value = val; return;
+    }
+    if (__builtin_expect(d->cap == 0, 0)) {
+        d->cap = 16;
+        d->buckets = (_DictNode**)TAURARO_CALLOC(16, sizeof(_DictNode*));
+        _TR_MEMCOUNT_INC();
+    }
+    size_t klen = 0;
+    size_t h = _dict_hash_len(key, &klen);
+    size_t i = h & (d->cap - 1);
+    _DictNode* n = d->buckets[i];
+    while (n) {
+        if (n->hash == h && n->klen == klen && memcmp(n->key, key, klen) == 0) {
+            n->value = val; d->_last = n; return;
+        }
+        n = n->next;
+    }
+    /* Single allocation holds node + inline NUL-terminated key copy. */
+    _DictNode* nd = (_DictNode*)malloc(sizeof(_DictNode) + klen + 1); _TR_MEMCOUNT_INC();
+    char* kbuf = (char*)(nd + 1);
+    memcpy(kbuf, key, klen + 1);
+    nd->key = kbuf; nd->value = val; nd->next = d->buckets[i]; nd->hash = h; nd->klen = klen;
+    d->buckets[i] = nd; d->_last = nd; d->len++;
+    if (__builtin_expect(d->len > d->cap - (d->cap >> 2), 0)) _dict_rehash(d);
 }
-static void*     Dict_get(Dict* d, char* key) {
-    if (!d||!key||d->cap==0) return NULL;
-    size_t i=_dict_hash(key,d->cap);
-    _DictNode* n=d->buckets[i];
-    while (n) { if (strcmp(n->key,key)==0) return n->value; n=n->next; }
+static inline void* Dict_get(Dict* d, char* key) {
+    if (!d || !key || d->cap == 0) return NULL;
+    _DictNode* ln = d->_last;
+    if (__builtin_expect(ln && ln->key[0] == key[0] && strcmp(ln->key, key) == 0, 1)) return ln->value;
+    size_t klen = 0;
+    size_t h = _dict_hash_len(key, &klen);
+    _DictNode* n = d->buckets[h & (d->cap - 1)];
+    while (n) {
+        if (n->hash == h && n->klen == klen && memcmp(n->key, key, klen) == 0) {
+            d->_last = n; return n->value;
+        }
+        n = n->next;
+    }
     return NULL;
 }
-/* Key PRESENCE — must walk the chain, NOT test the value. A key stored with a
- * value that is NULL / (void*)0 (e.g. a `Dict[K,bool]`/`Map[K,bool]` holding
- * `false`, or a set element) is still present; `Dict_get(...)!=NULL` wrongly
- * reported it absent, silently breaking every false-valued dict (this is what
- * made the compiler's own `consumes(fn,i)` summary invisible). */
-static bool      Dict_has(Dict* d, char* key) {
-    if (!d||!key||d->cap==0) return false;
-    size_t i=_dict_hash(key,d->cap);
-    _DictNode* n=d->buckets[i];
-    while (n) { if (strcmp(n->key,key)==0) return true; n=n->next; }
+/* Key PRESENCE — must walk the chain, NOT test the value. */
+static inline bool Dict_has(Dict* d, char* key) {
+    if (!d || !key || d->cap == 0) return false;
+    _DictNode* ln = d->_last;
+    if (__builtin_expect(ln && ln->key[0] == key[0] && strcmp(ln->key, key) == 0, 0)) return true;
+    size_t klen = 0;
+    size_t h = _dict_hash_len(key, &klen);
+    _DictNode* n = d->buckets[h & (d->cap - 1)];
+    while (n) {
+        if (n->hash == h && n->klen == klen && memcmp(n->key, key, klen) == 0) {
+            d->_last = n; return true;
+        }
+        n = n->next;
+    }
     return false;
 }
-static long long Dict_len(Dict* d)  { return d?(long long)d->len:0LL; }
-static void      Dict_remove(Dict* d, char* key) {
-    if (!d||!key||d->cap==0) return;
-    size_t i=_dict_hash(key,d->cap);
-    _DictNode* n=d->buckets[i]; _DictNode* prev=NULL;
+static long long Dict_len(Dict* d) { return d ? (long long)d->len : 0LL; }
+static void Dict_remove(Dict* d, char* key) {
+    if (!d || !key || d->cap == 0) return;
+    size_t klen = 0;
+    size_t h = _dict_hash_len(key, &klen);
+    size_t i = h & (d->cap - 1);
+    _DictNode* n = d->buckets[i]; _DictNode* prev = NULL;
     while (n) {
-        if (strcmp(n->key,key)==0) {
-            if (prev) prev->next=n->next; else d->buckets[i]=n->next;
-            if (n->key) _tr_free(n->key); _tr_free(n);
-            if (d->len>0) d->len--;
+        if (n->hash == h && n->klen == klen && memcmp(n->key, key, klen) == 0) {
+            if (prev) prev->next = n->next; else d->buckets[i] = n->next;
+            if (d->_last == n) d->_last = NULL;
+            _tr_free(n);
+            if (d->len > 0) d->len--;
             return;
         }
-        prev=n; n=n->next;
+        prev = n; n = n->next;
     }
 }
-static void      Dict_free(Dict* d) {
+static void Dict_free(Dict* d) {
     if (!d || !_tr_coll_last_ref(&d->__rc)) return;
     _TR_MEMCOUNT_DICT_DEC();
-    for (size_t i=0; i<d->cap; i++) {
-        _DictNode* n=d->buckets[i];
-        while (n) { _DictNode* nx=n->next; if(n->key) _tr_free(n->key); _tr_free(n); n=nx; }
+    for (size_t i = 0; i < d->cap; i++) {
+        _DictNode* n = d->buckets[i];
+        while (n) { _DictNode* nx = n->next; _tr_free(n); n = nx; }
     }
     _tr_free(d->buckets); _tr_free(d);
 }
-/* Like Dict_free(), but for Dict[K,str]/Map[K,str] whose values are
-   _tr_str_box(TrStr)-allocated boxes (#54): unbox+release the TrStr, then
-   free the box itself, before freeing the node/key/buckets/struct. */
-static void      Dict_free_strval(Dict* d) {
+static void Dict_free_strval(Dict* d) {
     if (!d || !_tr_coll_last_ref(&d->__rc)) return;
     _TR_MEMCOUNT_DICT_DEC();
-    for (size_t i=0; i<d->cap; i++) {
-        _DictNode* n=d->buckets[i];
+    for (size_t i = 0; i < d->cap; i++) {
+        _DictNode* n = d->buckets[i];
         while (n) {
-            _DictNode* nx=n->next;
-            if(n->key) _tr_free(n->key);
-            if(n->value) { _tr_str_release(*(TrStr*)n->value); _tr_free(n->value); }
+            _DictNode* nx = n->next;
+            if (n->value) { _tr_str_release(*(TrStr*)n->value); _tr_free(n->value); }
             _tr_free(n);
-            n=nx;
+            n = nx;
         }
     }
     _tr_free(d->buckets); _tr_free(d);
 }
-/* Dict[str, HeapClass]: values are owned refcounted instances (void*); the dict
-   co-owns each (insert-retain), so release each before freeing nodes/keys/struct. */
-static void      Dict_free_objval(Dict* d, void(*drop)(void*)) {
+static void Dict_free_objval(Dict* d, void(*drop)(void*)) {
     if (!d || !_tr_coll_last_ref(&d->__rc)) return;
     _TR_MEMCOUNT_DICT_DEC();
-    for (size_t i=0; i<d->cap; i++) {
-        _DictNode* n=d->buckets[i];
-        while (n) { _DictNode* nx=n->next; if(n->key) _tr_free(n->key); _tr_obj_release(n->value, drop); _tr_free(n); n=nx; }
+    for (size_t i = 0; i < d->cap; i++) {
+        _DictNode* n = d->buckets[i];
+        while (n) { _DictNode* nx = n->next; _tr_obj_release(n->value, drop); _tr_free(n); n = nx; }
     }
     _tr_free(d->buckets); _tr_free(d);
 }
-/* Free all entries (and their key strings) but keep the Dict struct itself
-   alive and reusable - used by clear(), unlike Dict_free() which also frees
-   the struct (would otherwise leave m a dangling pointer after clear()). */
-static void      Dict_clear_entries(Dict* d) {
+static void Dict_clear_entries(Dict* d) {
     if (!d) return;
-    for (size_t i=0; i<d->cap; i++) {
-        _DictNode* n=d->buckets[i];
-        while (n) { _DictNode* nx=n->next; if(n->key) _tr_free(n->key); _tr_free(n); n=nx; }
-        d->buckets[i]=NULL;
+    for (size_t i = 0; i < d->cap; i++) {
+        _DictNode* n = d->buckets[i];
+        while (n) { _DictNode* nx = n->next; _tr_free(n); n = nx; }
+        d->buckets[i] = NULL;
     }
-    d->len=0;
+    d->len = 0; d->_last = NULL;
 }
 
 typedef Dict TrMap;
