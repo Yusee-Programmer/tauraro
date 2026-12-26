@@ -29,3 +29,11 @@ open Tauraro
 #print axioms exProg_validated
 #print axioms bcProg_validated
 #print axioms rxProg_validated
+#print axioms lowerFin_no_raw_raise_or_qm
+#print axioms lowerExcept_no_raw_raise_or_qm
+#print axioms lowerFin_wt
+#print axioms tryFin_wt
+#print axioms tryFin_no_memory_error
+#print axioms tryFin_rc_invariant
+#print axioms tryFin_elision_sound
+#print axioms finDropf_ret_wt
