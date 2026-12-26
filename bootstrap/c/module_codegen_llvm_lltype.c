@@ -126,7 +126,7 @@ __attribute__((hot)) TrStr _ll_hexpad16(long long v) {
         k = (k - 1LL);
     }
 #line 53 "src/codegen/llvm/lltype.tr"
-    return StringObj_as_str(StringBuilder_to_string(sb));
+    return ({ StringObj* _uf_t18144 = (StringBuilder_to_string(sb)); __auto_type _wr = (StringObj_as_str(_uf_t18144)); { if (_uf_t18144) { if (_uf_t18144->data) _tr_free(_uf_t18144->data); _tr_free(_uf_t18144); } } _wr; });
 }
 
 __attribute__((hot)) TrStr _ll_str_escape(TrStr s, long long blen) {
@@ -158,6 +158,6 @@ __attribute__((hot)) TrStr _ll_str_escape(TrStr s, long long blen) {
         i = (i + 1LL);
     }
 #line 76 "src/codegen/llvm/lltype.tr"
-    return StringObj_as_str(StringBuilder_to_string(sb));
+    return ({ StringObj* _uf_t18145 = (StringBuilder_to_string(sb)); __auto_type _wr = (StringObj_as_str(_uf_t18145)); { if (_uf_t18145) { if (_uf_t18145->data) _tr_free(_uf_t18145->data); _tr_free(_uf_t18145); } } _wr; });
 }
 
