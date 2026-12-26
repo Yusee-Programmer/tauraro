@@ -437,6 +437,8 @@ pub class CGenerator:
     pub cur_perceus_active: bool                  # true when current fn is switched over to Perceus
     pub cur_perceus_fn:    PerceusFunction        # Perceus IR + drops for current fn
     pub split_view_vars:   Map[str, bool]         # borrowed zero-copy split() locals in current fn
+    pub hoisted_list_ptrs: Map[str, str]          # loop-hoisted __restrict__ List data ptrs
+    pub hoisted_list_depth: int                   # nesting depth of active loop list hoist
     pub p_live_names:      Vec[str]               # Perceus-tracked owned locals in current fn
     pub p_live_rels:       Vec[str]               # C release stmt per tracked local
     pub p_live_depths:     Vec[int]               # block nesting depth where declared
@@ -608,6 +610,8 @@ pub class CGenerator:
         g.cur_perceus_active = false
         g.cur_perceus_fn = PerceusFunction()
         g.split_view_vars = Map[str, bool].init(0)
+        g.hoisted_list_ptrs = Map[str, str].init(0)
+        g.hoisted_list_depth = 0
         g.p_live_names = Vec[str].init(8)
         g.p_live_rels = Vec[str].init(8)
         g.p_live_depths = Vec[int].init(8)
@@ -1219,6 +1223,295 @@ pub class CGenerator:
                     bad.insert(self._sv_key(env, caps.get(ci).name), true)
                     ci = ci + 1
             case _: return
+
+
+    pub def _hl_is_prim_scalar_ty(self, ty: AstType) -> bool:
+        mut tn = self.resolve_generic_prim(ty.name)
+        return tn == "f64" or tn == "float" or tn == "double" or tn == "f32" or tn == "i64" or tn == "int" or tn == "i32" or tn == "bool" or tn == "u64" or tn == "usize"
+
+    pub def _hl_list_elem_c_ty(self, ty: AstType) -> str:
+        mut tn = ty.name
+        if (tn != "List" and tn != "Vec") or ty.args.len == 0: return ""
+        mut et = self.resolve_generic_prim(ty.args.get(0).read().name)
+        if et == "f64" or et == "float" or et == "double": return "double"
+        if et == "f32": return "float"
+        if et == "i64" or et == "int": return "long long"
+        if et == "i32": return "int"
+        return ""
+
+    pub def _hl_is_step_plus1(self, nm: str, val: Pointer[HirExpr]) -> bool:
+        if val as usize == 0 as usize: return false
+        match val.read():
+            case HirExpr.EBinOp(op, l, r, _):
+                if op != "+": return false
+                mut l_ok = false
+                mut r_ok = false
+                match l.read():
+                    case HirExpr.EIdent(ln, _, _): l_ok = (ln == nm)
+                    case _: pass
+                match r.read():
+                    case HirExpr.ELitInt(rv, _): r_ok = (rv == 1)
+                    case _: pass
+                return l_ok and r_ok
+            case _: return false
+
+    pub def _hl_expr_nonneg_init(self, val: Pointer[HirExpr], idx_ub: Map[str, str]) -> bool:
+        if val as usize == 0 as usize: return false
+        match val.read():
+            case HirExpr.ELitInt(v, _): return v >= 0
+            case HirExpr.EBinOp(op, l, r, _):
+                if op != "+": return false
+                mut base_ok = false
+                mut off_ok = false
+                match l.read():
+                    case HirExpr.EIdent(ln, _, _): base_ok = idx_ub.contains(ln)
+                    case _: pass
+                match r.read():
+                    case HirExpr.ELitInt(rv, _): off_ok = (rv >= 0)
+                    case _: pass
+                return base_ok and off_ok
+            case _: return false
+
+    pub def _hl_scan_expr(self, e: Pointer[HirExpr], ok: Vec[bool], idx_ub: Map[str, str], mutated: Map[str, bool], list_cty: Map[str, str], list_ubs: Map[str, str], bad: Map[str, bool]):
+        if not ok.get(0): return
+        if e as usize == 0 as usize: return
+        match e.read():
+            case HirExpr.ELitInt(_, _): pass
+            case HirExpr.ELitFloat(_, _): pass
+            case HirExpr.ELitBool(_, _): pass
+            case HirExpr.EIdent(nm, _, _):
+                bad.insert(nm, true)
+            case HirExpr.EBinOp(_, l, r, _):
+                self._hl_scan_expr(l, ok, idx_ub, mutated, list_cty, list_ubs, bad)
+                self._hl_scan_expr(r, ok, idx_ub, mutated, list_cty, list_ubs, bad)
+            case HirExpr.EUnaryOp(_, x, _):
+                self._hl_scan_expr(x, ok, idx_ub, mutated, list_cty, list_ubs, bad)
+            case HirExpr.ECast(x, _):
+                self._hl_scan_expr(x, ok, idx_ub, mutated, list_cty, list_ubs, bad)
+            case HirExpr.EIndex(obj, idx, _):
+                mut matched_list = false
+                mut ln = ""
+                mut cty = ""
+                match obj.read():
+                    case HirExpr.EIdent(onm, oty, _):
+                        cty = self._hl_list_elem_c_ty(oty)
+                        if cty != "" and (not self.global_vars.contains(onm)):
+                            matched_list = true
+                            ln = onm
+                    case _: pass
+                if matched_list:
+                    mut idx_ok = false
+                    mut ub = ""
+                    match idx.read():
+                        case HirExpr.EIdent(inm, _, _):
+                            if idx_ub.contains(inm):
+                                idx_ok = true
+                                ub = idx_ub.get(inm)
+                        case _: pass
+                    if idx_ok and ub != "":
+                        list_cty.insert(ln, cty)
+                        if list_ubs.contains(ln):
+                            mut cur_u = list_ubs.get(ln)
+                            if not cur_u.contains(" " + ub + " "):
+                                list_ubs.insert(ln, cur_u + ub + " ")
+                        else:
+                            list_ubs.insert(ln, " " + ub + " ")
+                    else:
+                        bad.insert(ln, true)
+                        self._hl_scan_expr(idx, ok, idx_ub, mutated, list_cty, list_ubs, bad)
+                else:
+                    self._hl_scan_expr(obj, ok, idx_ub, mutated, list_cty, list_ubs, bad)
+                    self._hl_scan_expr(idx, ok, idx_ub, mutated, list_cty, list_ubs, bad)
+            case HirExpr.ECall(callee, args, _):
+                mut is_pure = false
+                match callee.read():
+                    case HirExpr.EIdent(fnm, _, _):
+                        if self._is_pure_math_builtin(fnm) and args.len == 1:
+                            is_pure = true
+                    case _: pass
+                if not is_pure:
+                    ok.set(0, false)
+                    return
+                mut ai = 0
+                while ai < args.len:
+                    self._hl_scan_expr(args.get(ai), ok, idx_ub, mutated, list_cty, list_ubs, bad)
+                    ai = ai + 1
+            case _:
+                ok.set(0, false)
+
+    pub def _hl_scan_block(self, b: HirBlock, ok: Vec[bool], nonneg: Map[str, bool], idx_ub: Map[str, str], mutated: Map[str, bool], list_cty: Map[str, str], list_ubs: Map[str, str], bad: Map[str, bool]):
+        if not ok.get(0): return
+        if _is_invalid_ptr(b.stmts as usize): return
+        mut i = 0
+        while i < b.stmts.len:
+            if not ok.get(0): return
+            mut st = b.stmts.get(i).read()
+            match st:
+                case HirStmt.SLet(nm, _, _, _, _, ty, val):
+                    if not self._hl_is_prim_scalar_ty(ty):
+                        ok.set(0, false)
+                        return
+                    if idx_ub.contains(nm):
+                        ok.set(0, false)
+                        return
+                    if self._hl_expr_nonneg_init(val, idx_ub):
+                        nonneg.insert(nm, true)
+                    else:
+                        nonneg.insert(nm, false)
+                    mutated.insert(nm, true)
+                    self._hl_scan_expr(val, ok, idx_ub, mutated, list_cty, list_ubs, bad)
+                case HirStmt.SAssign(tgt, val):
+                    mut is_idx_tgt = false
+                    match tgt.read():
+                        case HirExpr.EIdent(tnm, _, _):
+                            mutated.insert(tnm, true)
+                            if idx_ub.contains(tnm):
+                                if self._hl_is_step_plus1(tnm, val):
+                                    self._hl_scan_expr(val, ok, idx_ub, mutated, list_cty, list_ubs, bad)
+                                    is_idx_tgt = true
+                                else:
+                                    ok.set(0, false)
+                                    return
+                            else:
+                                nonneg.insert(tnm, false)
+                        case HirExpr.EIndex(_, _, _):
+                            self._hl_scan_expr(tgt, ok, idx_ub, mutated, list_cty, list_ubs, bad)
+                            self._hl_scan_expr(val, ok, idx_ub, mutated, list_cty, list_ubs, bad)
+                            is_idx_tgt = true
+                        case _:
+                            ok.set(0, false)
+                            return
+                    if not is_idx_tgt:
+                        self._hl_scan_expr(val, ok, idx_ub, mutated, list_cty, list_ubs, bad)
+                case HirStmt.SWhile(wc, wb):
+                    mut matched_hdr = false
+                    mut wvar = ""
+                    mut wub = ""
+                    match wc.read():
+                        case HirExpr.EBinOp(op, wl, wr, _):
+                            if op == "<":
+                                match wl.read():
+                                    case HirExpr.EIdent(ln, _, _):
+                                        if nonneg.contains(ln) and nonneg.get(ln):
+                                            match wr.read():
+                                                case HirExpr.EIdent(rn, rty, _):
+                                                    if self._hl_is_prim_scalar_ty(rty):
+                                                        matched_hdr = true
+                                                        wvar = ln
+                                                        wub = rn
+                                                case _: pass
+                                    case _: pass
+                        case _: pass
+                    mut inner_idx = self._sv_clone_env(idx_ub)
+                    if matched_hdr:
+                        inner_idx.insert(wvar, wub)
+                    else:
+                        self._hl_scan_expr(wc, ok, inner_idx, mutated, list_cty, list_ubs, bad)
+                    self._hl_scan_block(wb, ok, nonneg, inner_idx, mutated, list_cty, list_ubs, bad)
+                case HirStmt.SIf(ic, it, ie):
+                    self._hl_scan_expr(ic, ok, idx_ub, mutated, list_cty, list_ubs, bad)
+                    self._hl_scan_block(it, ok, nonneg, idx_ub, mutated, list_cty, list_ubs, bad)
+                    if not _is_invalid_ptr(ie as usize):
+                        self._hl_scan_block(ie, ok, nonneg, idx_ub, mutated, list_cty, list_ubs, bad)
+                case HirStmt.SExpr(ex):
+                    self._hl_scan_expr(ex, ok, idx_ub, mutated, list_cty, list_ubs, bad)
+                case HirStmt.SContinue: pass
+                case HirStmt.SBreak(bv):
+                    if bv as usize != 0 as usize:
+                        ok.set(0, false)
+                        return
+                case HirStmt.SAutoDrop(_): pass
+                case HirStmt.SLineMarker(_): pass
+                case HirStmt.SPass: pass
+                case _:
+                    ok.set(0, false)
+                    return
+            i = i + 1
+
+    pub def _hl_try_emit_while(self, c: Pointer[HirExpr], b: HirBlock, indent: int, pad: str) -> bool:
+        if self.hoisted_list_depth > 0 or self.in_gpu_block > 0 or self.closure_env_var != "":
+            return false
+        mut ok = Vec[bool].init(1)
+        ok.push(true)
+        mut nonneg = Map[str, bool].init(8)
+        mut idx_ub = Map[str, str].init(8)
+        mut mutated = Map[str, bool].init(16)
+        mut list_cty = Map[str, str].init(8)
+        mut list_ubs = Map[str, str].init(8)
+        mut bad = Map[str, bool].init(16)
+        self._hl_scan_expr(c, ok, idx_ub, mutated, list_cty, list_ubs, bad)
+        self._hl_scan_block(b, ok, nonneg, idx_ub, mutated, list_cty, list_ubs, bad)
+        if not ok.get(0): return false
+        mut ks = list_cty.keys()
+        mut names = Vec[str].init(8)
+        mut ctys = Vec[str].init(8)
+        mut ubs = Vec[str].init(8)
+        mut ki = 0
+        while ki < ks.len():
+            mut ln = ks[ki]
+            if not bad.contains(ln):
+                mut ub_s = list_ubs.get(ln).trim()
+                mut parts = ub_s.split(" ")
+                mut valid = parts.len() > 0
+                mut pi = 0
+                while pi < parts.len():
+                    mut u = parts[pi]
+                    if u == "" or mutated.contains(u):
+                        valid = false
+                    pi = pi + 1
+                if valid:
+                    names.push(ln)
+                    ctys.push(list_cty.get(ln))
+                    ubs.push(ub_s)
+            ki = ki + 1
+        if names.len == 0 or names.len > 16: return false
+        mut guard = ""
+        mut ni = 0
+        mut seen_ubs = Map[str, bool].init(4)
+        while ni < names.len:
+            mut ln = names.get(ni)
+            mut parts = ubs.get(ni).split(" ")
+            mut pi = 0
+            while pi < parts.len():
+                mut u = parts[pi]
+                if not seen_ubs.contains(u):
+                    seen_ubs.insert(u, true)
+                    if guard != "": guard = guard + " && "
+                    guard = guard + "(long long)(" + u + ") >= 0"
+                guard = guard + " && " + ln + "->len >= (size_t)(" + u + ")"
+                pi = pi + 1
+            ni = ni + 1
+        mut ai = 0
+        while ai < names.len:
+            mut aj = ai + 1
+            while aj < names.len:
+                guard = guard + " && " + names.get(ai) + "->data != " + names.get(aj) + "->data"
+                aj = aj + 1
+            ai = ai + 1
+        mut cond_s = self.gen_cond_expr(c)
+        mut prev_hl = self.hoisted_list_ptrs
+        mut hl_map = Map[str, str].init(names.len)
+        self.w(pad + "if (" + guard + ") {\n")
+        mut hi = 0
+        while hi < names.len:
+            mut ln = names.get(hi)
+            mut tmp = "_hl_" + self.next_temp() + "_" + ln
+            hl_map.insert(ln, tmp)
+            self.w(pad + "    " + ctys.get(hi) + "* __restrict__ " + tmp + " = " + ln + "->data;\n")
+            hi = hi + 1
+        self.hoisted_list_ptrs = hl_map
+        self.hoisted_list_depth = self.hoisted_list_depth + 1
+        self.w(pad + "    while (" + cond_s + ") {\n")
+        self.gen_block(b, indent + 2)
+        self.w(pad + "    }\n")
+        self.hoisted_list_depth = self.hoisted_list_depth - 1
+        self.hoisted_list_ptrs = prev_hl
+        self.w(pad + "} else {\n")
+        self.w(pad + "    while (" + cond_s + ") {\n")
+        self.gen_block(b, indent + 2)
+        self.w(pad + "    }\n")
+        self.w(pad + "}\n")
+        return true
 
     pub def _sv_clone_env(self, env: Map[str, str]) -> Map[str, str]:
         mut ne: Map[str, str] = Map[str, str].init(0)
@@ -4146,7 +4439,27 @@ pub class CGenerator:
     # by the generated C) declare differently, e.g. `def strlen(s: int) -> int`, would fail with
     # "conflicting types"; such names are declared under a private C identifier bound to the real
     # symbol with an asm label, and a macro makes later references use it.
+    pub def _is_pure_math_builtin(self, nm: str) -> bool:
+        return nm == "sqrt" or nm == "fabs" or nm == "floor" or nm == "ceil" or nm == "trunc" or nm == "round" or nm == "rint" or nm == "nearbyint"
+
     pub def extern_proto(self, ef: HirFunction) -> str:
+        if (not ef.is_variadic) and self._is_pure_math_builtin(ef.name):
+            mut n_p = 0
+            mut p0_c = ""
+            mut p0_n = "x"
+            mut pi = 0
+            while pi < ef.params.len:
+                mut ep0 = ef.params.get(pi)
+                if ep0.name != "self":
+                    n_p = n_p + 1
+                    p0_c = self.type_to_c(ep0.ty)
+                    p0_n = ep0.name
+                pi = pi + 1
+            mut r_c = self.type_to_c(ef.ret_ty)
+            if n_p == 1 and r_c == "double" and p0_c == "double":
+                return "#define " + ef.name + " _tr_ext_" + ef.name + "\nstatic inline double _tr_ext_" + ef.name + "(double " + p0_n + ") { return __builtin_" + ef.name + "(" + p0_n + "); }\n"
+            if n_p == 1 and r_c == "float" and p0_c == "float":
+                return "#define " + ef.name + " _tr_ext_" + ef.name + "\nstatic inline float _tr_ext_" + ef.name + "(float " + p0_n + ") { return __builtin_" + ef.name + "f(" + p0_n + "); }\n"
         mut ef_name = ef.name
         mut ef_pre = ""
         mut ef_post = ""
@@ -9812,7 +10125,9 @@ pub class CGenerator:
             # Bounds-checked access - works as both lvalue and rvalue.
             # The comma operator in the subscript runs the check then uses the index.
             mut idx_r = os + "->data[(_tr_bounds_check(" + is_idx + ", " + os + "->len), " + is_idx + ")]"
-            if once:
+            if self.hoisted_list_ptrs.contains(os):
+                idx_r = self.hoisted_list_ptrs.get(os) + "[" + is_idx + "]"
+            elif once:
                 mut go = "_go" + self.next_temp()
                 mut gi = "_gi" + self.next_temp()
                 idx_r = "(*({ __auto_type " + go + " = (" + os + "); long long " + gi + " = (long long)(" + is_idx + "); _tr_bounds_check(" + gi + ", " + go + "->len); &" + go + "->data[" + gi + "]; }))"
@@ -12811,11 +13126,11 @@ pub class CGenerator:
 
         # Float math methods - expose libc math as methods on float/f64 values.
         if _is_float_type(t_n):
-            if method == "floor":  return "((double)floor((double)(" + obj_s + ")))"
-            if method == "ceil":   return "((double)ceil((double)(" + obj_s + ")))"
-            if method == "round":  return "((double)round((double)(" + obj_s + ")))"
-            if method == "sqrt":   return "((double)sqrt((double)(" + obj_s + ")))"
-            if method == "abs" or method == "fabs": return "((double)fabs((double)(" + obj_s + ")))"
+            if method == "floor":  return "((double)__builtin_floor((double)(" + obj_s + ")))"
+            if method == "ceil":   return "((double)__builtin_ceil((double)(" + obj_s + ")))"
+            if method == "round":  return "((double)__builtin_round((double)(" + obj_s + ")))"
+            if method == "sqrt":   return "((double)__builtin_sqrt((double)(" + obj_s + ")))"
+            if method == "abs" or method == "fabs": return "((double)__builtin_fabs((double)(" + obj_s + ")))"
             if method == "log":    return "((double)log((double)(" + obj_s + ")))"
             if method == "log2":   return "((double)log2((double)(" + obj_s + ")))"
             if method == "log10":  return "((double)log10((double)(" + obj_s + ")))"
@@ -16946,6 +17261,8 @@ pub class CGenerator:
                                 mut _li_obj = self.gen_expr(idx_obj)
                                 mut _li_key = self.gen_expr(idx_key)
                                 mut _li_lvalue = _li_obj + "->data[(_tr_bounds_check(" + _li_key + ", " + _li_obj + "->len), " + _li_key + ")]"
+                                if self.hoisted_list_ptrs.contains(_li_obj):
+                                    _li_lvalue = self.hoisted_list_ptrs.get(_li_obj) + "[" + _li_key + "]"
                                 mut _li_stmt = _li_lvalue + " = " + self.strz(self.gen_expr(v))
                                 self.w(pad + self.flush_wraps(_li_stmt, true) + ";\n")
                                 return
@@ -17659,9 +17976,10 @@ pub class CGenerator:
                 # Statement loop: a valued `break` inside has no result target.
                 self.loop_res_stack.push("")
                 self.loop_done_stack.push("")
-                self.w(pad + "while (" + self.gen_cond_expr(c) + ") {\n")
-                self.gen_block(b, indent + 1)
-                self.w(pad + "}\n")
+                if not self._hl_try_emit_while(c, b, indent, pad):
+                    self.w(pad + "while (" + self.gen_cond_expr(c) + ") {\n")
+                    self.gen_block(b, indent + 1)
+                    self.w(pad + "}\n")
                 self.loop_res_stack.len = self.loop_res_stack.len - 1
                 self.loop_done_stack.len = self.loop_done_stack.len - 1
             case HirStmt.SFor(var, iter, body):
