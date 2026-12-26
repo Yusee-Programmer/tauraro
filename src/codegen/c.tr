@@ -339,6 +339,10 @@ pub class CGenerator:
     pub cur_ret_is_borrow: bool  # current function's return type is `ref` — returns a BORROW (no retain on return; the caller does not free it)
     pub cur_ret_ty: AstType      # current function's declared return type — used by SReturn to box a concrete class into an interface's dyn-dispatch wrapper (`Class_as_Iface`) when the signature says `-> SomeInterface`
     pub eliding_get_retain: bool # set while generating a PROVEN collection-element borrow's RHS (`ref T = coll.get(k)`) — the str-valued get returns the unboxed alias WITHOUT retaining (zero-copy borrow); the SLet also skips the release
+    pub dk_iter_key: Vec[str]    # active `for k in d.keys()` direct bucket-walk stacks
+    pub dk_iter_dict: Vec[str]
+    pub dk_iter_node: Vec[str]
+    pub dk_iter_hit: bool
     pub cur_fn_is_lib: bool      # generating a std/core function body (no overflow trap there)
     pub overflow_trap: bool      # --debug / --strict: integer + - * overflow panics (default release semantics wrap)
     pub debug_leaks: bool        # --debug: register heap class instances for the exit cycle report (_trmeta_T / _trtrace_T)
@@ -515,6 +519,10 @@ pub class CGenerator:
         g.cur_ret_ty = AstType.init("void")
         g.eliding_get_retain = false
         g.no_elide = false
+        g.dk_iter_key = Vec[str].init(2)
+        g.dk_iter_dict = Vec[str].init(2)
+        g.dk_iter_node = Vec[str].init(2)
+        g.dk_iter_hit = false
         g.ub_oracle = false
         g.ubo_kind = Map[str, str].init(8)
         g.ubo_site = Map[str, str].init(8)
@@ -14738,7 +14746,31 @@ pub class CGenerator:
                     return iget_r
                 mut mget_r = ""
                 if method != "get_index" and _is_str_type(self.resolve_generic_prim(hir_expr_type(args.get(0)).name)):
-                    mget_r = "_tr_dict_getv(" + obj_s + ", " + self.dict_key_trstr(args.get(0)) + ")"
+                    mut _dk_hit = ""
+                    if method == "get" and args.len == 1 and self.dk_iter_node.len > 0:
+                        mut _dk_a0 = args.get(0)
+                        mut _dk_kn = ""
+                        match _dk_a0.read():
+                            case HirExpr.EIdent(_dkn, _, _): _dk_kn = _dkn
+                            case _: pass
+                        mut _dk_on = ""
+                        match obj.read():
+                            case HirExpr.EIdent(_don, _, _): _dk_on = _don
+                            case _: pass
+                        if _dk_kn != "" and _dk_on != "":
+                            mut _dk_kc = _safe_c_varname(_dk_kn)
+                            mut _dk_oc = _safe_c_varname(_dk_on)
+                            mut _dki = self.dk_iter_node.len - 1
+                            while _dki >= 0:
+                                if self.dk_iter_key.get(_dki) == _dk_kc and self.dk_iter_dict.get(_dki) == _dk_oc:
+                                    _dk_hit = self.dk_iter_node.get(_dki) + "->value"
+                                    self.dk_iter_hit = true
+                                    break
+                                _dki = _dki - 1
+                    if _dk_hit != "":
+                        mget_r = _dk_hit
+                    else:
+                        mget_r = "_tr_dict_getv(" + obj_s + ", " + self.dict_key_trstr(args.get(0)) + ")"
                 else:
                     mut mget_fn = "_tr_dict_get("
                     if method == "get_index": mget_fn = "_tr_dict_index("
@@ -19084,13 +19116,38 @@ pub class CGenerator:
                             # The borrowed view dangles once the dict is freed, so when the body may
                             # store the key (append/insert/set/field store/return), bind an owned copy
                             # instead and release it when the iteration ends.
+                            mut _dk_can_rw = false
+                            match d_obj.read():
+                                case HirExpr.EIdent(_, _, _): _dk_can_rw = true
+                                case _: pass
+                            mut _dk_prev_hit = self.dk_iter_hit
+                            self.dk_iter_hit = false
+                            if _dk_can_rw:
+                                self.dk_iter_key.push(cvar)
+                                self.dk_iter_dict.push(d_s)
+                                self.dk_iter_node.push(bw + "n")
                             mut _dk_saved = self.buf
                             self.buf = StringBuilder.init(256)
                             self.gen_block(body, indent + 2)
                             mut _dk_body = self.buf.to_string().as_str()
                             self.buf = _dk_saved
-                            mut _dk_store = _tr_str_contains(_dk_body, cvar) and (_tr_str_contains(_dk_body, "_append") or _tr_str_contains(_dk_body, "_insert") or _tr_str_contains(_dk_body, "_push") or _tr_str_contains(_dk_body, "_set(") or _tr_str_contains(_dk_body, "_add(") or _tr_str_contains(_dk_body, "_send(") or _tr_str_contains(_dk_body, "return") or _tr_str_contains(_dk_body, "= " + cvar + ";") or _tr_str_contains(_dk_body, "_tr_str_retain(" + cvar + ")"))
-                            if not _dk_store:
+                            mut _dk_did_hit = self.dk_iter_hit
+                            self.dk_iter_hit = _dk_prev_hit
+                            if _dk_can_rw:
+                                self.dk_iter_key.len = self.dk_iter_key.len - 1
+                                self.dk_iter_dict.len = self.dk_iter_dict.len - 1
+                                self.dk_iter_node.len = self.dk_iter_node.len - 1
+                            if _dk_did_hit and (_tr_str_contains(_dk_body, "_dict_set") or _tr_str_contains(_dk_body, "_dict_remove") or _tr_str_contains(_dk_body, "_dict_clear") or _tr_str_contains(_dk_body, "_dict_pop") or _tr_str_contains(_dk_body, cvar + " =") or _tr_str_contains(_dk_body, d_s + " =")):
+                                _dk_saved = self.buf
+                                self.buf = StringBuilder.init(256)
+                                self.gen_block(body, indent + 2)
+                                _dk_body = self.buf.to_string().as_str()
+                                self.buf = _dk_saved
+                            mut _dk_uses_k = _tr_str_contains(_dk_body, cvar)
+                            mut _dk_store = _dk_uses_k and (_tr_str_contains(_dk_body, "_append") or _tr_str_contains(_dk_body, "_insert") or _tr_str_contains(_dk_body, "_push") or _tr_str_contains(_dk_body, "_set(") or _tr_str_contains(_dk_body, "_add(") or _tr_str_contains(_dk_body, "_send(") or _tr_str_contains(_dk_body, "return") or _tr_str_contains(_dk_body, "= " + cvar + ";") or _tr_str_contains(_dk_body, "_tr_str_retain(" + cvar + ")"))
+                            if not _dk_uses_k:
+                                self.w(_dk_body)
+                            elif not _dk_store:
                                 self.w(pad + "    TrStr " + cvar + " = _tr_str_lit(" + bw + "n->key);\n")
                                 self.w(_dk_body)
                             elif _tr_str_contains(_dk_body, "return") and not _loopkey_returns_safe(_dk_body, cvar):
