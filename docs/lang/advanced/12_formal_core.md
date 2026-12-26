@@ -294,10 +294,12 @@ calls, return cleanup chains, `break`/`continue`/`raise`/`?` exits, drop flags a
 cycle lemma. A decidable translation validator for the core calculus's `Stmt`/`FnTab`
 representation (`proof/Tauraro/Validate.lean`, see §8 A1), verified lowering for
 `try`/`except`/`finally` and `with` resource-scope blocks
-(`proof/Tauraro/TryFinally.lean`), and an exclusive `mut ref` borrow and
+(`proof/Tauraro/TryFinally.lean`), an exclusive `mut ref` borrow and
 region/outlives core (`proof/Tauraro/MutRef.lean`, proving Aliasing XOR Mutability,
-reborrowing acyclicity, region outlives, refcount preservation, and memory safety)
-are now mechanized.
+reborrowing acyclicity, region outlives, refcount preservation, and memory safety),
+and a multi-threaded `Send`/`Shareable`/`Mutex`/`Chan`/`spawn` model
+(`proof/Tauraro/Threads.lean`, proving THM-4 data-race freedom `no_data_race` /
+`stepN_no_data_race`) are now mechanized.
 Future work, in order of value: exporting `tauraroc`'s live refcount-annotated MIR into
-the validator, collections with recursive drop glue, threads; and
+the validator, collections with recursive drop glue; and
 differential-testing the model against `tauraroc` on the reject/accept corpora.

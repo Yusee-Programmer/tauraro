@@ -48,6 +48,10 @@ with other jobs).
 | `Tauraro/Cycle.lean` | INV-2′: `leak_only_cycles` (pigeonhole on the parent chain), `no_leak_acyclic` |
 | `Tauraro/Elision.lean` | `arcL`/`arcF` (the `--no-elide` translation), `bind_sim`, lock-step simulation `sim_exec` / `sim_lend` / `sim_step`, `elision_sound` |
 | `Tauraro/Examples.lean` | non-vacuity checks (see below) |
+| `Tauraro/Validate.lean` | decidable translation validator for `12 §8 A1` (`checkWTL`, `checkFnOK`, `checkFns`, `checkProg`, `checkProgEmpty`) with `joinCtx` LUB joins and bounded fixed-point `findLoopInv`; soundness theorems and end-to-end corollaries |
+| `Tauraro/TryFinally.lean` | verified lowering for `try`/`except`/`finally` and `with` resource-scope blocks into the core calculus (`lowerFin`, `tryFin`, `lowerExcept`, `tryExceptFin`, `withBlock`) |
+| `Tauraro/MutRef.lean` | standalone exclusive `mut ref` borrow and region/outlives calculus (`mut_no_memory_error`, `mut_rc_invariant`, `mut_exclusive`, `mut_region_outlives`) |
+| `Tauraro/Threads.lean` | multi-threaded ownership, `Send`/`Shareable` (`12 §5`), `Mutex`, `Chan`, `spawn`, and THM-4 data-race freedom (`no_data_race`, `stepN_no_data_race`) |
 | `Audit.lean` | `#print axioms` for the main theorems |
 | `check.sh` | one-shot check |
 
