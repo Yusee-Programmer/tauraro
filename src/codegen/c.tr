@@ -4331,7 +4331,10 @@ pub class CGenerator:
             mut bfi: int = 0
             while bfi < base_cls.fields.len:
                 mut bf: HirField = base_cls.fields.get(bfi)
-                self.ws("    " + self.type_to_c(bf.ty) + " " + _c_field(bf.name) + ";\n")
+                if self._is_niche_opt_owner(base_name) and self._is_niche_opt_ty(bf.ty):
+                    self.ws("    void* " + _c_field(bf.name) + ";\n")
+                else:
+                    self.ws("    " + self.type_to_c(bf.ty) + " " + _c_field(bf.name) + ";\n")
                 bfi = bfi + 1
 
     # Forward-declare every per-class `_trdrop_T` before any is defined, so a
@@ -4652,8 +4655,12 @@ pub class CGenerator:
         while i < cd.fields.len:
             mut f = cd.fields.get(i)
             if not (f.ty.is_borrow and self._class_is_trusted(cls_name)):
-                mut st = self._emit_trace_expr("self->" + _c_field(f.name), f.ty, "    ")
-                if st != "": self.ws(st)
+                if self._is_niche_opt_owner(cls_name) and self._is_niche_opt_ty(f.ty):
+                    mut _not = f.ty.args.get(0).read()
+                    self.ws("    if (self->" + _c_field(f.name) + ") { _TR_CC_CHILD_TI(" + self._cc_ti_ref(_not) + "); _v(_cx, (void*)self->" + _c_field(f.name) + ", 0); }\n")
+                else:
+                    mut st = self._emit_trace_expr("self->" + _c_field(f.name), f.ty, "    ")
+                    if st != "": self.ws(st)
             i = i + 1
 
     pub def emit_drop_fwd_decls(self, prog: HirProgram):
@@ -4712,6 +4719,8 @@ pub class CGenerator:
                 # sizeof is computed by the C compiler so no element-byte table is needed here.
                 mut _selc = self.type_to_c(f.ty.args.get(0).read())
                 self.ws("    " + _selc + " " + f.name + " __attribute__((vector_size(sizeof(" + _selc + ") * " + f.ty.array_size.to_str() + ")));\n")
+            elif self._is_niche_opt_owner(c.name) and self._is_niche_opt_ty(f.ty):
+                self.ws("    void* " + _c_field(f.name) + ";\n")
             else:
                 self.ws("    " + self.type_to_c(f.ty) + " " + _c_field(f.name) + ";\n")
             i = i + 1
@@ -4763,7 +4772,10 @@ pub class CGenerator:
                     elif _csfld.ty.name == "Option" and _csfld.ty.args.len > 0 and self.is_heap_class_tn(self.resolve_generic_tyname(_csfld.ty.args.get(0).read().name)) and not self.has_method(self.resolve_generic_tyname(_csfld.ty.args.get(0).read().name), "free"):
                         # Option[HeapClass] field co-owns the payload (stores retain it): release it.
                         mut _ofn = _c_field(_csfld.name)
-                        self.ws("    if (self->" + _ofn + ".tag == Option_Some && self->" + _ofn + ".data.Some.val) _tr_obj_release(self->" + _ofn + ".data.Some.val, " + self.obj_drop_fn(self.resolve_generic_tyname(_csfld.ty.args.get(0).read().name)) + ");\n")
+                        if self._is_niche_opt_owner(c.name) and self._is_niche_opt_ty(_csfld.ty):
+                            self.ws("    if (self->" + _ofn + ") _tr_obj_release(self->" + _ofn + ", " + self.obj_drop_fn(_csfld.ty.args.get(0).read().name) + ");\n")
+                        else:
+                            self.ws("    if (self->" + _ofn + ".tag == Option_Some && self->" + _ofn + ".data.Some.val) _tr_obj_release(self->" + _ofn + ".data.Some.val, " + self.obj_drop_fn(self.resolve_generic_tyname(_csfld.ty.args.get(0).read().name)) + ");\n")
                         _csf = _csf + 1
                     elif _csfld.ty.name == "Result" and _csfld.ty.args.len >= 2:
                         # Result[T, E] field co-owns its payload (stores retain/copy str boxes): release it.
@@ -5428,7 +5440,11 @@ pub class CGenerator:
                     i = i + 1
                 return sig + ")"
             case HirExpr.ESuperPropAccess(base, prop, _):
-                return "(((" + base + "*)self)->" + _c_field(prop) + ")"
+                mut _sp = "(((" + base + "*)self)->" + _c_field(prop) + ")"
+                if self._is_niche_opt_field(base, prop):
+                    mut _sn = "_np" + self.next_temp()
+                    return "({ void* " + _sn + " = " + _sp + "; ((Option){.tag = " + _sn + " ? Option_Some : Option_None, .data.Some.val = " + _sn + "}); })"
+                return _sp
             case HirExpr.EAwait(expr, aw_ty):
                 mut _aw_res = self.gen_await_call(expr)
                 if self.uw_target != "" and not self.in_unwind_cleanup and self.prog_has_raise:
@@ -8356,6 +8372,64 @@ pub class CGenerator:
         if self._res_ctor_arg(v) as usize != 0 as usize: return true
         return self._fresh_throws_result(v)
 
+    # Null-pointer niche optimization (like Rust's Option<Box<T>>):
+    # A field of type Option[C] on a non-generic, non-C-ABI, non-trusted heap class,
+    # where C is a non-generic heap class without custom free(), is stored as a bare
+    # `void*` (NULL = None, non-NULL = Some(p)) instead of a 16-byte tagged Option struct.
+    pub def _is_niche_opt_ty(self, ft: AstType) -> bool:
+        if ft.name != "Option" or ft.args.len != 1 or ft.is_borrow: return false
+        mut _nt = ft.args.get(0).read()
+        if _nt.args.len != 0 or _nt.is_borrow: return false
+        mut _nn = _nt.name
+        if not self.classes.contains(_nn): return false
+        if self.classes.get(_nn).generics.len > 0: return false
+        return self.is_heap_class_tn(_nn)
+
+    pub def _is_niche_opt_owner(self, cls_name: str) -> bool:
+        if not self.classes.contains(cls_name): return false
+        mut _nc = self.classes.get(cls_name)
+        if _nc.generics.len > 0: return false
+        if self.value_types.contains(cls_name): return false
+        if self.raw_aliased.contains(cls_name): return false
+        if self.has_method(cls_name, "free"): return false
+        if self._class_is_trusted(cls_name): return false
+        mut _di = 0
+        while _di < _nc.decorators.len:
+            mut _dn = _nc.decorators.get(_di).name
+            if _dn == "packed" or _dn == "aligned" or _dn == "union": return false
+            _di = _di + 1
+        return true
+
+    pub def _is_niche_opt_field(self, cls_name: str, fld_name: str) -> bool:
+        if not self.classes.contains(cls_name): return false
+        mut _nc = self.classes.get(cls_name)
+        if self._is_niche_opt_owner(cls_name):
+            mut _fi = 0
+            while _fi < _nc.fields.len:
+                mut _ff = _nc.fields.get(_fi)
+                if _ff.name == fld_name: return self._is_niche_opt_ty(_ff.ty)
+                _fi = _fi + 1
+        mut _bi = 0
+        while _bi < _nc.base_classes.len:
+            if self._is_niche_opt_field(_nc.base_classes.get(_bi), fld_name): return true
+            _bi = _bi + 1
+        return false
+
+    pub def _is_niche_opt_prop(self, t: Pointer[HirExpr]) -> bool:
+        if _is_invalid_ptr(t as usize): return false
+        match t.read():
+            case HirExpr.EPropAccess(o, p, _):
+                mut _on = hir_expr_type(o).name
+                if _on == "Shared" and hir_expr_type(o).args.len > 0:
+                    _on = hir_expr_type(o).args.get(0).read().name
+                return self._is_niche_opt_field(_on, p)
+            case _: return false
+
+    pub def _gen_niche_opt_lvalue(self, t: Pointer[HirExpr]) -> str:
+        match t.read():
+            case HirExpr.EPropAccess(o, p, _): return self._gen_prop_access_raw(o, p, true)
+            case _: return self.gen_expr(t)
+
     # Assignment target is an `Option[HeapClass]` class FIELD that co-owns its payload.
     pub def _store_is_opt_obj_field(self, t: Pointer[HirExpr]) -> bool:
         if _is_invalid_ptr(t as usize): return false
@@ -9279,6 +9353,9 @@ pub class CGenerator:
         return "(" + op + inner + ")"
 
     pub def gen_prop_access(self, o: Pointer[HirExpr], p0: str) -> str:
+        return self._gen_prop_access_raw(o, p0, false)
+
+    pub def _gen_prop_access_raw(self, o: Pointer[HirExpr], p0: str, raw_niche: bool) -> str:
         mut t_n: str = hir_expr_type(o).name
         # `make_list().len`: the fresh collection is released once its length is read.
         if (p0 == "len" or p0 == "length") and self._is_builtin_coll_tn(t_n) and self._coll_expr_fresh(o) and self.coll_desc(hir_expr_type(o)) != "":
@@ -9293,13 +9370,22 @@ pub class CGenerator:
         # Shared var: unwrap _TrSharedBox* -> (TypeName*)obj->data
         if self.shared_vars.contains(obj_s):
             mut sh_ty = self.shared_vars.get(obj_s)
-            return "((" + sh_ty + "*)(" + obj_s + "->data))->" + p
+            mut _sh_acc = "((" + sh_ty + "*)(" + obj_s + "->data))->" + p
+            if not raw_niche and self._is_niche_opt_field(sh_ty, p0):
+                mut _sn1 = "_np" + self.next_temp()
+                return "({ void* " + _sn1 + " = " + _sh_acc + "; ((Option){.tag = " + _sn1 + " ? Option_Some : Option_None, .data.Some.val = " + _sn1 + "}); })"
+            return _sh_acc
         # Shared[T]-TYPED receiver (e.g. a `cfg: Shared[Config]` param, not a
         # `shared` local): same unwrap — deref the atomic box to the inner T.
         if t_n == "Shared":
             mut _shp_ft = hir_expr_type(o)
             if _shp_ft.args.len > 0:
-                return "((" + _shp_ft.args.get(0).read().name + "*)(" + obj_s + "->data))->" + p
+                mut _sh_ty2 = _shp_ft.args.get(0).read().name
+                mut _sh_acc2 = "((" + _sh_ty2 + "*)(" + obj_s + "->data))->" + p
+                if not raw_niche and self._is_niche_opt_field(_sh_ty2, p0):
+                    mut _sn2 = "_np" + self.next_temp()
+                    return "({ void* " + _sn2 + " = " + _sh_acc2 + "; ((Option){.tag = " + _sn2 + " ? Option_Some : Option_None, .data.Some.val = " + _sn2 + "}); })"
+                return _sh_acc2
         if self.enums.contains(t_n):
             if obj_s == t_n: return t_n + "_make_" + p + "()"
             return obj_s + ".data." + p
@@ -9344,6 +9430,9 @@ pub class CGenerator:
             if obj_s == "self" and self.cur_self_is_ptr:
                 return obj_s + "->" + p
             return obj_s + "." + p
+        if not raw_niche and self._is_niche_opt_field(t_n, p0):
+            mut _np_v = "_np" + self.next_temp()
+            return "({ void* " + _np_v + " = " + obj_s + "->" + p + "; ((Option){.tag = " + _np_v + " ? Option_Some : Option_None, .data.Some.val = " + _np_v + "}); })"
         return obj_s + "->" + p
 
     pub def _is_fresh_list_expr(self, e: Pointer[HirExpr]) -> bool:
@@ -17033,6 +17122,15 @@ pub class CGenerator:
                     mut _of_tn = self.resolve_generic_tyname(hir_expr_type(t).args.get(0).read().name)
                     mut _of_new = "_optnew" + self.next_temp()
                     mut _of_old = "_optold" + self.next_temp()
+                    if self._is_niche_opt_prop(t):
+                        mut _of_f = self._gen_niche_opt_lvalue(t)
+                        self.w(pad + "void* " + _of_new + " = ({ Option _ov" + _of_new + " = " + _assign_rhs + "; _ov" + _of_new + ".tag == Option_Some ? _ov" + _of_new + ".data.Some.val : NULL; });\n")
+                        if not self._is_fresh_some(v):
+                            self.w(pad + "if (" + _of_new + ") _tr_obj_retain(" + _of_new + ");\n")
+                        self.w(pad + "void* " + _of_old + " = " + _of_f + ";\n")
+                        self.w(pad + _of_f + " = " + _of_new + ";\n")
+                        self.w(pad + "if (" + _of_old + ") _tr_obj_release(" + _of_old + ", " + self.obj_drop_fn(_of_tn) + ");\n")
+                        return
                     mut _of_f = self.gen_expr(t)
                     self.w(pad + "Option " + _of_new + " = " + _assign_rhs + ";\n")
                     if not self._is_fresh_some(v):
