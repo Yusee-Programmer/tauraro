@@ -16,3 +16,16 @@ open Tauraro
 #print axioms bcProg_wt
 #print axioms rxF_ok
 #print axioms rxProg_wt
+#print axioms checkWTL_sound
+#print axioms checkFnOK_sound
+#print axioms checkFns_sound
+#print axioms checkProg_sound
+#print axioms checkProgEmpty_sound
+#print axioms validated_no_memory_error
+#print axioms validated_rc_invariant
+#print axioms validated_leak_only_cycles
+#print axioms validated_no_leak_store_free
+#print axioms validated_elision_sound
+#print axioms exProg_validated
+#print axioms bcProg_validated
+#print axioms rxProg_validated

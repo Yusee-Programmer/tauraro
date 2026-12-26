@@ -10,6 +10,7 @@
 -/
 import Tauraro.Elision
 import Tauraro.Leak
+import Tauraro.Validate
 
 namespace Tauraro
 
@@ -388,5 +389,43 @@ example (n : Nat) : stepN rxF 6 n (Conf.init rxProg) ≠ Conf.err :=
 
 example (n : Nat) : stepN noFns 6 n (Conf.init bcProg) ≠ Conf.err :=
   no_memory_error (noFns_ok 6) bcProg_wt n
+
+
+
+/-! ## Translation-validation checks (12_formal_core.md §8 A1) -/
+
+/-- Finite function lists corresponding to `exF` and `rxF`. -/
+def exFnList : FnList := [(0, pickFn)]
+def rxFnList : FnList := [(0, failFn), (1, midFn)]
+
+macro "valnorm" : tactic => `(tactic| (
+  simp only [checkProgEmpty, checkProg, checkFns, checkFnOK, checkWTL, listFuel, checkWTLF,
+    findLoopInv, exFnList, rxFnList, exProg, pickFn, bcProg, rxProg, failFn, midFn,
+    uafProg, dfProg, aliasProg, takeFn, flagBad, leakBrk,
+    FnList.toTab, dEmpty, dParamCtx, dParamCtxAux, modeTy, dGet, dSet, dClr, dAfterArgs,
+    dArgsOK, noBorB, noLocalBorB, usableB, subB, subTyB, mayOKB, joinCtx, joinTy,
+    checkDropfTy, checkAllNotPar, noLend, Stmt.isLend, movArgs,
+    List.range, List.range.loop, List.all, List.zip, List.zipWith, List.replicate,
+    List.map, List.contains, List.getD, List.set, List.isEmpty]
+  try rfl
+  try decide))
+
+theorem exProg_validated : checkProgEmpty exFnList 6 exProg = true := by valnorm
+theorem bcProg_validated : checkProgEmpty [] 6 bcProg = true := by valnorm
+theorem rxProg_validated : checkProgEmpty rxFnList 6 rxProg = true := by valnorm
+
+-- Ill-typed programs are rejected by the executable validator.
+example : checkProg [] 6 uafProg = none := by valnorm
+example : checkProg [] 6 dfProg = none := by valnorm
+example : checkProg [(1, takeFn)] 6 aliasProg = none := by valnorm
+example : checkProg [] 6 flagBad = none := by valnorm
+example : checkProgEmpty [] 6 leakBrk = false := by valnorm
+
+-- Safety follows immediately from validator acceptance, without manual typing proofs.
+example (n : Nat) : stepN exFnList.toTab 6 n (Conf.init exProg) ≠ Conf.err :=
+  no_memory_error (checkProgEmpty_sound exProg_validated).1 (checkProgEmpty_sound exProg_validated).2 n
+
+example (n : Nat) : stepN rxFnList.toTab 6 n (Conf.init rxProg) ≠ Conf.err :=
+  no_memory_error (checkProgEmpty_sound rxProg_validated).1 (checkProgEmpty_sound rxProg_validated).2 n
 
 end Tauraro

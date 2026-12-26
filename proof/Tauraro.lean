@@ -8,3 +8,4 @@ import Tauraro.Elision
 import Tauraro.Leak
 import Tauraro.Cycle
 import Tauraro.Examples
+import Tauraro.Validate

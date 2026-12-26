@@ -11,6 +11,9 @@ there is no deprecation period.
 
 ## [Unreleased]
 
+### Added
+- `proof/Tauraro/Validate.lean`: decidable, machine-checked translation validator for the Lean 4.15.0 memory-safety core (`checkWTL`, `checkFnOK`, `checkFns`, `checkProg`, `checkProgEmpty`) with `joinCtx` LUB joins and bounded fixed-point loop-invariant synthesis (`findLoopInv`) re-checked against typing side conditions. Proved sound with zero `sorry`/axioms beyond Lean core (`checkWTL_sound`, `checkProg_sound`, `validated_no_memory_error`, `validated_rc_invariant`, `validated_leak_only_cycles`, `validated_no_leak_store_free`, `validated_elision_sound`), and verified against `exProg`, `bcProg`, `rxProg` plus five ill-typed rejections (`uafProg`, `dfProg`, `aliasProg`, `flagBad`, `leakBrk`).
+
 ### Performance
 - OC-MIR Stage 7D (memory reuse): small allocations (object shells, `str` data/refcount blocks, runtime buffers) go through a thread-local size-class reuse cache, and requests up to 1 KiB use malloc + memset instead of calloc (glibc's calloc never takes its tcache fast path). Callgrind instruction counts: object churn -75%, list push/pop of objects -51%, string building -39%; the self-hosted compiler's own `--emit c` of src/main.tr takes about 22% less CPU. Linux/glibc executables only; off under ASan / `--debug`, the UB oracle, shared libraries, overridden allocators, freestanding tiers and `-DTAURARO_NO_FREELIST`. Benchmarks with Rust counterparts in `benchmarks/memreuse/`.
 

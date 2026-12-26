@@ -242,8 +242,14 @@ retain THM-1..THM-4). `UnsafeSendable` likewise discharges `[T-*]` by assertion.
 ## 8. Outside the core / assumed
 
 * **A1 — Codegen fidelity.** The C/LLVM emitted by `src/codegen/*` realises §2 (every
-  retain/release/drop-flag guard placed as the rules say). This is the largest
-  unproven link; it is tested (corpus, ASan, leak gate), not verified.
+  retain/release/drop-flag guard placed as the rules say). `proof/Tauraro/Validate.lean`
+  now provides a decidable, machine-checked translation validator (`checkWTL`,
+  `checkFnOK`, `checkFns`, `checkProg`, `checkProgEmpty`) over the core calculus's
+  `Stmt`/`FnTab` representation, with soundness theorems linking validator acceptance
+  directly to `no_memory_error`, `rc_invariant`, `leak_only_cycles`,
+  `no_leak_store_free`, and `elision_sound`. Importing live `tauraroc` MIR into
+  this validator and checking emitted C/LLVM remain open; the compiler link is still
+  tested (corpus, ASan, leak gate), not end-to-end verified.
 * **A2 — Backend compilers and linker.** `cc`/`clang`/LLVM are trusted to compile the
   emitted code without introducing UB-dependent miscompilation. The C output is
   intended to be UB-free for safe programs, but is not machine-checked to be.
@@ -285,8 +291,9 @@ borrow), which is why those rules appear in §3.2. It is *not* cross-checked aga
 
 Mechanized so far (roadmap 5.3): the first-order core above, in `proof/` (Lean 4), including
 calls, return cleanup chains, `break`/`continue`/`raise`/`?` exits, drop flags and the INV-2′
-cycle lemma. Future work, in order of value: translation validation (check the compiler's
-refcount-annotated MIR against a decidable version of the typing judgment),
-`try`/`except`/`finally` handlers, `mut ref` borrows and the
+cycle lemma. A decidable translation validator for the core calculus's `Stmt`/`FnTab`
+representation is now mechanized in `proof/Tauraro/Validate.lean` (see §8 A1).
+Future work, in order of value: exporting `tauraroc`'s live refcount-annotated MIR into
+that validator, `try`/`except`/`finally` handlers, `mut ref` borrows and the
 region/outlives core, collections with recursive drop glue, threads; and
 differential-testing the model against `tauraroc` on the reject/accept corpora.
