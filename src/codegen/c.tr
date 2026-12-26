@@ -10308,6 +10308,17 @@ pub class CGenerator:
                 self.wrap_obj_drops.push("@coll" + self.coll_desc(hir_expr_type(a)))
                 a_s = cotmp
                 did_hoist = true
+            elif my_fn != "" and (self.borrow_param.contains(my_fn + "#" + i.to_str()) or self.borrow_param.contains("@keepopt:" + my_fn + "#" + i.to_str())) and hir_expr_type(a).name == "Option" and hir_expr_type(a).args.len == 1 and self._is_fresh_some(a):
+                # A fresh Some(mk()) handed to a parameter the callee only borrows, or only stores into
+                # a retaining Option[HeapClass] field (@keepopt:): release the payload after the call.
+                mut _opt_in = self.resolve_generic_tyname(hir_expr_type(a).args.get(0).read().name)
+                if self.is_heap_class_tn(_opt_in) and not self.has_method(_opt_in, "free") and not self.interfaces.contains(_opt_in):
+                    mut ootmp = "_aoo" + self.next_temp()
+                    self.wrap_temp_decls.push("Option " + ootmp + " = (" + a_s + ")")
+                    self.wrap_obj_names.push(ootmp)
+                    self.wrap_obj_drops.push("@raw:if (" + ootmp + ".tag == Option_Some && " + ootmp + ".data.Some.val) _tr_obj_release(" + ootmp + ".data.Some.val, " + self.obj_drop_fn(_opt_in) + ");")
+                    a_s = ootmp
+                    did_hoist = true
             elif my_fn != "" and self.borrow_param.contains(my_fn + "#" + i.to_str()) and hir_expr_type(a).name == "Result" and hir_expr_type(a).args.len == 2 and self._fresh_throws_result(a):
                 # A fresh Result (a `throws` call's) handed to a parameter the callee only borrows (`ok(f()?)`-style
                 # helpers that return `r.ok` retained): release its payload after the statement.

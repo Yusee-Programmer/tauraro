@@ -1,0 +1,50 @@
+# Passing a fresh Some(mk()) to a borrowing function or to a method that only stores
+# it in an Option[HeapClass] field (@keepopt:) leaked the payload because the field
+# store retains Option[HeapClass] (5b42e55f) while the caller never released it.
+class P:
+    pub name: str
+
+class H[T]:
+    pub val: T
+
+extend H[T]:
+    pub def init() -> H[T]:
+        return H[T]()
+    pub def put(self, v: T):
+        self.val = v
+
+def mk(s: str) -> P:
+    mut p: P = P()
+    p.name = s
+    return p
+
+def take_opt(o: Option[P]):
+    assert o.is_some()
+
+def take_opt_local():
+    mut p: P = mk("loc-" + 1.to_str())
+    take_opt(Some(p))
+    assert p.name == "loc-1"
+
+def take_opt_fresh():
+    take_opt(Some(mk("fr-" + 2.to_str())))
+
+def put_fresh():
+    mut h = H[Option[P]].init()
+    h.put(Some(mk("a-" + 3.to_str())))
+    h.put(Some(mk("b-" + 4.to_str())))
+    assert h.val.unwrap().name == "b-4"
+
+def put_local():
+    mut p: P = mk("c-" + 5.to_str())
+    mut h = H[Option[P]].init()
+    h.put(Some(p))
+    assert p.name == "c-5"
+    assert h.val.unwrap().name == "c-5"
+
+def main():
+    take_opt_local()
+    take_opt_fresh()
+    put_fresh()
+    put_local()
+    print("ok")

@@ -9018,8 +9018,19 @@ extend Sema:
                     mut kpj = 1
                     while kpj < km.params.len:
                         if self._retain_only_def_param(km, kpj): hp.borrow_params.push("@keep:" + kc.name + "." + km.name + "#" + (kpj - 1).to_str())
+                        if self._retain_only_opt_param(kc, km, kpj): hp.borrow_params.push("@keepopt:" + kc.name + "." + km.name + "#" + (kpj - 1).to_str())
                         kpj = kpj + 1
                 kmi = kmi + 1
+            # Also scan extend C: methods (lowered into hp.functions with class_name == kc.name).
+            mut kfi = 0
+            while not ksub and kfi < hp.functions.len:
+                mut kf = hp.functions.get(kfi)
+                if kf.class_name == kc.name and not kf.is_async and not kf.is_extern and kf.decorators.len == 0 and kf.params.len > 1 and kf.params.get(0).name == "self":
+                    mut kfpj = 1
+                    while kfpj < kf.params.len:
+                        if self._retain_only_opt_param(kc, kf, kfpj): hp.borrow_params.push("@keepopt:" + kc.name + "." + kf.name + "#" + (kfpj - 1).to_str())
+                        kfpj = kfpj + 1
+                kfi = kfi + 1
             kci = kci + 1
 
     # A `def` parameter whose only use is `self.<field>.append(p)` on a `List[def]` field: the list
@@ -9050,6 +9061,46 @@ extend Sema:
                         match recv.read():
                             case HirExpr.EPropAccess(o, _, _): return self._pc_is_ident(o, "self")
                             case _: return false
+                    case _: return false
+            case _: return false
+
+    # An Option[P] or generic type-parameter argument whose only use in a method body is
+    # self.<field> = p into a matching non-borrow field: the field store retains Option[HeapClass],
+    # so a fresh Some(mk()) handed by the caller can be released after the call.
+    pub def _retain_only_opt_param(self, c: HirClass, f: HirFunction, pi: int) -> bool:
+        mut pty = f.params.get(pi).ty
+        mut is_tparam = false
+        mut gi = 0
+        while gi < c.generics.len:
+            if c.generics.get(gi) == pty.name: is_tparam = true
+            gi = gi + 1
+        if pty.name != "Option" and not is_tparam: return false
+        mut pn = f.params.get(pi).name
+        mut stores = 0
+        mut i = 0
+        while i < f.body.stmts.len:
+            mut st = f.body.stmts.get(i)
+            if self._om_stmt_mentions(st, pn):
+                if not self._is_self_opt_field_store(c, st, pn, pty.name): return false
+                stores = stores + 1
+            i = i + 1
+        return stores > 0
+
+    pub def _is_self_opt_field_store(self, c: HirClass, st: Pointer[HirStmt], pn: str, pty_name: str) -> bool:
+        match st.read():
+            case HirStmt.SAssign(tgt, val):
+                if not self._pc_is_ident(val, pn): return false
+                match tgt.read():
+                    case HirExpr.EPropAccess(o, fn, _):
+                        if not self._pc_is_ident(o, "self"): return false
+                        mut fi = 0
+                        while fi < c.fields.len:
+                            mut fld = c.fields.get(fi)
+                            if fld.name == fn:
+                                if fld.ty as usize == 0 as usize or fld.ty.is_borrow: return false
+                                return fld.ty.name == pty_name
+                            fi = fi + 1
+                        return false
                     case _: return false
             case _: return false
 
