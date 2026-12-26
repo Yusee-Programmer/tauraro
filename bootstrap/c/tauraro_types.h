@@ -6156,6 +6156,8 @@ __attribute__((hot)) void Sema_strip_freed_arg_drops(Sema* self, HirProgram* hp)
 __attribute__((hot)) void Sema_compute_param_ownership(Sema* self, HirProgram* hp);
 __attribute__((hot)) bool Sema__retain_only_def_param(Sema* self, HirFunction* f, long long pi);
 __attribute__((hot)) bool Sema__is_self_fnlist_append(Sema* self, HirStmt* st, TrStr pn);
+__attribute__((hot)) bool Sema__retain_only_opt_param(Sema* self, HirClass* c, HirFunction* f, long long pi);
+__attribute__((hot)) bool Sema__is_self_opt_field_store(Sema* self, HirClass* c, HirStmt* st, TrStr pn, TrStr pty_name);
 __attribute__((hot)) void Sema__pc_fixpoint(Sema* self, HirProgram* hp);
 __attribute__((hot)) bool Sema__is_pure_scalar(Sema* self, TrStr tn);
 __attribute__((hot)) bool Sema__pc_owns_return(Sema* self, HirExpr* e);
@@ -7307,6 +7309,7 @@ __attribute__((hot)) bool CGenerator_p_has_undropped(CGenerator* self);
 __attribute__((hot)) void CGenerator_p_emit_unwind_drops(CGenerator* self, TrStr pad);
 __attribute__((hot)) bool CGenerator__p_is_scalar_c_ret(CGenerator* self);
 __attribute__((hot)) bool CGenerator__only_lookup_key(CGenerator* self, HirExpr* e, TrStr nm);
+__attribute__((hot)) bool CGenerator__p_safe_ret_value_type(CGenerator* self, TrStr tn, long long depth);
 __attribute__((hot)) bool CGenerator__p_expr_moves_name(CGenerator* self, HirExpr* e, TrStr nm);
 __attribute__((hot)) bool CGenerator__p_ok_result_is_scalar(CGenerator* self, HirExpr* e);
 __attribute__((hot)) void CGenerator_p_emit_raise_with_drops(CGenerator* self, TrStr pad, HirExpr* e, TrStr result_c);
