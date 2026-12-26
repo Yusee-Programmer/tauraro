@@ -1106,6 +1106,8 @@ _TR_XLINK void _tr_free(void* p) {
  * symbols for the NATIVE/LLVM backend (native_abi.c #defines _TR_EXPORT_RT) so those std
  * collections link. */
 _TR_XLINK void _tr_c_free(void* ptr) { _tr_free(ptr); }
+/* See std.collections.btree: the C backend replaces the call with the typed release. */
+_TR_XLINK void _tr_release_ref(void* ptr) { (void)ptr; }
 
 #ifndef TAURARO_KERNEL
 static inline void _tr_print(char* s) { printf("%s\n", s); }

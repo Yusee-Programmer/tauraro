@@ -5626,6 +5626,8 @@ __attribute__((hot)) TrStr set_str(List_TrStr* v);
 __attribute__((hot)) TrStr term_str(MirTerm* t);
 __attribute__((hot)) TrStr stmt_str(MirStmt* s);
 __attribute__((malloc,returns_nonnull,hot)) MirSummary* MirSummary_init();
+__attribute__((hot)) bool _mir_is_value_elem_read(HirExpr* e, TrStr nm);
+__attribute__((hot)) bool _mir_only_value_reads(HirExpr* e, TrStr nm);
 __attribute__((hot)) bool _mir_expr_consumes_name(HirExpr* e, TrStr nm, TrMap* consumes);
 __attribute__((hot)) bool _mir_fn_consumes_param(MirFunction* f, TrStr pname, TrMap* consumes);
 __attribute__((hot)) bool _mir_ret_expr_owned(HirExpr* e, TrMap* returns_owned);
@@ -6202,6 +6204,7 @@ __attribute__((hot)) bool Sema__throws_instance_method(Sema* self, TrStr cn, TrS
 __attribute__((hot)) bool Sema__res_fresh_throws_call(Sema* self, HirExpr* val);
 __attribute__((hot)) bool Sema__ret_call_borrows(Sema* self, HirExpr* rv, TrStr nm);
 __attribute__((hot)) bool Sema__ret_call_borrows_in_mode(Sema* self, HirExpr* rv, TrStr nm);
+__attribute__((hot)) bool Sema__ret_call_float_reads(Sema* self, HirExpr* rv, TrStr nm);
 __attribute__((hot)) bool Sema__ret_call_result_payload(Sema* self, HirExpr* rv, TrStr nm);
 __attribute__((hot)) void Sema_rebind_result_locals(Sema* self, HirProgram* hp);
 __attribute__((hot)) void Sema__rrl_fn(Sema* self, HirBlock* body);
@@ -6241,6 +6244,7 @@ __attribute__((hot)) bool Sema__coll_data_cast(Sema* self, HirExpr* e, TrStr pna
 __attribute__((hot)) bool Sema__ptr_ffi_only(Sema* self, TrStr nm, HirBlock* b, long long from_i);
 __attribute__((hot)) bool Sema__ptr_ffi_expr(Sema* self, HirExpr* e, TrStr nm);
 __attribute__((hot)) bool Sema__param_consumed_in_stmt(Sema* self, TrStr pname, HirStmt* sp);
+__attribute__((hot)) bool Sema__pc_scalar_list_clone(Sema* self, HirExpr* val, TrStr pname);
 __attribute__((hot)) bool Sema__pc_owned_call_result(Sema* self, HirExpr* val);
 __attribute__((hot)) bool Sema__param_consumed_in_expr(Sema* self, TrStr pname, HirExpr* ep);
 __attribute__((hot)) bool Sema__ret_fresh_value_call_borrows(Sema* self, HirExpr* rv, TrStr pname);
@@ -7443,6 +7447,8 @@ __attribute__((hot)) bool CGenerator__coll_expr_fresh(CGenerator* self, HirExpr*
 __attribute__((hot)) bool CGenerator__c_ty_is_coll(CGenerator* self, TrStr c);
 __attribute__((hot)) bool CGenerator__expr_is_coll_val(CGenerator* self, HirExpr* e);
 __attribute__((hot)) TrStr CGenerator__coll_elem_val(CGenerator* self, HirExpr* e, TrStr s);
+__attribute__((hot)) bool CGenerator__gen_coll_field(CGenerator* self, HirExpr* t);
+__attribute__((hot)) bool CGenerator__release_ref_args_owned(CGenerator* self, TrStr cn);
 __attribute__((hot)) TrStr CGenerator_coll_store_val(CGenerator* self, HirExpr* e, TrStr s);
 __attribute__((hot)) bool CGenerator__is_real_generic_class_by_arity(CGenerator* self, TrStr n, long long arg_count);
 __attribute__((hot)) TrStr CGenerator__list_clone_elem_suffix(CGenerator* self, AstType* ty);
@@ -7567,6 +7573,7 @@ __attribute__((hot)) TrStr CGenerator_gen_args_strify(CGenerator* self, List_ptr
 __attribute__((hot)) TrStr CGenerator__resolve_alias_tr(CGenerator* self, TrStr name);
 __attribute__((hot)) TrStr CGenerator_gen_iface_wrapped_args(CGenerator* self, List_ptr* params, List_ptr* args);
 __attribute__((hot)) HirExpr* CGenerator_order_operand(CGenerator* self, HirExpr* a, bool own_fresh);
+__attribute__((hot)) bool CGenerator__is_try_fresh_obj(CGenerator* self, HirExpr* e);
 __attribute__((hot)) bool CGenerator__fresh_str_recv(CGenerator* self, HirExpr* obj);
 __attribute__((hot)) bool CGenerator__result_independent_of_recv(CGenerator* self, AstType* t);
 __attribute__((hot)) TrStr CGenerator_gen_method_call(CGenerator* self, HirExpr* obj_in, TrStr method, List_ptr* args_in, AstType* call_ty);
