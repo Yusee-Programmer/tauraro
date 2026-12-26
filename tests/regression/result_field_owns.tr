@@ -1,0 +1,133 @@
+# Result[T, E] fields in plain (and generic) classes co-own their Ok/Err payloads:
+# - _trdrop_<Class> releases owned Ok/Err payloads (including boxed str Err payloads).
+# - Field stores retain/copy non-fresh Result sources (locals, params, other fields),
+#   move fresh Ok(..)/Err(..) / throws results, and release the overwritten field value.
+# - Returning a borrowed Result (self.val, h.val, param, or a local bound from one)
+#   retains/copies its payload (including allocating a fresh TrStr* box for str).
+# - Binding a local from a borrowed Result field does not register an Err str-box free.
+class P:
+    pub name: str
+
+class H:
+    pub val: Result[P, str]
+
+extend H:
+    pub def init_from(v: Result[P, str]) -> H:
+        mut h: H = H()
+        h.val = v
+        return h
+    pub def get(self) -> Result[P, str]:
+        return self.val
+    pub def get_via_local(self) -> Result[P, str]:
+        mut r = self.val
+        return r
+
+class HR:
+    pub val: Result[str, P]
+
+extend HR:
+    pub def get(self) -> Result[str, P]:
+        return self.val
+
+class Pair[T]:
+    pub val: Result[T, str]
+
+extend Pair[T]:
+    pub def get(self) -> Result[T, str]:
+        return self.val
+
+def mk(s: str) -> P:
+    mut p: P = P()
+    p.name = s
+    return p
+
+def mk_err(i: int) -> str:
+    return "err-" + i.to_str() + "-msg"
+
+def make_h_ok(s: str) -> H:
+    mut h: H = H()
+    mut o: Result[P, str] = Ok(mk(s))
+    h.val = o
+    return h
+
+def make_h_err(i: int) -> H:
+    mut h: H = H()
+    mut e: Result[P, str] = Err(mk_err(i))
+    h.val = e
+    return h
+
+def run():
+    # (a) getter in a loop + unwrap
+    mut o0: Result[P, str] = Ok(mk("a" + 1.to_str()))
+    mut h: H = H.init_from(o0)
+    for i in range(4):
+        mut r: Result[P, str] = h.get()
+        print(r.is_ok())
+        mut r2: Result[P, str] = h.get_via_local()
+        print(r2.is_ok())
+    mut v: P = h.val.unwrap()
+    print(v.name)
+
+    # (b) field store from local Result outlives local
+    mut hb: H = make_h_ok("b" + 2.to_str())
+    print(hb.val.unwrap().name)
+
+    # (c) Err(dynamic_str) store, getter loop, borrow local, copy field, overwrite, drop
+    mut he: H = make_h_err(9)
+    for i in range(4):
+        mut re: Result[P, str] = he.get()
+        print(re.unwrap_err())
+        mut re2: Result[P, str] = he.get_via_local()
+        print(re2.unwrap_err())
+    mut he_borrow: Result[P, str] = he.val
+    print(he_borrow.unwrap_err())
+    mut he_borrow2 = he.val
+    print(he_borrow2.unwrap_err())
+
+    # self-assignment (Ok and Err)
+    h.val = h.val
+    print(h.val.unwrap().name)
+    he.val = he.val
+    print(he.val.unwrap_err())
+
+    # overwrites: Ok->Err, Err->Ok, Err->Err, local Ok(p), local Err(s)
+    h.val = Err(mk_err(11))
+    print(h.val.unwrap_err())
+    h.val = Ok(mk("c" + 3.to_str()))
+    print(h.val.unwrap().name)
+    mut local_p: P = mk("lp" + 4.to_str())
+    h.val = Ok(local_p)
+    print(h.val.unwrap().name + local_p.name)
+    mut local_s: str = mk_err(22)
+    he.val = Err(local_s)
+    print(he.val.unwrap_err() + local_s)
+
+    # copy between fields
+    he.val = h.val
+    print(he.val.unwrap().name)
+    print(h.val.unwrap().name)
+
+    # reversed Result[str, P]
+    mut hr: HR = HR()
+    mut ok_s: str = mk_err(77)
+    hr.val = Result.Ok(ok_s)
+    mut rhr1: Result[str, P] = hr.get()
+    print(rhr1.unwrap())
+    mut p_err: P = mk("pe" + 8.to_str())
+    hr.val = Result.Err(p_err)
+    mut rhr2: Result[str, P] = hr.get()
+    print(rhr2.unwrap_err().name + p_err.name)
+
+    # generic class with Result[T, str] field
+    mut gp: Pair[P] = Pair[P]()
+    mut po: Result[P, str] = Ok(mk("gp" + 9.to_str()))
+    gp.val = po
+    mut gpr: Result[P, str] = gp.get()
+    print(gpr.unwrap().name)
+    gp.val = Err(mk_err(88))
+    mut gpr2: Result[P, str] = gp.get()
+    print(gpr2.unwrap_err())
+
+def main():
+    run()
+    run()
