@@ -963,7 +963,19 @@ static inline void* _tr_fl_get(size_t n) {
     if (p) { f->head[c] = *(void**)p; f->n[c]--; f->total -= ((size_t)c << 4); }
     return p;
 }
+static inline int _tr_fl_put_sz(void* p, size_t n) {
+    if (n > _TR_FL_MAXREQ) return 0;
+    unsigned c = _tr_fl_req_cls(n);
+    if (c >= _TR_FL_NCLS) return 0;
+    _TrFl* f = &_tr_fl_tls;
+    if (__builtin_expect(f->state != 1, 0) && !_tr_fl_start(f)) return 0;
+    size_t csz = (size_t)c << 4;
+    if (f->n[c] * csz >= _TR_FL_BUDGET || f->total + csz > _TR_FL_TOTAL_BUDGET) return 0;
+    *(void**)p = f->head[c]; f->head[c] = p; f->n[c]++; f->total += csz;
+    return 1;
+}
 static inline void _tr_rz_free(void* p) { if (!_tr_fl_put(p)) free(p); }
+static inline void _tr_rz_free_sz(void* p, size_t n) { if (!_tr_fl_put_sz(p, n)) free(p); }
 /* calloc(1, n) semantics. Small requests skip calloc (no tcache) for malloc + memset. */
 static inline void* _tr_rz_zalloc(size_t n) {
     void* p = _tr_fl_get(n);
@@ -978,6 +990,7 @@ static inline void* _tr_rz_alloc(size_t n) {
 }
 #else
 #  define _tr_rz_free(p)    TAURARO_FREE(p)
+#  define _tr_rz_free_sz(p, n) TAURARO_FREE(p)
 #  define _tr_rz_zalloc(n)  TAURARO_CALLOC(1, (n))
 #  define _tr_rz_alloc(n)   TAURARO_ALLOC(n)
 #endif
@@ -1609,11 +1622,15 @@ static inline TrStr _tr_str_lit_passthrough(TrStr s) { return s; }
  * call (concat/repeat/join/etc.) but keep `.data` independently valid. */
 static inline TrStr _tr_str_new(size_t len) {
     TrStr t;
-    t.data = (char*)_tr_checked_alloc(len + 1);
-    t.data[len] = '\0';
+    char* d = (char*)_tr_rz_alloc(len + 1);
+    if (__builtin_expect(!d, 0)) _TR_OOM_ABORT();
+    d[len] = '\0';
+    t.data = d;
     t.len = len;
-    t.rc = (long*)_tr_checked_alloc(sizeof(long));
-    *t.rc = 1;
+    long* r = (long*)_tr_rz_alloc(sizeof(long));
+    if (__builtin_expect(!r, 0)) _TR_OOM_ABORT();
+    *r = 1;
+    t.rc = r;
     _TR_MEMCOUNT_STR_INC();
     return t;
 }
@@ -1627,8 +1644,8 @@ static inline void _tr_str_release(TrStr s) {
     if (s.rc) {
         if (_TR_RC_DEC1((size_t*)s.rc) == 0) {
             _TR_MEMCOUNT_STR_DEC();
-            _tr_free(s.data);
-            _tr_free((void*)s.rc);
+            _tr_rz_free_sz(s.data, s.len + 1);
+            _tr_rz_free_sz((void*)s.rc, sizeof(long));
         }
     }
 }
@@ -8239,7 +8256,55 @@ static inline char* _tr__trstr_s(TrStr x)            { return x.data; }
     TrStr:              _tr__trstr_s,\
     default:            _tr__ptr_s  \
 )(x)
-static long long _tr_str_to_int(const char* s) { return s ? strtoll(s,NULL,10) : 0LL; }
+static inline __attribute__((always_inline)) long long _tr_str_to_intv(TrStr s) {
+    if (__builtin_expect(!s.data || s.len == 0, 0)) return 0LL;
+    const unsigned char* p = (const unsigned char*)s.data;
+    const unsigned char* end = p + s.len;
+    while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+    if (__builtin_expect(p >= end, 0)) return 0LL;
+    int neg = 0;
+    if (*p == '-') { neg = 1; p++; } else if (*p == '+') { p++; }
+    if (__builtin_expect(p < end, 1)) {
+        unsigned char d = (unsigned char)(*p - '0');
+        if (__builtin_expect(d <= 9, 1)) {
+            uint64_t val = d; p++;
+            int digits = 1;
+            while (p < end && (d = (unsigned char)(*p - '0')) <= 9) {
+                if (__builtin_expect(++digits > 18, 0)) {
+                    char tmp[64]; size_t n = s.len < 63 ? s.len : 63;
+                    memcpy(tmp, s.data, n); tmp[n] = '\0';
+                    return strtoll(tmp, NULL, 10);
+                }
+                val = val * 10ULL + d; p++;
+            }
+            return neg ? -(long long)val : (long long)val;
+        }
+    }
+    char tmp[64]; size_t n = s.len < 63 ? s.len : 63;
+    memcpy(tmp, s.data, n); tmp[n] = '\0';
+    return strtoll(tmp, NULL, 10);
+}
+static inline long long _tr_str_to_int(const char* s) {
+    if (__builtin_expect(!s, 0)) return 0LL;
+    const unsigned char* p = (const unsigned char*)s;
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+    int neg = 0;
+    if (*p == '-') { neg = 1; p++; }
+    else if (*p == '+') { p++; }
+    unsigned char d = (unsigned char)(*p - '0');
+    if (__builtin_expect(d <= 9, 1)) {
+        uint64_t val = d;
+        p++;
+        int digits = 1;
+        while ((d = (unsigned char)(*p - '0')) <= 9) {
+            if (__builtin_expect(++digits > 18, 0)) return strtoll(s, NULL, 10);
+            val = val * 10ULL + d;
+            p++;
+        }
+        return neg ? -(long long)val : (long long)val;
+    }
+    return strtoll(s, NULL, 10);
+}
 static double    _tr_str_to_float(const char* s){ return s ? strtod(s,NULL) : 0.0; }
 _TR_XLINK long long _tr_strlen(char* s)     { return s ? (long long)strlen(s) : 0LL; }
 /* TrStr-taking variant of the above, for str METHOD dispatch (`s.len()`)
@@ -9994,14 +10059,54 @@ static inline List_TrStr* _tr_str_words(const char* s) { return _tr_str_split(s,
 static inline List_TrStr* _tr_str_splitv(TrStr s, TrStr sep) {
     List_TrStr* l = List_TrStr_new();
     if (!s.data || !sep.data || sep.len == 0) return l;
-    size_t sl = s.len, sepl = sep.len, i = 0;
+    size_t sl = s.len, sepl = sep.len;
+    const char* sd = s.data;
+    if (__builtin_expect(sepl == 1, 1)) {
+        char d0 = sep.data[0];
+        const char* p = sd;
+        const char* end = sd + sl;
+        if (sl <= 128) {
+            while (p < end) {
+                while (p < end && *p == d0) p++;
+                if (p >= end) break;
+                const char* st = p;
+                while (p < end && *p != d0) p++;
+                TrStr tok = _tr_str_new((size_t)(p - st));
+                memcpy(tok.data, st, (size_t)(p - st));
+                if (__builtin_expect(l->len == l->capacity, 0)) {
+                    l->capacity *= 2;
+                    l->data = (TrStr*)realloc(l->data, sizeof(TrStr) * l->capacity);
+                }
+                l->data[l->len++] = tok;
+                if (p < end) p++;
+            }
+            return l;
+        }
+        while (p < end) {
+            while (p < end && *p == d0) p++;
+            if (p >= end) break;
+            const char* hit = (const char*)memchr(p, d0, (size_t)(end - p));
+            const char* tok_end = hit ? hit : end;
+            size_t tlen = (size_t)(tok_end - p);
+            TrStr tok = _tr_str_new(tlen);
+            memcpy(tok.data, p, tlen);
+            if (__builtin_expect(l->len == l->capacity, 0)) {
+                l->capacity *= 2;
+                l->data = (TrStr*)realloc(l->data, sizeof(TrStr) * l->capacity);
+            }
+            l->data[l->len++] = tok;
+            p = hit ? hit + 1 : end;
+        }
+        return l;
+    }
+    size_t i = 0;
     while (i < sl) {
-        while (i < sl && memchr(sep.data, s.data[i], sepl)) i++;
+        while (i < sl && memchr(sep.data, sd[i], sepl)) i++;
         if (i >= sl) break;
         size_t start = i;
-        while (i < sl && !memchr(sep.data, s.data[i], sepl)) i++;
+        while (i < sl && !memchr(sep.data, sd[i], sepl)) i++;
         TrStr tok = _tr_str_new(i - start);
-        memcpy(tok.data, s.data + start, i - start);
+        memcpy(tok.data, sd + start, i - start);
         List_TrStr_append_owned(l, tok);
     }
     return l;
@@ -10009,6 +10114,65 @@ static inline List_TrStr* _tr_str_splitv(TrStr s, TrStr sep) {
 /* s.split_exact(sep): Python's str.split(sep) -- `sep` is matched as a whole
  * substring and empty parts are kept ("a,,b" -> ["a", "", "b"], "" -> [""]).
  * (split() treats sep as a SET of delimiter bytes and drops empty parts.) */
+static inline void _tr_list_str_free_view(List_TrStr* l) {
+    if (l && _tr_coll_last_ref(&l->__rc)) { _TR_MEMCOUNT_LIST_DEC(); _tr_free(l->data); _tr_free(l); }
+}
+/* Zero-copy borrowed-slice split: tokens point directly into `s.data` with
+ * `rc == NULL`. Emitted by codegen ONLY when `s` is provably unmutated for
+ * the lifetime of the returned list and every use of the list and its elements
+ * is length-aware (never escaped, never passed to a NUL-terminated C API). */
+static inline List_TrStr* _tr_str_splitv_view(TrStr s, TrStr sep) {
+    List_TrStr* l = List_TrStr_new();
+    if (!s.data || !sep.data || sep.len == 0) return l;
+    size_t sl = s.len, sepl = sep.len;
+    const char* sd = s.data;
+    const char* end = sd + sl;
+    if (__builtin_expect(sepl == 1, 1)) {
+        char d0 = sep.data[0];
+        const char* p = sd;
+        if (sl <= 128) {
+            while (p < end) {
+                while (p < end && *p == d0) p++;
+                if (p >= end) break;
+                const char* st = p;
+                while (p < end && *p != d0) p++;
+                if (__builtin_expect(l->len == l->capacity, 0)) {
+                    l->capacity *= 2;
+                    l->data = (TrStr*)realloc(l->data, sizeof(TrStr) * l->capacity);
+                }
+                l->data[l->len++] = (TrStr){ (char*)st, (size_t)(p - st), NULL };
+                if (p < end) p++;
+            }
+            return l;
+        }
+        while (p < end) {
+            while (p < end && *p == d0) p++;
+            if (p >= end) break;
+            const char* hit = (const char*)memchr(p, d0, (size_t)(end - p));
+            const char* te = hit ? hit : end;
+            if (__builtin_expect(l->len == l->capacity, 0)) {
+                l->capacity *= 2;
+                l->data = (TrStr*)realloc(l->data, sizeof(TrStr) * l->capacity);
+            }
+            l->data[l->len++] = (TrStr){ (char*)p, (size_t)(te - p), NULL };
+            p = hit ? hit + 1 : end;
+        }
+        return l;
+    }
+    size_t i = 0;
+    while (i < sl) {
+        while (i < sl && memchr(sep.data, sd[i], sepl)) i++;
+        if (i >= sl) break;
+        size_t start = i;
+        while (i < sl && !memchr(sep.data, sd[i], sepl)) i++;
+        if (__builtin_expect(l->len == l->capacity, 0)) {
+            l->capacity *= 2;
+            l->data = (TrStr*)realloc(l->data, sizeof(TrStr) * l->capacity);
+        }
+        l->data[l->len++] = (TrStr){ (char*)(sd + start), i - start, NULL };
+    }
+    return l;
+}
 static inline List_TrStr* _tr_str_split_exactv(TrStr s, TrStr sep) {
     List_TrStr* l = List_TrStr_new();
     size_t sl = s.data ? s.len : 0, pl = sep.data ? sep.len : 0, i = 0, start = 0;

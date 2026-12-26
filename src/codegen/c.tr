@@ -436,6 +436,7 @@ pub class CGenerator:
     pub perceus_ready:     bool                   # true once perceus_summary is computed
     pub cur_perceus_active: bool                  # true when current fn is switched over to Perceus
     pub cur_perceus_fn:    PerceusFunction        # Perceus IR + drops for current fn
+    pub split_view_vars:   Map[str, bool]         # borrowed zero-copy split() locals in current fn
     pub p_live_names:      Vec[str]               # Perceus-tracked owned locals in current fn
     pub p_live_rels:       Vec[str]               # C release stmt per tracked local
     pub p_live_depths:     Vec[int]               # block nesting depth where declared
@@ -606,6 +607,7 @@ pub class CGenerator:
         g.perceus_ready = false
         g.cur_perceus_active = false
         g.cur_perceus_fn = PerceusFunction()
+        g.split_view_vars = Map[str, bool].init(0)
         g.p_live_names = Vec[str].init(8)
         g.p_live_rels = Vec[str].init(8)
         g.p_live_depths = Vec[int].init(8)
@@ -1148,6 +1150,248 @@ pub class CGenerator:
         else:
             self.w(pad + "if (" + tmp_qr + ".tag == Result_Err) return " + tmp_qr + ";\n")
 
+    pub def _sv_key(self, env: Map[str, str], nm: str) -> str:
+        if env.contains(nm): return env.get(nm)
+        return nm
+
+    pub def _sv_mark_bad(self, e_ptr: Pointer[HirExpr], env: Map[str, str], bad: Map[str, bool], elem_of: Map[str, str], safe_pos: bool):
+        if e_ptr as int == 0: return
+        mut e = e_ptr.read()
+        match e:
+            case HirExpr.EIdent(nm, ty, mv):
+                if not safe_pos: bad.insert(self._sv_key(env, nm), true)
+            case HirExpr.EBinOp(op, l, r, ty):
+                mut sp = op == "==" or op == "!="
+                self._sv_mark_bad(l, env, bad, elem_of, sp)
+                self._sv_mark_bad(r, env, bad, elem_of, sp)
+            case HirExpr.EUnaryOp(op, x, ty):
+                self._sv_mark_bad(x, env, bad, elem_of, false)
+            case HirExpr.ECall(callee, args, ty):
+                mut is_len = false
+                match callee.read():
+                    case HirExpr.EIdent(fnm, fty, fmv):
+                        if fnm == "len" and args.len == 1: is_len = true
+                    case _: is_len = false
+                self._sv_mark_bad(callee, env, bad, elem_of, false)
+                mut ai = 0
+                while ai < args.len:
+                    self._sv_mark_bad(args.get(ai), env, bad, elem_of, is_len)
+                    ai = ai + 1
+            case HirExpr.EMethodCall(obj, method, args, ty):
+                mut sp = false
+                if args.len == 0 and (method == "len" or method == "length" or method == "parse_int"): sp = true
+                if args.len == 1 and (method == "split" or method == "split_to_vec"): sp = true
+                self._sv_mark_bad(obj, env, bad, elem_of, sp)
+                mut ai = 0
+                while ai < args.len:
+                    self._sv_mark_bad(args.get(ai), env, bad, elem_of, false)
+                    ai = ai + 1
+            case HirExpr.EIndex(obj, idx, ty):
+                self._sv_mark_bad(obj, env, bad, elem_of, safe_pos)
+                self._sv_mark_bad(idx, env, bad, elem_of, false)
+            case HirExpr.EPropAccess(obj, prop, ty):
+                self._sv_mark_bad(obj, env, bad, elem_of, false)
+            case HirExpr.ECast(x, tgt):
+                self._sv_mark_bad(x, env, bad, elem_of, false)
+            case HirExpr.EFString(parts, ty):
+                mut pi = 0
+                while pi < parts.len:
+                    mut pt = parts.get(pi)
+                    if pt.is_expr: self._sv_mark_bad(pt.expr, env, bad, elem_of, false)
+                    pi = pi + 1
+            case HirExpr.EIfElse(c, t, el, ty):
+                self._sv_mark_bad(c, env, bad, elem_of, false)
+                self._sv_mark_bad(t, env, bad, elem_of, false)
+                self._sv_mark_bad(el, env, bad, elem_of, false)
+            case HirExpr.EList(items, ty):
+                mut ii = 0
+                while ii < items.len:
+                    self._sv_mark_bad(items.get(ii), env, bad, elem_of, false)
+                    ii = ii + 1
+            case HirExpr.ETuple(items, ty):
+                mut ii = 0
+                while ii < items.len:
+                    self._sv_mark_bad(items.get(ii), env, bad, elem_of, false)
+                    ii = ii + 1
+            case HirExpr.EClosure(ps, rty, cb, ia, caps):
+                mut ci = 0
+                while ci < caps.len:
+                    bad.insert(self._sv_key(env, caps.get(ci).name), true)
+                    ci = ci + 1
+            case _: return
+
+    pub def _sv_clone_env(self, env: Map[str, str]) -> Map[str, str]:
+        mut ne: Map[str, str] = Map[str, str].init(0)
+        mut ks = env.keys()
+        mut i = 0
+        while i < ks.len():
+            mut k = ks[i]
+            ne.insert(k, env.get(k))
+            i = i + 1
+        return ne
+
+    pub def _sv_collect_block(self, b: HirBlock, env: Map[str, str], next_id: Vec[int], key_name: Map[str, str], cand: Map[str, str], elem_of: Map[str, str], bad: Map[str, bool], mutated: Map[str, bool]):
+        mut cur_env = self._sv_clone_env(env)
+        mut i = 0
+        while i < b.stmts.len:
+            mut st = b.stmts.get(i).read()
+            match st:
+                case HirStmt.SLet(nm, own, im, ic, is_sh, ty, val):
+                    mut id = next_id.get(0)
+                    next_id.set(0, id + 1)
+                    mut dk = nm + "@" + str(id)
+                    key_name.insert(dk, nm)
+                    mut handled = false
+                    if val as int != 0:
+                        match val.read():
+                            case HirExpr.EMethodCall(obj, method, args, mty):
+                                if (method == "split" or method == "split_to_vec") and args.len == 1:
+                                    match obj.read():
+                                        case HirExpr.EIdent(sn, sty, smv):
+                                            cand.insert(dk, self._sv_key(cur_env, sn))
+                                            self._sv_mark_bad(args.get(0), cur_env, bad, elem_of, false)
+                                            handled = true
+                                        case _: handled = false
+                            case HirExpr.EIndex(obj, idx, ity):
+                                match obj.read():
+                                    case HirExpr.EIdent(vn, vty, vmv):
+                                        elem_of.insert(dk, self._sv_key(cur_env, vn))
+                                        self._sv_mark_bad(idx, cur_env, bad, elem_of, false)
+                                        handled = true
+                                    case _: handled = false
+                            case _: handled = false
+                        if not handled:
+                            self._sv_mark_bad(val, cur_env, bad, elem_of, false)
+                    # Record binding in lexical env after evaluating RHS.
+                    # If the same raw name is bound more than once in the function, mark
+                    # the raw name in multi_let? No, key_name keeps distinct bindings disjoint!
+                    cur_env.insert(nm, dk)
+                case HirStmt.SAssign(tgt, val):
+                    match tgt.read():
+                        case HirExpr.EIdent(tn, tty, tmv):
+                            mut tk = self._sv_key(cur_env, tn)
+                            mutated.insert(tk, true)
+                            bad.insert(tk, true)
+                        case _:
+                            self._sv_mark_bad(tgt, cur_env, bad, elem_of, false)
+                    self._sv_mark_bad(val, cur_env, bad, elem_of, false)
+                case HirStmt.SExpr(e):
+                    self._sv_mark_bad(e, cur_env, bad, elem_of, false)
+                case HirStmt.SReturn(val):
+                    self._sv_mark_bad(val, cur_env, bad, elem_of, false)
+                case HirStmt.SFree(nm):
+                    mut fk = self._sv_key(cur_env, nm)
+                    mutated.insert(fk, true)
+                    bad.insert(fk, true)
+                case HirStmt.SIf(cond, tb, eb):
+                    self._sv_mark_bad(cond, cur_env, bad, elem_of, false)
+                    self._sv_collect_block(tb, cur_env, next_id, key_name, cand, elem_of, bad, mutated)
+                    self._sv_collect_block(eb, cur_env, next_id, key_name, cand, elem_of, bad, mutated)
+                case HirStmt.SWhile(cond, wb):
+                    self._sv_mark_bad(cond, cur_env, bad, elem_of, false)
+                    self._sv_collect_block(wb, cur_env, next_id, key_name, cand, elem_of, bad, mutated)
+                case HirStmt.SFor(v, it, fb):
+                    self._sv_mark_bad(it, cur_env, bad, elem_of, false)
+                    mut fenv = self._sv_clone_env(cur_env)
+                    mut fid = next_id.get(0)
+                    next_id.set(0, fid + 1)
+                    fenv.insert(v, v + "@" + str(fid))
+                    self._sv_collect_block(fb, fenv, next_id, key_name, cand, elem_of, bad, mutated)
+                case HirStmt.SMatch(e, arms):
+                    self._sv_mark_bad(e, cur_env, bad, elem_of, false)
+                    mut ai = 0
+                    while ai < arms.len:
+                        self._sv_collect_block(arms.get(ai).body, cur_env, next_id, key_name, cand, elem_of, bad, mutated)
+                        ai = ai + 1
+                case HirStmt.SUnsafe(ub):
+                    self._sv_collect_block(ub, cur_env, next_id, key_name, cand, elem_of, bad, mutated)
+                case HirStmt.SForUnpack(vs, it, fb):
+                    self._sv_mark_bad(it, cur_env, bad, elem_of, false)
+                    self._sv_collect_block(fb, cur_env, next_id, key_name, cand, elem_of, bad, mutated)
+                case HirStmt.SMultiLet(ns, im, val):
+                    self._sv_mark_bad(val, cur_env, bad, elem_of, false)
+                case HirStmt.SAssert(cond, msg):
+                    self._sv_mark_bad(cond, cur_env, bad, elem_of, false)
+                    self._sv_mark_bad(msg, cur_env, bad, elem_of, false)
+                case HirStmt.SRaise(val):
+                    self._sv_mark_bad(val, cur_env, bad, elem_of, false)
+                case HirStmt.STry(tb, catches, fb):
+                    self._sv_collect_block(tb, cur_env, next_id, key_name, cand, elem_of, bad, mutated)
+                    mut ci = 0
+                    while ci < catches.len:
+                        self._sv_collect_block(catches.get(ci).read().body, cur_env, next_id, key_name, cand, elem_of, bad, mutated)
+                        ci = ci + 1
+                    self._sv_collect_block(fb, cur_env, next_id, key_name, cand, elem_of, bad, mutated)
+                case HirStmt.SWith(items, aliases, wb):
+                    mut wi = 0
+                    while wi < items.len:
+                        self._sv_mark_bad(items.get(wi), cur_env, bad, elem_of, false)
+                        wi = wi + 1
+                    self._sv_collect_block(wb, cur_env, next_id, key_name, cand, elem_of, bad, mutated)
+                case HirStmt.STaskGroup(gb):
+                    self._sv_collect_block(gb, cur_env, next_id, key_name, cand, elem_of, bad, mutated)
+                case HirStmt.SSpawn(se):
+                    self._sv_mark_bad(se, cur_env, bad, elem_of, false)
+                case HirStmt.SChanSelect(cases):
+                    mut si = 0
+                    while si < cases.len:
+                        self._sv_collect_block(cases.get(si).read().body, cur_env, next_id, key_name, cand, elem_of, bad, mutated)
+                        si = si + 1
+                case _:
+                    mut _sv_nop = 0
+            i = i + 1
+
+    pub def _compute_split_views(self, body: HirBlock) -> Map[str, bool]:
+        mut env: Map[str, str] = Map[str, str].init(0)
+        mut next_id: Vec[int] = Vec[int].init(1)
+        next_id.push(1)
+        mut key_name: Map[str, str] = Map[str, str].init(0)
+        mut cand: Map[str, str] = Map[str, str].init(0)
+        mut elem_of: Map[str, str] = Map[str, str].init(0)
+        mut bad: Map[str, bool] = Map[str, bool].init(0)
+        mut mutated: Map[str, bool] = Map[str, bool].init(0)
+        self._sv_collect_block(body, env, next_id, key_name, cand, elem_of, bad, mutated)
+        mut out: Map[str, bool] = Map[str, bool].init(0)
+        mut raw_bad: Map[str, bool] = Map[str, bool].init(0)
+        mut ckeys = cand.keys()
+        mut changed = true
+        while changed:
+            changed = false
+            mut ki = 0
+            while ki < ckeys.len():
+                mut vn = ckeys[ki]
+                if not bad.contains(vn):
+                    mut sn = cand.get(vn)
+                    if mutated.contains(sn) or bad.contains(sn):
+                        bad.insert(vn, true)
+                        changed = true
+                ki = ki + 1
+            mut ekeys = elem_of.keys()
+            mut ei = 0
+            while ei < ekeys.len():
+                mut en = ekeys[ei]
+                mut pn = elem_of.get(en)
+                if bad.contains(en) and not bad.contains(pn):
+                    bad.insert(pn, true)
+                    changed = true
+                ei = ei + 1
+        # Emit by raw variable name ONLY if every split-view binding of that raw name is safe!
+        mut oi = 0
+        while oi < ckeys.len():
+            mut vk = ckeys[oi]
+            mut rn = key_name.get(vk)
+            if bad.contains(vk) or mutated.contains(vk):
+                raw_bad.insert(rn, true)
+            oi = oi + 1
+        oi = 0
+        while oi < ckeys.len():
+            mut vk = ckeys[oi]
+            mut rn = key_name.get(vk)
+            if not raw_bad.contains(rn):
+                out.insert(rn, true)
+            oi = oi + 1
+        return out
+
     pub def gen_func_body_of(self, f: HirFunction):
         mut saved_fk = self.cur_fn_key
         self.cur_fn_key = f.class_name + "." + f.name
@@ -1190,7 +1434,12 @@ pub class CGenerator:
                 self.cur_perceus_active = true
                 self.cur_perceus_fn = pf
                 self.perceus_switched_fns = self.perceus_switched_fns + 1
+        mut saved_sv = self.split_view_vars
+        self.split_view_vars = Map[str, bool].init(0)
+        if self.cur_perceus_active and not f.is_unsafe and self.closure_env_var == "":
+            self.split_view_vars = self._compute_split_views(f.body)
         self.gen_func_body(f.body, 1)
+        self.split_view_vars = saved_sv
         self.cur_perceus_active = saved_pa
         self.cur_fn_key = saved_fk
         self.cur_perceus_fn = saved_pf
@@ -12082,7 +12331,7 @@ pub class CGenerator:
             if method == "is_space":      return "_tr_str_is_spacev(" + ov + ")"
             if method == "is_upper":      return "_tr_str_is_upperv(" + ov + ")"
             if method == "is_lower":      return "_tr_str_is_lowerv(" + ov + ")"
-            if method == "parse_int":     return "_tr_str_to_int(" + os + ")"
+            if method == "parse_int":     return "_tr_str_to_intv(" + ov + ")"
             if method == "parse_float":   return "_tr_str_to_float(" + os + ")"
             if method == "parse_bool":    return "_tr_str_parse_bool(" + os + ")"
             if method == "lines":         return "_tr_str_linesv(" + ov + ")"
@@ -12729,7 +12978,7 @@ pub class CGenerator:
             if method == "repeat" and args.len > 0:
                 return "_tr_str_repeatv(" + ov + ", (long long)(" + self.gen_expr(args.get(0)) + "))"
             if method == "reverse": return "_tr_str_reversev(" + ov + ")"
-            if method == "parse_int": return "_tr_str_to_int(" + os + ")"
+            if method == "parse_int": return "_tr_str_to_intv(" + ov + ")"
             if method == "parse_float": return "_tr_str_to_float(" + os + ")"
             if method == "parse_bool": return "_tr_str_parse_bool(" + os + ")"
             if method == "char_at" and args.len > 0:
@@ -16394,6 +16643,8 @@ pub class CGenerator:
                                     init_s = self.coll_store_val(v, init_s)
                                 self.coll_owned_locals.insert(n, true)
                         init_s = self.flush_wraps(init_s, false)
+                        if c_ty == "List_TrStr*" and self.split_view_vars.contains(n) and init_s.starts_with("_tr_str_splitv("):
+                            init_s = "_tr_str_splitv_view(" + init_s.slice(15, init_s.len())
                         if self.sa_stack_locals.contains(n) and _sa_callee != "":
                             mut _sa_pfx = self.fn_cname(_sa_callee) + "("
                             if init_s.starts_with(_sa_pfx) and init_s.ends_with(")"):
@@ -16450,6 +16701,8 @@ pub class CGenerator:
                                         self.p_register(n, "if (" + _pcv + ".tag == Result_Err && " + _pcv + ".data.Err.err) { _tr_str_release(*(TrStr*)(" + _pcv + ".data.Err.err)); _tr_free(" + _pcv + ".data.Err.err); }")
                             elif (ty.name == "Tuple" or ty.name == "tuple") and self.coll_local_sfx.contains("@tup:" + n) and perceus_drops_place(self.cur_perceus_fn, n):
                                 self.p_register(n, self.coll_local_sfx.get("@tup:" + n))
+                            elif c_ty == "List_TrStr*" and init_s.starts_with("_tr_str_splitv_view(") and perceus_drops_place(self.cur_perceus_fn, n):
+                                self.p_register(n, "_tr_list_str_free_view(" + _pcv + ");")
                             elif c_ty == "List_TrStr*" and init_s.starts_with("_tr_str_splitv(") and perceus_drops_place(self.cur_perceus_fn, n):
                                 self.p_register(n, "List_TrStr_free(" + _pcv + ");")
                             elif self._is_builtin_coll_tn(ty.name) and not self.class_local_mono.contains(n) and self.coll_owned_locals.contains(n) and perceus_drops_place(self.cur_perceus_fn, n):
