@@ -37325,7 +37325,7 @@ __auto_type v = _t14589.data.SLet.val;
 #line 14491 "src/codegen/c.tr"
         HirExpr* _wdv = v;
 #line 14492 "src/codegen/c.tr"
-        if (perceus_drops_place(self->cur_perceus_fn, n)) {
+        if ((self->cur_perceus_active && perceus_drops_place(self->cur_perceus_fn, n))) {
 #line 14492 "src/codegen/c.tr"
             _wdv = CGenerator__weak_read_dup(self, v);
         }
@@ -38261,7 +38261,7 @@ __auto_type v = _t14589.data.SAssign.val;
 #line 14983 "src/codegen/c.tr"
             HirExpr* _wdv2 = v;
 #line 14984 "src/codegen/c.tr"
-            if (perceus_drops_place(self->cur_perceus_fn, _wdn)) {
+            if ((self->cur_perceus_active && perceus_drops_place(self->cur_perceus_fn, _wdn))) {
 #line 14984 "src/codegen/c.tr"
                 _wdv2 = CGenerator__weak_read_dup(self, v);
             }
