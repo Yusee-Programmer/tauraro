@@ -93,6 +93,7 @@
 #  include <stdbool.h>
 #  include <stdint.h>
 #  include <string.h>
+#  include <stddef.h>
 #  include <stdarg.h>
 #  include <time.h>
 #  include <math.h>
@@ -2604,7 +2605,8 @@ extern _Thread_local char*   _tr_thread_panic_message;
 #endif
 
 /* Panic result: written by thread, read by joiner via _TrThreadObj */
-typedef struct { int panicked; char* panic_msg; } _TrSpawnResult;
+/* `release` (may be NULL): the thread's last touch of the record, after it wrote its result. */
+typedef struct _TrSpawnResult { int panicked; char* panic_msg; void (*release)(struct _TrSpawnResult*); } _TrSpawnResult;
 
 
 /* _WIN32 is a TARGET/compiler macro, not a "windows.h is actually available"
@@ -2678,6 +2680,7 @@ static DWORD WINAPI _tr_thread_start_trampoline(LPVOID raw) {
                _tr_thread_panic_message ? _tr_thread_panic_message : "?"); }
     }
     _tr_thread_has_panic_buf = 0;
+    if (result && result->release) result->release(result);
     _tr_thread_exc_cleanup();
     return 0;
 }
@@ -2768,6 +2771,7 @@ static void* _tr_posix_thread_trampoline(void* raw) {
                _tr_thread_panic_message ? _tr_thread_panic_message : "?"); }
     }
     _tr_thread_has_panic_buf = 0;
+    if (result && result->release) result->release(result);
     _tr_thread_exc_cleanup();
     return NULL;
 }
@@ -3747,7 +3751,14 @@ typedef struct {
     _TrThread     handle;
     volatile int  done;
     _TrSpawnResult result; /* filled by trampoline on thread exit */
+    _Atomic int   refs;    /* 2 = the handle's owner + the running thread; the last one frees */
 } _TrThreadObj;
+static inline void _tr_threadobj_unref(_TrThreadObj* t) {
+    if (atomic_fetch_sub_explicit(&t->refs, 1, memory_order_acq_rel) == 1) TAURARO_FREE(t);
+}
+static void _tr_threadobj_thread_done(_TrSpawnResult* r) {
+    _tr_threadobj_unref((_TrThreadObj*)((char*)r - offsetof(_TrThreadObj, result)));
+}
 
 /* Internal: thread_start variant that wires result into the trampoline. */
 #ifdef _WIN32
@@ -3770,22 +3781,26 @@ static inline _TrThread _tr_thread_start_result(void*(*fn)(void*), void* arg, _T
 }
 #else
 static inline _TrThread _tr_thread_start_result(void*(*fn)(void*), void* arg, _TrSpawnResult* res) {
-    (void)res; return _tr_thread_start(fn, arg);
+    _TrThread t = _tr_thread_start(fn, arg);
+    if (res && res->release) res->release(res);
+    return t;
 }
 #endif
 
 _TR_XLINK _TrThreadObj* _tr_threadobj_spawn(void*(*fn)(void*), void* arg) {
     _TrThreadObj* t = (_TrThreadObj*)TAURARO_CALLOC(1, sizeof(_TrThreadObj));
     t->result.panicked = 0; t->result.panic_msg = NULL;
+    atomic_init(&t->refs, 2); t->result.release = _tr_threadobj_thread_done;
     t->handle = _tr_thread_start_result(fn, arg, &t->result);
     return t;
 }
 _TR_XLINK void _tr_threadobj_join(_TrThreadObj* t) {
     if (!t || t->done) return; t->done = 2; _tr_thread_join_wait(t->handle);
 }
-/* Scope exit of a Thread local: a joined handle is freed (a running / detached thread still
- * writes its result into it, so that one is left alone). */
-static inline void _tr_threadobj_release(_TrThreadObj* t) { if (t && t->done == 2) TAURARO_FREE(t); }
+/* The handle's owner (a local at scope exit, a field with its object) gives it up. A joined thread
+ * has dropped its reference, a detached one drops it when it finishes; a handle that was neither
+ * joined nor detached is left alone. */
+static inline void _tr_threadobj_release(_TrThreadObj* t) { if (t && t->done) _tr_threadobj_unref(t); }
 /* Re-raise the thread's panic in the calling thread after join */
 _TR_XLINK bool _tr_threadobj_panicked(_TrThreadObj* t) {
     return t && t->result.panicked;
@@ -3796,7 +3811,8 @@ _TR_XLINK char* _tr_threadobj_panic_msg(_TrThreadObj* t) {
 _TR_XLINK void _tr_threadobj_detach(_TrThreadObj* t) {
     if (!t || t->done) return; t->done = 1; _tr_thread_detach(t->handle);
 }
-_TR_XLINK void _tr_threadobj_free(_TrThreadObj* t) { if (t) TAURARO_FREE(t); }
+/* `t.free()`: a thread that was never joined is detached first (it still writes into the record). */
+_TR_XLINK void _tr_threadobj_free(_TrThreadObj* t) { if (!t) return; _tr_threadobj_detach(t); _tr_threadobj_unref(t); }
 
 /* ── Thread utilities: current-thread ID and sleep ───────────────────── */
 #ifdef _WIN32
