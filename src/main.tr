@@ -1356,7 +1356,7 @@ pub def compile_all_c(c_files: Vec[str], exe_path: str, inc_dir: str,
         warn_flags = warn_flags + " -Wno-unknown-attributes -Wno-parentheses-equality"
     mut native_flags = ""
     if target == "" and opt_level == "3":
-        native_flags = " -march=native -funroll-loops"
+        native_flags = " -march=native -ffp-contract=off -funroll-loops"
     # Signed integer overflow is DEFINED: two's-complement wrap-around at every optimization level
     # (-fwrapv), never C undefined behaviour the optimizer may exploit, and never a silent abort that
     # depends on -O. (Previously -O0..-O2 used -ftrapv and -O3/-Os had neither, so the same program
@@ -1601,7 +1601,7 @@ pub def compile_all_c_incremental(c_files: Vec[str], needs: Vec[bool], exe_path:
         warn_flags = warn_flags + " -Wno-unknown-attributes -Wno-parentheses-equality"
     mut native_flags = ""
     if target == "" and opt_level == "3":
-        native_flags = " -march=native -funroll-loops"
+        native_flags = " -march=native -ffp-contract=off -funroll-loops"
     # Defined wrap-around at every optimization level (see the note in the single-step build).
     # --debug keeps it too: wrap-around is the language semantics, so UBSan must not flag it.
     mut overflow_flag = " -fwrapv"
