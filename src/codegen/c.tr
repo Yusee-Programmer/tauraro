@@ -4187,34 +4187,37 @@ pub class CGenerator:
             return pad + "_v(_cx, (void*)" + expr + ", 1);
 "
         if rn == "def" or rn == "lambda":
-            return pad + "_v(_cx, " + expr + ".env, 0);
+            return pad + "_TR_CC_CHILD_TI(NULL); _v(_cx, " + expr + ".env, (int)TR_TI_CLOSURE);
 "
         if rn == "Option" and ty.args.len > 0:
-            mut inner = self.resolve_generic_tyname(ty.args.get(0).read().name)
+            mut ot = ty.args.get(0).read()
+            mut inner = self.resolve_generic_tyname(ot.name)
             if self.is_heap_class_tn(inner):
-                return pad + "if (" + expr + ".tag == Option_Some) _v(_cx, (void*)" + expr + ".data.Some.val, 0);
+                return pad + "if (" + expr + ".tag == Option_Some) { _TR_CC_CHILD_TI(" + self._cc_ti_ref(ot) + "); _v(_cx, (void*)" + expr + ".data.Some.val, 0); }
 "
             return ""
         if rn == "Result" and ty.args.len > 0:
             mut out = ""
-            mut ok_n = self.resolve_generic_tyname(ty.args.get(0).read().name)
+            mut okt = ty.args.get(0).read()
+            mut ok_n = self.resolve_generic_tyname(okt.name)
             if self.is_heap_class_tn(ok_n):
-                out = out + pad + "if (" + expr + ".tag == Result_Ok) _v(_cx, (void*)" + expr + ".data.Ok.val, 0);
+                out = out + pad + "if (" + expr + ".tag == Result_Ok) { _TR_CC_CHILD_TI(" + self._cc_ti_ref(okt) + "); _v(_cx, (void*)" + expr + ".data.Ok.val, 0); }
 "
             if ty.args.len > 1:
-                mut err_n = self.resolve_generic_tyname(ty.args.get(1).read().name)
+                mut errt = ty.args.get(1).read()
+                mut err_n = self.resolve_generic_tyname(errt.name)
                 if self.is_heap_class_tn(err_n):
-                    out = out + pad + "if (" + expr + ".tag == Result_Err) _v(_cx, (void*)" + expr + ".data.Err.err, 0);
+                    out = out + pad + "if (" + expr + ".tag == Result_Err) { _TR_CC_CHILD_TI(" + self._cc_ti_ref(errt) + "); _v(_cx, (void*)" + expr + ".data.Err.err, 0); }
 "
             return out
         if (rn == "List" or rn == "Vec") and ty.args.len > 0:
             mut et = ty.args.get(0).read()
             mut en = self.resolve_generic_tyname(et.name)
             if self.is_heap_class_tn(en):
-                return pad + "if (" + expr + " && " + expr + "->__rc == 0) { for (size_t _ti = 0; _ti < " + expr + "->len; _ti++) _v(_cx, " + expr + "->data[_ti], 0); }
+                return pad + "if (" + expr + " && " + expr + "->__rc == 0) { for (size_t _ti = 0; _ti < " + expr + "->len; _ti++) { _TR_CC_CHILD_TI(" + self._cc_ti_ref(et) + "); _v(_cx, " + expr + "->data[_ti], 0); } }
 "
             if en == "def" or en == "lambda":
-                return pad + "if (" + expr + " && " + expr + "->__rc == 0) { for (size_t _ti = 0; _ti < " + expr + "->len; _ti++) _v(_cx, " + expr + "->data[_ti].env, 0); }
+                return pad + "if (" + expr + " && " + expr + "->__rc == 0) { for (size_t _ti = 0; _ti < " + expr + "->len; _ti++) { _TR_CC_CHILD_TI(NULL); _v(_cx, " + expr + "->data[_ti].env, (int)TR_TI_CLOSURE); } }
 "
             return ""
         if (rn == "Dict" or rn == "Map") and ty.args.len > 1:
@@ -4224,25 +4227,41 @@ pub class CGenerator:
             if self.is_heap_class_tn(vn):
                 mut kn = self.resolve_generic_prim(kt.name)
                 if _is_int_type(kn):
-                    return pad + "if (" + expr + " && " + expr + "->__rc == 0) { for (size_t _ti = 0; _ti < " + expr + "->cap; _ti++) { for (_TrIDictNode* _dn = " + expr + "->buckets[_ti]; _dn; _dn = _dn->next) _v(_cx, _dn->value, 0); } }
+                    return pad + "if (" + expr + " && " + expr + "->__rc == 0) { for (size_t _ti = 0; _ti < " + expr + "->cap; _ti++) { for (_TrIDictNode* _dn = " + expr + "->buckets[_ti]; _dn; _dn = _dn->next) { _TR_CC_CHILD_TI(" + self._cc_ti_ref(vt) + "); _v(_cx, _dn->value, 0); } } }
 "
                 if _is_str_type(kn):
-                    return pad + "if (" + expr + " && " + expr + "->__rc == 0) { for (size_t _ti = 0; _ti < " + expr + "->cap; _ti++) { for (_DictNode* _dn = " + expr + "->buckets[_ti]; _dn; _dn = _dn->next) _v(_cx, _dn->value, 0); } }
+                    return pad + "if (" + expr + " && " + expr + "->__rc == 0) { for (size_t _ti = 0; _ti < " + expr + "->cap; _ti++) { for (_DictNode* _dn = " + expr + "->buckets[_ti]; _dn; _dn = _dn->next) { _TR_CC_CHILD_TI(" + self._cc_ti_ref(vt) + "); _v(_cx, _dn->value, 0); } } }
 "
             return ""
         if self.enum_traceable.contains(rn):
             return pad + "_trtrace_enum_" + rn + "(&" + expr + ", _v, _cx);
 "
         if self.interfaces.contains(rn):
-            return pad + "_v(_cx, " + expr + ".data, 0);
+            return pad + "_TR_CC_CHILD_TI(" + expr + ".vtable ? " + expr + ".vtable->__ti : NULL); _v(_cx, " + expr + ".data, 0);
 "
         if self.is_heap_class_tn(rn):
-            return pad + "_v(_cx, (void*)" + expr + ", 0);
+            return pad + "_TR_CC_CHILD_TI(" + self._cc_ti_ref(ty) + "); _v(_cx, (void*)" + expr + ", 0);
 "
         if ty.args.len > 0 and self.classes.contains(ty.name) and self.classes.get(ty.name).generics.len > 0 and not self.value_types.contains(ty.name) and not self._is_builtin_coll_tn(ty.name):
-            return pad + "_v(_cx, (void*)" + expr + ", 0);
+            return pad + "_TR_CC_CHILD_TI(" + self._cc_ti_ref(ty) + "); _v(_cx, (void*)" + expr + ", 0);
 "
         return ""
+
+    pub def _cc_ti_ref(self, ty: AstType) -> str:
+        mut tn = self.resolve_generic_tyname(ty.name)
+        if not self.classes.contains(tn) and self.mono_tmpl.contains(tn):
+            return "&_trti_" + tn
+        if self.classes.contains(tn):
+            mut cd = self.classes.get(tn)
+            if cd.generics.len > 0:
+                if ty.args.len > 0:
+                    mut mn = tn + "_" + self.type_args_suffix(ty.args)
+                    if self.mono_tmpl.contains(mn):
+                        return "&_trti_" + mn
+                return "NULL"
+            if self.has_method(tn, "free"): return "NULL"
+            return "&_trti_" + tn
+        return "NULL"
 
     pub def _emit_cls_trace_fields(self, cls_name: str):
         if not self.classes.contains(cls_name): return

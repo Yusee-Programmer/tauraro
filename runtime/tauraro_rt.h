@@ -1250,6 +1250,16 @@ static inline int _tr_coll_shared(void* p) { return p && ((size_t*)p)[3] != 0; }
  * a raw pointer, a global) counts as "outside", so it may under-report but never blames
  * a live object. Release builds compile none of this. */
 typedef void (*_TrTraceVisit)(void* ctx, void* child, int kind);   /* kind 0 = object, 1 = Shared box */
+/* Lazy cycle-collector registration: a generated trace stores the child's type info here right before
+ * it visits that child, and the collector's visitor takes it (reads and clears). Codegen emits the
+ * store only where the collector is compiled in (_TR_CC). Nothing else reads it. */
+extern const struct TrTypeInfo;
+#if defined(__GNUC__) || defined(__clang__)
+static __thread const struct TrTypeInfo* _tr_cc_child_ti;
+#  define _TR_CC_CHILD_TI(t) (_tr_cc_child_ti = (t))
+#else
+#  define _TR_CC_CHILD_TI(t) ((void)0)
+#endif
 typedef struct _TrObjMeta { const char* name; void (*trace)(void* obj, _TrTraceVisit visit, void* ctx); } _TrObjMeta;
 
 /* OC-MIR Stage 3: uniform per-type ownership protocol.
@@ -1294,7 +1304,15 @@ static inline void _tr_ti_trace(void* p, const TrTypeInfo* ti, _TrTraceVisit vis
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(TAURARO_BARE) && !defined(TAURARO_KERNEL)
 #  define _TR_CC 1
 extern volatile int _tr_cc_active;
+extern volatile int _tr_cc_enabled;
 void _tr_cc_register(void* p, const TrTypeInfo* ti);
+int  _tr_cc_note_type(const TrTypeInfo* ti);
+static __thread const TrTypeInfo* _tr_cc_last_ti;
+static inline void _tr_cc_note_type_fast(const TrTypeInfo* ti) {
+    if (__builtin_expect(ti == _tr_cc_last_ti, 1)) return;
+    if (_tr_cc_note_type(ti)) _tr_cc_last_ti = ti;
+}
+void _tr_cc_possible_root_drop(void* p, void (*drop)(void*));
 void _tr_cc_on_free(void* p);
 void _tr_cc_possible_root(void* p);
 int  _tr_cc_is_white_in_collect(void* p);
@@ -1423,8 +1441,8 @@ static inline void _tr_obj_release(void* p, void (*drop)(void*)) {
         _tr_rz_free(p);
     }
 #ifdef _TR_CC
-    else if (__builtin_expect(__atomic_load_n(&_tr_cc_active, __ATOMIC_ACQUIRE), 0)) {
-        _tr_cc_possible_root(p);
+    else if (drop && __builtin_expect(__atomic_load_n(&_tr_cc_enabled, __ATOMIC_ACQUIRE), 0)) {
+        _tr_cc_possible_root_drop(p, drop);
     }
 #endif
 }
@@ -1446,7 +1464,7 @@ static inline void* _tr_gobj_alloc_ti(size_t sz, const TrTypeInfo* ti) {
     void* p = _tr_obj_alloc(sz);
     if (p) {
         ((const TrTypeInfo**)p)[1] = ti;
-        if (ti && (ti->flags & TR_TI_CYCLIC)) _tr_cc_register(p, ti);
+        if (ti && (ti->flags & TR_TI_CYCLIC)) _tr_cc_note_type_fast(ti);
     }
     return p;
 }
@@ -1467,12 +1485,12 @@ static inline void* _tr_obj_alloc_reg(size_t sz, const _TrObjMeta* m) {
 /* Allocation of a cyclic-typed heap class instance (TR_TI_CYCLIC): registers with Stage 6 CC. */
 static inline void* _tr_obj_alloc_cc(size_t sz, const TrTypeInfo* ti) {
     void* p = _tr_obj_alloc(sz);
-    if (p && ti) _tr_cc_register(p, ti);
+    if (p && ti) _tr_cc_note_type_fast(ti);
     return p;
 }
 static inline void* _tr_obj_alloc_cc_reg(size_t sz, const TrTypeInfo* ti, const _TrObjMeta* m) {
     void* p = _tr_obj_alloc_reg(sz, m);
-    if (p && ti) _tr_cc_register(p, ti);
+    if (p && ti) _tr_cc_note_type_fast(ti);
     return p;
 }
 /* Heap-allocated empty C string. Used by char*-returning helpers that need
@@ -2025,9 +2043,18 @@ static void _tr_cc_vec_push(void*** arr, size_t* len, size_t* cap, void* v) {
     (*arr)[(*len)++] = v;
 }
 
+static const TrTypeInfo* _tr_cc_type_of_drop(void (*drop)(void*));
+static void _tr_cc_insert_locked(void* p, const TrTypeInfo* ti);
 static void _tr_cc_visit(void* vctx, void* child, int kind) {
     _TrCcCtx* c = (_TrCcCtx*)vctx;
+#if defined(__GNUC__) || defined(__clang__)
+    const TrTypeInfo* vt_ti = _tr_cc_child_ti;
+    _tr_cc_child_ti = 0;
+#else
+    const TrTypeInfo* vt_ti = 0;
+#endif
     if (!child) return;
+    void (*shared_drop)(void*) = 0;
     if (kind == 1) {
         _TrSharedBox* bx = (_TrSharedBox*)child;
         if (c->phase == 0) {
@@ -2048,9 +2075,19 @@ static void _tr_cc_visit(void* vctx, void* child, int kind) {
         }
         child = bx->data;
         if (!child) return;
+        shared_drop = bx->drop;
     }
     size_t idx = _tr_cc_find(child);
-    if (idx == (size_t)-1) return;
+    if (idx == (size_t)-1) {
+        /* Lazy registration: a member reached from a candidate root is entered now. */
+        const TrTypeInfo* cti2 = vt_ti;
+        if (!cti2 && kind == (int)TR_TI_CLOSURE) cti2 = ((const TrTypeInfo**)child)[2];
+        if (!cti2 && shared_drop) cti2 = _tr_cc_type_of_drop(shared_drop);
+        if (!cti2 || !(cti2->flags & TR_TI_CYCLIC)) return;
+        _tr_cc_insert_locked(child, cti2);
+        idx = _tr_cc_find(child);
+        if (idx == (size_t)-1) return;
+    }
     _TrCcEnt* e = &_tr_cc_tab[idx];
     if (c->phase == 0) {
         if (e->color != _TR_CC_GRAY) {
@@ -2114,6 +2151,10 @@ static void _tr_cc_collect_locked(void) {
                 c.box_done[k] = 1;
                 void* payload = c.boxes[k]->data;
                 size_t j = _tr_cc_find(payload);
+                if (j == (size_t)-1 && payload) {
+                    const TrTypeInfo* pti = _tr_cc_type_of_drop(c.boxes[k]->drop);
+                    if (pti && (pti->flags & TR_TI_CYCLIC)) { _tr_cc_insert_locked(payload, pti); j = _tr_cc_find(payload); }
+                }
                 if (j != (size_t)-1) {
                     _TrCcEnt* pe = &_tr_cc_tab[j];
                     if (pe->color != _TR_CC_GRAY) {
@@ -2249,6 +2290,13 @@ static void _tr_cc_collect_locked(void) {
     free(white_ti);
 }
 
+#define _TR_CC_FAST_TYPES 64u
+typedef struct { void (*drop)(void*); const TrTypeInfo* ti; } _TrCcType;
+static _TrCcType _tr_cc_types_fast[_TR_CC_FAST_TYPES];
+static size_t _tr_cc_nfast = 0;           /* atomic acquire/release; monotonically increases */
+static _TrCcType* _tr_cc_types = 0;       /* overflow (>64 cyclic types), protected by _tr_cc_lock */
+static size_t _tr_cc_ntypes = 0, _tr_cc_typescap = 0;
+volatile int _tr_cc_enabled = 0;          /* some cyclic-capable type was allocated */
 static void _tr_cc_atexit(void) {
 #ifdef _TR_OBJREG
     /* Preserve --debug's exit cycle report before reclaiming cycles for LSan. */
@@ -2260,8 +2308,78 @@ static void _tr_cc_atexit(void) {
     }
     free(_tr_cc_roots); _tr_cc_roots = 0; _tr_cc_nroots = 0; _tr_cc_rootcap = 0;
     free(_tr_cc_tab);   _tr_cc_tab = 0;   _tr_cc_cap = 0; _tr_cc_used = 0; _tr_cc_live = 0;
+    free(_tr_cc_types); _tr_cc_types = 0; _tr_cc_ntypes = 0; _tr_cc_typescap = 0;
     __atomic_store_n(&_tr_cc_active, 0, __ATOMIC_RELEASE);
     _tr_cc_unlock();
+}
+
+/* Lazy cycle-collector registration. A cyclic-typed instance is NOT entered in the collector's table
+ * when it is allocated: it is entered only when a release leaves it alive with a decreased count (a
+ * possible cycle root), and the other members of its candidate cycle are entered when the collector
+ * traces it (each trace visit carries the child's type info). Acyclic structures of cyclic-capable
+ * types (trees, lists) are therefore freed by plain reference counting and never touch the table.
+ * The first 64 cyclic types live in a fixed-size table so lock-free reads never race with realloc;
+ * overflow types (>64) live in the locked `_tr_cc_types` array. */
+static const TrTypeInfo* _tr_cc_type_of_drop(void (*drop)(void*)) {
+    if (!drop) return 0;
+    size_t nf = __atomic_load_n(&_tr_cc_nfast, __ATOMIC_ACQUIRE);
+    for (size_t i = 0; i < nf; i++) if (_tr_cc_types_fast[i].drop == drop) return _tr_cc_types_fast[i].ti;
+    for (size_t i = 0; i < _tr_cc_ntypes; i++) if (_tr_cc_types[i].drop == drop) return _tr_cc_types[i].ti;
+    return 0;
+}
+int _tr_cc_note_type(const TrTypeInfo* ti) {
+    if (!ti) return 0;
+    if (__builtin_expect(__atomic_load_n(&_tr_cc_enabled, __ATOMIC_ACQUIRE), 1)) {
+        size_t nf = __atomic_load_n(&_tr_cc_nfast, __ATOMIC_ACQUIRE);
+        for (size_t i = 0; i < nf; i++) if (_tr_cc_types_fast[i].ti == ti) return 1;
+    }
+    _tr_cc_lock();
+    for (size_t i = 0; i < _tr_cc_nfast; i++) if (_tr_cc_types_fast[i].ti == ti) { _tr_cc_unlock(); return 1; }
+    for (size_t i = 0; i < _tr_cc_ntypes; i++) if (_tr_cc_types[i].ti == ti) { _tr_cc_unlock(); return 1; }
+    if (_tr_cc_nfast < _TR_CC_FAST_TYPES) {
+        size_t slot = _tr_cc_nfast;
+        _tr_cc_types_fast[slot].drop = ti->field_drop;
+        _tr_cc_types_fast[slot].ti = ti;
+        __atomic_store_n(&_tr_cc_nfast, slot + 1, __ATOMIC_RELEASE);
+    } else {
+        if (_tr_cc_ntypes == _tr_cc_typescap) {
+            size_t nc = _tr_cc_typescap ? _tr_cc_typescap * 2 : 16;
+            _TrCcType* nt = (_TrCcType*)realloc(_tr_cc_types, nc * sizeof(_TrCcType));
+            if (!nt) { _tr_cc_unlock(); return 0; }
+            _tr_cc_types = nt; _tr_cc_typescap = nc;
+        }
+        _tr_cc_types[_tr_cc_ntypes].drop = ti->field_drop;
+        _tr_cc_types[_tr_cc_ntypes].ti = ti;
+        _tr_cc_ntypes++;
+    }
+    __atomic_store_n(&_tr_cc_enabled, 1, __ATOMIC_RELEASE);
+    _tr_cc_unlock();
+    return 1;
+}
+/* Enter `p` in the table if absent (caller holds the lock or is inside a collection). */
+static void _tr_cc_insert_locked(void* p, const TrTypeInfo* ti) {
+    static int hooked = 0;
+    if (!p || !ti) return;
+    if (!hooked) { hooked = 1; atexit(_tr_cc_atexit); }
+    if ((_tr_cc_used + 1) * 2 > _tr_cc_cap) _tr_cc_grow();
+    if (!_tr_cc_cap) return;
+    size_t h = _tr_cc_hash(p) & (_tr_cc_cap - 1);
+    size_t first_tomb = (size_t)-1;
+    while (_tr_cc_tab[h].p) {
+        if (_tr_cc_tab[h].p == _TR_CC_M(p)) return;
+        if (_tr_cc_tab[h].p == _TR_CC_TOMB && first_tomb == (size_t)-1) first_tomb = h;
+        h = (h + 1) & (_tr_cc_cap - 1);
+    }
+    size_t slot = (first_tomb != (size_t)-1) ? first_tomb : h;
+    if (!_tr_cc_tab[slot].p) _tr_cc_used++;
+    _tr_cc_live++;
+    _tr_cc_tab[slot].p = _TR_CC_M(p);
+    _tr_cc_tab[slot].ti = ti;
+    _tr_cc_tab[slot].trial_rc = 0;
+    _tr_cc_tab[slot].color = _TR_CC_BLACK;
+    _tr_cc_tab[slot].buffered = 0;
+    _tr_cc_tab[slot].finalized = 0;
+    __atomic_store_n(&_tr_cc_active, 1, __ATOMIC_RELEASE);
 }
 
 void _tr_cc_register(void* p, const TrTypeInfo* ti) {
@@ -2308,6 +2426,36 @@ void _tr_cc_on_free(void* p) {
     if (!reent) _tr_cc_unlock();
 }
 
+
+/* A release of a cyclic-typed instance that did not free it: it may be part of a garbage cycle.
+ * Instances are registered lazily, so enter it now if it is not in the table yet. */
+void _tr_cc_possible_root_drop(void* p, void (*drop)(void*)) {
+    if (!p || !__builtin_expect(__atomic_load_n(&_tr_cc_enabled, __ATOMIC_ACQUIRE), 0)) return;
+    int reent = _tr_cc_in_collect_tl;
+    if (!reent) _tr_cc_lock();
+    size_t idx = _tr_cc_find(p);
+    if (idx == (size_t)-1) {
+        const TrTypeInfo* ti = _tr_cc_type_of_drop(drop);
+        if (ti && (ti->flags & TR_TI_CYCLIC)) {
+            _tr_cc_insert_locked(p, ti);
+            idx = _tr_cc_find(p);
+        }
+    }
+    if (idx != (size_t)-1) {
+        _TrCcEnt* e = &_tr_cc_tab[idx];
+        if (e->color != _TR_CC_WHITE) {
+            e->color = _TR_CC_PURPLE;
+            if (!e->buffered) {
+                e->buffered = 1;
+                _tr_cc_push_root_locked(p);
+            }
+            if (!reent && _tr_cc_nroots >= _TR_CC_THRESHOLD) {
+                _tr_cc_collect_locked();
+            }
+        }
+    }
+    if (!reent) _tr_cc_unlock();
+}
 void _tr_cc_possible_root(void* p) {
     if (!p) return;
     int reent = _tr_cc_in_collect_tl;
@@ -8614,7 +8762,7 @@ static inline void* _tr_closure_alloc(size_t sz, void* fn, const TrTypeInfo* ti)
         h->__rc = 1;
         h->__ti = ti;
         _TR_MEMCOUNT_INC();
-        if (ti && (ti->flags & TR_TI_CYCLIC)) _tr_cc_register(p, ti);
+        if (ti && (ti->flags & TR_TI_CYCLIC)) _tr_cc_note_type_fast(ti);
     }
     return p;
 }
@@ -8646,8 +8794,8 @@ static inline void _tr_closure_release_env(void* env) {
         TAURARO_FREE(env);
     }
 #ifdef _TR_CC
-    else if (__builtin_expect(__atomic_load_n(&_tr_cc_active, __ATOMIC_ACQUIRE), 0)) {
-        _tr_cc_possible_root(env);
+    else if (h->__ti && (h->__ti->flags & TR_TI_CYCLIC) && __builtin_expect(__atomic_load_n(&_tr_cc_enabled, __ATOMIC_ACQUIRE), 0)) {
+        _tr_cc_possible_root_drop(env, h->__ti->field_drop);
     }
 #endif
 }
