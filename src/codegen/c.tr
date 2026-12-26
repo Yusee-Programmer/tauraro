@@ -5581,9 +5581,9 @@ pub class CGenerator:
                 pi = pi + 1
             mut r_c = self.type_to_c(ef.ret_ty)
             if n_p == 1 and r_c == "double" and p0_c == "double":
-                return "#define " + ef.name + " _tr_ext_" + ef.name + "\nstatic inline double _tr_ext_" + ef.name + "(double " + p0_n + ") { return __builtin_" + ef.name + "(" + p0_n + "); }\n"
+                return "#ifndef _TR_EXT_" + ef.name + "_DEFINED\n#define _TR_EXT_" + ef.name + "_DEFINED\n#define " + ef.name + " _tr_ext_" + ef.name + "\nstatic inline double _tr_ext_" + ef.name + "(double " + p0_n + ") { return __builtin_" + ef.name + "(" + p0_n + "); }\n#endif\n"
             if n_p == 1 and r_c == "float" and p0_c == "float":
-                return "#define " + ef.name + " _tr_ext_" + ef.name + "\nstatic inline float _tr_ext_" + ef.name + "(float " + p0_n + ") { return __builtin_" + ef.name + "f(" + p0_n + "); }\n"
+                return "#ifndef _TR_EXT_" + ef.name + "_DEFINED\n#define _TR_EXT_" + ef.name + "_DEFINED\n#define " + ef.name + " _tr_ext_" + ef.name + "\nstatic inline float _tr_ext_" + ef.name + "(float " + p0_n + ") { return __builtin_" + ef.name + "f(" + p0_n + "); }\n#endif\n"
         mut ef_name = ef.name
         mut ef_pre = ""
         mut ef_post = ""
