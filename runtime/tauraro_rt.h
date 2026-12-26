@@ -1761,6 +1761,7 @@ static inline TrStr _tr_str_new(size_t len) {
     t.data = d;
     t.len = len;
     t.rc = _tr_rc_alloc1();
+    _TR_MEMCOUNT_INC();
     _TR_MEMCOUNT_STR_INC();
     return t;
 }
@@ -1777,9 +1778,12 @@ static inline void _tr_str_release(TrStr s) {
             /* Keep debug/ub-oracle registries in sync with _tr_free(): _tr_str_append()
              * grows s.data via _tr_c_realloc() (which calls _tr_pt_add), and elided borrows
              * snapshot s.rc via _tr_ubo_snap(). Both macros compile to ((void)0) in release. */
-            _tr_pt_del(s.data);
             _TR_UBO_KILL(s.rc);
-            _tr_rz_free(s.data);
+            if (s.data) {
+                _tr_pt_del(s.data);
+                _TR_MEMCOUNT_DEC();
+                _tr_rz_free(s.data);
+            }
             _tr_rc_free1(s.rc);
         }
     }
@@ -8227,7 +8231,7 @@ static inline int _tr_i64_digits(long long n, char* b) {
 }
 /* Fresh 32-byte buffer holding the decimal form of n (caller owns it). Goes through the small-block
  * reuse cache like other short-lived runtime buffers. */
-_TR_XLINK char* _tr_int_to_str(long long n)   { char* b=(char*)_tr_rz_alloc(24); if (!b) { _TR_OOM_ABORT(); } _tr_i64_digits(n, b); return b; }
+_TR_XLINK char* _tr_int_to_str(long long n)   { char* b=(char*)_tr_rz_alloc(24); if (!b) { _TR_OOM_ABORT(); } _TR_MEMCOUNT_INC(); _tr_i64_digits(n, b); return b; }
 _TR_XLINK char* _tr_uint_to_str(unsigned long long n) { char* b=(char*)TAURARO_ALLOC(32); snprintf(b,32,"%llu",n); return b; }
 /* Thousands grouping for f"{n:,d}": 1234567 -> "1,234,567" (fresh heap C string). */
 static char* _tr_i64_grouped(long long v) {
@@ -13238,11 +13242,12 @@ static char* _tr_fmt_str_box(const void* p); static char* _tr_fmt_str_raw(const 
 /* True for the runtime's own element formatters, which always return a fresh heap string the
    caller must free (user-class / nested formatters may return literals or borrowed text). */
 /* 0 = not owned (literal / borrowed: bool, nested collections, user classes); 1 = TAURARO_ALLOC'd
-   (ints, floats); 2 = _tr_checked_alloc'd (char, str forms). The count differs only for MEMCOUNT. */
+   (floats); 2 = _tr_free-matched (_tr_int_to_str ints, _tr_checked_alloc'd char/str forms). */
 static int _tr_fmt_owns_result(_TrElemFmt f) {
+    if (f == _tr_fmt_f64) return 1;
     if (f == _tr_fmt_i64 || f == _tr_fmt_i32 || f == _tr_fmt_i16 || f == _tr_fmt_i8 || f == _tr_fmt_u8 ||
-        f == _tr_fmt_u16 || f == _tr_fmt_u32 || f == _tr_fmt_u64 || f == _tr_fmt_f64) return 1;
-    if (f == _tr_fmt_char || f == _tr_fmt_str || f == _tr_fmt_str_box || f == _tr_fmt_str_raw) return 2;
+        f == _tr_fmt_u16 || f == _tr_fmt_u32 || f == _tr_fmt_u64 ||
+        f == _tr_fmt_char || f == _tr_fmt_str || f == _tr_fmt_str_box || f == _tr_fmt_str_raw) return 2;
     return 0;
 }
 static char* _tr_sb_append_fmt(char* buf, size_t* len, size_t* cap, _TrElemFmt f, const void* ep) {
