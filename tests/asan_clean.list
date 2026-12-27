@@ -298,3 +298,7 @@ tests/regression/opt_class_local_escape.tr
 tests/regression/value_type_owning_fields.tr
 tests/regression/keepres_temp_release.tr
 tests/regression/btree_weak_temp_release.tr
+tests/lang/84_free_class_move.tr
+tests/lang/175_user_free_drops.tr
+tests/regression/free_class_rebind.tr
+tests/regression/closure_return_capture.tr
