@@ -58,3 +58,7 @@ open Tauraro
 #print axioms Threads.step_preserves_good
 #print axioms Threads.stepN_no_data_race
 #print axioms Threads.ex_spawn_and_chan_race_free
+#print axioms MirValidate.checkMirFn_no_error
+#print axioms MirValidate.checkMirFn_no_leak
+#print axioms MirValidate.checkMirFn_balanced_join
+#print axioms MirValidate.checkMirProg_sound
