@@ -8905,6 +8905,40 @@ pub class CGenerator:
         if self.value_types.contains(cn): return false
         return self.classes.get(cn).generics.len == 0
 
+    # Inline C statements that run user-`free()` cleanup for non-null local pointer `ptr_v`
+    # of class `adc`: capture owned str fields before free(), call free(), release str fields,
+    # and if free() does not free `self`, release untouched collection fields and the struct.
+    pub def _user_free_drop_inline(self, ptr_v: str, adc: str, _adc_c: str, release_self: bool) -> str:
+        mut _out = ""
+        mut _tmps = Vec[str].init(0)
+        if self.classes.contains(adc):
+            mut _cls = self.classes.get(adc)
+            mut _fi = 0
+            while _fi < _cls.fields.len:
+                mut _fld = _cls.fields.get(_fi)
+                if _is_str_type(self.resolve_generic_prim(_fld.ty.name)) and not (_fld.ty.is_borrow and self._class_is_trusted(adc)):
+                    mut _tmp = "_uf_f" + self.next_temp()
+                    _out = _out + "TrStr " + _tmp + " = " + ptr_v + "->" + _c_field(_fld.name) + "; "
+                    _tmps.push(_tmp)
+                _fi = _fi + 1
+        _out = _out + self.cls_method_c_call(_adc_c, "free", ptr_v, "") + "; "
+        mut _ti = 0
+        while _ti < _tmps.len:
+            _out = _out + "_tr_str_release(" + _tmps.get(_ti) + "); "
+            _ti = _ti + 1
+        if self.user_free_releases_struct(adc):
+            if self.classes.contains(adc):
+                mut _cls2 = self.classes.get(adc)
+                mut _fi2 = 0
+                while _fi2 < _cls2.fields.len:
+                    mut _fld2 = _cls2.fields.get(_fi2)
+                    if self._is_builtin_coll_tn(_fld2.ty.name) and not _fld2.ty.is_borrow and not self._free_hands_off_field(adc, _fld2.name):
+                        mut _rel = self.coll_release_stmt(ptr_v + "->" + _c_field(_fld2.name), _fld2.ty)
+                        if _rel != "": _out = _out + _rel + " "
+                    _fi2 = _fi2 + 1
+            if release_self: _out = _out + "_tr_obj_release(" + ptr_v + ", NULL); "
+        return _out
+
     # The C statement that frees owned user-free field `fld_c` (of class `cn`) held by `self`.
     pub def _ffree_field_stmt(self, fld_c: str, cn: str) -> str:
         if cn == "StringBuilder" and not self.classes.contains(cn):
@@ -11506,6 +11540,20 @@ pub class CGenerator:
                                 return "({ Result " + _rrt + " = (" + self.gen_expr(args.get(1)) + "); if (" + _rrv + ".tag == Result_Err) { " + _rrer + " } else { " + _rrok + " } " + _rrv + " = " + _rrt + "; })"
                         case _: pass
                     return "((void)(" + self.gen_expr(args.get(0)) + " = " + self.gen_expr(args.get(1)) + "))"
+                # (G-04 / 84_free_class_move) `keep = rhs` over an owned user-`free()` class local:
+                # keep the old pointer alive across rhs evaluation, then drop it iff non-null and != new.
+                if _kl_n == "_tr_free_rebind" and args.len == 2:
+                    mut _fr_ty = hir_expr_type(args.get(0))
+                    mut _fr_cn = self.resolve_generic_tyname(_fr_ty.name)
+                    mut _fr_lv = self.gen_expr(args.get(0))
+                    mut _fr_rhs = self.gen_expr(args.get(1))
+                    if self.has_method(_fr_cn, "free") and self.classes.contains(_fr_cn) and self.classes.get(_fr_cn).generics.len == 0 and not self._is_builtin_coll_tn(_fr_cn):
+                        mut _fr_ct = self.type_to_c(_fr_ty)
+                        mut _fr_old = "_ufo" + self.next_temp()
+                        mut _fr_new = "_ufn" + self.next_temp()
+                        mut _fr_drop = self._user_free_drop_inline(_fr_old, _fr_cn, _fr_cn, true)
+                        return "({ " + _fr_ct + " " + _fr_old + " = " + _fr_lv + "; " + _fr_ct + " " + _fr_new + " = (" + _fr_rhs + "); " + _fr_lv + " = " + _fr_new + "; if (" + _fr_old + " && " + _fr_old + " != " + _fr_new + ") { " + _fr_drop + " } ((void)0); })"
+                    return "((void)(" + _fr_lv + " = (" + _fr_rhs + ")))"
                 # G-07: an owning Option[Class] local takes its own reference of the value bound to it
                 if _kl_n == "_tr_opt_retain" and args.len == 1:
                     mut _or_t = "_orv" + self.next_temp()

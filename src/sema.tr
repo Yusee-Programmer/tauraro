@@ -7015,6 +7015,7 @@ extend Sema:
         self.apply_coll_park(hp)
         self.apply_borrow_drops(hp)
         self.rebind_result_locals(hp)
+        self.rebind_free_class_locals(hp)
         self.apply_coll_return_retain(hp)
         self.fix_ret_elab_consumed_args(hp)
         self.strip_freed_arg_drops(hp)
@@ -11942,6 +11943,223 @@ extend Sema:
                         unsafe:
                             st.write(HirStmt.SExpr(rcall))
                     case _: pass
+            i = i + 1
+        live.len = mark
+
+    # (G-04 / 84_free_class_move) Reassigning an owned user-`free()` class local (`keep = other`)
+    # used to overwrite the old pointer without running its `free()` / field cleanup, leaking the
+    # displaced instance. Only rewrites locals that already carry an owning scope-exit `SAutoDrop`
+    # (so params, borrows, escaped/freed locals are excluded) and only while the local is live and
+    # not moved out; codegen saves the old pointer, runs the assignment with old `keep` still live,
+    # and drops the displaced pointer iff non-null and != the new value.
+    pub def rebind_free_class_locals(self, hp: HirProgram):
+        mut fi = 0
+        while fi < hp.functions.len:
+            self._rfcl_fn(hp.functions.get(fi).body)
+            fi = fi + 1
+        mut ci = 0
+        while ci < hp.classes.len:
+            mut c = hp.classes.get(ci)
+            mut mi = 0
+            while mi < c.methods.len:
+                self._rfcl_fn(c.methods.get(mi).body)
+                mi = mi + 1
+            ci = ci + 1
+
+    pub def _rfcl_fn(self, body: HirBlock):
+        if body as usize == 0 as usize: return
+        mut owned = Map[str, str].init(4)
+        self._rfcl_collect_owned(body, owned)
+        if owned.len == 0: return
+        mut live = Vec[str].init(4)
+        mut dead = Map[str, bool].init(4)
+        self._rfcl_block(body, owned, live, dead)
+
+    pub def _rfcl_collect_owned(self, b: HirBlock, owned: Map[str, str]):
+        if b as usize == 0 as usize: return
+        mut i = 0
+        while i < b.stmts.len:
+            match b.stmts.get(i).read():
+                case HirStmt.SAutoDrop(dn, dc):
+                    mut cn = dc
+                    if cn.ends_with("#df"): cn = cn.slice(0, cn.len() - 3)
+                    if cn.ends_with("#reb") or cn.ends_with("#ufreb"): continue
+                    if self.classes.contains(cn) and self.class_has_free(cn) and self.classes.get(cn).generics.len == 0 and cn != "Vec" and cn != "Map" and cn != "List" and cn != "Dict" and cn != "Set":
+                        owned.insert(dn, cn)
+                case HirStmt.SIf(_, tb, eb):
+                    self._rfcl_collect_owned(tb, owned)
+                    self._rfcl_collect_owned(eb, owned)
+                case HirStmt.SWhile(_, wb): self._rfcl_collect_owned(wb, owned)
+                case HirStmt.SFor(_, _, fb): self._rfcl_collect_owned(fb, owned)
+                case HirStmt.SForUnpack(_, _, fub): self._rfcl_collect_owned(fub, owned)
+                case HirStmt.SMatch(_, arms):
+                    mut ai = 0
+                    while ai < arms.len:
+                        self._rfcl_collect_owned(arms.get(ai).body, owned)
+                        ai = ai + 1
+                case HirStmt.SUnsafe(ub): self._rfcl_collect_owned(ub, owned)
+                case HirStmt.SWith(_, _, wb2): self._rfcl_collect_owned(wb2, owned)
+                case HirStmt.STry(tb2, catches, fb2):
+                    self._rfcl_collect_owned(tb2, owned)
+                    self._rfcl_collect_owned(fb2, owned)
+                    mut ci = 0
+                    while ci < catches.len:
+                        self._rfcl_collect_owned(catches.get(ci).read().body, owned)
+                        ci = ci + 1
+                case _: pass
+            i = i + 1
+
+    pub def _rfcl_mark_used_in_loop(self, b: HirBlock, owned: Map[str, str], dead: Map[str, bool]):
+        if b as usize == 0 as usize: return
+        mut i = 0
+        while i < b.stmts.len:
+            match b.stmts.get(i).read():
+                case HirStmt.SLet(_, _, _, _, _, _, lval):
+                    match lval.read():
+                        case HirExpr.EIdent(sn, _, _):
+                            if owned.contains(sn): dead.insert(sn, true)
+                        case _: pass
+                case HirStmt.SAssign(tgt, val):
+                    mut tnm = ""
+                    match tgt.read():
+                        case HirExpr.EIdent(an, _, _): tnm = an
+                        case _: pass
+                    match val.read():
+                        case HirExpr.EIdent(sn, _, _):
+                            if owned.contains(sn) and sn != tnm: dead.insert(sn, true)
+                        case _: pass
+                case HirStmt.SFree(fnm):
+                    if owned.contains(fnm): dead.insert(fnm, true)
+                case HirStmt.SIf(_, tb, eb):
+                    self._rfcl_mark_used_in_loop(tb, owned, dead)
+                    self._rfcl_mark_used_in_loop(eb, owned, dead)
+                case HirStmt.SWhile(_, wb): self._rfcl_mark_used_in_loop(wb, owned, dead)
+                case HirStmt.SFor(_, _, fb): self._rfcl_mark_used_in_loop(fb, owned, dead)
+                case HirStmt.SForUnpack(_, _, fub): self._rfcl_mark_used_in_loop(fub, owned, dead)
+                case HirStmt.SMatch(_, arms):
+                    mut ai = 0
+                    while ai < arms.len:
+                        self._rfcl_mark_used_in_loop(arms.get(ai).body, owned, dead)
+                        ai = ai + 1
+                case HirStmt.SUnsafe(ub): self._rfcl_mark_used_in_loop(ub, owned, dead)
+                case HirStmt.SWith(_, _, wb2): self._rfcl_mark_used_in_loop(wb2, owned, dead)
+                case HirStmt.STry(tb2, catches, fb2):
+                    self._rfcl_mark_used_in_loop(tb2, owned, dead)
+                    self._rfcl_mark_used_in_loop(fb2, owned, dead)
+                    mut ci = 0
+                    while ci < catches.len:
+                        self._rfcl_mark_used_in_loop(catches.get(ci).read().body, owned, dead)
+                        ci = ci + 1
+                case _: pass
+            i = i + 1
+
+    pub def _rfcl_copy_dead(self, src: Map[str, bool]) -> Map[str, bool]:
+        mut out = Map[str, bool].init(src.len + 2)
+        mut ks = src.keys()
+        mut i = 0
+        while i < ks.len:
+            mut k = ks.get(i)
+            if src.get(k): out.insert(k, true)
+            i = i + 1
+        return out
+
+    pub def _rfcl_union_dead(self, dst: Map[str, bool], src: Map[str, bool]):
+        mut ks = src.keys()
+        mut i = 0
+        while i < ks.len:
+            mut k = ks.get(i)
+            if src.get(k): dst.insert(k, true)
+            i = i + 1
+
+    pub def _rfcl_block(self, b: HirBlock, owned: Map[str, str], live: Vec[str], dead: Map[str, bool]):
+        if b as usize == 0 as usize: return
+        mut mark = live.len
+        mut i = 0
+        while i < b.stmts.len:
+            mut st = b.stmts.get(i)
+            match st.read():
+                case HirStmt.SLet(ln, _, _, _, _, lty, lval):
+                    if lval as usize != 0 as usize:
+                        match lval.read():
+                            case HirExpr.EIdent(sn, _, _):
+                                if owned.contains(sn): dead.insert(sn, true)
+                            case _: pass
+                    if owned.contains(ln):
+                        mut ltn = lty.name
+                        if ltn == owned.get(ln):
+                            live.push(ln)
+                            if dead.contains(ln): dead.remove(ln)
+                case HirStmt.SFree(fnm):
+                    if owned.contains(fnm): dead.insert(fnm, true)
+                case HirStmt.SAssign(tgt, val):
+                    mut an = ""
+                    match tgt.read():
+                        case HirExpr.EIdent(tnm, _, _): an = tnm
+                        case _: pass
+                    mut is_try = false
+                    if val as usize != 0 as usize:
+                        match val.read():
+                            case HirExpr.ETryExpr(_, _): is_try = true
+                            case _: pass
+                    mut is_self = false
+                    if an != "" and val as usize != 0 as usize:
+                        match val.read():
+                            case HirExpr.EIdent(vn, _, _):
+                                if vn == an: is_self = true
+                            case _: pass
+                    if an != "" and (not is_try) and (not is_self) and self.vec_str_contains(live, an) and (not dead.contains(an)) and owned.contains(an):
+                        mut rargs = Vec[Pointer[HirExpr]].init(2)
+                        rargs.push(box_hirexpr(tgt.read()))
+                        rargs.push(val)
+                        mut rcall = box_hirexpr(HirExpr.ECall(box_hirexpr(HirExpr.EIdent("_tr_free_rebind", AstType.init("void"), false)), rargs, AstType.init("void")))
+                        unsafe:
+                            st.write(HirStmt.SExpr(rcall))
+                    if an != "" and owned.contains(an):
+                        if dead.contains(an): dead.remove(an)
+                    if val as usize != 0 as usize:
+                        match val.read():
+                            case HirExpr.EIdent(sn2, _, _):
+                                if owned.contains(sn2) and sn2 != an: dead.insert(sn2, true)
+                            case _: pass
+                case HirStmt.SIf(_, tb, eb):
+                    mut dt = self._rfcl_copy_dead(dead)
+                    mut de = self._rfcl_copy_dead(dead)
+                    self._rfcl_block(tb, owned, live, dt)
+                    self._rfcl_block(eb, owned, live, de)
+                    self._rfcl_union_dead(dead, dt)
+                    self._rfcl_union_dead(dead, de)
+                case HirStmt.SWhile(_, wb):
+                    self._rfcl_mark_used_in_loop(wb, owned, dead)
+                    self._rfcl_block(wb, owned, live, self._rfcl_copy_dead(dead))
+                case HirStmt.SFor(_, _, fb):
+                    self._rfcl_mark_used_in_loop(fb, owned, dead)
+                    self._rfcl_block(fb, owned, live, self._rfcl_copy_dead(dead))
+                case HirStmt.SForUnpack(_, _, fub):
+                    self._rfcl_mark_used_in_loop(fub, owned, dead)
+                    self._rfcl_block(fub, owned, live, self._rfcl_copy_dead(dead))
+                case HirStmt.SMatch(_, arms):
+                    mut dm = self._rfcl_copy_dead(dead)
+                    mut ai = 0
+                    while ai < arms.len:
+                        mut da = self._rfcl_copy_dead(dead)
+                        self._rfcl_block(arms.get(ai).body, owned, live, da)
+                        self._rfcl_union_dead(dm, da)
+                        ai = ai + 1
+                    self._rfcl_union_dead(dead, dm)
+                case HirStmt.SUnsafe(ub): self._rfcl_block(ub, owned, live, dead)
+                case HirStmt.SWith(_, _, wb2): self._rfcl_block(wb2, owned, live, dead)
+                case HirStmt.STry(tb2, catches, fb2):
+                    mut dt2 = self._rfcl_copy_dead(dead)
+                    self._rfcl_block(tb2, owned, live, dt2)
+                    mut ci = 0
+                    while ci < catches.len:
+                        mut dc = self._rfcl_copy_dead(dead)
+                        self._rfcl_block(catches.get(ci).read().body, owned, live, dc)
+                        self._rfcl_union_dead(dt2, dc)
+                        ci = ci + 1
+                    self._rfcl_union_dead(dead, dt2)
+                    self._rfcl_block(fb2, owned, live, dead)
+                case _: pass
             i = i + 1
         live.len = mark
 

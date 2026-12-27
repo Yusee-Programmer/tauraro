@@ -1,0 +1,90 @@
+# tests/regression/free_class_rebind.tr
+# Reassigning an owned non-generic user-free() class local releases the displaced instance
+# (after evaluating the RHS so `cur = cur.bump()` / `cur = cur.same()` / `cur = cur` stay sound),
+# while moved locals are never double-freed. Also guards that a user-free() class whose free()
+# is called explicitly is excluded from List/Vec _trdrop_uf_* auto-drop.
+# Gated by scripts/asan_check.sh (LEAKS=1): 0 leaks, 0 ASan errors.
+from std.test import TestRunner
+
+extern "C":
+    def _tr_c_free(p: Pointer[char])
+
+class Handle:
+    pub name: str
+    pub id: int
+
+extend Handle:
+    pub def make(n: str, id: int) -> Handle:
+        mut h = Handle()
+        h.name = n
+        h.id = id
+        return h
+
+    pub def bump(self) -> Handle:
+        return Handle.make(self.name + "!", self.id + 1)
+
+    pub def same(self) -> Handle:
+        return self
+
+    pub def free(self):
+        unsafe: _tr_c_free(self as Pointer[char])
+
+mut buf_frees = 0
+
+class Buf:
+    pub n: int
+    pub tag: str
+
+extend Buf:
+    pub def init(n: int) -> Buf:
+        mut b = Buf()
+        b.n = n
+        b.tag = "buf-" + str(n)
+        return b
+
+    pub def free(self):
+        buf_frees = buf_frees + 1
+
+class Owner:
+    pub items: Vec[Buf]
+
+def loop_rebind() -> int:
+    mut cur = Handle.make("k" + str(0), 0)
+    mut i = 1
+    while i < 5:
+        mut nxt = Handle.make("k" + str(i), i)
+        cur = nxt
+        i = i + 1
+    return cur.id
+
+def direct_rebind() -> int:
+    mut cur = Handle.make("a" + str(0), 10)
+    cur = Handle.make("a" + str(1), 20)
+    cur = cur.bump()
+    cur = cur.same()
+    cur = cur
+    return cur.id
+
+def moved_then_rebind() -> int:
+    mut h = Handle.make("u" + str(1), 1)
+    mut b = h
+    h = Handle.make("u" + str(2), 2)
+    return b.id + h.id
+
+def manual_free_in_vec() -> int:
+    buf_frees = 0
+    mut o = Owner()
+    o.items = Vec[Buf].init(2)
+    mut b = Buf.init(7)
+    o.items.push(b)
+    mut v = o.items.get(0).n
+    o.items.get(0).free()
+    return v + buf_frees
+
+def main():
+    mut t = TestRunner.init("free_class_rebind")
+    t.assert_eq_int(loop_rebind(), 4, "loop rebind releases prior handles")
+    t.assert_eq_int(direct_rebind(), 21, "direct, transform, and self rebind")
+    t.assert_eq_int(moved_then_rebind(), 3, "moved-from local not double-freed on rebind")
+    t.assert_eq_int(manual_free_in_vec(), 8, "manually freed Vec element not double-freed")
+    t.summary()
