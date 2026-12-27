@@ -248,17 +248,23 @@ retain THM-1..THM-4). `UnsafeSendable` likewise discharges `[T-*]` by assertion.
   `Stmt`/`FnTab` representation, with soundness theorems linking validator acceptance
   directly to `no_memory_error`, `rc_invariant`, `leak_only_cycles`,
   `no_leak_store_free`, and `elision_sound`. `tauraroc --emit-proof <out.lean>`
-  (`src/proof_emit.tr`) now lowers live programs in the core subset directly from
-  `HirProgram` + `MirSummary` + `proven_borrows` into self-contained Lean 4.15.0
-  files checked by `Tauraro.Validate` using pure kernel reduction (no `sorry`,
-  `admit`, custom axioms, or `native_decide`), proving `emitted_valid`,
-  `emitted_no_memory_error`, `emitted_rc_invariant`, `emitted_leak_only_cycles`,
-  `emitted_elision_sound`, and (when store/raise-free) `emitted_no_leak_store_free`.
+  (`src/proof_emit.tr`) lowers live programs directly from `HirProgram`,
+  `MirSummary`, `proven_borrows`, and live Perceus-annotated OC-MIR
+  (`perceus_program(lower_program(hir), msum)`) into self-contained Lean 4.15.0
+  files checked by BOTH `Tauraro.Validate` (core calculus, including
+  `try`/`except`/`finally`, `with`, `defer`, `for ... in range(...)`, and
+  literal/wildcard/bind/or `match` lowering) and `Tauraro.MirValidate` (live
+  OC-MIR/Perceus CFGs with `mDup`, `mDrop`, edge drops, and certified join
+  invariants) using pure kernel reduction (no `sorry`, `admit`, custom axioms,
+  or `native_decide`). Proves `emitted_valid`, `emitted_no_memory_error`,
+  `emitted_rc_invariant`, `emitted_leak_only_cycles`, `emitted_elision_sound`,
+  (when store/raise-free) `emitted_no_leak_store_free`, `emitted_mir_valid`,
+  `emitted_mir_no_error`, `emitted_mir_no_leak`, and `emitted_mir_balanced_join`.
   Programs outside the core subset are rejected with `[PROOF-UNSUPPORTED]`.
-  Verified by `scripts/check_translation_validation.sh` (8/8 positive, 3/3
-  unsupported rejected, 4/4 proof corruptions rejected). Checking the emitted
-  C/LLVM against the validated core representation remains open (still backed by
-  corpus, ASan, and leak gates).
+  Verified and gated in CI by `scripts/check_translation_validation.sh` (13/13
+  positive, 3/3 unsupported rejected, 8/8 core+MIR proof corruptions rejected).
+  Checking the emitted C/LLVM text itself remains backed by corpus, ASan/UBSan,
+  and leak gates.
 * **A2 — Backend compilers and linker.** `cc`/`clang`/LLVM are trusted to compile the
   emitted code without introducing UB-dependent miscompilation. The C output is
   intended to be UB-free for safe programs, but is not machine-checked to be.
@@ -309,6 +315,8 @@ reborrowing acyclicity, region outlives, refcount preservation, and memory safet
 and a multi-threaded `Send`/`Shareable`/`Mutex`/`Chan`/`spawn` model
 (`proof/Tauraro/Threads.lean`, proving THM-4 data-race freedom `no_data_race` /
 `stepN_no_data_race`) are now mechanized.
-Future work, in order of value: exporting `tauraroc`'s live refcount-annotated MIR into
-the validator, collections with recursive drop glue; and
-differential-testing the model against `tauraroc` on the reject/accept corpora.
+Live refcount-annotated Perceus OC-MIR export and validation
+(`proof/Tauraro/MirValidate.lean`, `tauraroc --emit-proof`) is now mechanized and
+gated in CI by `scripts/check_translation_validation.sh`. Future work, in order
+of value: collections with recursive drop glue, emitted C/LLVM backend fidelity,
+and differential-testing the model against `tauraroc` on the reject/accept corpora.
