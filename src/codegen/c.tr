@@ -406,6 +406,7 @@ pub class CGenerator:
     pub last_clo_ptypes:  str            # last gen_closure: param type list (after env)
     pub last_clo_ret:     str            # last gen_closure: C return type
     pub free_self_cache: Map[str, bool]   # class -> its user free() releases `self` itself (see class_free_frees_self)
+    pub uf_coll_owned:  Map[str, bool]   # user-free() classes safe for List/Vec element auto-drop via _trdrop_uf_*
     pub libc_names_cache: Map[str, bool]  # user free-function name -> collides with a libc symbol (memo)
     pub closure_heap_env: bool            # last gen_closure: the closure local escapes -> heap env
     pub last_clo_init:    str            # last gen_closure: positional env initializer
@@ -586,6 +587,7 @@ pub class CGenerator:
         g.closure_heap_env = false
         g.libc_names_cache = Map[str, bool].init(64)
         g.free_self_cache = Map[str, bool].init(16)
+        g.uf_coll_owned   = Map[str, bool].init(8)
         g.decorator_defs  = Map[str, HirFunction].init(16)
         g.overloaded_sigs = Map[str, bool].init(32)
         g.type_alias_map  = Map[str, str].init(16)
@@ -6383,8 +6385,248 @@ pub class CGenerator:
                     if st != "": self.ws(st)
             i = i + 1
 
+    pub def _uf_eligible_class(self, cn: str) -> bool:
+        if not self.classes.contains(cn): return false
+        if self.value_types.contains(cn) or self.enums.contains(cn) or self.raw_aliased.contains(cn) or self.interfaces.contains(cn): return false
+        if self.classes.get(cn).generics.len > 0: return false
+        if not self.has_method(cn, "free"): return false
+        if cn == "Vec" or cn == "Map" or cn == "List" or cn == "Dict" or cn == "Set" or cn == "Mutex" or cn == "RwLock" or cn == "Atomic" or cn == "Shared" or cn == "Option" or cn == "Result" or cn == "Chan" or cn == "StringBuilder" or cn == "StringObj": return false
+        if cn == "Thread" or cn == "ThreadPool" or cn == "ThreadLocal" or cn == "Coro" or cn == "AsyncPool" or cn == "AsyncTask": return false
+        return self.user_free_releases_struct(cn)
+
+    pub def _uf_scan_ty(self, ty: AstType, cand: Map[str, bool], used: Map[str, bool]):
+        if ty as usize == 0 as usize: return
+        if (ty.name == "List" or ty.name == "Vec") and ty.args.len > 0:
+            mut et = ty.args.get(0).read().name
+            if cand.contains(et): used.insert(et, true)
+        mut i = 0
+        while i < ty.args.len:
+            self._uf_scan_ty(ty.args.get(i).read(), cand, used)
+            i = i + 1
+
+    pub def _uf_scan_expr(self, e: Pointer[HirExpr], cand: Map[str, bool], used: Map[str, bool], bad: Map[str, bool], in_loop: bool, params: Map[str, bool], pushed: Map[str, bool], pushed_ty: Map[str, str], drops: Map[str, bool]):
+        if e as usize == 0 as usize or _is_invalid_ptr(e as usize): return
+        mut ety = hir_expr_type(e)
+        self._uf_scan_ty(ety, cand, used)
+        match e.read():
+            case HirExpr.EMethodCall(obj, m, args, _):
+                self._uf_scan_expr(obj, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+                mut ot = hir_expr_type(obj)
+                if m == "free" and cand.contains(ot.name):
+                    bad.insert(ot.name, true)
+                if (ot.name == "List" or ot.name == "Vec") and ot.args.len > 0:
+                    mut en = ot.args.get(0).read().name
+                    if cand.contains(en):
+                        used.insert(en, true)
+                        if m == "pop" or m == "remove" or m == "clear" or m == "set":
+                            bad.insert(en, true)
+                        elif (m == "push" or m == "append" or m == "insert") and args.len > 0:
+                            mut a0 = args.get(args.len - 1)
+                            if in_loop:
+                                bad.insert(en, true)
+                            match a0.read():
+                                case HirExpr.EIdent(anm, _, _):
+                                    if params.contains(anm) or pushed.contains(anm) or drops.contains(anm):
+                                        bad.insert(en, true)
+                                    pushed.insert(anm, true)
+                                    pushed_ty.insert(anm, en)
+                                case HirExpr.EPropAccess(_, _, _):
+                                    bad.insert(en, true)
+                                case HirExpr.EIndex(_, _, _):
+                                    bad.insert(en, true)
+                                case _: pass
+                mut ai = 0
+                while ai < args.len:
+                    self._uf_scan_expr(args.get(ai), cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+                    ai = ai + 1
+            case HirExpr.ECall(callee, args, _):
+                self._uf_scan_expr(callee, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+                match callee.read():
+                    case HirExpr.EIdent(cnm, _, _):
+                        if cnm.ends_with("_free"):
+                            mut pref = cnm.slice(0, cnm.len() - 5)
+                            if cand.contains(pref): bad.insert(pref, true)
+                        elif cnm.ends_with("__tr_fn_free"):
+                            mut pref2 = cnm.slice(0, cnm.len() - 12)
+                            if cand.contains(pref2): bad.insert(pref2, true)
+                    case _: pass
+                mut ai = 0
+                while ai < args.len:
+                    self._uf_scan_expr(args.get(ai), cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+                    ai = ai + 1
+            case HirExpr.EPropAccess(obj, _, _):
+                self._uf_scan_expr(obj, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+            case HirExpr.EIndex(obj, idx, _):
+                self._uf_scan_expr(obj, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+                self._uf_scan_expr(idx, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+            case HirExpr.EBinOp(_, l, r, _):
+                self._uf_scan_expr(l, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+                self._uf_scan_expr(r, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+            case HirExpr.EUnaryOp(_, x, _):
+                self._uf_scan_expr(x, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+            case HirExpr.ECast(x, _):
+                self._uf_scan_expr(x, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+            case HirExpr.EList(items, lty):
+                if lty.args.len > 0 and cand.contains(lty.args.get(0).read().name):
+                    mut len_n = lty.args.get(0).read().name
+                    used.insert(len_n, true)
+                    if in_loop: bad.insert(len_n, true)
+                    mut li = 0
+                    while li < items.len:
+                        match items.get(li).read():
+                            case HirExpr.EIdent(inm, _, _):
+                                if params.contains(inm) or pushed.contains(inm) or drops.contains(inm):
+                                    bad.insert(len_n, true)
+                                pushed.insert(inm, true)
+                                pushed_ty.insert(inm, len_n)
+                            case _: pass
+                        li = li + 1
+                mut ii = 0
+                while ii < items.len:
+                    self._uf_scan_expr(items.get(ii), cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+                    ii = ii + 1
+            case _: pass
+
+    pub def _uf_scan_stmt(self, st: Pointer[HirStmt], cand: Map[str, bool], used: Map[str, bool], bad: Map[str, bool], in_loop: bool, params: Map[str, bool], pushed: Map[str, bool], pushed_ty: Map[str, str], drops: Map[str, bool]):
+        if st as usize == 0 as usize or _is_invalid_ptr(st as usize): return
+        match st.read():
+            case HirStmt.SAutoDrop(dn, dc):
+                mut dcn = dc
+                if dcn.ends_with("#df"): dcn = dcn.slice(0, dcn.len() - 3)
+                if cand.contains(dcn):
+                    drops.insert(dn, true)
+                    if pushed.contains(dn): bad.insert(dcn, true)
+            case HirStmt.SLet(_, _, _, _, _, lty, lval):
+                self._uf_scan_ty(lty, cand, used)
+                self._uf_scan_expr(lval, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+            case HirStmt.SAssign(t, v):
+                self._uf_scan_expr(t, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+                self._uf_scan_expr(v, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+            case HirStmt.SExpr(e):
+                self._uf_scan_expr(e, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+            case HirStmt.SReturn(e):
+                self._uf_scan_expr(e, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+            case HirStmt.SFree(fnm):
+                if pushed_ty.contains(fnm): bad.insert(pushed_ty.get(fnm), true)
+            case HirStmt.SIf(cond, tb, eb):
+                self._uf_scan_expr(cond, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+                self._uf_scan_block(tb, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+                self._uf_scan_block(eb, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+            case HirStmt.SWhile(cond, wb):
+                self._uf_scan_expr(cond, cand, used, bad, true, params, pushed, pushed_ty, drops)
+                self._uf_scan_block(wb, cand, used, bad, true, params, pushed, pushed_ty, drops)
+            case HirStmt.SFor(_, fit, fb):
+                self._uf_scan_expr(fit, cand, used, bad, true, params, pushed, pushed_ty, drops)
+                self._uf_scan_block(fb, cand, used, bad, true, params, pushed, pushed_ty, drops)
+            case HirStmt.SForUnpack(_, fuit, fub):
+                self._uf_scan_expr(fuit, cand, used, bad, true, params, pushed, pushed_ty, drops)
+                self._uf_scan_block(fub, cand, used, bad, true, params, pushed, pushed_ty, drops)
+            case HirStmt.SMatch(me, arms):
+                self._uf_scan_expr(me, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+                mut ai = 0
+                while ai < arms.len:
+                    self._uf_scan_block(arms.get(ai).body, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+                    ai = ai + 1
+            case HirStmt.SUnsafe(ub):
+                self._uf_scan_block(ub, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+            case HirStmt.SWith(items, _, wb2):
+                mut wi = 0
+                while wi < items.len:
+                    self._uf_scan_expr(items.get(wi), cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+                    wi = wi + 1
+                self._uf_scan_block(wb2, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+            case HirStmt.STry(tb2, catches, fb2):
+                self._uf_scan_block(tb2, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+                mut ci = 0
+                while ci < catches.len:
+                    self._uf_scan_block(catches.get(ci).read().body, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+                    ci = ci + 1
+                self._uf_scan_block(fb2, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+            case HirStmt.SAssert(cond, msg):
+                self._uf_scan_expr(cond, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+                self._uf_scan_expr(msg, cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+            case _: pass
+
+    pub def _uf_scan_block(self, b: HirBlock, cand: Map[str, bool], used: Map[str, bool], bad: Map[str, bool], in_loop: bool, params: Map[str, bool], pushed: Map[str, bool], pushed_ty: Map[str, str], drops: Map[str, bool]):
+        if b as usize == 0 as usize: return
+        mut i = 0
+        while i < b.stmts.len:
+            self._uf_scan_stmt(b.stmts.get(i), cand, used, bad, in_loop, params, pushed, pushed_ty, drops)
+            i = i + 1
+
+    pub def _uf_scan_fn(self, f: HirFunction, cand: Map[str, bool], used: Map[str, bool], bad: Map[str, bool]):
+        mut params = Map[str, bool].init(4)
+        mut pi = 0
+        while pi < f.params.len:
+            mut pr = f.params.get(pi)
+            params.insert(pr.name, true)
+            self._uf_scan_ty(pr.ty, cand, used)
+            pi = pi + 1
+        self._uf_scan_ty(f.ret_ty, cand, used)
+        mut pushed = Map[str, bool].init(4)
+        mut pushed_ty = Map[str, str].init(4)
+        mut drops = Map[str, bool].init(4)
+        self._uf_scan_block(f.body, cand, used, bad, false, params, pushed, pushed_ty, drops)
+
+    # Identify user-free() classes whose free() does not free self and that are
+    # never manually freed or aliased when placed in a List/Vec (e.g. 175_user_free_drops).
+    pub def compute_uf_coll_owned(self, prog: HirProgram):
+        self.uf_coll_owned = Map[str, bool].init(8)
+        mut cand = Map[str, bool].init(8)
+        mut ci = 0
+        while ci < prog.classes.len:
+            mut c = prog.classes.get(ci)
+            if not _is_invalid_ptr(c as usize) and self._uf_eligible_class(c.name):
+                cand.insert(c.name, true)
+            ci = ci + 1
+        if cand.len == 0: return
+        mut used = Map[str, bool].init(8)
+        mut bad = Map[str, bool].init(8)
+        ci = 0
+        while ci < prog.classes.len:
+            mut c2 = prog.classes.get(ci)
+            if not _is_invalid_ptr(c2 as usize):
+                mut fi = 0
+                while fi < c2.fields.len:
+                    self._uf_scan_ty(c2.fields.get(fi).ty, cand, used)
+                    fi = fi + 1
+                mut mi = 0
+                while mi < c2.methods.len:
+                    self._uf_scan_fn(c2.methods.get(mi), cand, used, bad)
+                    mi = mi + 1
+            ci = ci + 1
+        mut ti = 0
+        mut tp = Map[str, bool].init(2)
+        mut tpu = Map[str, bool].init(2)
+        mut tpt = Map[str, str].init(2)
+        mut td = Map[str, bool].init(2)
+        while ti < prog.top_level_stmts.len:
+            self._uf_scan_stmt(prog.top_level_stmts.get(ti), cand, used, bad, false, tp, tpu, tpt, td)
+            ti = ti + 1
+        mut fni = 0
+        while fni < prog.functions.len:
+            self._uf_scan_fn(prog.functions.get(fni), cand, used, bad)
+            fni = fni + 1
+        mut eni = 0
+        while eni < prog.enums.len:
+            mut en = prog.enums.get(eni)
+            if not _is_invalid_ptr(en as usize):
+                mut emi = 0
+                while emi < en.methods.len:
+                    self._uf_scan_fn(en.methods.get(emi), cand, used, bad)
+                    emi = emi + 1
+            eni = eni + 1
+        mut uks = used.keys()
+        mut ui = 0
+        while ui < uks.len:
+            mut uk = uks.get(ui)
+            if not bad.contains(uk):
+                self.uf_coll_owned.insert(uk, true)
+            ui = ui + 1
+
     pub def emit_drop_fwd_decls(self, prog: HirProgram):
         self.compute_cyclic_types(prog)
+        self.compute_uf_coll_owned(prog)
         mut i = 0
         while i < prog.classes.len:
             mut c = prog.classes.get(i)
@@ -6395,6 +6637,8 @@ pub class CGenerator:
                     if self.debug_leaks:
                         self.debug_meta.insert(c.name, true)
                         self.ws("static const _TrObjMeta _trmeta_" + c.name + ";\n")
+                elif self.uf_coll_owned.contains(c.name):
+                    self.ws("static void _trdrop_uf_" + c.name + "(void* vp);\n")
             i = i + 1
         self.ws("\n")
 
@@ -6561,6 +6805,15 @@ pub class CGenerator:
                     self.ws("static void _trfin_" + c.name + "(void* vp) { void " + _fin_fn + "(" + _fin_owner + "*); size_t _sv = *(size_t*)vp; _tr_del_enter(vp, \"" + c.name + "\"); " + _fin_fn + "((" + _fin_owner + "*)vp); _tr_del_leave_cc(vp, \"" + c.name + "\", _sv); }\n")
                     _ti_fin = ", _trfin_" + c.name
                 self.ws("static const TrTypeInfo _trti_" + c.name + " = { \"" + c.name + "\", _tr_obj_retain, _trrel_" + c.name + ", _trdrop_" + c.name + ", " + _ti_trace + ", " + _ti_flags + ", (uint32_t)sizeof(" + c.name + ")" + _ti_fin + " };\n")
+        if self.uf_coll_owned.contains(c.name):
+            mut _uf_proto = self.cls_method_c_call(c.name, "free", "", "")
+            _uf_proto = "void " + _uf_proto.slice(0, _uf_proto.len() - 2) + "(" + c.name + "*);"
+            self.ws("static void _trdrop_uf_" + c.name + "(void* vp) {\n")
+            self.ws("    " + c.name + "* _uf = (" + c.name + "*)vp;\n")
+            self.ws("    if (!_uf) return;\n")
+            self.ws("    " + _uf_proto + "\n")
+            self.ws("    " + self._user_free_drop_inline("_uf", c.name, c.name, false) + "\n")
+            self.ws("}\n")
         self.ws("#endif\n\n")
 
     pub def _cls_has_method(self, c: HirClass, mn: str) -> bool:
@@ -8957,6 +9210,8 @@ pub class CGenerator:
                 mut et = ty.args.get(0).read().name
                 if self.is_heap_class_tn(et):
                     return "List_ptr_free_obj(" + fld_c + ", " + self.obj_drop_fn(et) + ")"
+                if self.uf_coll_owned.contains(et):
+                    return "List_ptr_free_obj(" + fld_c + ", _trdrop_uf_" + et + ")"
                 if et == "Weak": return "List_ptr_free_weak(" + fld_c + ")"
                 if et == "Shared": return "List_ptr_free_shared(" + fld_c + ")"
                 if self.interfaces.contains(et): return "List_ptr_free_iface(" + fld_c + ")"
@@ -9051,6 +9306,8 @@ pub class CGenerator:
             if self.interfaces.contains(et.name):
                 return self._dd_mk("_TR_DK_LIST_PTR", self._dd_mk("_TR_DK_IFACE_BOX", "0", "0", decls), "0", decls)
             mut le = self._dd_elem(et, decls)
+            if le == "0" and self.uf_coll_owned.contains(et.name):
+                le = self._dd_mk("_TR_DK_OBJ", "0", "_trdrop_uf_" + et.name, decls)
             return self._dd_mk("_TR_DK_LIST_PTR", le, "0", decls)
         if n == "Dict" or n == "Map":
             mut ik = false
