@@ -356,9 +356,13 @@ jobs:
         shell: bash
         run: |
           files=()
-          for n in $(grep -v '^[[:space:]]*#' tests/asan_leak_allow.list | grep . | grep -vx 135_proxy); do
+          for n in $(grep -v '^[[:space:]]*#' tests/asan_leak_allow.list | grep . | grep -vx 135_proxy || true); do
             for f in tests/lang/$n.tr tests/regression/$n.tr; do [ -f "$f" ] && { files+=("$f"); break; }; done
           done
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "asan_leak_allow.list is empty — skipping leak-allowed ASan sweep."
+            exit 0
+          fi
           JOBS=2 TAURAROC=./tauraroc bash scripts/asan_check.sh "${files[@]}"
 
       # --debug runtime checks for user destructors (__del__): the exit report of objects kept
