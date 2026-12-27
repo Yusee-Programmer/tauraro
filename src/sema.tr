@@ -15408,8 +15408,36 @@ extend Sema:
                                         # payload (which it retains if it keeps it): compute it first, then release `r`
                                         mut ret_pay = self._ret_payload_call_names(prim_ret)
                                         mut ret_plain_res_call = prim_ty.name == "Result" and self._result_plain_payloads(prim_ty) and self._ret_user_call_shape(prim_ret)
+                                        mut ret_is_heap_clo = false
+                                        mut ret_clo_byval = Vec[str].init(0)
+                                        if self.closure_depth == 0:
+                                            match prim_ret.read():
+                                                case HirExpr.EClosure(_rc_ps, _rc_rt, _rc_bd, _rc_as, _rc_caps):
+                                                    mut _rc_has_heap = false
+                                                    mut _rci = 0
+                                                    while _rci < _rc_caps.len:
+                                                        mut _rcp = _rc_caps.get(_rci)
+                                                        if _rcp.name == "@heap": _rc_has_heap = true
+                                                        elif _rcp.by_val: ret_clo_byval.push(_rcp.name)
+                                                        _rci = _rci + 1
+                                                    if ret_clo_byval.len > 0:
+                                                        ret_is_heap_clo = true
+                                                        if not _rc_has_heap:
+                                                            mut _hmk = HirParam()
+                                                            _hmk.name = "@heap"
+                                                            _hmk.ty = AstType.init("int")
+                                                            mut _ncaps = Vec[HirParam].init(_rc_caps.len + 1)
+                                                            mut _mi = 0
+                                                            while _mi < _rc_caps.len:
+                                                                _ncaps.push(_rc_caps.get(_mi))
+                                                                _mi = _mi + 1
+                                                            _ncaps.push(_hmk)
+                                                            unsafe:
+                                                                prim_ret.write(HirExpr.EClosure(_rc_ps, _rc_rt, _rc_bd, _rc_as, _ncaps))
+                                                case _: pass
+                                        if not ret_is_heap_clo: ret_clo_byval = Vec[str].init(0)
                                         mut ret_other_ok = ((ret_is_str_val or ret_is_obj_val or ret_res_nm != "" or ret_scalar_call or ret_pay.len > 0 or self.is_primitive_name(prim_ty.name)) and prim_ty.name != "void" and prim_ty.name != "None" and prim_ty.name != "lambda") or self._ret_scalar_ctor(prim_ret)
-                                        if ret_other_ok or ret_plain_res_call:
+                                        if ret_other_ok or ret_plain_res_call or ret_is_heap_clo:
                                             mut all_drops = HirBlock.init()
                                             self.append_drops_from_excl_multi(all_drops, ret_from, Vec[str].init(1))
                                             # Drops that were NOT excluded before behave exactly as they
@@ -15448,6 +15476,9 @@ extend Sema:
                                                             elif was_excl: keep_d = false
                                                         elif ret_plain_res_call and was_excl and not ret_other_ok:
                                                             if adt == "str": keep_d = true
+                                                            else: keep_d = false
+                                                        if ret_is_heap_clo and was_excl and not ret_other_ok:
+                                                            if self._early_exit_drop_ok(adt) and self.vec_str_contains(ret_clo_byval, adn): keep_d = true
                                                             else: keep_d = false
                                                     case _: pass
                                                 if keep_d: pre_drops.push(ad)

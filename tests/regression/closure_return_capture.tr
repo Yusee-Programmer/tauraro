@@ -1,0 +1,51 @@
+# tests/regression/closure_return_capture.tr
+# Escaping closures returning directly (`return lambda ...`) release the outer frame's own
+# reference to by_val captures (class, List, Dict, str) after the heap env retains them, and
+# returning a captured str/class from inside a closure retains it (fixes heap-use-after-free
+# when calling a captured-str-returning closure more than once).
+# Gated by scripts/asan_check.sh (LEAKS=1): 0 leaks, 0 ASan errors.
+from std.test import TestRunner
+
+class Boxed:
+    pub s: str
+    pub n: int
+
+def make_adder(k: int) -> def(int) -> int:
+    mut b = Boxed()
+    b.s = "tag-long-enough-to-heap-alloc-" + str(k)
+    b.n = k
+    return lambda x: x + b.n
+
+def make_coll_clo(k: int) -> def() -> int:
+    xs = [1, 2, k]
+    return lambda: xs.len
+
+def make_dict_clo(k: int) -> def(str) -> int:
+    d: Dict[str, int] = {"alpha": k, "beta": k + 1}
+    return lambda key: d[key]
+
+def make_str_clo(k: int) -> def() -> str:
+    s = "hello-world-long-enough-" + str(k)
+    return lambda: s
+
+def make_local_clo(k: int) -> def(int) -> int:
+    mut b = Boxed()
+    b.s = "local-long-enough-" + str(k)
+    b.n = k
+    mut f: def(int) -> int = lambda x: x + b.n
+    return f
+
+def main():
+    mut t = TestRunner.init("closure_return_capture")
+    mut f = make_adder(10)
+    t.assert_eq_int(f(5), 15, "captured class read")
+    mut g = make_coll_clo(9)
+    t.assert_eq_int(g(), 3, "captured list len")
+    mut d = make_dict_clo(42)
+    t.assert_eq_int(d("alpha"), 42, "captured dict index")
+    mut h = make_str_clo(7)
+    t.assert_eq_str(h(), "hello-world-long-enough-7", "captured str call 1")
+    t.assert_eq_str(h(), "hello-world-long-enough-7", "captured str call 2 (no UAF)")
+    mut lf = make_local_clo(100)
+    t.assert_eq_int(lf(3), 103, "local escaping closure")
+    t.summary()
