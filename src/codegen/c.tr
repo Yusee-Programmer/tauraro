@@ -1863,6 +1863,231 @@ pub class CGenerator:
 ")
         return true
 
+    pub def _bc_match_bool_access(self, e: Pointer[HirExpr], kv: str, mv: str) -> str:
+        if e as usize == 0 as usize: return ""
+        match e.read():
+            case HirExpr.EIndex(obj, idx, _):
+                mut idx_ok = false
+                match idx.read():
+                    case HirExpr.EIdent(inm, _, _): idx_ok = (inm == kv)
+                    case _: pass
+                if not idx_ok: return ""
+                match obj.read():
+                    case HirExpr.EIdent(onm, oty, _):
+                        if self._hl_list_elem_c_ty(oty) == "_Bool" and (not self.global_vars.contains(onm)) and onm != kv and onm != mv:
+                            return onm
+                    case _: pass
+                return ""
+            case HirExpr.EMethodCall(obj, mnm, args, _):
+                if mnm != "get" or args.len != 1: return ""
+                mut idx_ok = false
+                match args.get(0).read():
+                    case HirExpr.EIdent(inm, _, _): idx_ok = (inm == kv)
+                    case _: pass
+                if not idx_ok: return ""
+                match obj.read():
+                    case HirExpr.EIdent(onm, oty, _):
+                        if self._hl_list_elem_c_ty(oty) == "_Bool" and (not self.global_vars.contains(onm)) and onm != kv and onm != mv:
+                            return onm
+                    case _: pass
+                return ""
+            case _: return ""
+
+    pub def _bc_match_bool_cond(self, e: Pointer[HirExpr], kv: str, mv: str, out_want_false: Vec[bool]) -> str:
+        if e as usize == 0 as usize: return ""
+        mut direct = self._bc_match_bool_access(e, kv, mv)
+        if direct != "":
+            out_want_false.push(false)
+            return direct
+        match e.read():
+            case HirExpr.EUnaryOp(op, x, _):
+                if op == "not" or op == "!":
+                    mut inner = self._bc_match_bool_access(x, kv, mv)
+                    if inner != "":
+                        out_want_false.push(true)
+                        return inner
+                return ""
+            case HirExpr.EBinOp(op, l, r, _):
+                if op != "==" and op != "!=": return ""
+                mut lnm = self._bc_match_bool_access(l, kv, mv)
+                if lnm != "":
+                    match r.read():
+                        case HirExpr.ELitBool(bv, _):
+                            mut wf = (not bv)
+                            if op == "!=": wf = bv
+                            out_want_false.push(wf)
+                            return lnm
+                        case _: return ""
+                mut rnm = self._bc_match_bool_access(r, kv, mv)
+                if rnm != "":
+                    match l.read():
+                        case HirExpr.ELitBool(bv, _):
+                            mut wf = (not bv)
+                            if op == "!=": wf = bv
+                            out_want_false.push(wf)
+                            return rnm
+                        case _: return ""
+                return ""
+            case _: return ""
+
+    pub def _try_emit_bool_count_while(self, c: Pointer[HirExpr], b: HirBlock, indent: int, pad: str) -> bool:
+        # Turn `while k < M / k <= M: if list[k] == false/true: cnt += 1; k += 1`
+        # over a List[bool] into a branchless 64-bit SWAR byte counter (portable,
+        # strict-aliasing-safe, UB-free via memcpy, endian-independent).
+        if self.hoisted_list_depth > 0 or self.in_gpu_block > 0 or self.closure_env_var != "": return false
+        if _is_invalid_ptr(b.stmts as usize): return false
+        mut kv = ""
+        mut mv = ""
+        mut is_le = false
+        mut kv_e = 0 as Pointer[HirExpr]
+        mut mv_e = 0 as Pointer[HirExpr]
+        match c.read():
+            case HirExpr.EBinOp(op, wl, wr, _):
+                if op != "<" and op != "<=": return false
+                is_le = (op == "<=")
+                match wl.read():
+                    case HirExpr.EIdent(ln, lty, _):
+                        if self._bi_is_i64(lty) and (not self.global_vars.contains(ln)):
+                            kv = ln
+                            kv_e = wl
+                    case _: return false
+                match wr.read():
+                    case HirExpr.EIdent(rn, rty, _):
+                        if self._bi_is_i64(rty) and (not self.global_vars.contains(rn)):
+                            mv = rn
+                            mv_e = wr
+                    case _: return false
+            case _: return false
+        if kv == "" or mv == "" or kv == mv: return false
+        # Body must have exactly 2 non-marker/non-pass statements: `if ...: cnt = cnt + 1` and `k = k + 1`
+        mut idx0 = -1
+        mut idx1 = -1
+        mut si = 0
+        while si < b.stmts.len:
+            match b.stmts.get(si).read():
+                case HirStmt.SLineMarker(_): pass
+                case HirStmt.SPass: pass
+                case _:
+                    if idx0 < 0: idx0 = si
+                    elif idx1 < 0: idx1 = si
+                    else: return false
+            si = si + 1
+        if idx0 < 0 or idx1 < 0: return false
+        # stmt1 must be k = k + 1
+        mut step_ok = false
+        match b.stmts.get(idx1).read():
+            case HirStmt.SAssign(tgt, val):
+                match tgt.read():
+                    case HirExpr.EIdent(tnm, _, _):
+                        if tnm == kv and self._hl_is_step_plus1(kv, val):
+                            step_ok = true
+                    case _: pass
+            case _: pass
+        if not step_ok: return false
+        # stmt0 must be `if <bool_cond>: <cnt = cnt + 1>` with empty else
+        mut list_nm = ""
+        mut want_false = true
+        mut cnt_nm = ""
+        mut cnt_e = 0 as Pointer[HirExpr]
+        match b.stmts.get(idx0).read():
+            case HirStmt.SIf(icond, ithen, ielse):
+                if (not _is_invalid_ptr(ielse as usize)) and ielse.stmts.len > 0: return false
+                mut wf_out = Vec[bool].init(1)
+                list_nm = self._bc_match_bool_cond(icond, kv, mv, wf_out)
+                if list_nm == "" or wf_out.len == 0: return false
+                want_false = wf_out.get(0)
+                if _is_invalid_ptr(ithen.stmts as usize): return false
+                mut tidx = -1
+                mut ti = 0
+                while ti < ithen.stmts.len:
+                    match ithen.stmts.get(ti).read():
+                        case HirStmt.SLineMarker(_): pass
+                        case HirStmt.SPass: pass
+                        case _:
+                            if tidx < 0: tidx = ti
+                            else: return false
+                    ti = ti + 1
+                if tidx < 0: return false
+                match ithen.stmts.get(tidx).read():
+                    case HirStmt.SAssign(ctgt, cval):
+                        match ctgt.read():
+                            case HirExpr.EIdent(cnm, cty, _):
+                                if self._bi_is_i64(cty) and (not self.global_vars.contains(cnm)) and cnm != kv and cnm != mv and cnm != list_nm:
+                                    if self._hl_is_step_plus1(cnm, cval):
+                                        cnt_nm = cnm
+                                        cnt_e = ctgt
+                            case _: pass
+                    case _: pass
+            case _: return false
+        if cnt_nm == "": return false
+        mut kv_s = self.gen_expr(kv_e)
+        mut mv_s = self.gen_expr(mv_e)
+        mut cnt_s = self.gen_expr(cnt_e)
+        mut cond_s = self.gen_cond_expr(c)
+        mut pfx = "_bc" + self.next_temp()
+        mut bp = pfx + "_p"
+        mut lim = pfx + "_lim"
+        mut acc = pfx + "_acc"
+        mut wv = pfx + "_w"
+        mut zv = pfx + "_z"
+        mut zb = pfx + "_zb"
+        mut guard_len = list_nm + "->len >= (size_t)(" + mv_s + ")"
+        mut sub_n = "8LL"
+        mut tail_op = " < "
+        if is_le:
+            guard_len = list_nm + "->len > (size_t)(" + mv_s + ")"
+            sub_n = "7LL"
+            tail_op = " <= "
+        mut swar_add = acc + " += " + zb + ";"
+        mut tail_cmp = " == 0"
+        if not want_false:
+            swar_add = acc + " += (8LL - " + zb + ");"
+            tail_cmp = " != 0"
+        self.w(pad + "if ((long long)(" + kv_s + ") >= 0 && (long long)(" + mv_s + ") >= 0 && (long long)(" + mv_s + ") <= 4000000000000000000LL && " + guard_len + ") {
+")
+        self.w(pad + "    const unsigned char* " + bp + " = (const unsigned char*)" + list_nm + "->data;
+")
+        self.w(pad + "    long long " + lim + " = " + mv_s + " - " + sub_n + ";
+")
+        self.w(pad + "    long long " + acc + " = 0LL;
+")
+        self.w(pad + "    while (" + kv_s + " <= " + lim + ") {
+")
+        self.w(pad + "        unsigned long long " + wv + ";
+")
+        self.w(pad + "        memcpy(&" + wv + ", " + bp + " + " + kv_s + ", 8);
+")
+        self.w(pad + "        unsigned long long " + zv + " = ~((((" + wv + " & 0x7f7f7f7f7f7f7f7fULL) + 0x7f7f7f7f7f7f7f7fULL) | " + wv + ") | 0x7f7f7f7f7f7f7f7fULL);
+")
+        self.w(pad + "        long long " + zb + " = (long long)(((" + zv + " >> 7) * 0x0101010101010101ULL) >> 56);
+")
+        self.w(pad + "        " + swar_add + "
+")
+        self.w(pad + "        " + kv_s + " += 8LL;
+")
+        self.w(pad + "    }
+")
+        self.w(pad + "    while (" + kv_s + tail_op + mv_s + ") {
+")
+        self.w(pad + "        " + acc + " += (" + bp + "[" + kv_s + "]" + tail_cmp + ");
+")
+        self.w(pad + "        " + kv_s + " += 1LL;
+")
+        self.w(pad + "    }
+")
+        self.w(pad + "    " + cnt_s + " = (" + cnt_s + " + " + acc + ");
+")
+        self.w(pad + "} else {
+")
+        self.w(pad + "    while (" + cond_s + ") {
+")
+        self.gen_block(b, indent + 2)
+        self.w(pad + "    }
+")
+        self.w(pad + "}
+")
+        return true
+
     pub def _bi_is_i64(self, ty: AstType) -> bool:
         mut tn = self.resolve_generic_prim(ty.name)
         return tn == "i64" or tn == "int"
@@ -19488,7 +19713,7 @@ pub class CGenerator:
                 # Statement loop: a valued `break` inside has no result target.
                 self.loop_res_stack.push("")
                 self.loop_done_stack.push("")
-                if (not self._try_emit_zero_fill_while(c, b, indent, pad)) and (not self._hl_try_emit_while(c, b, indent, pad)) and (not self._cr_try_emit_while(c, b, indent, pad)):
+                if (not self._try_emit_zero_fill_while(c, b, indent, pad)) and (not self._try_emit_bool_count_while(c, b, indent, pad)) and (not self._hl_try_emit_while(c, b, indent, pad)) and (not self._cr_try_emit_while(c, b, indent, pad)):
                     self._ar_emit_while_reserves(c, b, pad)
                     self.w(pad + "while (" + self.gen_cond_expr(c) + ") {\n")
                     self.gen_block(b, indent + 1)
