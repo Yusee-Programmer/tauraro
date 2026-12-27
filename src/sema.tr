@@ -11983,8 +11983,9 @@ extend Sema:
                 case HirStmt.SAutoDrop(dn, dc):
                     mut cn = dc
                     if cn.ends_with("#df"): cn = cn.slice(0, cn.len() - 3)
-                    if cn.ends_with("#reb") or cn.ends_with("#ufreb"): continue
-                    if self.classes.contains(cn) and self.class_has_free(cn) and self.classes.get(cn).generics.len == 0 and cn != "Vec" and cn != "Map" and cn != "List" and cn != "Dict" and cn != "Set":
+                    # NOTE: no `continue` here: the loop index `i` is incremented after the match, so a
+                    # `continue` would re-visit this same statement forever (hung on Option#reb drops).
+                    if not (cn.ends_with("#reb") or cn.ends_with("#ufreb")) and self.classes.contains(cn) and self.class_has_free(cn) and self.classes.get(cn).generics.len == 0 and cn != "Vec" and cn != "Map" and cn != "List" and cn != "Dict" and cn != "Set":
                         owned.insert(dn, cn)
                 case HirStmt.SIf(_, tb, eb):
                     self._rfcl_collect_owned(tb, owned)
