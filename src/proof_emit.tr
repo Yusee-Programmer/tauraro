@@ -1,27 +1,36 @@
 # @trusted: compiler systems module — audited raw-pointer core.
 # compiler/src/proof_emit.tr — End-to-end translation validation emitter (12_formal_core.md §8 A1).
 #
-# Lowers a compiled Tauraro HirProgram (plus MirSummary parameter modes and
-# sema's proven_borrows) into a self-contained Lean 4 file importing
-# Tauraro.Validate. Lean's kernel then checks:
-#   - emitted_valid            : checkProgEmpty emittedFns emittedN emittedMain = true
-#   - emitted_no_memory_error  : INV-1 / THM-1 (no UAF, no double free)
-#   - emitted_rc_invariant     : exact refcount invariant across all frames
-#   - emitted_leak_only_cycles : INV-2' (only cyclic field chains can survive)
-#   - emitted_elision_sound    : THM-3 (borrow elision preserves trace; ARC fallback safe)
-#   - emitted_no_leak_store_free (when the emitted program contains no store)
+# Lowers a compiled Tauraro HirProgram (plus MirSummary parameter modes,
+# sema's proven_borrows, AND live Perceus-annotated OC-MIR from perceus_program)
+# into a self-contained Lean 4 file importing Tauraro.Validate and
+# Tauraro.MirValidate. Lean's kernel then checks BOTH:
+#   1. Core calculus (Tauraro.Emitted against Tauraro.Validate):
+#      - emitted_valid            : checkProgEmpty emittedFns emittedN emittedMain = true
+#      - emitted_no_memory_error  : INV-1 / THM-1 (no UAF, no double free)
+#      - emitted_rc_invariant     : exact refcount invariant across all frames
+#      - emitted_leak_only_cycles : INV-2' (only cyclic field chains can survive)
+#      - emitted_elision_sound    : THM-3 (borrow elision preserves trace; ARC fallback safe)
+#      - emitted_no_leak_store_free (when the emitted program contains no store)
+#   2. Live OC-MIR / Perceus CFG (Tauraro.Emitted.Mir against Tauraro.MirValidate):
+#      - emitted_mir_valid         : checkMirProg emittedMirFns = true
+#      - emitted_mir_no_error      : no UAF, double-drop, overwrite leak, or bad edge
+#      - emitted_mir_no_leak       : zero live owned RC places on every exit
+#      - emitted_mir_balanced_join : certified entry live-multisets match on all joins
 #
 # Proofs use pure kernel reduction (simp only + rfl/decide): NO sorry, NO admit,
 # NO custom axioms, and NO native_decide (Lean.ofReduceBool).
 #
+# try/except/finally, with, defer, for-range, and literal/wildcard/bind/or match
+# are lowered into Tauraro.Core (matching proof/Tauraro/TryFinally.lean).
 # Constructs outside Tauraro.Core (unsafe, extern, spawn/async/chan, gpu, asm,
-# try/except/finally, with, for, match, closures, collections, multi-owned-field
+# non-range for, variant/tuple match, closures, collections, multi-owned-field
 # classes, methods, enums, interfaces) are rejected with an explicit diagnostic
 # rather than silently dropped or faked.
 
-from ast import AstType, Ownership
-from hir import HirProgram, HirFunction, HirClass, HirField, HirBlock, HirStmt, HirExpr, HirParam
-from mir import MirSummary
+from ast import AstType, Ownership, Pattern
+from hir import HirProgram, HirFunction, HirClass, HirField, HirBlock, HirStmt, HirExpr, HirParam, HirCatchClause, HirMatchArm
+from mir import MirSummary, PerceusProgram, PerceusFunction, PerceusBlock, PerceusEdgeDrop, MirStmt, MirTerm, _perceus_expr_uses, _perceus_val_uses, _perceus_find_edge_drop
 from core.vec import Vec
 from core.string import StringBuilder
 
@@ -45,6 +54,9 @@ pub class ProofEmitResult:
     pub n_fns: int
     pub n_stmts: int
     pub frame_size: int
+    pub n_mir_blocks: int
+    pub n_mir_ops: int
+    pub n_mir_edge_drops: int
 
 extend ProofEmitResult:
     pub def fail(msg: str) -> ProofEmitResult:
@@ -55,6 +67,9 @@ extend ProofEmitResult:
         r.n_fns = 0
         r.n_stmts = 0
         r.frame_size = 0
+        r.n_mir_blocks = 0
+        r.n_mir_ops = 0
+        r.n_mir_edge_drops = 0
         return r
 
 def _is_scalar_ty_name(nm: str) -> bool:
@@ -163,6 +178,31 @@ def _stmt_uses(sp: Pointer[HirStmt], name: str) -> bool:
             return nm == name
         case HirStmt.SAutoDrop(_, _):
             return false
+        case HirStmt.STry(tb, catches, fb):
+            if _block_uses(tb, name) or _block_uses(fb, name): return true
+            mut ci = 0
+            while ci < catches.len:
+                if _block_uses(catches.get(ci).read().body, name): return true
+                ci = ci + 1
+            return false
+        case HirStmt.SWith(items, _, body):
+            mut ii = 0
+            while ii < items.len:
+                if _expr_uses(items.get(ii), name): return true
+                ii = ii + 1
+            return _block_uses(body, name)
+        case HirStmt.SFor(_, it, body):
+            return _expr_uses(it, name) or _block_uses(body, name)
+        case HirStmt.SMatch(e, arms):
+            if _expr_uses(e, name): return true
+            mut ai = 0
+            while ai < arms.len:
+                mut arm = arms.get(ai)
+                if _expr_uses(arm.guard, name) or _block_uses(arm.body, name): return true
+                ai = ai + 1
+            return false
+        case HirStmt.SDefer(ds):
+            return _stmt_uses(ds, name)
         case _:
             return false
 
@@ -258,6 +298,34 @@ def _stmt_needs_own(sp: Pointer[HirStmt], pname: str, cls_names: Vec[str], cls_o
         case HirStmt.SWhile(c, body):
             if _expr_needs_own(c, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own): return true
             return _block_needs_own(body, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own)
+        case HirStmt.STry(tb, catches, fb):
+            if _block_needs_own(tb, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own): return true
+            if _block_needs_own(fb, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own): return true
+            mut ci = 0
+            while ci < catches.len:
+                if _block_needs_own(catches.get(ci).read().body, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own): return true
+                ci = ci + 1
+            return false
+        case HirStmt.SWith(items, _, body):
+            mut ii = 0
+            while ii < items.len:
+                if _expr_needs_own(items.get(ii), pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own): return true
+                ii = ii + 1
+            return _block_needs_own(body, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own)
+        case HirStmt.SFor(_, it, body):
+            if _expr_needs_own(it, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own): return true
+            return _block_needs_own(body, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own)
+        case HirStmt.SMatch(e, arms):
+            if _expr_needs_own(e, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own): return true
+            mut ai = 0
+            while ai < arms.len:
+                mut arm = arms.get(ai)
+                if _expr_needs_own(arm.guard, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own): return true
+                if _block_needs_own(arm.body, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own): return true
+                ai = ai + 1
+            return false
+        case HirStmt.SDefer(ds):
+            return _stmt_needs_own(ds, pname, cls_names, cls_own_fld, fn_names, fn_param_cnt, needs_own)
         case _:
             return false
 
@@ -366,6 +434,10 @@ class LowerCtx:
     pub cls_names: Vec[str]
     pub cls_own_fld: Vec[str]
     pub cls_has_own: Vec[bool]
+    pub fin_stack: Vec[HirBlock]
+    pub fin_loop_depth: Vec[int]
+    pub defer_stack: Vec[Pointer[HirStmt]]
+    pub in_cleanup: int
 
 extend LowerCtx:
     pub def init(fn_name: str, is_fn: bool, is_throws: bool, fn_names: Vec[str], fn_param_cnt: Vec[int], fn_modes: Vec[int], cls_names: Vec[str], cls_own_fld: Vec[str], cls_has_own: Vec[bool]) -> LowerCtx:
@@ -399,6 +471,10 @@ extend LowerCtx:
         c.cls_names = cls_names
         c.cls_own_fld = cls_own_fld
         c.cls_has_own = cls_has_own
+        c.fin_stack = Vec[HirBlock].init(4)
+        c.fin_loop_depth = Vec[int].init(4)
+        c.defer_stack = Vec[Pointer[HirStmt]].init(4)
+        c.in_cleanup = 0
         return c
 
     pub def fail(self, msg: str):
@@ -995,6 +1071,202 @@ extend LowerCtx:
             case _: pass
         return self.eval_expr_into_new(cond, out, rest_stmts, rest_idx, false)
 
+    pub def emit_cleanups_for_exit(self, out: Vec[str], min_loop_depth: int, include_defers: bool):
+        if self.in_cleanup > 0: return
+        self.in_cleanup = self.in_cleanup + 1
+        mut fi = self.fin_stack.len - 1
+        while fi >= 0:
+            if self.fin_loop_depth.get(fi) >= min_loop_depth:
+                mut fb = self.fin_stack.get(fi)
+                if fb.stmts.len > 0:
+                    mut sv_sts = self.snap_states()
+                    mut sv_lnds = self.snap_lenders()
+                    mut sv_base = self.scope_vars.len
+                    mut sv_ex = self.exited
+                    self.exited = false
+                    self.lower_stmts(fb.stmts, out)
+                    if not self.exited:
+                        self.close_scope(sv_base, out)
+                    else:
+                        while self.scope_vars.len > sv_base:
+                            self.scope_vars.pop()
+                    self.exited = sv_ex
+                    self.restore_snap(sv_sts, sv_lnds)
+                    if self.err != "":
+                        self.in_cleanup = self.in_cleanup - 1
+                        return
+            fi = fi - 1
+        if include_defers and self.defer_stack.len > 0:
+            mut di = self.defer_stack.len - 1
+            while di >= 0:
+                mut sv_sts2 = self.snap_states()
+                mut sv_lnds2 = self.snap_lenders()
+                mut sv_base2 = self.scope_vars.len
+                mut sv_ex2 = self.exited
+                self.exited = false
+                self.lower_stmt(self.defer_stack.get(di), self.defer_stack, di + 1, out)
+                if not self.exited:
+                    self.close_scope(sv_base2, out)
+                else:
+                    while self.scope_vars.len > sv_base2:
+                        self.scope_vars.pop()
+                self.exited = sv_ex2
+                self.restore_snap(sv_sts2, sv_lnds2)
+                if self.err != "":
+                    self.in_cleanup = self.in_cleanup - 1
+                    return
+                di = di - 1
+        self.in_cleanup = self.in_cleanup - 1
+
+    pub def _check_core_pat(self, pat: Pattern) -> bool:
+        match pat:
+            case Pattern.PWild: return true
+            case Pattern.PBind(_): return true
+            case Pattern.PLitInt(_): return true
+            case Pattern.PLitBool(_): return true
+            case Pattern.PLitStr(_, _): return true
+            case Pattern.POr(ps):
+                mut pi = 0
+                while pi < ps.len:
+                    if not self._check_core_pat(ps.get(pi)): return false
+                    pi = pi + 1
+                return true
+            case _: return false
+
+    pub def _pat_bind_name(self, pat: Pattern) -> str:
+        match pat:
+            case Pattern.PBind(nm): return nm
+            case _: return ""
+
+    pub def _is_irrefutable_pat(self, pat: Pattern) -> bool:
+        match pat:
+            case Pattern.PWild: return true
+            case Pattern.PBind(_): return true
+            case Pattern.POr(ps):
+                mut pi = 0
+                while pi < ps.len:
+                    if self._is_irrefutable_pat(ps.get(pi)): return true
+                    pi = pi + 1
+                return false
+            case _: return false
+
+    pub def _lower_match_arms(self, arms: Vec[HirMatchArm], idx: int, out: Vec[str]):
+        if idx >= arms.len: return
+        mut arm = arms.get(idx)
+        if not self._check_core_pat(arm.pat):
+            self.fail("match pattern outside Tauraro.Core (only wildcard/bind/literal/or supported)")
+            return
+        mut has_guard = arm.guard as usize != 0 as usize
+        if self._is_irrefutable_pat(arm.pat) and not has_guard:
+            mut abase = self.scope_vars.len
+            mut bnm = self._pat_bind_name(arm.pat)
+            if bnm != "" and bnm != "_":
+                mut bs = self.bind_var(bnm, "int", false)
+                self.emit_stmt(out, "alloc " + bs.to_str() + " 0")
+                self.slot_state.set(bs, _ST_OWN())
+            self.lower_stmts(arm.body.stmts, out)
+            if self.err != "": return
+            if not self.exited:
+                self.close_scope(abase, out)
+            else:
+                while self.scope_vars.len > abase:
+                    self.scope_vars.pop()
+            return
+        mut cs = self.alloc_tmp()
+        self.emit_stmt(out, "alloc " + cs.to_str() + " 0")
+        self.slot_state.set(cs, _ST_OWN())
+        if has_guard:
+            self.emit_read_uses(arm.guard, out)
+            if self.err != "": return
+        mut pre_sts = self.snap_states()
+        mut pre_lnds = self.snap_lenders()
+        mut base = self.scope_vars.len
+        mut pre_exit = self.exited
+        mut then_out = Vec[str].init(8)
+        self.exited = false
+        mut bnm2 = self._pat_bind_name(arm.pat)
+        if bnm2 != "" and bnm2 != "_":
+            mut bs2 = self.bind_var(bnm2, "int", false)
+            self.emit_stmt(then_out, "alloc " + bs2.to_str() + " 0")
+            self.slot_state.set(bs2, _ST_OWN())
+        self.lower_stmts(arm.body.stmts, then_out)
+        if self.err != "": return
+        mut then_exited = self.exited
+        if not then_exited:
+            self.close_scope(base, then_out)
+        else:
+            while self.scope_vars.len > base:
+                self.scope_vars.pop()
+        mut then_sts = self.snap_states()
+        mut then_lnds = self.snap_lenders()
+        self.restore_snap(pre_sts, pre_lnds)
+        mut else_out = Vec[str].init(8)
+        self.exited = false
+        self._lower_match_arms(arms, idx + 1, else_out)
+        if self.err != "": return
+        mut else_exited = self.exited
+        if not else_exited:
+            self.close_scope(base, else_out)
+        else:
+            while self.scope_vars.len > base:
+                self.scope_vars.pop()
+        mut else_sts = self.snap_states()
+        mut else_lnds = self.snap_lenders()
+        mut sb = StringBuilder.init(64)
+        sb.append("ite ")
+        sb.append(cs.to_str())
+        sb.append(" [")
+        mut ti = 0
+        while ti < then_out.len:
+            if ti > 0: sb.append(", ")
+            sb.append(then_out.get(ti))
+            ti = ti + 1
+        sb.append("] [")
+        mut ei = 0
+        while ei < else_out.len:
+            if ei > 0: sb.append(", ")
+            sb.append(else_out.get(ei))
+            ei = ei + 1
+        sb.append("]")
+        self.emit_stmt(out, sb.to_string().as_str())
+        self.exited = pre_exit
+        if then_exited and else_exited:
+            self.exited = true
+        elif then_exited:
+            self.restore_snap(else_sts, else_lnds)
+            self.drop_if_tmp(cs, true, out)
+        elif else_exited:
+            self.restore_snap(then_sts, then_lnds)
+            self.drop_if_tmp(cs, true, out)
+        else:
+            mut ji = 0
+            while ji < self.slot_state.len:
+                mut a = if ji < then_sts.len: then_sts.get(ji) else: _ST_NONE()
+                mut b = if ji < else_sts.len: else_sts.get(ji) else: _ST_NONE()
+                mut al = if ji < then_lnds.len: then_lnds.get(ji) else: -1
+                mut bl = if ji < else_lnds.len: else_lnds.get(ji) else: -1
+                if a == b and (a != _ST_BOR() or al == bl):
+                    self.slot_state.set(ji, a)
+                    self.slot_lender.set(ji, al)
+                elif (a == _ST_OWN() or a == _ST_NONE() or a == _ST_MAY()) and (b == _ST_OWN() or b == _ST_NONE() or b == _ST_MAY()):
+                    self.slot_state.set(ji, _ST_MAY())
+                    self.slot_lender.set(ji, -1)
+                else:
+                    self.fail("incompatible borrow states across 'match' arm join")
+                    return
+                ji = ji + 1
+            self.drop_if_tmp(cs, true, out)
+
+    pub def _is_range_iter(self, it: Pointer[HirExpr]) -> bool:
+        if it as usize == 0 as usize: return false
+        match it.read():
+            case HirExpr.ERange(_, _, _, _): return true
+            case HirExpr.ECall(callee, _, _):
+                match callee.read():
+                    case HirExpr.EIdent(nm, _, _): return nm == "range"
+                    case _: return false
+            case _: return false
+
     pub def lower_stmts(self, stmts: Vec[Pointer[HirStmt]], out: Vec[str]):
         mut i = 0
         while i < stmts.len:
@@ -1385,6 +1657,8 @@ extend LowerCtx:
                     if ki > 0: sb.append(", ")
                     sb.append(ds.get(ki).to_str())
                     ki = ki + 1
+                self.emit_cleanups_for_exit(out, self.loop_depth, false)
+                if self.err != "": return
                 sb.append("]")
                 self.emit_stmt(out, sb.to_string().as_str())
                 self.exited = true
@@ -1420,6 +1694,8 @@ extend LowerCtx:
                     if ki > 0: sb.append(", ")
                     sb.append(ds.get(ki).to_str())
                     ki = ki + 1
+                self.emit_cleanups_for_exit(out, self.loop_depth, false)
+                if self.err != "": return
                 sb.append("]")
                 self.emit_stmt(out, sb.to_string().as_str())
                 self.exited = true
@@ -1441,6 +1717,8 @@ extend LowerCtx:
                     if not direct_own:
                         rs = self.eval_expr_into_new(val, out, stmts, next_idx, false)
                         if rs < 0 or self.err != "": return
+                self.emit_cleanups_for_exit(out, 0, true)
+                if self.err != "": return
                 self.close_all_borrows(out)
                 self.emit_stmt(out, "ret " + rs.to_str())
                 self.exited = true
@@ -1448,22 +1726,245 @@ extend LowerCtx:
                 self.has_store = true
                 mut xs = self.eval_expr_into_new(val, out, stmts, next_idx, false)
                 if xs < 0 or self.err != "": return
+                self.emit_cleanups_for_exit(out, 0, true)
+                if self.err != "": return
                 self.close_all_borrows(out)
                 mut es = self.alloc_tmp()
                 self.emit_stmt(out, "raise " + es.to_str() + " " + xs.to_str())
                 self.exited = true
             case HirStmt.SAssert(cond, _):
                 self.emit_read_uses(cond, out)
-            case HirStmt.STry(_, _, _):
-                self.fail("try/except/finally is outside Tauraro.Core (lowering proved separately in proof/Tauraro/TryFinally.lean)")
-            case HirStmt.SWith(_, _, _):
-                self.fail("with statement is outside Tauraro.Core (lowering proved separately in proof/Tauraro/TryFinally.lean)")
-            case HirStmt.SFor(_, _, _):
-                self.fail("for-loop is outside Tauraro.Core (use while loop)")
+            case HirStmt.STry(try_body, catches, finally_b):
+                # Lower try/except/finally matching proof/Tauraro/TryFinally.lean (tryFin / tryExceptFin).
+                mut has_fin = finally_b.stmts.len > 0
+                if has_fin:
+                    self.fin_stack.push(finally_b)
+                    self.fin_loop_depth.push(self.loop_depth)
+                if catches.len == 0:
+                    mut tbase = self.scope_vars.len
+                    self.lower_stmts(try_body.stmts, out)
+                    if self.err != "": return
+                    if not self.exited:
+                        self.close_scope(tbase, out)
+                    else:
+                        while self.scope_vars.len > tbase:
+                            self.scope_vars.pop()
+                else:
+                    mut cs = self.alloc_tmp()
+                    self.emit_stmt(out, "alloc " + cs.to_str() + " 0")
+                    self.slot_state.set(cs, _ST_OWN())
+                    mut pre_sts = self.snap_states()
+                    mut pre_lnds = self.snap_lenders()
+                    mut base = self.scope_vars.len
+                    mut pre_exit = self.exited
+                    mut try_out = Vec[str].init(8)
+                    self.exited = false
+                    self.lower_stmts(try_body.stmts, try_out)
+                    if self.err != "": return
+                    mut try_exited = self.exited
+                    if not try_exited:
+                        self.close_scope(base, try_out)
+                    else:
+                        while self.scope_vars.len > base:
+                            self.scope_vars.pop()
+                    mut try_sts = self.snap_states()
+                    mut try_lnds = self.snap_lenders()
+                    self.restore_snap(pre_sts, pre_lnds)
+                    mut catch_out = Vec[str].init(8)
+                    self.exited = false
+                    mut ci = 0
+                    while ci < catches.len:
+                        mut cc = catches.get(ci).read()
+                        mut cbase = self.scope_vars.len
+                        if cc.err_name != "" and cc.err_name != "_":
+                            mut es = self.bind_var(cc.err_name, cc.err_type.name, false)
+                            self.emit_stmt(catch_out, "alloc " + es.to_str() + " 0")
+                            self.slot_state.set(es, _ST_OWN())
+                        self.lower_stmts(cc.body.stmts, catch_out)
+                        if self.err != "": return
+                        if not self.exited:
+                            self.close_scope(cbase, catch_out)
+                        else:
+                            while self.scope_vars.len > cbase:
+                                self.scope_vars.pop()
+                        self.exited = false
+                        self.restore_snap(pre_sts, pre_lnds)
+                        ci = ci + 1
+                    mut catch_exited = false
+                    mut sb = StringBuilder.init(64)
+                    sb.append("ite ")
+                    sb.append(cs.to_str())
+                    sb.append(" [")
+                    mut ti = 0
+                    while ti < try_out.len:
+                        if ti > 0: sb.append(", ")
+                        sb.append(try_out.get(ti))
+                        ti = ti + 1
+                    sb.append("] [")
+                    mut ei = 0
+                    while ei < catch_out.len:
+                        if ei > 0: sb.append(", ")
+                        sb.append(catch_out.get(ei))
+                        ei = ei + 1
+                    sb.append("]")
+                    self.emit_stmt(out, sb.to_string().as_str())
+                    self.exited = pre_exit
+                    if try_exited and catch_exited:
+                        self.exited = true
+                    elif try_exited:
+                        self.restore_snap(pre_sts, pre_lnds)
+                        self.drop_if_tmp(cs, true, out)
+                    else:
+                        mut ji = 0
+                        while ji < self.slot_state.len:
+                            mut a = if ji < try_sts.len: try_sts.get(ji) else: _ST_NONE()
+                            mut b = if ji < pre_sts.len: pre_sts.get(ji) else: _ST_NONE()
+                            mut al = if ji < try_lnds.len: try_lnds.get(ji) else: -1
+                            mut bl = if ji < pre_lnds.len: pre_lnds.get(ji) else: -1
+                            if a == b and (a != _ST_BOR() or al == bl):
+                                self.slot_state.set(ji, a)
+                                self.slot_lender.set(ji, al)
+                            elif (a == _ST_OWN() or a == _ST_NONE() or a == _ST_MAY()) and (b == _ST_OWN() or b == _ST_NONE() or b == _ST_MAY()):
+                                self.slot_state.set(ji, _ST_MAY())
+                                self.slot_lender.set(ji, -1)
+                            else:
+                                self.fail("incompatible borrow states across 'try'/'except' join")
+                                return
+                            ji = ji + 1
+                        self.drop_if_tmp(cs, true, out)
+                if has_fin:
+                    self.fin_stack.pop()
+                    self.fin_loop_depth.pop()
+                    if not self.exited:
+                        mut fbase = self.scope_vars.len
+                        self.lower_stmts(finally_b.stmts, out)
+                        if self.err != "": return
+                        if not self.exited:
+                            self.close_scope(fbase, out)
+                        else:
+                            while self.scope_vars.len > fbase:
+                                self.scope_vars.pop()
+            case HirStmt.SWith(items, aliases, body):
+                # Lower with-statement resource scope matching proof/Tauraro/TryFinally.lean (withBlock).
+                mut wbase = self.scope_vars.len
+                mut wi = 0
+                while wi < items.len:
+                    mut it = items.get(wi)
+                    mut al = if wi < aliases.len: aliases.get(wi) else: ""
+                    if al != "" and al != "_":
+                        mut ws = self.bind_var(al, "", false)
+                        if not self.lower_expr_into(ws, it, false, out, stmts, next_idx, false):
+                            if self.err == "": self.fail("with-item expression outside Tauraro.Core")
+                            return
+                        self.slot_state.set(ws, _ST_OWN())
+                    else:
+                        mut wt = self.eval_expr_into_new(it, out, stmts, next_idx, false)
+                        if wt < 0 or self.err != "": return
+                        self.emit_stmt(out, "drop " + wt.to_str())
+                        self.slot_state.set(wt, _ST_NONE())
+                    wi = wi + 1
+                self.lower_stmts(body.stmts, out)
+                if self.err != "": return
+                if not self.exited:
+                    self.close_scope(wbase, out)
+                else:
+                    while self.scope_vars.len > wbase:
+                        self.scope_vars.pop()
+            case HirStmt.SFor(vname, iter, body):
+                if not self._is_range_iter(iter):
+                    self.fail("for-loop over non-range iterator is outside Tauraro.Core (use range() or while)")
+                    return
+                match iter.read():
+                    case HirExpr.ERange(rs, re, _, _):
+                        self.emit_read_uses(rs, out)
+                        self.emit_read_uses(re, out)
+                    case HirExpr.ECall(_, rargs, _):
+                        mut rai = 0
+                        while rai < rargs.len:
+                            self.emit_read_uses(rargs.get(rai), out)
+                            rai = rai + 1
+                    case _: pass
+                if self.err != "": return
+                mut cs = self.alloc_tmp()
+                self.emit_stmt(out, "alloc " + cs.to_str() + " 0")
+                self.slot_state.set(cs, _ST_OWN())
+                mut pre_sts = self.snap_states()
+                mut pre_lnds = self.snap_lenders()
+                mut base = self.scope_vars.len
+                self.loop_base_stack.push(base)
+                self.loop_cond_slot_stack.push(cs)
+                self.loop_cond_is_tmp_stack.push(true)
+                mut le_base = self.loop_depth * 256
+                while self.loop_entry_sts.len < le_base + 256:
+                    self.loop_entry_sts.push(_ST_NONE())
+                mut le_i = 0
+                while le_i < self.slot_state.len and le_i < 256:
+                    self.loop_entry_sts.set(le_base + le_i, self.slot_state.get(le_i))
+                    le_i = le_i + 1
+                while le_i < 256:
+                    self.loop_entry_sts.set(le_base + le_i, _ST_NONE())
+                    le_i = le_i + 1
+                self.loop_depth = self.loop_depth + 1
+                mut pre_exit = self.exited
+                self.exited = false
+                mut body_out = Vec[str].init(16)
+                if vname != "" and vname != "_":
+                    mut vs = self.bind_var(vname, "int", false)
+                    self.emit_stmt(body_out, "alloc " + vs.to_str() + " 0")
+                    self.slot_state.set(vs, _ST_OWN())
+                self.lower_stmts(body.stmts, body_out)
+                if self.err != "": return
+                mut body_exited = self.exited
+                if not body_exited:
+                    self.close_scope(base, body_out)
+                    self.emit_stmt(body_out, "drop " + cs.to_str())
+                    self.emit_stmt(body_out, "alloc " + cs.to_str() + " 0")
+                    self.slot_state.set(cs, _ST_OWN())
+                else:
+                    while self.scope_vars.len > base:
+                        self.scope_vars.pop()
+                self.loop_depth = self.loop_depth - 1
+                self.loop_base_stack.pop()
+                self.loop_cond_slot_stack.pop()
+                self.loop_cond_is_tmp_stack.pop()
+                self.exited = pre_exit
+                mut sb = StringBuilder.init(64)
+                sb.append("loop ")
+                sb.append(cs.to_str())
+                sb.append(" [")
+                mut bi = 0
+                while bi < body_out.len:
+                    if bi > 0: sb.append(", ")
+                    sb.append(body_out.get(bi))
+                    bi = bi + 1
+                sb.append("]")
+                self.emit_stmt(out, sb.to_string().as_str())
+                if not body_exited:
+                    mut ji = 0
+                    while ji < self.slot_state.len:
+                        mut a = if ji < pre_sts.len: pre_sts.get(ji) else: _ST_NONE()
+                        mut b = self.slot_state.get(ji)
+                        mut al = if ji < pre_lnds.len: pre_lnds.get(ji) else: -1
+                        mut bl = self.slot_lender.get(ji)
+                        if a == b and (a != _ST_BOR() or al == bl):
+                            self.slot_state.set(ji, a)
+                            self.slot_lender.set(ji, al)
+                        elif (a == _ST_OWN() or a == _ST_NONE() or a == _ST_MAY()) and (b == _ST_OWN() or b == _ST_NONE() or b == _ST_MAY()):
+                            self.slot_state.set(ji, _ST_MAY())
+                            self.slot_lender.set(ji, -1)
+                        else:
+                            self.fail("incompatible borrow states across for-loop back-edge")
+                            return
+                        ji = ji + 1
+                else:
+                    self.restore_snap(pre_sts, pre_lnds)
+                self.drop_if_tmp(cs, true, out)
             case HirStmt.SForUnpack(_, _, _):
                 self.fail("for-unpack loop is outside Tauraro.Core")
-            case HirStmt.SMatch(_, _):
-                self.fail("match statement is outside Tauraro.Core")
+            case HirStmt.SMatch(expr, arms):
+                self.emit_read_uses(expr, out)
+                if self.err != "": return
+                self._lower_match_arms(arms, 0, out)
             case HirStmt.SUnsafe(_):
                 self.fail("unsafe block is outside Tauraro.Core (§8 A5)")
             case HirStmt.SAsm(_, _, _, _):
@@ -1476,8 +1977,8 @@ extend LowerCtx:
                 self.fail("gpu block is outside Tauraro.Core (§8 A5)")
             case HirStmt.SChanSelect(_):
                 self.fail("chan select is outside Tauraro.Core")
-            case HirStmt.SDefer(_):
-                self.fail("defer statement is outside Tauraro.Core")
+            case HirStmt.SDefer(dstmt):
+                self.defer_stack.push(dstmt)
             case HirStmt.SMultiLet(_, _, _):
                 self.fail("tuple destructuring let is outside Tauraro.Core")
             case _:
@@ -1503,7 +2004,529 @@ def _mode_str(m: int) -> str:
     if m == _MODE_CPY(): return ".cpy"
     return ".mov"
 
-pub def emit_lean_proof(hir: HirProgram, msum: MirSummary, src_path: str) -> ProofEmitResult:
+# ── Live OC-MIR / Perceus export into Tauraro.MirValidate (12 §8 A1) ──────────
+
+def _mir_place_id(names: Vec[str], nm: str) -> int:
+    mut idx = _find_str(names, nm)
+    if idx >= 0: return idx
+    names.push(nm)
+    return names.len - 1
+
+def _format_nat_list(xs: Vec[int]) -> str:
+    mut sb = StringBuilder.init(xs.len * 4 + 4)
+    sb.append("[")
+    mut i = 0
+    while i < xs.len:
+        if i > 0: sb.append(", ")
+        sb.append(xs.get(i).to_str())
+        i = i + 1
+    sb.append("]")
+    return sb.to_string().as_str()
+
+def _mir_bag_eq(a: Vec[int], b: Vec[int]) -> bool:
+    if a.len != b.len: return false
+    mut i = 0
+    while i < a.len:
+        mut x = a.get(i)
+        mut ca = 0
+        mut cb = 0
+        mut j = 0
+        while j < a.len:
+            if a.get(j) == x: ca = ca + 1
+            j = j + 1
+        j = 0
+        while j < b.len:
+            if b.get(j) == x: cb = cb + 1
+            j = j + 1
+        if ca != cb: return false
+        i = i + 1
+    return true
+
+def _mir_rm_one(xs: Vec[int], target: int) -> bool:
+    mut i = 0
+    while i < xs.len:
+        if xs.get(i) == target:
+            xs.set(i, xs.get(xs.len - 1))
+            xs.pop()
+            return true
+        i = i + 1
+    return false
+
+def _mir_clone_ints(xs: Vec[int]) -> Vec[int]:
+    mut out = Vec[int].init(xs.len)
+    mut i = 0
+    while i < xs.len:
+        out.push(xs.get(i))
+        i = i + 1
+    return out
+
+def _mir_apply_uses(owned_ids: Vec[int], cons: Vec[int], borr: Vec[int], live: Vec[int], dup: Vec[int], err_out: Vec[str], ctx: str) -> bool:
+    mut bi = 0
+    while bi < borr.len:
+        mut b = borr.get(bi)
+        if _has_int(owned_ids, b) and not _has_int(live, b):
+            err_out.push("MIR borrow use-after-drop in " + ctx)
+            return false
+        bi = bi + 1
+    mut ci = 0
+    while ci < cons.len:
+        mut c = cons.get(ci)
+        if _has_int(owned_ids, c):
+            if _has_int(dup, c):
+                mut _r1 = _mir_rm_one(dup, c)
+            elif _has_int(live, c):
+                mut _r2 = _mir_rm_one(live, c)
+            else:
+                err_out.push("MIR consume use-after-drop in " + ctx)
+                return false
+        ci = ci + 1
+    return true
+
+class MirEmitStats:
+    pub ok: bool
+    pub error: str
+    pub lean: str
+    pub n_fns: int
+    pub n_blocks: int
+    pub n_ops: int
+    pub n_edge_drops: int
+
+def _emit_mir_program_lean(pprog: PerceusProgram, msum: MirSummary) -> MirEmitStats:
+    mut st = MirEmitStats()
+    st.ok = false
+    st.error = ""
+    st.lean = ""
+    st.n_fns = 0
+    st.n_blocks = 0
+    st.n_ops = 0
+    st.n_edge_drops = 0
+
+    mut fn_defs = Vec[str].init(pprog.functions.len)
+    mut fn_i = 0
+    while fn_i < pprog.functions.len:
+        mut pf = pprog.functions.get(fn_i)
+        if not pf.total:
+            st.error = "MIR function '" + pf.name + "' is not total: " + pf.non_total_reason
+            return st
+        if pf.violations.len > 0:
+            st.error = "Perceus violation in '" + pf.name + "': " + pf.violations.get(0)
+            return st
+        if pf.blocks.len == 0:
+            fn_i = fn_i + 1
+            continue
+
+        mut names = Vec[str].init(pf.rc_places.items.len + 4)
+        mut ri = 0
+        while ri < pf.rc_places.items.len:
+            mut _pid = _mir_place_id(names, pf.rc_places.items.get(ri))
+            ri = ri + 1
+        mut owned_ids = Vec[int].init(pf.rc_places.items.len)
+        ri = 0
+        while ri < pf.rc_places.items.len:
+            mut nm = pf.rc_places.items.get(ri)
+            if not pf.borrowed_params.has(nm):
+                owned_ids.push(_mir_place_id(names, nm))
+            ri = ri + 1
+        mut init_live = Vec[int].init(pf.consumed_params.items.len)
+        ri = 0
+        while ri < pf.consumed_params.items.len:
+            mut nm = pf.consumed_params.items.get(ri)
+            if not pf.borrowed_params.has(nm):
+                mut id = _mir_place_id(names, nm)
+                if not _has_int(owned_ids, id):
+                    owned_ids.push(id)
+                if not _has_int(init_live, id):
+                    init_live.push(id)
+            ri = ri + 1
+
+        mut n = pf.blocks.len
+        mut inv_seen = Vec[bool].init(n)
+        mut inv_sets = Vec[Vec[int]].init(n)
+        mut bi = 0
+        while bi < n:
+            inv_seen.push(false)
+            inv_sets.push(Vec[int].init(0))
+            bi = bi + 1
+
+        inv_seen.set(0, true)
+        inv_sets.set(0, _mir_clone_ints(init_live))
+        mut work = Vec[int].init(n)
+        work.push(0)
+        mut err_out = Vec[str].init(1)
+
+        mut blk_leans = Vec[str].init(n)
+        mut blk_done = Vec[bool].init(n)
+        bi = 0
+        while bi < n:
+            blk_leans.push("")
+            blk_done.push(false)
+            bi = bi + 1
+
+        while work.len > 0:
+            mut cur = work.get(work.len - 1)
+            work.pop()
+            if blk_done.get(cur): continue
+            blk_done.set(cur, true)
+            mut blk = pf.blocks.get(cur)
+            mut live = _mir_clone_ints(inv_sets.get(cur))
+            mut dup = Vec[int].init(4)
+            mut ops_lean = Vec[str].init(blk.stmts.len)
+
+            mut si = 0
+            while si < blk.stmts.len:
+                mut sp = blk.stmts.get(si)
+                match sp.read():
+                    case MirStmt.MDup(p):
+                        mut pid = _mir_place_id(names, p)
+                        if _has_int(owned_ids, pid):
+                            if not _has_int(live, pid):
+                                st.error = "MIR dup-after-drop of '" + p + "' in " + pf.name + ".bb" + cur.to_str()
+                                return st
+                            dup.push(pid)
+                        ops_lean.push("MirOp.mDup " + pid.to_str())
+                    case MirStmt.MDrop(p):
+                        mut pid = _mir_place_id(names, p)
+                        if not _has_int(owned_ids, pid) or not _mir_rm_one(live, pid):
+                            st.error = "MIR double-drop or unowned drop of '" + p + "' in " + pf.name + ".bb" + cur.to_str()
+                            return st
+                        ops_lean.push("MirOp.mDrop " + pid.to_str())
+                    case MirStmt.MDeclare(p, val):
+                        mut cons_s = Vec[str].init(2)
+                        mut borr_s = Vec[str].init(4)
+                        _perceus_val_uses(val, msum, pf.rc_places, cons_s, borr_s)
+                        mut cons = Vec[int].init(cons_s.len)
+                        mut borr = Vec[int].init(borr_s.len)
+                        mut ui = 0
+                        while ui < cons_s.len:
+                            cons.push(_mir_place_id(names, cons_s.get(ui)))
+                            ui = ui + 1
+                        ui = 0
+                        while ui < borr_s.len:
+                            borr.push(_mir_place_id(names, borr_s.get(ui)))
+                            ui = ui + 1
+                        if not _mir_apply_uses(owned_ids, cons, borr, live, dup, err_out, pf.name + ".bb" + cur.to_str()):
+                            st.error = err_out.get(0)
+                            return st
+                        if dup.len != 0:
+                            st.error = "MIR unmatched dup before decl '" + p + "' in " + pf.name + ".bb" + cur.to_str()
+                            return st
+                        mut dst_id = _mir_place_id(names, p)
+                        if _has_int(owned_ids, dst_id):
+                            if _has_int(live, dst_id):
+                                st.error = "MIR overwrite leak on '" + p + "' in " + pf.name + ".bb" + cur.to_str()
+                                return st
+                            live.push(dst_id)
+                        ops_lean.push("MirOp.mDecl " + dst_id.to_str() + " " + _format_nat_list(cons) + " " + _format_nat_list(borr))
+                    case MirStmt.MAssign(p, val):
+                        mut cons_s = Vec[str].init(2)
+                        mut borr_s = Vec[str].init(4)
+                        _perceus_val_uses(val, msum, pf.rc_places, cons_s, borr_s)
+                        mut cons = Vec[int].init(cons_s.len)
+                        mut borr = Vec[int].init(borr_s.len)
+                        mut ui = 0
+                        while ui < cons_s.len:
+                            cons.push(_mir_place_id(names, cons_s.get(ui)))
+                            ui = ui + 1
+                        ui = 0
+                        while ui < borr_s.len:
+                            borr.push(_mir_place_id(names, borr_s.get(ui)))
+                            ui = ui + 1
+                        if not _mir_apply_uses(owned_ids, cons, borr, live, dup, err_out, pf.name + ".bb" + cur.to_str()):
+                            st.error = err_out.get(0)
+                            return st
+                        if dup.len != 0:
+                            st.error = "MIR unmatched dup before assign '" + p + "' in " + pf.name + ".bb" + cur.to_str()
+                            return st
+                        mut dst_id = _mir_place_id(names, p)
+                        if _has_int(owned_ids, dst_id):
+                            if _has_int(live, dst_id):
+                                st.error = "MIR overwrite leak on '" + p + "' in " + pf.name + ".bb" + cur.to_str()
+                                return st
+                            live.push(dst_id)
+                        ops_lean.push("MirOp.mAssign " + dst_id.to_str() + " " + _format_nat_list(cons) + " " + _format_nat_list(borr))
+                    case MirStmt.MEval(val):
+                        mut cons_s = Vec[str].init(2)
+                        mut borr_s = Vec[str].init(4)
+                        _perceus_expr_uses(val, msum, pf.rc_places, cons_s, borr_s)
+                        mut cons = Vec[int].init(cons_s.len)
+                        mut borr = Vec[int].init(borr_s.len)
+                        mut ui = 0
+                        while ui < cons_s.len:
+                            cons.push(_mir_place_id(names, cons_s.get(ui)))
+                            ui = ui + 1
+                        ui = 0
+                        while ui < borr_s.len:
+                            borr.push(_mir_place_id(names, borr_s.get(ui)))
+                            ui = ui + 1
+                        if not _mir_apply_uses(owned_ids, cons, borr, live, dup, err_out, pf.name + ".bb" + cur.to_str()):
+                            st.error = err_out.get(0)
+                            return st
+                        if dup.len != 0:
+                            st.error = "MIR unmatched dup at eval in " + pf.name + ".bb" + cur.to_str()
+                            return st
+                        ops_lean.push("MirOp.mEval " + _format_nat_list(cons) + " " + _format_nat_list(borr))
+                si = si + 1
+            st.n_ops = st.n_ops + ops_lean.len
+
+            mut term_lean = "MirTerm.tReturnVoid"
+            mut succs = Vec[int].init(2)
+            match blk.term.read():
+                case MirTerm.TGoto(tgt):
+                    if dup.len != 0:
+                        st.error = "MIR unmatched dup at goto in " + pf.name + ".bb" + cur.to_str()
+                        return st
+                    term_lean = "MirTerm.tGoto " + tgt.to_str()
+                    succs.push(tgt)
+                case MirTerm.TBranch(cond, tb, eb):
+                    mut cons_s = Vec[str].init(2)
+                    mut borr_s = Vec[str].init(4)
+                    _perceus_expr_uses(cond, msum, pf.rc_places, cons_s, borr_s)
+                    mut cons = Vec[int].init(cons_s.len)
+                    mut borr = Vec[int].init(borr_s.len)
+                    mut ui = 0
+                    while ui < cons_s.len:
+                        cons.push(_mir_place_id(names, cons_s.get(ui)))
+                        ui = ui + 1
+                    ui = 0
+                    while ui < borr_s.len:
+                        borr.push(_mir_place_id(names, borr_s.get(ui)))
+                        ui = ui + 1
+                    if not _mir_apply_uses(owned_ids, cons, borr, live, dup, err_out, pf.name + ".bb" + cur.to_str()):
+                        st.error = err_out.get(0)
+                        return st
+                    if dup.len != 0:
+                        st.error = "MIR unmatched dup at branch in " + pf.name + ".bb" + cur.to_str()
+                        return st
+                    term_lean = "MirTerm.tBranch " + _format_nat_list(cons) + " " + _format_nat_list(borr) + " " + tb.to_str() + " " + eb.to_str()
+                    succs.push(tb)
+                    succs.push(eb)
+                case MirTerm.TUnwindBranch(expr, ok_b, err_b):
+                    mut cons_s = Vec[str].init(2)
+                    mut borr_s = Vec[str].init(4)
+                    _perceus_expr_uses(expr, msum, pf.rc_places, cons_s, borr_s)
+                    mut cons = Vec[int].init(cons_s.len)
+                    mut borr = Vec[int].init(borr_s.len)
+                    mut ui = 0
+                    while ui < cons_s.len:
+                        cons.push(_mir_place_id(names, cons_s.get(ui)))
+                        ui = ui + 1
+                    ui = 0
+                    while ui < borr_s.len:
+                        borr.push(_mir_place_id(names, borr_s.get(ui)))
+                        ui = ui + 1
+                    if not _mir_apply_uses(owned_ids, cons, borr, live, dup, err_out, pf.name + ".bb" + cur.to_str()):
+                        st.error = err_out.get(0)
+                        return st
+                    if dup.len != 0:
+                        st.error = "MIR unmatched dup at unwind in " + pf.name + ".bb" + cur.to_str()
+                        return st
+                    term_lean = "MirTerm.tUnwind " + _format_nat_list(cons) + " " + _format_nat_list(borr) + " " + ok_b.to_str() + " " + err_b.to_str()
+                    succs.push(ok_b)
+                    succs.push(err_b)
+                case MirTerm.TReturn(rv):
+                    mut cons_s = Vec[str].init(2)
+                    mut borr_s = Vec[str].init(4)
+                    _perceus_val_uses(rv, msum, pf.rc_places, cons_s, borr_s)
+                    mut cons = Vec[int].init(cons_s.len)
+                    mut borr = Vec[int].init(borr_s.len)
+                    mut ui = 0
+                    while ui < cons_s.len:
+                        cons.push(_mir_place_id(names, cons_s.get(ui)))
+                        ui = ui + 1
+                    ui = 0
+                    while ui < borr_s.len:
+                        borr.push(_mir_place_id(names, borr_s.get(ui)))
+                        ui = ui + 1
+                    if not _mir_apply_uses(owned_ids, cons, borr, live, dup, err_out, pf.name + ".bb" + cur.to_str()):
+                        st.error = err_out.get(0)
+                        return st
+                    if dup.len != 0 or live.len != 0:
+                        st.error = "MIR leak or unmatched dup at return in " + pf.name + ".bb" + cur.to_str()
+                        return st
+                    term_lean = "MirTerm.tReturn " + _format_nat_list(cons) + " " + _format_nat_list(borr)
+                case MirTerm.TRaise(rv):
+                    mut cons_s = Vec[str].init(2)
+                    mut borr_s = Vec[str].init(4)
+                    _perceus_val_uses(rv, msum, pf.rc_places, cons_s, borr_s)
+                    mut cons = Vec[int].init(cons_s.len)
+                    mut borr = Vec[int].init(borr_s.len)
+                    mut ui = 0
+                    while ui < cons_s.len:
+                        cons.push(_mir_place_id(names, cons_s.get(ui)))
+                        ui = ui + 1
+                    ui = 0
+                    while ui < borr_s.len:
+                        borr.push(_mir_place_id(names, borr_s.get(ui)))
+                        ui = ui + 1
+                    if not _mir_apply_uses(owned_ids, cons, borr, live, dup, err_out, pf.name + ".bb" + cur.to_str()):
+                        st.error = err_out.get(0)
+                        return st
+                    if dup.len != 0 or live.len != 0:
+                        st.error = "MIR leak or unmatched dup at raise in " + pf.name + ".bb" + cur.to_str()
+                        return st
+                    term_lean = "MirTerm.tRaise " + _format_nat_list(cons) + " " + _format_nat_list(borr)
+                case MirTerm.TReturnVoid():
+                    if dup.len != 0 or live.len != 0:
+                        st.error = "MIR leak or unmatched dup at return void in " + pf.name + ".bb" + cur.to_str()
+                        return st
+                    term_lean = "MirTerm.tReturnVoid"
+                case _:
+                    st.error = "MIR unset terminator in " + pf.name + ".bb" + cur.to_str()
+                    return st
+
+            mut sci = 0
+            while sci < succs.len:
+                mut sc = succs.get(sci)
+                if sc < 0 or sc >= n:
+                    st.error = "MIR dangling edge target bb" + sc.to_str() + " in " + pf.name + ".bb" + cur.to_str()
+                    return st
+                mut elive = _mir_clone_ints(live)
+                mut eidx = _perceus_find_edge_drop(pf, cur, sc)
+                if eidx >= 0:
+                    mut ed = pf.edge_drops.get(eidx)
+                    mut edi = 0
+                    while edi < ed.places.len:
+                        mut ep = _mir_place_id(names, ed.places.get(edi))
+                        if not _has_int(owned_ids, ep) or not _mir_rm_one(elive, ep):
+                            st.error = "MIR edge double-drop in " + pf.name + ".bb" + cur.to_str() + "->bb" + sc.to_str()
+                            return st
+                        edi = edi + 1
+                if not inv_seen.get(sc):
+                    inv_seen.set(sc, true)
+                    inv_sets.set(sc, elive)
+                    work.push(sc)
+                elif not _mir_bag_eq(inv_sets.get(sc), elive):
+                    st.error = "MIR unbalanced join at " + pf.name + ".bb" + cur.to_str() + "->bb" + sc.to_str()
+                    return st
+                sci = sci + 1
+
+            mut bsb = StringBuilder.init(128)
+            bsb.append("⟨")
+            bsb.append(cur.to_str())
+            bsb.append(", ")
+            bsb.append(_format_lean_stmt_list(ops_lean, "      "))
+            bsb.append(", ")
+            bsb.append(term_lean)
+            bsb.append("⟩")
+            blk_leans.set(cur, bsb.to_string().as_str())
+            st.n_blocks = st.n_blocks + 1
+
+        mut eds_lean = Vec[str].init(pf.edge_drops.len)
+        mut edi2 = 0
+        while edi2 < pf.edge_drops.len:
+            mut ed = pf.edge_drops.get(edi2)
+            if ed.from_bb >= 0 and ed.from_bb < n and blk_done.get(ed.from_bb) and ed.to_bb >= 0 and ed.to_bb < n and blk_done.get(ed.to_bb):
+                mut pids = Vec[int].init(ed.places.len)
+                mut pi2 = 0
+                while pi2 < ed.places.len:
+                    pids.push(_mir_place_id(names, ed.places.get(pi2)))
+                    pi2 = pi2 + 1
+                mut is_err_s = if ed.is_err_edge: "true" else: "false"
+                eds_lean.push("⟨" + ed.from_bb.to_str() + ", " + ed.to_bb.to_str() + ", " + is_err_s + ", " + _format_nat_list(pids) + "⟩")
+                st.n_edge_drops = st.n_edge_drops + pids.len
+            edi2 = edi2 + 1
+
+        mut blks_out = Vec[str].init(n)
+        mut invs_out = Vec[str].init(n)
+        bi = 0
+        while bi < n:
+            if blk_done.get(bi):
+                blks_out.push(blk_leans.get(bi))
+                invs_out.push("(" + bi.to_str() + ", " + _format_nat_list(inv_sets.get(bi)) + ")")
+            bi = bi + 1
+
+        mut fsb = StringBuilder.init(256)
+        fsb.append("-- live OC-MIR: ")
+        fsb.append(_sanitize_comment(pf.name))
+        fsb.append(" (dups=")
+        fsb.append(pf.n_dups.to_str())
+        fsb.append(", drops=")
+        fsb.append(pf.n_drops.to_str())
+        fsb.append(", edge_drops=")
+        fsb.append(pf.n_edge_drops.to_str())
+        fsb.append(", err_drops=")
+        fsb.append(pf.n_err_edge_drops.to_str())
+        fsb.append(", moves=")
+        fsb.append(pf.n_last_use_moves.to_str())
+        fsb.append(")
+def mirFn_")
+        fsb.append(fn_defs.len.to_str())
+        fsb.append(" : MirFn :=
+  ⟨")
+        fsb.append(fn_defs.len.to_str())
+        fsb.append(", ")
+        fsb.append(_format_nat_list(owned_ids))
+        fsb.append(", ")
+        fsb.append(_format_nat_list(init_live))
+        fsb.append(",
+   ")
+        fsb.append(_format_lean_stmt_list(blks_out, "    "))
+        fsb.append(",
+   ")
+        fsb.append(_format_lean_stmt_list(eds_lean, "    "))
+        fsb.append(",
+   ")
+        fsb.append(_format_lean_stmt_list(invs_out, "    "))
+        fsb.append("⟩")
+        fn_defs.push(fsb.to_string().as_str())
+        fn_i = fn_i + 1
+
+    mut sb = StringBuilder.init(2048)
+    sb.append("\nnamespace Tauraro.Emitted.Mir\n\n")
+    sb.append("open Tauraro.MirValidate\n\n")
+    mut di = 0
+    while di < fn_defs.len:
+        sb.append(fn_defs.get(di))
+        sb.append("\n\n")
+        di = di + 1
+    sb.append("def emittedMirFns : MirProg := [")
+    mut ti = 0
+    while ti < fn_defs.len:
+        if ti > 0: sb.append(", ")
+        sb.append("mirFn_")
+        sb.append(ti.to_str())
+        ti = ti + 1
+    sb.append("]\n\n")
+    sb.append("local macro \"emitted_mirnorm\" : tactic => `(tactic| (\n")
+    sb.append("  simp (config := { decide := true }) only [\n")
+    sb.append("    checkMirProg, checkMirFn, checkBlock, checkTerm, checkEdge,\n")
+    sb.append("    aStepOps, aStepOp, aCheckBorr, aApplyCons, aApplyDrops, aApplyDef,\n")
+    sb.append("    lookupBlock, lookupInv, lookupEdgeDrops, bagEq, cnt, removeOne,\n")
+    sb.append("    emittedMirFns")
+    mut ui = 0
+    while ui < fn_defs.len:
+        sb.append(", mirFn_")
+        sb.append(ui.to_str())
+        ui = ui + 1
+    sb.append(",\n")
+    sb.append("    List.all, List.contains, List.elem, List.append, List.isEmpty,\n")
+    sb.append("    Bool.true_and, Bool.and_true, Bool.false_and, Bool.and_false,\n")
+    sb.append("    Bool.true_or, Bool.or_true, Bool.false_or, Bool.or_false,\n")
+    sb.append("    Bool.not_true, Bool.not_false, beq_iff_eq, bne_iff_ne, ne_eq,\n")
+    sb.append("    decide_true, decide_false, reduceIte, reduceCtorEq, eq_self]\n")
+    sb.append("  try rfl\n")
+    sb.append("  try decide))\n\n")
+    sb.append("theorem emitted_mir_valid : checkMirProg emittedMirFns = true := by\n")
+    sb.append("  emitted_mirnorm\n\n")
+    sb.append("theorem emitted_mir_no_error {fn : MirFn} (hf : fn ∈ emittedMirFns) (choices : List Nat) :\n")
+    sb.append("    mirRun fn choices (MirConf.init fn) ≠ MirConf.err :=\n")
+    sb.append("  (checkMirProg_sound emitted_mir_valid hf).1 choices\n\n")
+    sb.append("theorem emitted_mir_no_leak {fn : MirFn} (hf : fn ∈ emittedMirFns) (choices : List Nat)\n")
+    sb.append("    {m : OwnMap} (hd : mirRun fn choices (MirConf.init fn) = MirConf.done m) :\n")
+    sb.append("    ∀ x, m x = 0 :=\n")
+    sb.append("  (checkMirProg_sound emitted_mir_valid hf).2.1 choices m hd\n\n")
+    sb.append("theorem emitted_mir_balanced_join {fn : MirFn} (hf : fn ∈ emittedMirFns) (choices : List Nat)\n")
+    sb.append("    {pc : Nat} {m : OwnMap} (hr : mirRun fn choices (MirConf.init fn) = MirConf.run pc 0 m) :\n")
+    sb.append("    ∃ invPc, lookupInv fn.inv pc = some invPc ∧ ownEq m (fun x => cnt invPc x) :=\n")
+    sb.append("  (checkMirProg_sound emitted_mir_valid hf).2.2 choices pc m hr\n\n")
+    sb.append("end Tauraro.Emitted.Mir\n")
+
+    st.ok = true
+    st.lean = sb.to_string().as_str()
+    st.n_fns = fn_defs.len
+    return st
+
+pub def emit_lean_proof(hir: HirProgram, msum: MirSummary, pprog: PerceusProgram, src_path: str) -> ProofEmitResult:
     if hir.extern_funcs.len > 0:
         return ProofEmitResult.fail("extern function declaration '" + hir.extern_funcs.get(0).name + "' is outside Tauraro.Core (§8 A5)")
     if hir.enums.len > 0:
@@ -1688,6 +2711,9 @@ pub def emit_lean_proof(hir: HirProgram, msum: MirSummary, src_path: str) -> Pro
         if ctx.err != "":
             return ProofEmitResult.fail(ctx.err)
         if not ctx.exited:
+            ctx.emit_cleanups_for_exit(body_out, 0, true)
+            if ctx.err != "":
+                return ProofEmitResult.fail(ctx.err)
             mut rs = ctx.alloc_tmp()
             ctx.emit_stmt(body_out, "alloc " + rs.to_str() + " 0")
             ctx.slot_state.set(rs, _ST_OWN())
@@ -1736,7 +2762,8 @@ pub def emit_lean_proof(hir: HirProgram, msum: MirSummary, src_path: str) -> Pro
     lean.append("\n")
     lean.append("-- Verified by Lean 4.15.0 kernel against Tauraro.Validate (12_formal_core.md §8 A1).\n")
     lean.append("-- Pure kernel reduction only: no sorry, no admit, no custom axioms, no native_decide.\n")
-    lean.append("import Tauraro.Validate\n\n")
+    lean.append("import Tauraro.Validate\n")
+    lean.append("import Tauraro.MirValidate\n\n")
     lean.append("namespace Tauraro.Emitted\n\n")
     lean.append("open Tauraro\n")
     lean.append("open Stmt\n\n")
@@ -1841,6 +2868,11 @@ pub def emit_lean_proof(hir: HirProgram, msum: MirSummary, src_path: str) -> Pro
 
     lean.append("\nend Tauraro.Emitted\n")
 
+    mut mir_st = _emit_mir_program_lean(pprog, msum)
+    if not mir_st.ok:
+        return ProofEmitResult.fail(mir_st.error)
+    lean.append(mir_st.lean)
+
     mut res = ProofEmitResult()
     res.ok = true
     res.lean = lean.to_string().as_str()
@@ -1848,4 +2880,7 @@ pub def emit_lean_proof(hir: HirProgram, msum: MirSummary, src_path: str) -> Pro
     res.n_fns = fn_defs_lean.len
     res.n_stmts = total_stmts
     res.frame_size = max_n
+    res.n_mir_blocks = mir_st.n_blocks
+    res.n_mir_ops = mir_st.n_ops
+    res.n_mir_edge_drops = mir_st.n_edge_drops
     return res

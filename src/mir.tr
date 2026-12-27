@@ -3646,7 +3646,7 @@ def _is_storing_method(m: str) -> bool:
 # Collect RC-place uses inside expression e, split into consumed (moving/storing)
 # vs borrowed (reading) occurrences. Preserves left-to-right order in consumed
 # so duplicate consuming uses like foo(x, x) dup all but the last occurrence.
-def _perceus_expr_uses(e: Pointer[HirExpr], sum: MirSummary, rc_places: LiveSet, consumed: Vec[str], borrowed: Vec[str]):
+pub def _perceus_expr_uses(e: Pointer[HirExpr], sum: MirSummary, rc_places: LiveSet, consumed: Vec[str], borrowed: Vec[str]):
     if e as usize == 0 as usize: return
     match e.read():
         case HirExpr.EIdent(nm, _, _):
@@ -3790,7 +3790,7 @@ def _perceus_expr_uses(e: Pointer[HirExpr], sum: MirSummary, rc_places: LiveSet,
 
 # Collect uses for a top-level value expression (MDeclare/MAssign/TReturn/TRaise):
 # a bare EIdent(x) is a consuming move/copy; complex expressions delegate.
-def _perceus_val_uses(e: Pointer[HirExpr], sum: MirSummary, rc_places: LiveSet, consumed: Vec[str], borrowed: Vec[str]):
+pub def _perceus_val_uses(e: Pointer[HirExpr], sum: MirSummary, rc_places: LiveSet, consumed: Vec[str], borrowed: Vec[str]):
     if e as usize == 0 as usize: return
     match e.read():
         case HirExpr.EIdent(nm, _, _):
@@ -3798,7 +3798,7 @@ def _perceus_val_uses(e: Pointer[HirExpr], sum: MirSummary, rc_places: LiveSet, 
         case _:
             _perceus_expr_uses(e, sum, rc_places, consumed, borrowed)
 
-def _perceus_find_edge_drop(pf: PerceusFunction, from_bb: int, to_bb: int) -> int:
+pub def _perceus_find_edge_drop(pf: PerceusFunction, from_bb: int, to_bb: int) -> int:
     mut i = 0
     while i < pf.edge_drops.len:
         mut ed = pf.edge_drops.get(i)

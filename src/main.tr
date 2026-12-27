@@ -2747,12 +2747,13 @@ pub def main(args: Vec[str]):
     if emit_proof != "":
         mut mir_prog = lower_program(hir)
         mut msum = compute_mir_summaries(mir_prog)
-        mut pres = emit_lean_proof(hir, msum, input_path)
+        mut pprog = perceus_program(mir_prog, msum)
+        mut pres = emit_lean_proof(hir, msum, pprog, input_path)
         if not pres.ok:
             _print_diag("error", "[PROOF-UNSUPPORTED] " + pres.error)
             _tr_exit(1)
         write_file(emit_proof, pres.lean)
-        print("emitted Lean validation proof to " + emit_proof + " (" + pres.n_fns.to_str() + " fns, " + pres.n_stmts.to_str() + " core stmts, N=" + pres.frame_size.to_str() + ")")
+        print("emitted Lean validation proof to " + emit_proof + " (" + pres.n_fns.to_str() + " fns, " + pres.n_stmts.to_str() + " core stmts, N=" + pres.frame_size.to_str() + ", " + pres.n_mir_blocks.to_str() + " MIR blocks, " + pres.n_mir_ops.to_str() + " MIR ops, " + pres.n_mir_edge_drops.to_str() + " edge drops)")
         return
 
     if emit_mode == "gpu":
