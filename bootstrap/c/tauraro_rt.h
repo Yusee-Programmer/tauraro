@@ -14042,7 +14042,10 @@ static int64_t _tr_gpu_synchronize(void){
 #  include <sys/resource.h>
 #  include <ucontext.h>
 #  include <dlfcn.h>
-#  include <mach/mach.h>
+#  /* Narrow Mach headers: the umbrella <mach/mach.h> pulls in <mach/error.h>, whose err_* macros (e.g. err_local) collide with user identifiers. */
+#  include <mach/mach_init.h>
+#  include <mach/task.h>
+#  include <mach/task_info.h>
 #else /* Linux and other POSIX */
 #  include <signal.h>
 #  include <sys/time.h>
