@@ -1,0 +1,5 @@
+# Negative emitter test: unsafe blocks are outside Tauraro.Core (§8 A5).
+def main() -> int:
+    unsafe:
+        print(1)
+    return 0

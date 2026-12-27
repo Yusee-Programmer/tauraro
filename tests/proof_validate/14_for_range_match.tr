@@ -1,0 +1,25 @@
+# Core validation test 14: for-range loop with break/continue and match statement.
+class BoxVal:
+    v: int
+
+def classify(n: int) -> int:
+    match n:
+        case 0:
+            return 10
+        case 1 | 2:
+            return 20
+        case other:
+            return other
+
+def main() -> int:
+    mut acc = 0
+    for i in range(0, 5):
+        mut b = BoxVal()
+        b.v = i
+        if i == 1:
+            continue
+        if i == 4:
+            break
+        acc = acc + classify(b.v)
+    print(acc)
+    return 0

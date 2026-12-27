@@ -1,4 +1,4 @@
-# Negative emitter test: try/except is outside Tauraro.Core (see TryFinally.lean).
+# Core validation test 9: try/except lowered into Tauraro.Core + live OC-MIR.
 def main() -> int:
     try:
         print(1)

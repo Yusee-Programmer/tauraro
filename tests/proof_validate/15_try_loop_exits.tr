@@ -1,0 +1,17 @@
+# Core validation test 15: try/finally wrapping for-range with continue/break and live edge drops.
+class Tok:
+    v: int
+
+def main() -> int:
+    try:
+        for i in range(0, 5):
+            mut t = Tok()
+            t.v = i
+            if i == 2:
+                continue
+            if i == 4:
+                break
+            print(t.v)
+    finally:
+        print(77)
+    return 0

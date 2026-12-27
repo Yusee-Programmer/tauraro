@@ -3,19 +3,23 @@
 #
 # For every positive test under tests/proof_validate/:
 #   1. Compiles and runs natively with ./tauraroc to verify runtime behavior.
-#   2. Emits a Lean 4 validation proof via `./tauraroc --emit-proof <out.lean>`.
-#   3. Checks no sorry / admit / axiom / native_decide / unsafe in emitted source.
+#   2. Emits a Lean 4 validation proof via `./tauraroc --emit-proof <out.lean>`
+#      covering BOTH the core calculus (Tauraro.Validate) AND live Perceus
+#      OC-MIR CFGs (Tauraro.MirValidate).
+#   3. Checks no forbidden proof keywords in emitted source.
 #   4. Typechecks the emitted .lean file with Lean 4.15.0 (lake env lean) and
-#      verifies #print axioms reports only standard Lean axioms (no sorryAx,
-#      no Lean.ofReduceBool, no custom axioms).
+#      verifies #print axioms reports only standard Lean axioms for every
+#      core and live-MIR theorem.
 #
 # For every negative emitter test (unsupported constructs):
 #   - Verifies `--emit-proof` exits non-zero with [PROOF-UNSUPPORTED] and writes
 #     no fake .lean output file.
 #
 # For every negative Lean proof-corruption test:
-#   - Mutates a real emitted .lean proof (leak, UAF, dangling borrow, drop-flag
-#     misuse) and verifies Lean 4.15.0's kernel REJECTS it.
+#   - Mutates a real emitted .lean proof (core AND live OC-MIR: leak, UAF,
+#     dangling borrow, drop-flag misuse, MIR leak, MIR double-drop, MIR missing
+#     edge drop / unbalanced join, MIR use-after-drop) and verifies Lean 4.15.0's
+#     kernel REJECTS it.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -35,13 +39,18 @@ POSITIVE=(
   "tests/proof_validate/05_loop_break_continue.tr"
   "tests/proof_validate/06_calls_modes.tr"
   "tests/proof_validate/07_throws_raise_qm.tr"
+  "tests/proof_validate/09_try_except.tr"
   "tests/proof_validate/11_recursion.tr"
+  "tests/proof_validate/12_try_except_finally.tr"
+  "tests/proof_validate/13_with_defer.tr"
+  "tests/proof_validate/14_for_range_match.tr"
+  "tests/proof_validate/15_try_loop_exits.tr"
 )
 
 UNSUPPORTED=(
   "tests/proof_validate/08_unsupported_list.tr"
-  "tests/proof_validate/09_unsupported_try.tr"
   "tests/proof_validate/10_unsupported_multi_field.tr"
+  "tests/proof_validate/16_unsupported_unsafe.tr"
 )
 
 pos_ok=0
@@ -57,16 +66,16 @@ for f in "${POSITIVE[@]}"; do
   "$COMPILER" "$f" -o "$exe" >/dev/null 2>&1 || { echo "FAIL: native compile failed for $f"; exit 1; }
   run_out="$("$exe")"
 
-  # 2. Emit Lean proof
+  # 2. Emit Lean proof (core + live OC-MIR)
   emit_msg="$("$COMPILER" "$f" --emit-proof "$lean_out")"
 
-  # 3. Forbid sorry / admit / axiom / native_decide / unsafe in emitted file
+  # 3. Forbid sorry / admit / axiom / native_decide / unsafe in emitted source
   if grep -v '^--' "$lean_out" | grep -nE '\b(sorry|admit|native_decide|unsafe)\b|^axiom '; then
     echo "FAIL: forbidden token in emitted proof for $f"
     exit 1
   fi
 
-  # 4. Lean kernel check + axiom audit
+  # 4. Lean kernel check + axiom audit (core + live OC-MIR)
   cp "$lean_out" "$lean_ax"
   cat << 'EOF' >> "$lean_ax"
 #print axioms Tauraro.Emitted.emitted_valid
@@ -74,6 +83,10 @@ for f in "${POSITIVE[@]}"; do
 #print axioms Tauraro.Emitted.emitted_rc_invariant
 #print axioms Tauraro.Emitted.emitted_leak_only_cycles
 #print axioms Tauraro.Emitted.emitted_elision_sound
+#print axioms Tauraro.Emitted.Mir.emitted_mir_valid
+#print axioms Tauraro.Emitted.Mir.emitted_mir_no_error
+#print axioms Tauraro.Emitted.Mir.emitted_mir_no_leak
+#print axioms Tauraro.Emitted.Mir.emitted_mir_balanced_join
 EOF
   if grep -q "theorem emitted_no_leak_store_free" "$lean_out"; then
     echo "#print axioms Tauraro.Emitted.emitted_no_leak_store_free" >> "$lean_ax"
@@ -126,7 +139,7 @@ for f in "${UNSUPPORTED[@]}"; do
   rej_ok=$((rej_ok + 1))
 done
 
-echo "==> [3/3] Negative Lean proof-corruption tests (4)"
+echo "==> [3/3] Negative Lean proof-corruption tests (8: 4 core + 4 live OC-MIR)"
 corrupt_ok=0
 check_corrupt() {
   local label="$1"
@@ -145,20 +158,30 @@ check_corrupt() {
   corrupt_ok=$((corrupt_ok + 1))
 }
 
-# (a) Leak: drop removed from emittedMain of 01_alloc_move_drop
+# Core calculus corruptions (Tauraro.Validate)
 python3 -c 's=open("'"$WORK"'/01_alloc_move_drop.lean").read().replace("[call 0 1 [],\n   drop 0]", "[call 0 1 []]"); assert "drop 0" not in s.split("emittedMain")[1].split("local macro")[0]; open("'"$WORK"'/corrupt_leak.lean","w").write(s)'
-check_corrupt "leak (missing drop in 01_alloc_move_drop)" "$WORK/corrupt_leak.lean"
+check_corrupt "core leak (missing drop in 01_alloc_move_drop)" "$WORK/corrupt_leak.lean"
 
-# (b) Use-after-free: print 1 inserted after endb 1 in 03_borrow_elision
 sed 's/endb 1,/endb 1,\n    print 1,/' "$WORK/03_borrow_elision.lean" > "$WORK/corrupt_uaf.lean"
-check_corrupt "use-after-free (print after endb in 03_borrow_elision)" "$WORK/corrupt_uaf.lean"
+check_corrupt "core use-after-free (print after endb in 03_borrow_elision)" "$WORK/corrupt_uaf.lean"
 
-# (c) Dangling borrow [B-1]: endb 1 removed before drop 0 in 03_borrow_elision
 grep -v '^    endb 1,$' "$WORK/03_borrow_elision.lean" > "$WORK/corrupt_dangling.lean"
-check_corrupt "dangling borrow [B-1] (missing endb before drop in 03_borrow_elision)" "$WORK/corrupt_dangling.lean"
+check_corrupt "core dangling borrow [B-1] (missing endb before drop in 03_borrow_elision)" "$WORK/corrupt_dangling.lean"
 
-# (d) Drop-flag misuse: dropf 1 replaced with unconditional drop 1 in 04_branch_dropflag
 sed 's/dropf 1,/drop 1,/' "$WORK/04_branch_dropflag.lean" > "$WORK/corrupt_dropflag.lean"
-check_corrupt "drop-flag misuse (dropf -> drop in 04_branch_dropflag)" "$WORK/corrupt_dropflag.lean"
+check_corrupt "core drop-flag misuse (dropf -> drop in 04_branch_dropflag)" "$WORK/corrupt_dropflag.lean"
 
-echo "==> Translation validation gate PASSED: $pos_ok/${#POSITIVE[@]} positive, $rej_ok/${#UNSUPPORTED[@]} unsupported rejected, $corrupt_ok/4 corruptions rejected"
+# Live OC-MIR corruptions (Tauraro.MirValidate)
+python3 -c 's=open("'"$WORK"'/01_alloc_move_drop.lean").read(); p=s.index("def mirFn_0"); t=s[p:].replace("      MirOp.mDrop 0", "", 1); t=t.replace(",\n      ]", "]").replace(",\n      ,", ","); assert t!=s[p:]; s2=s[:p]+s[p:].replace("      MirOp.mDrop 0", "      MirOp.mEval [] []", 1); open("'"$WORK"'/corrupt_mir_leak.lean","w").write(s2)'
+check_corrupt "MIR leak (mDrop removed in 01_alloc_move_drop)" "$WORK/corrupt_mir_leak.lean"
+
+python3 -c 's=open("'"$WORK"'/01_alloc_move_drop.lean").read(); p=s.index("def mirFn_0"); s2=s[:p]+s[p:].replace("MirOp.mDrop 0", "MirOp.mDrop 0,\n      MirOp.mDrop 0", 1); assert s2!=s; open("'"$WORK"'/corrupt_mir_double_drop.lean","w").write(s2)'
+check_corrupt "MIR double-drop (duplicate mDrop in 01_alloc_move_drop)" "$WORK/corrupt_mir_double_drop.lean"
+
+python3 -c 's=open("'"$WORK"'/04_branch_dropflag.lean").read(); s2=s.replace("[⟨0, 2, false, [0]⟩]", "[]", 1); assert s2!=s; open("'"$WORK"'/corrupt_mir_edge_drop.lean","w").write(s2)'
+check_corrupt "MIR unbalanced join (missing edgeDrop in 04_branch_dropflag)" "$WORK/corrupt_mir_edge_drop.lean"
+
+python3 -c 's=open("'"$WORK"'/04_branch_dropflag.lean").read(); p=s.index("def mirFn_0"); s2=s[:p]+s[p:].replace("MirOp.mDrop 0", "MirOp.mDrop 0,\n      MirOp.mEval [] [0]", 1); assert s2!=s; open("'"$WORK"'/corrupt_mir_uaf.lean","w").write(s2)'
+check_corrupt "MIR use-after-drop (mEval borrow after mDrop in 04_branch_dropflag)" "$WORK/corrupt_mir_uaf.lean"
+
+echo "==> Translation validation gate PASSED: $pos_ok/${#POSITIVE[@]} positive, $rej_ok/${#UNSUPPORTED[@]} unsupported rejected, $corrupt_ok/8 corruptions rejected"

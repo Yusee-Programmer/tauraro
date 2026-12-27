@@ -83,6 +83,13 @@ jobs:
           echo "### $(grep 'std unsafe surface' audit.txt)" >> "$GITHUB_STEP_SUMMARY"
       - name: tauraroc lint gate (every lint fires on its fixture; pragmas, -A/-W/-D; --check output unchanged)
         run: bash scripts/lint_check.sh ./tauraroc
+      - name: Install Lean 4.15.0 for end-to-end --emit-proof translation validation
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/lean.tar.zst" https://github.com/leanprover/lean4/releases/download/v4.15.0/lean-4.15.0-linux.tar.zst
+          mkdir -p "$RUNNER_TEMP/lean" && tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP/lean"
+          echo "$RUNNER_TEMP/lean/lean-4.15.0-linux/bin" >> "$GITHUB_PATH"
+      - name: End-to-end Lean 4 translation validation (Tauraro.Validate + live OC-MIR Tauraro.MirValidate)
+        run: bash scripts/check_translation_validation.sh ./tauraroc
       - name: Fuzz (fixed seeds; fails on any [C-1]/[ICE]/raw C error/crash)
         # Blocking since its first green run on master (f7e1eb5). The fixed seeds make a
         # failure reproducible: `python3 tests/fuzz/badprog.py <seed> 1` (or tokfuzz.py / run2.py).

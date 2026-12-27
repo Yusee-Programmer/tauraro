@@ -1,0 +1,22 @@
+# Core validation test 12: try/except/finally with owned class and early return.
+class Handle:
+    id: int
+
+def use_try_fin(flag: int) -> int:
+    mut h = Handle()
+    h.id = 7
+    try:
+        if flag == 0:
+            print(h.id)
+            return 1
+        print(h.id)
+    except e:
+        print(0)
+    finally:
+        print(99)
+    return 0
+
+def main() -> int:
+    print(use_try_fin(0))
+    print(use_try_fin(1))
+    return 0

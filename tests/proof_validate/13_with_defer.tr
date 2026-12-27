@@ -1,0 +1,17 @@
+# Core validation test 13: with resource scope and defer cleanup.
+class Res:
+    val: int
+
+def make_res(v: int) -> Res:
+    mut r = Res()
+    r.val = v
+    return r
+
+def use_with_defer() -> int:
+    defer print(9)
+    with make_res(5) as r:
+        print(r.val)
+    return 0
+
+def main() -> int:
+    return use_with_defer()
