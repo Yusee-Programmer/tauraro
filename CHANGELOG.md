@@ -12,6 +12,7 @@ there is no deprecation period.
 ## [Unreleased]
 
 ### Fixed
+- macOS: `runtime/tauraro_rt.h` now includes the narrow Mach headers `<mach/mach_init.h>`, `<mach/task.h>` and `<mach/task_info.h>` instead of `<mach/mach.h>`, so `<mach/error.h>` no longer defines lowercase `err_*` macros (e.g. `err_local`) that broke compiling generated C with Apple Clang (`tests/regression/result_borrowed_class_payload.tr`).
 - **Emptied `tests/asan_leak_allow.list` (2 -> 0):** `tests/lang/84_free_class_move.tr` and `tests/lang/175_user_free_drops.tr` are now LSan-clean and moved to `tests/asan_clean.list` (304 clean tests).
 - Leak (G-04): reassigning an owned non-generic user-`free()` class local now releases the displaced instance after evaluating the RHS (`Sema.rebind_free_class_locals`, `_tr_free_rebind`, `CGenerator._user_free_drop_inline`), guarding self-assign, transforms (`cur = cur.bump()`), and moved/freed/escaped locals (`tests/lang/84_free_class_move.tr`, `tests/regression/free_class_rebind.tr`).
 - Leak (G-04): `CGenerator.compute_uf_coll_owned` emits `_trdrop_uf_<Class>` element drop glue for `List`/`Vec` of non-generic user-`free()` classes whose `free()` does not free `self` and that are never manually freed, popped, removed, cleared, set, loop-pushed, or aliased (`tests/lang/175_user_free_drops.tr`).
