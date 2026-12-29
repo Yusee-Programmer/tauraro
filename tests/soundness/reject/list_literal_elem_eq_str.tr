@@ -1,0 +1,12 @@
+# EXPECT: [E-5]
+# Nightly fuzz 208150793: an element of an unannotated list literal (`mut r = [1, 2]`, or a generic
+# call returning one) compared with a str was only caught by the C compiler ([C-1]).
+def first[T](xs: List[T]) -> T:
+    return xs[0]
+
+def main():
+    mut ll = [[1, 2], [3]]
+    mut r = first[List[int]](ll)
+    assert r[0] == "str"
+    mut q = [1, 2]
+    print(q[0] == "str")

@@ -2224,6 +2224,110 @@ extend Sema:
 
     # The full type `e` is CERTAIN to have (name == "" when unsure): declared types of variables, fields,
     # function / method results, constructor calls, and the element / value types of typed collections.
+    # Whether type `t` names one of `gens` or contains one in its arguments.
+    pub def _ty_mentions_any(self, t: AstType, gens: Vec[str]) -> bool:
+        mut i = 0
+        while i < gens.len:
+            if gens.get(i) == t.name: return true
+            i = i + 1
+        mut k = 0
+        while k < t.args.len:
+            if self._ty_mentions_any(t.args.get(k).read(), gens): return true
+            k = k + 1
+        return false
+
+    # The `def(...) -> R` signature of a callable value, when it is certain: a closure literal,
+    # a local / parameter declared (or inferred) with a `def` type, or a plain top-level function name.
+    pub def callable_sig(self, e: Pointer[HirExpr]) -> AstType:
+        mut nothing = AstType.init("")
+        if _is_invalid_ptr(e as usize): return nothing
+        match e.read():
+            case HirExpr.EClosure(_, _, _, _, _):
+                mut ct = hir_expr_type(e)
+                if ct.name == "def" and ct.args.len > 0: return ct
+                return nothing
+            case HirExpr.EIdent(cn, _, _):
+                mut cs = self.resolve(cn)
+                if cs.name != "" and cs.kind == SymbolKind.SVariable:
+                    if cs.ty as usize != 0 as usize and cs.ty.read().name == "def" and cs.ty.read().args.len > 0: return cs.ty.read()
+                    return nothing
+                if self.fn_defs.contains(cn) and not self.classes.contains(cn):
+                    mut fd = self.fn_defs.get(cn)
+                    if fd.generics.len > 0 or fd.is_extern or fd.is_variadic: return nothing
+                    if fd.throws_ty as usize != 0 as usize and fd.throws_ty.read().name != "": return nothing
+                    mut ft = AstType.init("def")
+                    mut fi = 0
+                    while fi < fd.params.len:
+                        if fd.params.get(fi).ty as usize == 0 as usize or fd.params.get(fi).is_variadic: return nothing
+                        ft.args.push(fd.params.get(fi).ty)
+                        fi = fi + 1
+                    if fd.ret_ty as usize != 0 as usize:
+                        ft.args.push(fd.ret_ty)
+                    else:
+                        ft.args.push(box_asttype(AstType.init("void")))
+                    return ft
+                return nothing
+            case _:
+                mut ot = hir_expr_type(e)
+                if ot.name == "def" and ot.args.len > 0: return ot
+                return nothing
+        return nothing
+
+    # Two types that cannot be the same: different certain families, two different classes, or the
+    # same container / function type whose arguments disagree. Unknown parts never conflict.
+    pub def sig_conflict(self, a: AstType, b: AstType, depth: int) -> bool:
+        if depth > 6: return false
+        if a.name == "" or b.name == "" or a.name == "void" or b.name == "void" or a.name == "__unk" or b.name == "__unk": return false
+        if a.name == "None" or b.name == "None": return false
+        if self._is_declared_type_param(a.name) or self._is_declared_type_param(b.name): return false
+        mut an = self.num_canon(a.name)
+        mut bn = self.num_canon(b.name)
+        if an == "Vec": an = "List"
+        if bn == "Vec": bn = "List"
+        if an == "Map": an = "Dict"
+        if bn == "Map": bn = "Dict"
+        if a.name == "def" or b.name == "def" or a.name == "lambda" or b.name == "lambda":
+            if a.name != b.name: return a.name != "lambda" and b.name != "lambda"
+            if a.args.len != b.args.len: return true
+            mut di = 0
+            while di < a.args.len:
+                if self.sig_conflict(a.args.get(di).read(), b.args.get(di).read(), depth + 1): return true
+                di = di + 1
+            return false
+        if self.family_mismatch(self.decl_family(a), self.decl_family(b)): return true
+        if an != bn:
+            if self.classes.contains(an) and self.classes.contains(bn): return true
+            return false
+        if a.args.len == b.args.len:
+            mut ai = 0
+            while ai < a.args.len:
+                if self.sig_conflict(a.args.get(ai).read(), b.args.get(ai).read(), depth + 1): return true
+                ai = ai + 1
+        return false
+
+    # A callable value stored where a `def(...) -> R` is declared: the signatures must agree
+    # (a `def (int) -> int` returned as `def (int) -> str` was accepted and misread by the caller).
+    pub def check_callable_sig(self, exp_ty: AstType, e: Pointer[HirExpr], what: str):
+        if exp_ty.name != "def" or exp_ty.args.len == 0: return
+        if self.classes.contains("def"): return
+        mut got = self.callable_sig(e)
+        if got.name != "def" or got.args.len == 0: return
+        if self.sig_conflict(exp_ty, got, 0):
+            self.error("[E-5] Type mismatch: " + what + " expects a " + self.sig_text(exp_ty) + " but is given a " + self.sig_text(got) + ".
+      FIX: pass a function with the declared parameter and return types, or change the declared function type.")
+
+    pub def sig_text(self, t: AstType) -> str:
+        if t.name != "def": return t.name
+        mut out = "def ("
+        mut i = 0
+        while i + 1 < t.args.len:
+            if i > 0: out = out + ", "
+            out = out + t.args.get(i).read().name
+            i = i + 1
+        out = out + ")"
+        if t.args.len > 0: out = out + " -> " + t.args.get(t.args.len - 1).read().name
+        return out
+
     pub def firm_type(self, e: Pointer[HirExpr]) -> AstType:
         mut nothing = AstType.init("")
         if _is_invalid_ptr(e as usize): return nothing
@@ -2243,6 +2347,21 @@ extend Sema:
             case HirExpr.ECall(callee, cargs, _):
                 match callee.read():
                     case HirExpr.EIdent(fn, _, _):
+                        mut _gm_i = 0
+                        mut _gm_base = ""
+                        while _gm_i + 7 <= fn.len():
+                            if fn.slice(_gm_i, _gm_i + 7) == "__MONO_":
+                                _gm_base = fn.slice(0, _gm_i)
+                                break
+                            _gm_i = _gm_i + 1
+                        if _gm_base != "" and self.fn_defs.contains(_gm_base) and not self.classes.contains(_gm_base):
+                            mut _gm_fd = self.fn_defs.get(_gm_base)
+                            if _gm_fd.generics.len > 0 and not _gm_fd.is_extern and not (_gm_fd.throws_ty as usize != 0 as usize and _gm_fd.throws_ty.read().name != ""):
+                                mut _gm_t = hir_expr_type(e)
+                                if _gm_t.name != "" and _gm_t.name != "void" and _gm_t.name != "__unk" and not self._is_declared_type_param(_gm_t.name):
+                                    # the declared result must mention a type parameter (otherwise the HIR type is not the instantiation)
+                                    if _gm_fd.ret_ty as usize != 0 as usize and self._ty_mentions_any(_gm_fd.ret_ty.read(), _gm_fd.generics): return _gm_t
+                            return nothing
                         if self.classes.contains(fn) and self.resolve(fn).kind != SymbolKind.SVariable and self.decl_family(AstType.init(fn)) == "class": return AstType.init(fn)
                         if self.fn_defs.contains(fn):
                             mut fd = self.fn_defs.get(fn)
@@ -2327,6 +2446,19 @@ extend Sema:
                     mut md = self.find_unique_method(rc, mm)
                     if md.name != "" and md.ret_ty as usize != 0 as usize and not (md.throws_ty as usize != 0 as usize and md.throws_ty.read().name != ""):
                         return md.ret_ty.read()
+                return nothing
+            case HirExpr.EList(_fl_items, _fl_ty):
+                # `[1, 2]`: the literal's inferred element type, so `xs[0]` / `xs.get(0)` of an
+                # unannotated `mut xs = [1, 2]` is certain (an int element compared with a str was a late [C-1])
+                if _fl_items.len > 0 and _fl_ty.name == "List" and _fl_ty.args.len > 0:
+                    mut _fl_e = _fl_ty.args.get(0).read()
+                    if _fl_e.name != "" and _fl_e.name != "void" and _fl_e.name != "None" and _fl_e.name != "__unk": return _fl_ty
+                return nothing
+            case HirExpr.EDict(_fd_k, _, _fd_ty):
+                # `{"a": 1}`: key and value types inferred from the first entry
+                if _fd_k.len > 0 and _fd_ty.name == "Dict" and _fd_ty.args.len > 1:
+                    mut _fd_v = _fd_ty.args.get(1).read()
+                    if _fd_v.name != "" and _fd_v.name != "void" and _fd_v.name != "__unk": return _fd_ty
                 return nothing
             case HirExpr.ETuple(_tt_items, _):
                 # `(1, "s")`: a tuple of items whose types are all certain
@@ -2725,6 +2857,7 @@ extend Sema:
             case _: return false
 
     pub def check_expr_assignable(self, exp_ty: AstType, e: Pointer[HirExpr], what: str):
+        if exp_ty.name == "def" and not _is_invalid_ptr(e as usize): self.check_callable_sig(exp_ty, e, what)
         # a plain function name where a scalar / str is declared (`want(rebind)` for `want(x: int)`):
         # the function was meant to be called
         if (exp_ty.name == "int" or exp_ty.name == "float" or exp_ty.name == "bool" or exp_ty.name == "str") and not _is_invalid_ptr(e as usize):
@@ -15725,6 +15858,8 @@ extend Sema:
                                             self.error("[E-5] Type mismatch: element " + (_rt_i + 1).to_str() + " of the tuple returned by '" + self.current_func_name + "' is " + self.family_word(_rt_got) + " but the declared return type has " + self.family_word(_rt_want) + " there.\n      FIX: return a value of the declared type in that slot (convert it, e.g. int(s) / str(n)), or change the return type.")
                                         _rt_i = _rt_i + 1
                             case _: pass
+                if e as usize != 0 as usize and self.cur_fn_ret as usize != 0 as usize and self.closure_depth == 0:
+                    self.check_callable_sig(self.cur_fn_ret.read(), _ret_h, "the return value of '" + self.current_func_name + "'")
                 return box_hirstmt(HirStmt.SReturn(_ret_h))
             case Stmt.SLet(name, ownership, is_mut, is_const, is_shared, ty_ptr, val_ptr):
                 self.check_not_type_value(val_ptr)
@@ -19128,7 +19263,14 @@ extend Sema:
                         self.error("[E-5] Type mismatch: unary '*' dereferences a pointer, but this operand is " + self.family_word(_df) + ".\n      FIX: dereference a Pointer[T] (p.read()), or write a binary '*' with a left operand if you meant to multiply.")
                 if op == "~":
                     mut _tf = self.firm_family(hexpr_inner)
-                    if _tf == "str" or _tf == "float" or _tf == "List" or _tf == "Dict" or _tf == "Tuple":
+                    if _tf == "":
+                        # a generic class instance (`H[(int, str)].init(..)`) or an enum value is not a firm "class"
+                        mut _tn = hir_expr_type(hexpr_inner).name
+                        if (self.classes.contains(_tn) or self.enums.contains(_tn)) and not self._is_declared_type_param(_tn): _tf = "class"
+                        elif _tn == "Option" or _tn == "Result": _tf = _tn
+                    if _tf == "":
+                        if self.firm_class(hexpr_inner) != "": _tf = "class"
+                    if _tf == "str" or _tf == "float" or _tf == "List" or _tf == "Dict" or _tf == "Tuple" or _tf == "class" or _tf == "Option" or _tf == "Result":
                         self.error("[E-5] Type mismatch: '~' needs an integer operand, but it is " + self.family_word(_tf) + ".\n      FIX: convert it to an int first.")
                 if op == "-" or op == "+":
                     mut _uf = self.firm_family(hexpr_inner)

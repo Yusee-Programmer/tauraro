@@ -1,0 +1,8 @@
+# EXPECT: [E-5]
+# Nightly fuzz (tokfuzz) 208650401: unary `~` on a class instance reached the C compiler ([C-1]).
+class H:
+    pub val: int
+
+def main():
+    mut h = ~ H()
+    print(h.val)

@@ -1,0 +1,10 @@
+# EXPECT: [E-5]
+# Nightly fuzz 208150351: a closure whose own return type is int, returned where
+# `def (int) -> List[int]` is declared, was accepted; the caller then read the int as a list ([C-1]).
+def make_box_reader(b: int) -> def (int) -> List[int]:
+    return def (x: int) -> int:
+        return b + x
+
+def main():
+    g = make_box_reader(1)
+    print(g(1))

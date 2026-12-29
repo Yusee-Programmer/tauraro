@@ -1,0 +1,9 @@
+# EXPECT: [E-5]
+# Nightly fuzz 208151194: `m2.get(5)` on an unannotated `mut m2 = [1, 2]` passed to a str
+# parameter reached the C compiler ([C-1]).
+def takes(s: str) -> int:
+    return s.len()
+
+def main():
+    mut m2 = [1, 2]
+    print(takes(m2.get(0)))
