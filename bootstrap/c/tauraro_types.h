@@ -6085,6 +6085,11 @@ __attribute__((hot)) FunctionDef* Sema_find_unique_method(Sema* self, TrStr cls,
 __attribute__((hot)) AstType* Sema_find_field_type(Sema* self, TrStr cls, TrStr f);
 __attribute__((hot)) TrStr Sema_firm_class(Sema* self, HirExpr* e);
 __attribute__((hot)) TrStr Sema_method_receiver_class(Sema* self, HirExpr* mo);
+__attribute__((hot)) bool Sema__ty_mentions_any(Sema* self, AstType* t, List_TrStr* gens);
+__attribute__((hot)) AstType* Sema_callable_sig(Sema* self, HirExpr* e);
+__attribute__((hot)) bool Sema_sig_conflict(Sema* self, AstType* a, AstType* b, long long depth);
+__attribute__((hot)) void Sema_check_callable_sig(Sema* self, AstType* exp_ty, HirExpr* e, TrStr what);
+__attribute__((hot)) TrStr Sema_sig_text(Sema* self, AstType* t);
 __attribute__((hot)) AstType* Sema_firm_type(Sema* self, HirExpr* e);
 __attribute__((hot)) AstType* Sema_type_from_hir_arg(Sema* self, HirExpr* a);
 __attribute__((hot)) TrStr Sema_firm_family(Sema* self, HirExpr* e);
