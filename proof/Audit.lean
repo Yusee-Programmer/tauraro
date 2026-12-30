@@ -68,6 +68,14 @@ open Tauraro
 #print axioms Threads.step_preserves_good
 #print axioms Threads.stepN_no_data_race
 #print axioms Threads.ex_spawn_and_chan_race_free
+#print axioms Closures.clo_no_memory_error
+#print axioms Closures.clo_rc_invariant
+#print axioms Closures.clo_elision_sound
+#print axioms Closures.cloFnTab_ok
+#print axioms Closures.cloBorProg_wt
+#print axioms Closures.cloMovProg_wt
+#print axioms Closures.clo_drop_lender_rejected
+#print axioms Closures.clo_escape_bor_rejected
 #print axioms MirValidate.checkMirFn_no_error
 #print axioms MirValidate.checkMirFn_no_leak
 #print axioms MirValidate.checkMirFn_balanced_join

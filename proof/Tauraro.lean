@@ -12,4 +12,5 @@ import Tauraro.Validate
 import Tauraro.TryFinally
 import Tauraro.MutRef
 import Tauraro.Threads
+import Tauraro.Closures
 import Tauraro.MirValidate
