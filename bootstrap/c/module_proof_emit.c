@@ -6934,7 +6934,7 @@ __attribute__((hot)) ProofEmitResult* emit_lean_proof(HirProgram* hir, MirSummar
 #line 2838 "src/proof_emit.tr"
     StringBuilder_append(lean, _tr_str_lit_len("    ∀ a c, s.H a = some c →\n", 32LL));
 #line 2839 "src/proof_emit.tr"
-    StringBuilder_append(lean, _tr_str_lit_len("      ∃ r m j, 0 < m ∧ fldIter s.H m r = some r ∧ fldIter s.H j r = some a :=\n", 84LL));
+    StringBuilder_append(lean, _tr_str_lit_len("      ∃ r m j, 0 < m ∧ HeapPath s.H m r r ∧ HeapPath s.H j r a :=\n", 72LL));
 #line 2840 "src/proof_emit.tr"
     StringBuilder_append(lean, _tr_str_lit_len("  validated_leak_only_cycles emitted_valid n hr hfin\n\n", 54LL));
 #line 2842 "src/proof_emit.tr"
