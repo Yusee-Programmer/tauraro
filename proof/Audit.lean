@@ -37,6 +37,13 @@ open Tauraro
 #print axioms tryFin_rc_invariant
 #print axioms tryFin_elision_sound
 #print axioms finDropf_ret_wt
+#print axioms lowerExcept_wt
+#print axioms tryExceptFin_wt
+#print axioms tryExceptFin_no_memory_error
+#print axioms tryExceptFin_rc_invariant
+#print axioms tryExceptFin_elision_sound
+#print axioms tfExceptProg_wt
+#print axioms tfReraiseProg_wt
 #print axioms MutRef.mut_no_memory_error
 #print axioms MutRef.mut_rc_invariant
 #print axioms MutRef.mut_exclusive

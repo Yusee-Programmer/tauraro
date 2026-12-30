@@ -50,7 +50,7 @@ with other jobs).
 | `Tauraro/Examples.lean` | non-vacuity checks (see below) |
 | `Tauraro/Validate.lean` | decidable translation validator for `12 §8 A1` (`checkWTL`, `checkFnOK`, `checkFns`, `checkProg`, `checkProgEmpty`) with `joinCtx` LUB joins and bounded fixed-point `findLoopInv`; soundness theorems and end-to-end corollaries |
 | `Tauraro/MirValidate.lean` | mechanized live OC-MIR/Perceus CFG ownership validator mirroring `src/mir.tr` (`PerceusFunction`, `MirStmt`, `MirTerm`, `PerceusEdgeDrop`); proves `checkMirFn_no_error`, `checkMirFn_no_leak`, `checkMirFn_balanced_join`, and `checkMirProg_sound` using only `[propext, Quot.sound]` |
-| `Tauraro/TryFinally.lean` | verified lowering for `try`/`except`/`finally` and `with` resource-scope blocks into the core calculus (`lowerFin`, `tryFin`, `lowerExcept`, `tryExceptFin`, `withBlock`) |
+| `Tauraro/TryFinally.lean` | verified lowering for `try`/`except`/`finally` (incl. handler local cleanup and re-raise) and `with` resource-scope blocks into the core calculus (`lowerFin`, `tryFin`, `lowerExcept`, `tryExceptFin`, `withBlock`, `lowerExcept_wt`, `tryExceptFin_wt`, `tryExceptFin_no_memory_error`, `tryExceptFin_rc_invariant`, `tryExceptFin_elision_sound`) |
 | `Tauraro/MutRef.lean` | standalone exclusive `mut ref` borrow and region/outlives calculus (`mut_no_memory_error`, `mut_rc_invariant`, `mut_exclusive`, `mut_region_outlives`) |
 | `Tauraro/Threads.lean` | multi-threaded ownership, `Send`/`Shareable` (`12 §5`), `Mutex`, `Chan`, `spawn`, and THM-4 data-race freedom (`no_data_race`, `stepN_no_data_race`) |
 | `Audit.lean` | `#print axioms` for the main theorems |

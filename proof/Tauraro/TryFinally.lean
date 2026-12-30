@@ -488,4 +488,225 @@ example : (match stepN (fun _ => none) 6 40 (Conf.init tfExceptProg) with
     | .run s _ => (List.range 6).map s.H
     | _ => []) = List.replicate 6 none := rfl
 
+
+/-! ## Compositional ownership typing for `try` / `except` / `finally` (incl. re-raise) -/
+
+mutual
+theorem noLend_lowerExceptS (errVar : Var) (cleanup handler : List Stmt)
+    (hc : noLend cleanup = true) (hh : noLend handler = true) :
+    ∀ (s : Stmt), noLend [s] = true → noLend (lowerExceptS errVar cleanup handler s) = true
+  | .raise _ _, _ => by
+    simp [lowerExceptS, noLend, Stmt.isLend, noLend_append, hc, hh]
+  | .qm _, _ => by
+    simp [lowerExceptS, noLend, Stmt.isLend]
+  | .ite _ _ _, _ => by
+    simp [lowerExceptS, noLend, Stmt.isLend]
+  | .loop _ _, _ => by
+    simp [lowerExceptS, noLend, Stmt.isLend]
+  | .lend _ _, h => by
+    simp [noLend, Stmt.isLend] at h
+  | .alloc _ _, _ | .dup _ _, _ | .mov _ _, _ | .drop _, _ | .borrow _ _, _ | .endb _, _
+  | .print _, _ | .write _ _, _ | .store _ _, _ | .load _ _, _ | .dropf _, _ | .nop, _
+  | .call _ _ _, _ | .ret _, _ | .brk _, _ | .cont _, _ => rfl
+
+theorem noLend_lowerExcept (errVar : Var) (cleanup handler : List Stmt)
+    (hc : noLend cleanup = true) (hh : noLend handler = true) :
+    ∀ (body : List Stmt), noLend body = true →
+      noLend (lowerExcept errVar cleanup handler body) = true
+  | [], _ => rfl
+  | s :: k, h => by
+    simp only [noLend, Bool.and_eq_true] at h
+    exact noLend_append
+      (noLend_lowerExceptS errVar cleanup handler hc hh s (by simp [noLend, h.1]))
+      (noLend_lowerExcept errVar cleanup handler hc hh k h.2)
+end
+
+/-- Typing requirement on an `except errVar: cleanup; handler` block:
+    at any `raise` or `?` site (where no local borrow is live), `errVar` is free
+    to receive the moved error value, `cleanup` releases the try-block's locals,
+    and `handler` is well-typed (including re-raising via `raise` or returning via
+    `ret`, which `lowerFin` will subsequently wrap with `finally`). -/
+structure ExceptValid (F : FnTab) (N : Nat) (errVar : Var)
+    (cleanup handler : List Stmt) : Prop where
+  errLt : errVar < N
+  noLendCleanup : noLend cleanup = true
+  noLendHandler : noLend handler = true
+  onRaise : ∀ L Γ Γ' e x k_dead,
+    e < N → Γ e = none → Γ x = some .own → (∀ y l, Γ y ≠ some (.bor l)) →
+    noLend k_dead = true →
+    let Γ1 := upd (upd Γ e (some .own)) x none
+    Γ1 errVar = none ∧
+    WTL F N L (upd (upd Γ1 e none) errVar (some .own)) ((cleanup ++ handler) ++ k_dead) Γ'
+  onQm : ∀ L Γ r,
+    Γ r = some .own → (∀ y l, Γ y ≠ some (.bor l)) →
+    Γ errVar = none ∧
+    ∃ Γ1, WTL F N L (upd (upd Γ r none) errVar (some .own)) (cleanup ++ handler) Γ1 ∧ Sub Γ1 Γ
+
+/-- **Lowering soundness for `try` / `except`.** -/
+theorem lowerExcept_wt {F : FnTab} {N : Nat} {errVar : Var}
+    {cleanup handler : List Stmt} (hex : ExceptValid F N errVar cleanup handler)
+    {L : List Ctx} {Γ Γ' : Ctx} {body : List Stmt}
+    (h : WTL F N L Γ body Γ') (hmay : MayOK N Γ) :
+    WTL F N L Γ (lowerExcept errVar cleanup handler body) Γ' := by
+  induction h with
+  | nil => exact .nil
+  | alloc hx hn _ ih => exact .alloc hx hn (ih (mayOK_upd_own hmay))
+  | dup hy hn hu _ ih => exact .dup hy hn hu (ih (mayOK_upd_own hmay))
+  | mov hy hn hox hnb _ ih => exact .mov hy hn hox hnb (ih (mayOK_upd_own (mayOK_upd_none hmay)))
+  | drop hox hnb _ ih => exact .drop hox hnb (ih (mayOK_upd_none hmay))
+  | borrow hb hn hox _ ih => exact .borrow hb hn hox (ih (mayOK_upd_bor hmay hox))
+  | endb hb _ ih => exact .endb hb (ih (mayOK_upd_none hmay))
+  | print hu _ ih => exact .print hu (ih hmay)
+  | write hox hnb _ ih => exact .write hox hnb (ih hmay)
+  | store hox hnbx hoy hnby _ ih => exact .store hox hnbx hoy hnby (ih (mayOK_upd_none hmay))
+  | load hy hn hu _ ih => exact .load hy hn hu (ih (mayOK_upd_own hmay))
+  | ite hu _ _ hs1 hs2 hmayj _ ih1 ih2 ihk =>
+    exact .ite hu (ih1 hmay) (ih2 hmay) hs1 hs2 hmayj (ihk hmayj)
+  | loop hs1 hmayi hu _ hsb _ ihb ihk =>
+    exact .loop hs1 hmayi hu (ihb hmayi) hsb (ihk hmayi)
+  | dropf ht hnb _ ih => exact .dropf ht hnb (ih (mayOK_upd_none hmay))
+  | nop hs hmay2 _ ih => exact .nop hs hmay2 (ih hmay2)
+  | call fd hf hlen hargs hdst hnone _ ih =>
+    exact .call fd hf hlen hargs hdst hnone (ih (mayOK_upd_own (mayOK_afterArgs hmay _)))
+  | ret hox hnb hnl =>
+    exact .ret hox hnb (noLend_lowerExcept errVar cleanup handler hex.noLendCleanup hex.noLendHandler _ hnl)
+  | brk hnb hnp hs hnl =>
+    exact .brk hnb hnp hs (noLend_lowerExcept errVar cleanup handler hex.noLendCleanup hex.noLendHandler _ hnl)
+  | cont hnb hnp hs hnl =>
+    exact .cont hnb hnp hs (noLend_lowerExcept errVar cleanup handler hex.noLendCleanup hex.noLendHandler _ hnl)
+  | @raise L Γ Γ' e x k he hne hox hnb hnl =>
+    have hne_var : x ≠ e := fun h => by subst h; rw [hne] at hox; cases hox
+    have hnb1 : NoBor (upd Γ e (some .own)) x := fun y hy => by
+      simp only [upd] at hy; split at hy; cases hy; exact hnb y _ hy
+    have hownx : upd Γ e (some .own) x = some .own := by
+      rw [upd_other _ _ hne_var]; exact hox
+    have hown_e : upd (upd Γ e (some .own)) x none e = some .own := by
+      rw [upd_other _ _ (Ne.symm hne_var), upd_same]
+    have hnb_e : NoBor (upd (upd Γ e (some .own)) x none) e := fun y hy => by
+      simp only [upd] at hy
+      split at hy
+      · cases hy
+      · split at hy
+        · cases hy
+        · exact hnb y _ hy
+    have hnl' : noLend (lowerExcept errVar cleanup handler k) = true :=
+      noLend_lowerExcept errVar cleanup handler hex.noLendCleanup hex.noLendHandler k hnl
+    obtain ⟨herrNone, hw⟩ := hex.onRaise L Γ Γ' e x _ he hne hox hnb hnl'
+    exact .alloc he hne (.store (by simp [upd]) (fun y hy => by
+        simp only [upd] at hy; split at hy; cases hy; exact hnb y _ hy)
+      hownx hnb1 (.mov hex.errLt herrNone hown_e hnb_e (by
+        simpa [lowerExcept, lowerExceptS, List.append_assoc] using hw)))
+  | @qm L Γ Γ' r k hox hnb _ ih =>
+    obtain ⟨herrNone, Γ1, hw, hsub⟩ := hex.onQm L Γ r hox hnb
+    have hnb_r : NoBor Γ r := fun y hy => hnb y r hy
+    exact .ite (by simp [Usable, hox])
+      (.mov hex.errLt herrNone hox hnb_r hw)
+      .nil hsub (Sub.refl _) hmay (ih hmay)
+
+/-- **Typing theorem for `try body except errVar: cleanup; handler finally fin`.**
+    Covers normal completion, caught `raise`/`?` with try-block local cleanup,
+    re-raise inside `handler` (which `tryFin` wraps with `fin`), and `ret`/`brk`/`cont`. -/
+theorem tryExceptFin_wt {F : FnTab} {N : Nat} {L : List Ctx} {Γ Γ1 Γ2 : Ctx}
+    {body cleanup handler fin : List Stmt} {errVar : Var}
+    (hex : ExceptValid F N errVar cleanup handler) (hfin : FinValid F N fin)
+    (hbody : WTL F N L Γ body Γ1) (hmay : MayOK N Γ)
+    (htail : WTL F N L Γ1 fin Γ2) :
+    WTL F N L Γ (tryExceptFin body errVar cleanup handler fin) Γ2 :=
+  tryFin_wt hfin (lowerExcept_wt hex hbody hmay) hmay htail
+
+/-- **INV-1 / THM-1 for `try`/`except`/`finally`.** -/
+theorem tryExceptFin_no_memory_error {F : FnTab} {N : Nat} {Γ1 Γ2 : Ctx}
+    {body cleanup handler fin : List Stmt} {errVar : Var}
+    (hF : FnsOK F N) (hex : ExceptValid F N errVar cleanup handler) (hfin : FinValid F N fin)
+    (hbody : WT F N Ctx.empty body Γ1) (htail : WT F N Γ1 fin Γ2) (n : Nat) :
+    stepN F N n (Conf.init (tryExceptFin body errVar cleanup handler fin)) ≠ Conf.err :=
+  no_memory_error hF
+    (tryExceptFin_wt hex hfin hbody (fun _ h => by simp [Ctx.empty] at h) htail) n
+
+/-- **Refcount invariant for `try`/`except`/`finally`.** -/
+theorem tryExceptFin_rc_invariant {F : FnTab} {N : Nat} {Γ1 Γ2 : Ctx}
+    {body cleanup handler fin : List Stmt} {errVar : Var}
+    (hF : FnsOK F N) (hex : ExceptValid F N errVar cleanup handler) (hfin : FinValid F N fin)
+    (hbody : WT F N Ctx.empty body Γ1) (htail : WT F N Γ1 fin Γ2)
+    (n : Nat) {s : St} {k : List Stmt}
+    (hr : stepN F N n (Conf.init (tryExceptFin body errVar cleanup handler fin)) = Conf.run s k) :
+    (∀ a c, s.H a = some c → c.rc = refs N s a ∧ 1 ≤ c.rc) ∧
+    (∀ x a β, s.R x = some (a, β) → ∃ c, s.H a = some c) ∧
+    (∀ f ∈ s.stk, ∀ x a β, f.R x = some (a, β) → ∃ c, s.H a = some c) :=
+  rc_invariant hF
+    (tryExceptFin_wt hex hfin hbody (fun _ h => by simp [Ctx.empty] at h) htail) n hr
+
+/-- **THM-ELISION for `try`/`except`/`finally`.** -/
+theorem tryExceptFin_elision_sound {F : FnTab} {N : Nat} {Γ1 Γ2 : Ctx}
+    {body cleanup handler fin : List Stmt} {errVar : Var}
+    (hF : FnsOK F N) (hex : ExceptValid F N errVar cleanup handler) (hfin : FinValid F N fin)
+    (hbody : WT F N Ctx.empty body Γ1) (htail : WT F N Γ1 fin Γ2) (n : Nat) :
+    (stepN F N n (Conf.init (tryExceptFin body errVar cleanup handler fin))).obs =
+      (stepN (arcF F) N n (Conf.init (arcL (tryExceptFin body errVar cleanup handler fin)))).obs ∧
+    stepN (arcF F) N n (Conf.init (arcL (tryExceptFin body errVar cleanup handler fin))) ≠ Conf.err :=
+  elision_sound hF
+    (tryExceptFin_wt hex hfin hbody (fun _ h => by simp [Ctx.empty] at h) htail) n
+
+/-- `try`/`except`/`finally` with try-block local cleanup (`dropf 5`) and **re-raise**
+    (`.raise 4 3`) inside `except`: `finally` (`print 0; dropf 0`) runs BEFORE the
+    re-raised error returns, and every cell is freed cleanly. -/
+def tfReraiseProg : List Stmt :=
+  tryExceptFin
+    [.alloc 0 8, .alloc 5 99, .alloc 1 5, .raise 2 1]
+    3
+    [.dropf 5]
+    [.print 3, .raise 4 3]
+    [.print 0, .dropf 0]
+
+example : (stepN (fun _ => none) 6 50 (Conf.init tfReraiseProg)).obs = .trace [8, 1] true := rfl
+
+example : (match stepN (fun _ => none) 6 50 (Conf.init tfReraiseProg) with
+    | .run s _ => (List.range 6).map s.H
+    | _ => []) = List.replicate 6 none := rfl
+
+/-- `tfExceptProg` is well-typed in the core calculus (`WT`). -/
+theorem tfExceptProg_wt : WT (fun _ => none) 6 Ctx.empty tfExceptProg Ctx.empty := by
+  unfold tfExceptProg tryExceptFin tryFin lowerFin lowerFinS lowerExcept lowerExceptS
+  refine .alloc (by omega) rfl (.alloc (by omega) (by decide) (.alloc (by omega) (by decide)
+    (.store (by decide) (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
+      (by decide) (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
+      (.mov (by omega) (by decide) (by decide)
+        (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
+        (.load (by omega) (by decide) (by simp [Usable, upd, Ctx.empty])
+          (.print (by simp [Usable, upd, Ctx.empty])
+            (.drop (by decide) (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
+              (.drop (by decide) (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
+                (.print (by simp [Usable, upd, Ctx.empty])
+                  (.dropf (Or.inr (Or.inl (by decide)))
+                    (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
+                    (by
+                      have heq : upd (upd (upd (upd (upd (upd (upd (upd (upd (upd Ctx.empty 0 (some .own))
+                        1 (some .own)) 2 (some .own)) 1 none) 2 none) 3 (some .own))
+                        4 (some .own)) 4 none) 3 none) 0 none = Ctx.empty := by
+                        funext v; simp only [upd, Ctx.empty]; repeat (split <;> try rfl <;> try contradiction)
+                      rw [heq]; exact .nil)))))))))))
+
+/-- `tfReraiseProg` is well-typed in the core calculus (`WT`), proving INV-1, refcount
+    invariance, and THM-ELISION for `try`/`except`/`finally` with cleanup and re-raise. -/
+theorem tfReraiseProg_wt : WT (fun _ => none) 6 Ctx.empty tfReraiseProg Ctx.empty := by
+  unfold tfReraiseProg tryExceptFin tryFin lowerFin lowerFinS lowerExcept lowerExceptS
+  refine .alloc (by omega) rfl (.alloc (by omega) (by decide) (.alloc (by omega) (by decide)
+    (.alloc (by omega) (by decide)
+      (.store (by decide) (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
+        (by decide) (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
+        (.mov (by omega) (by decide) (by decide)
+          (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
+          (.dropf (Or.inr (Or.inl (by decide)))
+            (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
+            (.print (by simp [Usable, upd, Ctx.empty])
+              (.alloc (by omega) (by decide)
+                (.store (by decide) (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
+                  (by decide) (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
+                  (.print (by simp [Usable, upd, Ctx.empty])
+                    (.dropf (Or.inr (Or.inl (by decide)))
+                      (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
+                      (.ret (by decide)
+                        (by intro y l h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
+                        rfl))))))))))))
+
 end Tauraro

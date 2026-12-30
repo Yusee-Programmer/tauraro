@@ -18,9 +18,18 @@
 > refcount invariant across all stack frames, INV-2 for programs without field stores,
 > INV-2′ (every survivor is reachable from a cycle of field references, so a heap with no
 > field cycle leaks nothing), and THM-3/THM-ELISION (the borrowed program and its pure-ARC
-> translation produce the same observable trace). `try`/`except`/`finally`, `mut ref`
-> borrows, regions/outlives, collections, closures, threads and the link to the compiler
-> (§8 A1) are **not** mechanized; the rest of this page remains a paper argument.
+> translation produce the same observable trace). Verified lowering of `try`/`except`/`finally` (including handler local
+> cleanup, re-raise, and `with` resource scopes) is mechanized in
+> `proof/Tauraro/TryFinally.lean` (inheriting INV-1, refcount invariance, and
+> THM-ELISION); standalone exclusive `mut ref` borrows and lexical regions/outlives are
+> mechanized in `proof/Tauraro/MutRef.lean`; standalone multi-threaded
+> `Send`/`Shareable`, `Mutex`, `Chan`, detached `spawn`, and THM-4 data-race freedom are
+> mechanized in `proof/Tauraro/Threads.lean`; and decidable core + live Perceus OC-MIR
+> translation validators (`§8 A1`) are mechanized in `proof/Tauraro/Validate.lean` and
+> `proof/Tauraro/MirValidate.lean`. Collections (`List`/`Dict` cells with multiple owned
+> elements), closures (environment cells and captures), scoped task groups, and verifying
+> the emitted C/LLVM text itself are **not** mechanized; the rest of this page remains a
+> paper argument.
 > The model is a *faithful abstraction* of the compiler, not the compiler: where the
 > implementation is weaker, the divergence is listed in §8 and in
 > [Known Soundness Gaps](10_known_soundness_gaps.md) (G-50). An executable model of
