@@ -299,3 +299,195 @@ disappearing (no double release, `no_memory_error`) and none is left behind;
 `break_exit` / `continue_exit` say that the frame after the releases is exactly
 the loop's invariant frame (nothing of the exited scope survives); for `ret` /
 `raise` / `?` the cleanup chain puts every live slot of the frame except the
+returned one on the pending list, which later steps run before the next
+statement. The leak theorems (`leak_only_via_fields`, `leak_only_cycles`,
+`no_leak_acyclic`, `no_leak_store_free`) say that at normal completion of a
+program that drops its locals, every surviving cell is held only through heap
+fields (only cycles of field references survive; with no field cycle nothing
+does) -- including cells that were owned only by frames left by an exit.
+
+Supporting results: `good_step` (preservation of `Good` = "well-typed continuation ∧
+`Inv` ∧ well-typed suspended frames", or a defined abort; `err` is never `Good`),
+`bind_ok` (argument passing), `exec_good`, `sim_step` (lock-step simulation). The
+invariant `Inv` says: the running frame agrees with its context (`CtxOK`), every
+borrowed parameter points at a cell owned by a *suspended* frame (`ParOK`), every
+count equals `refs`, and every pending no-op marker points at a cell still owned
+by some frame. The simulation relation says the ARC machine equals the elided one
+except that all slots are owning, pending markers are real releases, and each
+cell's count is higher by its number of non-owning references (`exc` = borrows +
+borrowed parameters of every frame + pending markers). The key fact is `exc_zero`:
+a cell with no owning local in any frame has no non-owning reference either, so
+both machines free the same cells at the same steps.
+
+## Non-vacuity checks (`Examples.lean`)
+
+All runs are evaluated in the kernel (`rfl`).
+
+* Ill-typed programs that reach `err`, each proved rejected by `WT`:
+  `uafProg` (read through a borrow after the lender's drop), `dfProg` (retain of a
+  freed cell), `aliasProg` (`f(&x, move x)`: the callee drops the consumed
+  parameter, then reads the borrowed one — rejected by `ArgsOK`), `flagBad` (a
+  local moved on one branch, then dropped unconditionally — after the join it is
+  `may`, and `drop` needs a definite owner).
+* A well-typed program `exProg` with a function `pickFn(p: bor, q: mov)` that
+  returns early **from inside a branch** (first call) and **from inside a loop**
+  (second call), each time with a live local temporary released by the cleanup
+  chain, followed by a local moved on one branch only and released by `dropf`.
+  Proved: `pickFn_ok`, `exF_ok : FnsOK exF 6`, `exProg_wt : WT exF 6 Ctx.empty
+  exProg Ctx.empty`. Evaluated: it prints 7, 1, 7, 9 and finishes, with the heap
+  empty at the end; its pure-ARC version (`arcF`, `arcL`) prints the same and
+  finishes; plus the `elision_sound` and `no_memory_error` instances.
+* **Exits.** `bcProg` (`bcProg_wt`): a loop whose body allocates a temporary;
+  the first iteration `continue`s releasing it, the second prints it and
+  `break`s releasing it. It prints 5 and finishes with the heap empty; its ARC
+  version prints the same. `leakBrk`, a `break []` that forgets the body's
+  local, runs to completion with the cell still allocated, and is rejected by
+  `WT … Ctx.empty`. `rxProg` (`rxF_ok`, `rxProg_wt`): `fail(p: bor, q: mov)`
+  raises `q` from inside a loop with a function temporary and a loop
+  temporary live; `mid(p: bor)` calls it and propagates the error with `?`;
+  `main` reads the payload of the error it receives (prints 1) and releases
+  everything: the heap is empty at the end (the temporaries were released by
+  the raise's cleanup chain, the error cell and its payload by `main`); its ARC
+  version prints the same.
+
+## Mapping to the spec
+
+| spec (09_safety_spec.md / 12_formal_core.md) | here | status |
+|---|---|---|
+| §1 ARC steps `retain`/`release`/`read`, "memory error = enabled-when fails" | `dup`/`load`/`cpy`-call, `release`, `print`/`write`/`ite`/`loop`; failed condition → `Conf.err` | modelled |
+| §1 runtime state `⟨H, R, S⟩`, `Cell = (val, owned, flag)` | `St.H`, `St.R`, `St.stk`; `owned` = slot bit; `flag` = slot presence | modelled (no threads `T`) |
+| §2 binding table: new / alias-retain / move / borrow (elided) / field store / scope-exit release | `alloc` / `dup` / `mov` / `borrow` / `store`, `load` / explicit `drop`, `dropf` | modelled |
+| §2 "scope exit / `return` / `break` / `raise` / `?`: for each local with `owned ∧ flag = live`: release" | `ret` cleanup chain (`slots`, pending list), from any nesting depth; `brk ds` / `cont ds` = `dropf` of the exited scope's locals + jump to the innermost loop-end marker; `raise e x` = error cell owning the payload + `ret`; `qm r` = `ret r` on error; `dropf` | **modelled**: `return`, `break`, `continue`, `raise` (as the error return of a `throws` function) and `?`; `try`/`except` handlers, `finally`/`defer` and `break value` are not |
+| §2 "last-use transfer to a callee: transfer" | `mov` parameters | modelled |
+| compiler summaries `consumes(fn, i)` / borrow params (`src/mir.tr`) | `Mode` per parameter, checked against the callee body by `FnOK` | the *declared* modes are checked; the compiler's fixpoint inference is not modelled |
+| §3.2 `[use]`, `[move]`, `[shared]`, `[B-1]`, `[B-3]`, `mv_merge` (maybe-moved) | `WT` side conditions, `ArgsOK`, `Sub`/`may` at joins | shared borrows only |
+| THM-1 / **INV-1** | `no_memory_error` | **proved** for the core with calls |
+| `Inv(H,R,S)` of the THM-1 sketch: rc = owned cells + counted fields + in-flight transfers; non-owning cells backed by an outliving owner | `Inv.rcEq` (all frames, fields, pending), `CtxOK.ctxBor`, `ParOK`, `Inv.mark`; `rc_invariant` | **proved** (in-flight transfers = pending releases; argument transfer is atomic in one step) |
+| THM-2 / **INV-2**, **INV-2′** | `no_leak_store_free`, `leak_only_via_fields`, `leak_only_cycles`, `no_leak_acyclic` | **proved**: store-free ⇒ no leak; in general every survivor is reachable from a field cycle; no field cycle ⇒ no leak |
+| `[S-2]` acyclicity check | assumed semantically (`hacyc` on the final heap) | the static check itself is not modelled |
+| **INV-3** (retain xor transfer) | `store`/`mov`/`mov`-params transfer, `dup`/`load`/`cpy`-params retain; preservation of `rcEq` is the bookkeeping content | **proved as an accounting fact**; `[E-1]` walker exhaustiveness is not modelled |
+| THM-3 / **THM-ELISION**, (E1) lender not released/moved/mutated, (E2) no escape | `elision_sound`; (E1) is `NoBor` on `drop`/`mov`/`write`/`store`/consumed args and suspension of the caller during a call; (E2) holds because non-owning slots cannot be moved, dropped, stored or returned | **proved** for local borrows and borrowed parameters |
+
+## How the exits map to the compiler (informal)
+
+This correspondence is argued by reading the compiler, not proved; the model is
+a model of the calculus, not of the C that `tauraroc` emits.
+
+* **`break` / `continue`.** On the default (HIR) path, `src/sema.tr` lowers
+  `break` and `continue` by first appending `SAutoDrop` statements for every
+  droppable local of the scopes opened since the innermost loop
+  (`append_drops_from(hb, loop_scope_base[top])`, plus `append_while_exit_drops`
+  for locals re-declared in the loop body) and then the jump. `src/codegen/c.tr`
+  emits those drops and then a plain C `break;` / `continue;` (`gen_stmt`,
+  `SBreak` / `SContinue`), and `gen_block` does not emit the scope-end drops of
+  a block that ends in `return`/`break`/`continue`/`raise` (`_gb_jumps`), since
+  the exit already released them. That is `brk ds` / `cont ds`: `ds` is the
+  list sema computes, and the typing condition `Sub (clr Γ ds) Γi` is what that
+  list must satisfy. On the MIR path (`src/mir.tr`), `break`/`continue` are
+  `TGoto` edges to the loop's exit/header blocks and Perceus places drops on
+  CFG edges (`_perceus_add_edge_drop`), which is the same shape (releases on
+  the exit edge, then the jump).
+* **`return`.** `p_emit_return_with_drops` (`src/codegen/c.tr`) saves the
+  return value, releases every live, not-yet-dropped tracked local that the
+  return expression does not move (walking the live list in reverse), then
+  returns the saved value: the `ret x` cleanup chain (every live slot but the
+  returned one).
+* **`raise`.** `p_emit_raise_with_drops` builds the `Err` result first (the
+  payload may read the locals), then releases every live owned local the
+  payload does not move, then returns it: `raise e x` = `alloc e 1; store e x;
+  ret e`. In C the `Result` is a by-value struct; the model boxes it in a heap
+  cell whose tag is `val` and whose field owns the payload.
+* **`?`.** The `ETryExpr` case of `gen_expr` tests the tag and takes the error
+  exit `p_qr_expr_err_exit`, which releases the live owned locals and returns
+  the error: `qm r`. The compiler's choice of *which* locals to release there is
+  fail-closed (`_qr_scan`: when unsure it keeps a local, i.e. leaks rather than
+  double-frees); the model requires the exact set.
+
+The model checks a given release list; it does not verify that sema / MIR
+compute it (that is the same "codegen fidelity" assumption A1 as for every
+other RC operation; see item 1 below).
+
+## What is NOT covered (gap to the real compiler)
+
+The theorems are about this calculus only. In particular:
+
+1. **Codegen fidelity (12 §8 A1) is narrowed on the front end; C/LLVM checking remains open.**
+   `tauraroc --emit-proof <out.lean>` (`src/proof_emit.tr`) exports live programs
+   in the core subset (from `HirProgram`, `MirSummary`, and `proven_borrows`)
+   into self-contained Lean 4.15.0 files importing `Tauraro.Validate`, proving
+   `emitted_valid`, `emitted_no_memory_error`, `emitted_rc_invariant`,
+   `emitted_leak_only_cycles`, `emitted_elision_sound`, and (when store/raise-free)
+   `emitted_no_leak_store_free` by pure kernel reduction (no `sorry`, `admit`,
+   custom axioms, or `native_decide`). Constructs outside `Tauraro.Core` are
+   rejected explicitly with `[PROOF-UNSUPPORTED]`. Run
+   `scripts/check_translation_validation.sh` to verify positive programs
+   (`tests/proof_validate/`), unsupported rejections, and corrupted-proof
+   rejections. Verifying that emitted C/LLVM faithfully implements the exported
+   core representation remains open.
+2. **Calls are simplified:** first-order calls to a static table; each frame has
+   the same fixed number `N` of slots; argument binding is one atomic step; only
+   owned values are returned (no returned borrows, so no `[L-1..5]` region
+   checking); no closures, methods, generics, varargs or default arguments; the
+   compiler's `consumes`/`returns_owned` *inference* is not modelled (only that
+   the declared modes are respected by the callee body).
+3. **Early exits:** `return`, `break`, `continue`, `raise` and `?` are modelled;
+   `try`/`except` handlers (catching a raised error inside the raising function),
+   `finally`, `defer`, `with` blocks, labelled breaks and `break value` (loop
+   expressions) are not. `raise` is modelled only as the error *return* of a
+   `throws` function (which is how the compiler implements it: no unwinding);
+   propagation through several frames is one `?` per frame. Every exit
+   requires every local borrow to be ended first (`endb`); the compiler ends
+   borrows at last use instead. An exit's release list is explicit and checked,
+   not computed. Releases run in list / variable order, not reverse
+   declaration order; this is unobservable here because there is no `__del__`.
+   The exit theorems describe one step (`break`/`continue`/`?`) or four
+   (`raise`); the releases themselves and their drop glue then run in later
+   steps, covered by the invariant, not by a closed-form statement.
+4. **Drop flags:** a maybe-moved (`may`) local can only be released with `dropf`;
+   re-initialising or reading it is not modelled. Joins only weaken `own`/moved to
+   `may`; borrows must agree on both branches.
+5. **Not in the calculus:** multiple fields / collections / enum and tuple payloads
+   (one owning field per cell), `__del__`, `Weak`, threads and atomic counts (THM-4
+   is not addressed), `unsafe`/`Pointer`/FFI, allocator reuse.
+6. **Borrows:** shared only (no `mut ref`), no reborrowing, lexical regions closed by
+   `endb`, no region parameters, `from` or `outlives`.
+7. **Leaks:** INV-2′ is proved for the final state of a normally completing run; the
+   static `[S-2]` check is not modelled (its semantic content is the `hacyc`
+   premise of `no_leak_acyclic`).
+8. **Partial correctness only:** the theorems quantify over every finite prefix of a
+   run (`∀ n`). Termination, deadlock and OOM are out of scope (12 §8 A6). `load`
+   of an empty field is a defined abort.
+9. `tests/spec/core_model.py` and this development are separate and have not been
+   cross-checked against each other or against `tauraroc`.
+
+## How much of G-50 this closes
+
+G-50 says: "INV-1..INV-3 and THM-ELISION are tested … and proven only for a small
+mechanized core". With this development the **core** now also covers function calls
+with per-argument `bor`/`cpy`/`mov` effects, returned owned values, `return` from any
+nesting depth with its cleanup chain, drop flags with maybe-moved joins, and INV-2′.
+INV-1, the rc invariant, INV-2/INV-2′ and THM-ELISION are machine-checked for that
+calculus. Non-local exits (`break`, `continue`, `raise`, `?`, `return` from nested loops)
+are now in the calculus, with the same theorems plus `break_exit`,
+`continue_exit`, `raise_exit` and `qm_exit`. What stays unproven is the link
+from the calculus to the compiler (A1), plus the items above. So G-50 is
+narrowed but **not** closed. A fair row update would be: "partial: mechanized
+core (Lean 4, `proof/`): INV-1, rc invariant, INV-2 (store-free) and INV-2′
+(only field cycles leak), THM-ELISION for a first-order calculus with shared
+borrows, calls with borrow/copy/consume parameters, drop flags, and non-local
+exits (`return`, `break`/`continue`, `raise`/`?` as error returns) with their
+releases; compiler link (A1), `try`/`except`, `mut ref`, regions, collections,
+threads not mechanized".
+
+Suggested next steps, in order of value:
+
+1. **Translation validation**: dump each function's RC-annotated MIR (with its
+   parameter modes and drop flags) in this calculus's vocabulary and check it with a
+   decidable `WT` proved equivalent to this one.
+2. `try`/`except`/`finally` (a handler marker in the continuation, like
+   `lend`, with the raised payload bound in the handler), `defer`, and exits
+   that end live borrows implicitly.
+3. `mut ref` borrows, region parameters (`from`/`outlives`), returned borrows and
+   non-lexical region ends.
+4. Multiple fields and collections with recursive drop glue (the pending list
+   already generalises to this), and the static `[S-2]` check.
