@@ -612,6 +612,24 @@ def checkWTLF (F : FnTab) (N : Nat) : Nat → List DCtx → DCtx → List Stmt �
     if dGet Γ r == some .own && noLocalBorB N Γ then
       checkWTLF F N fuel L Γ k
     else none
+  | .lnew x :: k =>
+    if x < N && dGet Γ x == none then checkWTLF F N fuel L (dSet Γ x (some .own)) k else none
+  | .lpush x y :: k =>
+    if dGet Γ x == some .own && noBorB N Γ x && dGet Γ y == some .own && noBorB N Γ y then
+      checkWTLF F N fuel L (dSet Γ y none) k
+    else none
+  | .lget y x i :: k =>
+    if y < N && dGet Γ y == none && usableB Γ x && usableB Γ i then
+      checkWTLF F N fuel L (dSet Γ y (some .own)) k
+    else none
+  | .lset x i y :: k =>
+    if dGet Γ x == some .own && noBorB N Γ x && usableB Γ i && dGet Γ y == some .own && noBorB N Γ y then
+      checkWTLF F N fuel L (dSet Γ y none) k
+    else none
+  | .lpop y x :: k =>
+    if y < N && dGet Γ y == none && dGet Γ x == some .own && noBorB N Γ x then
+      checkWTLF F N fuel L (dSet Γ y (some .own)) k
+    else none
   | .lend _ _ :: _ => none
 
 /-- Decidable ownership checker for `WTL`. -/
@@ -1071,6 +1089,91 @@ theorem checkWTLF_sound {F : FnTab} {N : Nat} :
         | none => intro Γ' hm; exact .qm hown hnb' (hsub Γ' hm)
         | some Γ' => exact ⟨hsub.1, .qm hown hnb' hsub.2⟩
     · trivial
+  | .lnew x :: k =>
+    simp only [checkWTLF]
+    split
+    · rename_i hc
+      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hc
+      obtain ⟨hx, hn⟩ := hc
+      have hsub := checkWTLF_sound (F := F) fuel k L (dSet Γ x (some .own)) (by rw [dSet_length]; exact hΓ) hL
+      rw [toCtx_set (hΓ ▸ hx)] at hsub
+      cases hr : checkWTLF F N fuel L (dSet Γ x (some .own)) k with
+      | none => trivial
+      | some o =>
+        rw [hr] at hsub
+        cases o with
+        | none => intro Γ' hm; exact .lnew hx hn (hsub Γ' hm)
+        | some Γ' => exact ⟨hsub.1, .lnew hx hn hsub.2⟩
+    · trivial
+  | .lpush x y :: k =>
+    simp only [checkWTLF]
+    split
+    · rename_i hc
+      simp only [Bool.and_eq_true, beq_iff_eq] at hc
+      obtain ⟨⟨⟨hx, hnbx⟩, hy⟩, hnby⟩ := hc
+      have hnbx' := noBorB_sound hΓ hnbx
+      have hnby' := noBorB_sound hΓ hnby
+      have hsub := checkWTLF_sound (F := F) fuel k L (dSet Γ y none) (by rw [dSet_length]; exact hΓ) hL
+      rw [toCtx_set_none] at hsub
+      cases hr : checkWTLF F N fuel L (dSet Γ y none) k with
+      | none => trivial
+      | some o =>
+        rw [hr] at hsub
+        cases o with
+        | none => intro Γ' hm; exact .lpush hx hnbx' hy hnby' (hsub Γ' hm)
+        | some Γ' => exact ⟨hsub.1, .lpush hx hnbx' hy hnby' hsub.2⟩
+    · trivial
+  | .lget y x i :: k =>
+    simp only [checkWTLF]
+    split
+    · rename_i hc
+      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hc
+      obtain ⟨⟨⟨hy, hn⟩, hux⟩, hui⟩ := hc
+      have hsub := checkWTLF_sound (F := F) fuel k L (dSet Γ y (some .own)) (by rw [dSet_length]; exact hΓ) hL
+      rw [toCtx_set (hΓ ▸ hy)] at hsub
+      cases hr : checkWTLF F N fuel L (dSet Γ y (some .own)) k with
+      | none => trivial
+      | some o =>
+        rw [hr] at hsub
+        cases o with
+        | none => intro Γ' hm; exact .lget hy hn (usableB_sound hux) (usableB_sound hui) (hsub Γ' hm)
+        | some Γ' => exact ⟨hsub.1, .lget hy hn (usableB_sound hux) (usableB_sound hui) hsub.2⟩
+    · trivial
+  | .lset x i y :: k =>
+    simp only [checkWTLF]
+    split
+    · rename_i hc
+      simp only [Bool.and_eq_true, beq_iff_eq] at hc
+      obtain ⟨⟨⟨⟨hx, hnbx⟩, hui⟩, hy⟩, hnby⟩ := hc
+      have hnbx' := noBorB_sound hΓ hnbx
+      have hnby' := noBorB_sound hΓ hnby
+      have hsub := checkWTLF_sound (F := F) fuel k L (dSet Γ y none) (by rw [dSet_length]; exact hΓ) hL
+      rw [toCtx_set_none] at hsub
+      cases hr : checkWTLF F N fuel L (dSet Γ y none) k with
+      | none => trivial
+      | some o =>
+        rw [hr] at hsub
+        cases o with
+        | none => intro Γ' hm; exact .lset hx hnbx' (usableB_sound hui) hy hnby' (hsub Γ' hm)
+        | some Γ' => exact ⟨hsub.1, .lset hx hnbx' (usableB_sound hui) hy hnby' hsub.2⟩
+    · trivial
+  | .lpop y x :: k =>
+    simp only [checkWTLF]
+    split
+    · rename_i hc
+      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hc
+      obtain ⟨⟨⟨hy, hn⟩, hx⟩, hnbx⟩ := hc
+      have hnbx' := noBorB_sound hΓ hnbx
+      have hsub := checkWTLF_sound (F := F) fuel k L (dSet Γ y (some .own)) (by rw [dSet_length]; exact hΓ) hL
+      rw [toCtx_set (hΓ ▸ hy)] at hsub
+      cases hr : checkWTLF F N fuel L (dSet Γ y (some .own)) k with
+      | none => trivial
+      | some o =>
+        rw [hr] at hsub
+        cases o with
+        | none => intro Γ' hm; exact .lpop hy hn hx hnbx' (hsub Γ' hm)
+        | some Γ' => exact ⟨hsub.1, .lpop hy hn hx hnbx' hsub.2⟩
+    · trivial
   | .lend _ _ :: _ => simp only [checkWTLF]; trivial
 
 /-- Soundness of `checkWTL`: every accepted statement list is well-typed under
@@ -1224,7 +1327,7 @@ theorem validated_leak_only_cycles {fl : FnList} {N : Nat} {P : List Stmt}
     (h : checkProgEmpty fl N P = true) (n : Nat) {s : St} {k : List Stmt}
     (hr : stepN fl.toTab N n (Conf.init P) = Conf.run s k) (hfin : k = [] ∧ s.pend = []) :
     ∀ a c, s.H a = some c →
-      ∃ r m j, 0 < m ∧ fldIter s.H m r = some r ∧ fldIter s.H j r = some a := by
+      ∃ r m j, 0 < m ∧ HeapPath s.H m r r ∧ HeapPath s.H j r a := by
   obtain ⟨hF, hP⟩ := checkProgEmpty_sound h
   exact leak_only_cycles hF hP n hr hfin
 

@@ -92,6 +92,11 @@ inductive Stmt where
   | raise  (e x : Var)                  -- e := Err(move x) (fresh cell, tag 1, field = x);
                                         -- return e (error exit of a `throws` function)
   | qm     (r : Var)                    -- `r?`: if r is an Err (val ≠ 0) return r, else go on
+  | lnew   (x : Var)                    -- x := new empty list cell, rc = 1, x owns it
+  | lpush  (x y : Var)                  -- x.append(move y) (ownership transfers into list)
+  | lget   (y x i : Var)                -- y := x[i] with retain (aborts if out of bounds)
+  | lset   (x i y : Var)                -- x[i] := move y (old element released; aborts if OOB)
+  | lpop   (y x : Var)                  -- y := x.pop() (ownership transfers out; aborts if empty)
 
 /-- Loop-end markers (`lend`) in a continuation. -/
 def Stmt.isLend : Stmt → Bool
@@ -120,9 +125,10 @@ abbrev FnTab := Nat → Option FnDef
 /-! ## Machine -/
 
 structure Cell where
-  rc  : Nat
-  val : Nat
-  fld : Option Addr
+  rc    : Nat
+  val   : Nat
+  fld   : Option Addr
+  elems : List Addr := []
 
 /-- A local slot: address and owned? -/
 abbrev Slot := Addr × Bool
@@ -149,8 +155,14 @@ inductive Conf where
   | err                              -- memory error (UAF / double free) or malformed
   | abort                            -- defined runtime stop (load of empty field)
 
-/-- Pending entries for the drop glue of a freed cell. -/
-def gluePend (c : Cell) : List Slot := c.fld.toList.map (fun b => (b, true))
+/-- Pending entry for a cell's single owning field. -/
+def fldPend (c : Cell) : List Slot := c.fld.toList.map (fun b => (b, true))
+
+/-- Pending entries for a cell's owned list elements. -/
+def elemsPend (c : Cell) : List Slot := c.elems.map (fun b => (b, true))
+
+/-- Pending entries for the drop glue of a freed cell (field + list elements). -/
+def gluePend (c : Cell) : List Slot := fldPend c ++ elemsPend c
 
 /-- Release one count on `a`; free on reaching zero, scheduling the release of
     the owned field. `none` = release of a freed cell (double free). -/
@@ -186,7 +198,7 @@ def bindArgs (s : St) (Rc : Var → Option Slot) : List ((Var × Mode) × Var) �
 
 def exec (F : FnTab) (N : Nat) (s : St) : Stmt → List Stmt → Conf
   | .alloc x n, k =>
-      .run { s with H := upd s.H s.next (some ⟨1, n, none⟩),
+      .run { s with H := upd s.H s.next (some ⟨1, n, none, []⟩),
                     R := upd s.R x (some (s.next, true)),
                     next := s.next + 1 } k
   | .dup y x, k =>
@@ -236,7 +248,7 @@ def exec (F : FnTab) (N : Nat) (s : St) : Stmt → List Stmt → Conf
         match s.H a with
         | some c => .run { s with H := upd s.H a (some { c with fld := some b }),
                                   R := upd s.R y none,
-                                  pend := gluePend c ++ s.pend } k
+                                  pend := fldPend c ++ s.pend } k
         | none => .err
       | _, _ => .err
   | .load y x, k =>
@@ -317,6 +329,57 @@ def exec (F : FnTab) (N : Nat) (s : St) : Stmt → List Stmt → Conf
       | some (a, _) =>
         match s.H a with
         | some c => .run s (if c.val ≠ 0 then .ret r :: k else k)
+        | none => .err
+      | none => .err
+  | .lnew x, k =>
+      .run { s with H := upd s.H s.next (some ⟨1, 0, none, []⟩),
+                    R := upd s.R x (some (s.next, true)),
+                    next := s.next + 1 } k
+  | .lpush x y, k =>
+      match s.R x, s.R y with
+      | some (a, _), some (b, true) =>
+        match s.H a with
+        | some c => .run { s with H := upd s.H a (some { c with elems := c.elems ++ [b] }),
+                                  R := upd s.R y none } k
+        | none => .err
+      | _, _ => .err
+  | .lget y x i, k =>
+      match s.R x, s.R i with
+      | some (a, _), some (ai, _) =>
+        match s.H a, s.H ai with
+        | some c, some ci =>
+          match c.elems[ci.val]? with
+          | some b =>
+            match s.H b with
+            | some cb => .run { s with H := upd s.H b (some { cb with rc := cb.rc + 1 }),
+                                       R := upd s.R y (some (b, true)) } k
+            | none => .err
+          | none => .abort
+        | _, _ => .err
+      | _, _ => .err
+  | .lset x i y, k =>
+      match s.R x, s.R i, s.R y with
+      | some (a, _), some (ai, _), some (b, true) =>
+        match s.H a, s.H ai with
+        | some c, some ci =>
+          match c.elems[ci.val]? with
+          | some old =>
+            .run { s with H := upd s.H a (some { c with elems := c.elems.set ci.val b }),
+                          R := upd s.R y none,
+                          pend := (old, true) :: s.pend } k
+          | none => .abort
+        | _, _ => .err
+      | _, _, _ => .err
+  | .lpop y x, k =>
+      match s.R x with
+      | some (a, _) =>
+        match s.H a with
+        | some c =>
+          match c.elems.getLast? with
+          | some b =>
+            .run { s with H := upd s.H a (some { c with elems := c.elems.dropLast }),
+                          R := upd s.R y (some (b, true)) } k
+          | none => .abort
         | none => .err
       | none => .err
 
@@ -474,6 +537,17 @@ inductive WTL (F : FnTab) (N : Nat) : List Ctx → Ctx → List Stmt → Ctx →
       is live (the error path is a `ret`); on the Ok path nothing changes. -/
   | qm {L Γ Γ' r k} : Γ r = some .own → (∀ y l, Γ y ≠ some (.bor l)) →
       WTL F N L Γ k Γ' → WTL F N L Γ (.qm r :: k) Γ'
+  | lnew {L Γ Γ' x k} : x < N → Γ x = none →
+      WTL F N L (upd Γ x (some .own)) k Γ' → WTL F N L Γ (.lnew x :: k) Γ'
+  | lpush {L Γ Γ' x y k} : Γ x = some .own → NoBor Γ x → Γ y = some .own → NoBor Γ y →
+      WTL F N L (upd Γ y none) k Γ' → WTL F N L Γ (.lpush x y :: k) Γ'
+  | lget {L Γ Γ' y x i k} : y < N → Γ y = none → Usable Γ x → Usable Γ i →
+      WTL F N L (upd Γ y (some .own)) k Γ' → WTL F N L Γ (.lget y x i :: k) Γ'
+  | lset {L Γ Γ' x i y k} : Γ x = some .own → NoBor Γ x → Usable Γ i →
+      Γ y = some .own → NoBor Γ y →
+      WTL F N L (upd Γ y none) k Γ' → WTL F N L Γ (.lset x i y :: k) Γ'
+  | lpop {L Γ Γ' y x k} : y < N → Γ y = none → Γ x = some .own → NoBor Γ x →
+      WTL F N L (upd Γ y (some .own)) k Γ' → WTL F N L Γ (.lpop y x :: k) Γ'
 
 /-- Typing outside any loop (function bodies, the main program). -/
 abbrev WT (F : FnTab) (N : Nat) : Ctx → List Stmt → Ctx → Prop := WTL F N []
@@ -512,6 +586,11 @@ theorem WTL.append {F N L Γ Γ1 Γ'} {s k : List Stmt} (h1 : WTL F N L Γ s Γ1
   | cont a b c d => exact .cont a b c (noLend_append d h2.noLend)
   | raise a b c d e => exact .raise a b c d (noLend_append e h2.noLend)
   | qm a b _ ih => exact .qm a b (ih h2)
+  | lnew a b _ ih => exact .lnew a b (ih h2)
+  | lpush a b c d _ ih => exact .lpush a b c d (ih h2)
+  | lget a b c d _ ih => exact .lget a b c d (ih h2)
+  | lset a b c d e _ ih => exact .lset a b c d e (ih h2)
+  | lpop a b c d _ ih => exact .lpop a b c d (ih h2)
 
 /-- A function is well-formed: distinct in-range parameters, and a body that
     is well-typed from the parameter context and returns on every path. -/
@@ -528,10 +607,20 @@ def rcOf (H : Addr → Option Cell) (a : Addr) : Nat :=
   | some c => c.rc
   | none => 0
 
-def hasFld (H : Addr → Option Cell) (a : Addr) (p : Addr) : Bool :=
+/-- Number of owning references from cell `c` to address `a` (single field + list elements). -/
+def cellRefs (c : Cell) (a : Addr) : Nat :=
+  (if c.fld = some a then 1 else 0) + c.elems.count a
+
+/-- Owning references from heap cell `p` to address `a` (0 if `p` is free). -/
+def fldCount (H : Addr → Option Cell) (a : Addr) (p : Addr) : Nat :=
   match H p with
-  | some c => decide (c.fld = some a)
-  | none => false
+  | some c => cellRefs c a
+  | none => 0
+
+/-- Sum of `f` over a list of indices. -/
+def sumOver : List Nat → (Nat → Nat) → Nat
+  | [], _ => 0
+  | x :: xs, f => f x + sumOver xs f
 
 /-- Owning locals (of one frame) that hold `a`. -/
 def owners (N : Nat) (R : Var → Option Slot) (a : Addr) : Nat :=
@@ -550,9 +639,9 @@ def stkBors (N : Nat) : List Frame → Addr → Nat
   | [], _ => 0
   | f :: fs, a => bors N f.R a + stkBors N fs a
 
-/-- Live heap fields that hold `a`. -/
+/-- Live heap field and list-element references that hold `a`. -/
 def fields (H : Addr → Option Cell) (n : Nat) (a : Addr) : Nat :=
-  (List.range n).countP (hasFld H a)
+  sumOver (List.range n) (fldCount H a)
 
 /-- All owning references to `a`: owning locals of every frame + live fields +
     in-flight releases. -/

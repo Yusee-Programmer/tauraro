@@ -428,4 +428,51 @@ example (n : Nat) : stepN exFnList.toTab 6 n (Conf.init exProg) ≠ Conf.err :=
 example (n : Nat) : stepN rxFnList.toTab 6 n (Conf.init rxProg) ≠ Conf.err :=
   no_memory_error (checkProgEmpty_sound rxProg_validated).1 (checkProgEmpty_sound rxProg_validated).2 n
 
+
+/-! ## Collections: list cell with owned elements, append/get/set/pop, borrow elision, and drop glue -/
+
+/-- Allocates a list `0`, appends two owned cells (`10` and `20`), reads element `0`
+    through a **shared borrow** `4` of the list (exercising THM-ELISION on collections),
+    overwrites element `0` with `30` (releasing `10`), pops the last element `20`
+    (transferring ownership out), drops the list (drop glue releases `30`), and frees
+    every remaining cell. -/
+def listProg : List Stmt :=
+  [ .lnew 0,
+    .alloc 1 10, .lpush 0 1,
+    .alloc 1 20, .lpush 0 1,
+    .alloc 2 0,                         -- index 0
+    .borrow 4 0, .lget 3 4 2, .endb 4,  -- read x[0] through a shared borrow of x
+    .print 3, .drop 3,                  -- prints 10
+    .alloc 1 30, .lset 0 2 1,           -- x[0] := 30 (releases old element 10)
+    .lget 3 0 2, .print 3, .drop 3,     -- prints 30
+    .lpop 3 0, .print 3, .drop 3,       -- pops 20, prints 20
+    .drop 2, .drop 0 ]                  -- drop list 0 -> drop glue releases element 30
+
+/-- `listProg` prints 10, 30, 20 (reversed in `out`) and terminates cleanly. -/
+example : (stepN (fun _ => none) 6 60 (Conf.init listProg)).obs = .trace [20, 30, 10] true := rfl
+
+/-- `listProg` leaves the heap completely empty (every list element freed by `lset`/`lpop`/drop glue). -/
+example : (match stepN (fun _ => none) 6 60 (Conf.init listProg) with
+    | .run s _ => (List.range 8).map s.H
+    | _ => []) = List.replicate 8 none := rfl
+
+
+theorem listProg_validated : checkProgEmpty [] 6 listProg = true := by unfold listProg; valnorm
+
+theorem listProg_no_memory_error (n : Nat) :
+    stepN (FnList.toTab []) 6 n (Conf.init listProg) ≠ Conf.err :=
+  no_memory_error (checkProgEmpty_sound listProg_validated).1 (checkProgEmpty_sound listProg_validated).2 n
+
+theorem listProg_elision_sound (n : Nat) :
+    (stepN (FnList.toTab []) 6 n (Conf.init listProg)).obs =
+      (stepN (arcF (FnList.toTab [])) 6 n (Conf.init (arcL listProg))).obs ∧
+    stepN (arcF (FnList.toTab [])) 6 n (Conf.init (arcL listProg)) ≠ Conf.err :=
+  elision_sound (checkProgEmpty_sound listProg_validated).1 (checkProgEmpty_sound listProg_validated).2 n
+
+/-- Negative test: mutating a list (`lpush`) while a borrow `4` of the list is live is rejected. -/
+def listBorMutBad : List Stmt :=
+  [.lnew 0, .borrow 4 0, .alloc 1 10, .lpush 0 1, .endb 4, .drop 0]
+
+example : checkProg [] 6 listBorMutBad = none := by unfold listBorMutBad; valnorm
+
 end Tauraro

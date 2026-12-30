@@ -116,15 +116,15 @@ theorem exec_good {F N Γf L Γ Γb Γe s i k tl} (hF : FnsOK F N) (hk : WTL F N
       · subst e; simp at h; subst h; simp
       · rw [upd_other _ _ e] at h; exact hI.rcPos a c h
     · intro a'
-      show rcOf (upd s.H s.next (some ⟨1, n, none⟩)) a' =
+      show rcOf (upd s.H s.next (some ⟨1, n, none, []⟩)) a' =
         owners N (upd s.R x (some (s.next, true))) a' + stkOwners N s.stk a' +
-          fields (upd s.H s.next (some ⟨1, n, none⟩)) (s.next + 1) a' + s.pend.count (a', true)
+          fields (upd s.H s.next (some ⟨1, n, none, []⟩)) (s.next + 1) a' + s.pend.count (a', true)
       have ho := owners_upd hx s.R (some (s.next, true)) a'
       rw [hRx, ind_some_pair] at ho
-      have hfs := fields_succ (upd s.H s.next (some ⟨1, n, none⟩)) s.next a'
-      have hf0 : hasFld (upd s.H s.next (some ⟨1, n, none⟩)) a' s.next = false := by simp [hasFld]
-      have hfc : fields (upd s.H s.next (some ⟨1, n, none⟩)) s.next a' = fields s.H s.next a' :=
-        fields_congr (fun q hq => by simp [hasFld, upd_other _ _ (show q ≠ s.next by omega)])
+      have hfs := fields_succ (upd s.H s.next (some ⟨1, n, none, []⟩)) s.next a'
+      have hf0 : fldCount (upd s.H s.next (some ⟨1, n, none, []⟩)) a' s.next = 0 := by simp [fldCount, cellRefs]
+      have hfc : fields (upd s.H s.next (some ⟨1, n, none, []⟩)) s.next a' = fields s.H s.next a' :=
+        fields_congr (fun q hq => by simp [fldCount, upd_other _ _ (show q ≠ s.next by omega)])
       rw [hf0, hfc] at hfs
       have h1 := hI.rcEq a'
       rw [rcOf_upd_some, hfs]
@@ -219,7 +219,7 @@ theorem exec_good {F N Γf L Γ Γb Γe s i k tl} (hF : FnsOK F N) (hk : WTL F N
         owners N s.R a' + stkOwners N s.stk a' +
           fields (upd s.H a (some { c with val := n })) s.next a' + s.pend.count (a', true)
       have hf : fields (upd s.H a (some { c with val := n })) s.next a' = fields s.H s.next a' :=
-        fields_congr (fun q _ => hasFld_upd_samefld (c' := { c with val := n }) hc rfl a' q)
+        fields_congr (fun q _ => fldCount_upd_same (c' := { c with val := n }) hc rfl rfl a' q)
       have h1 := hI.rcEq a'
       rw [hf, rcOf_upd_some]
       unfold refs at h1
@@ -247,16 +247,17 @@ theorem exec_good {F N Γf L Γ Γb Γe s i k tl} (hF : FnsOK F N) (hk : WTL F N
       show rcOf (upd s.H a (some { c with fld := some b })) a' =
         owners N (upd s.R y none) a' + stkOwners N s.stk a' +
           fields (upd s.H a (some { c with fld := some b })) s.next a' +
-          (gluePend c ++ s.pend).count (a', true)
+          (fldPend c ++ s.pend).count (a', true)
       have ho := owners_upd hyN s.R none a'
       rw [hRy, ind_some_pair] at ho
       have hf := fields_upd ha s.H (some { c with fld := some b }) a'
-      have e1 : hasFld s.H a' a = decide (c.fld = some a') := by simp [hasFld, hc]
-      have e2 : hasFld (upd s.H a (some { c with fld := some b })) a' a = decide (b = a') := by
-        simp [hasFld]
+      have e1 : fldCount s.H a' a = cellRefs c a' := by simp [fldCount, hc]
+      have e2 : fldCount (upd s.H a (some { c with fld := some b })) a' a =
+          (if b = a' then 1 else 0) + c.elems.count a' := by
+        simp [fldCount, cellRefs]
       rw [e1, e2] at hf
-      simp only [decide_eq_true_eq] at hf
-      have hcnt := count_gluePend_true c s.pend a'
+      unfold cellRefs at hf
+      have hcnt := count_fldPend_true c s.pend a'
       have h1 := hI.rcEq a'
       rw [hcnt, rcOf_upd_some]
       unfold refs at h1
@@ -268,7 +269,7 @@ theorem exec_good {F N Γf L Γ Γb Γe s i k tl} (hF : FnsOK F N) (hk : WTL F N
       · rw [if_neg e]
         by_cases eb : b = a' <;> simp [eb] at ho hf ⊢ <;> omega
     · intro a' h'
-      exact (nomark hp (mem_gluePend_false.mp h')).elim
+      exact (nomark hp (mem_fldPend_false.mp h')).elim
   | @load _ _ _ x y _ hy hΓy hΓx hk =>
     obtain ⟨a, β, c, hRx, hc⟩ := hI.slot hΓx
     cases hfl : c.fld with
@@ -460,6 +461,189 @@ theorem exec_good {F N Γf L Γ Γb Γe s i k tl} (hF : FnsOK F N) (hk : WTL F N
     split
     · exact good_of (k := .ret r :: k) (.ret hown hnb hk.noLend) htl ht hI hfr
     · exact good_of hk htl ht hI hfr
+  | @lnew _ _ _ x _ hx hΓx hk =>
+    have hnb := noBor_of_not_own hI.ctx (x := x) (by simp [hΓx])
+    have hRx := hI.ctx.ctxNone x hΓx
+    refine good_of hk htl ht ⟨hI.ctx.upd_own hx hnb s.next, hI.par.upd (by simp) _, ?_, ?_, ?_,
+      fun _ h => (nomark hp h).elim⟩ hfr
+    · intro a h
+      change s.next + 1 ≤ a at h
+      show upd s.H s.next _ a = none
+      rw [upd_other _ _ (by omega)]; exact hI.heapBnd a (by omega)
+    · intro a c h
+      change upd s.H s.next _ a = some c at h
+      by_cases e : a = s.next
+      · subst e; simp at h; subst h; simp
+      · rw [upd_other _ _ e] at h; exact hI.rcPos a c h
+    · intro a'
+      show rcOf (upd s.H s.next (some ⟨1, 0, none, []⟩)) a' =
+        owners N (upd s.R x (some (s.next, true))) a' + stkOwners N s.stk a' +
+          fields (upd s.H s.next (some ⟨1, 0, none, []⟩)) (s.next + 1) a' + s.pend.count (a', true)
+      have ho := owners_upd hx s.R (some (s.next, true)) a'
+      rw [hRx, ind_some_pair] at ho
+      have hfs := fields_succ (upd s.H s.next (some ⟨1, 0, none, []⟩)) s.next a'
+      have hf0 : fldCount (upd s.H s.next (some ⟨1, 0, none, []⟩)) a' s.next = 0 := by simp [fldCount, cellRefs]
+      have hfc : fields (upd s.H s.next (some ⟨1, 0, none, []⟩)) s.next a' = fields s.H s.next a' :=
+        fields_congr (fun q hq => by simp [fldCount, upd_other _ _ (show q ≠ s.next by omega)])
+      rw [hf0, hfc] at hfs
+      have h1 := hI.rcEq a'
+      rw [rcOf_upd_some, hfs]
+      unfold refs at h1
+      by_cases e : a' = s.next
+      · subst e
+        have h0 : rcOf s.H s.next = 0 := by simp [rcOf, hI.heapBnd s.next (Nat.le_refl _)]
+        simp at ho ⊢; omega
+      · simp [e, Ne.symm e] at ho ⊢; omega
+  | @lpush _ _ _ x y _ hΓx _ hΓy hnby hk =>
+    obtain ⟨a, hRx⟩ := hI.ctx.ctxOwn x hΓx
+    obtain ⟨b, hRy⟩ := hI.ctx.ctxOwn y hΓy
+    obtain ⟨c, hc⟩ := hI.live_owner hRx
+    simp only [exec, hRx, hRy, hc]
+    have ha := hI.lt_next hc
+    have hyN := hI.ctx.lt hRy
+    refine good_of hk htl ht ⟨hI.ctx.upd_none hnby, hI.par.upd (by simp) _, ?_, ?_, ?_,
+      fun _ h => (nomark hp h).elim⟩ hfr
+    · intro a' h'
+      change s.next ≤ a' at h'
+      show upd s.H a _ a' = none
+      rw [upd_other _ _ (by omega)]; exact hI.heapBnd a' h'
+    · intro a' c' h'
+      change upd s.H a _ a' = some c' at h'
+      by_cases e : a' = a
+      · subst e; simp at h'; subst h'; simpa using hI.rcPos _ _ hc
+      · rw [upd_other _ _ e] at h'; exact hI.rcPos a' c' h'
+    · intro a'
+      show rcOf (upd s.H a (some { c with elems := c.elems ++ [b] })) a' =
+        owners N (upd s.R y none) a' + stkOwners N s.stk a' +
+          fields (upd s.H a (some { c with elems := c.elems ++ [b] })) s.next a' + s.pend.count (a', true)
+      have ho := owners_upd hyN s.R none a'
+      rw [hRy, ind_some_pair] at ho
+      have hf := fields_upd ha s.H (some { c with elems := c.elems ++ [b] }) a'
+      have e1 : fldCount s.H a' a = cellRefs c a' := by simp [fldCount, hc]
+      have e2 : fldCount (upd s.H a (some { c with elems := c.elems ++ [b] })) a' a =
+          (if c.fld = some a' then 1 else 0) + (c.elems ++ [b]).count a' := by
+        simp [fldCount, cellRefs]
+      have hcnt : (c.elems ++ [b]).count a' = c.elems.count a' + (if b = a' then 1 else 0) := by
+        rw [List.count_append, List.count_cons, List.count_nil]; by_cases eb : b = a' <;> simp [eb]
+      rw [e1, e2, hcnt] at hf
+      unfold cellRefs at hf
+      have h1 := hI.rcEq a'
+      rw [rcOf_upd_some]
+      unfold refs at h1
+      by_cases e : a' = a
+      · subst e
+        simp only [if_pos rfl]
+        simp [rcOf, hc] at h1
+        by_cases eb : b = a' <;> simp [eb] at ho hf ⊢ <;> omega
+      · rw [if_neg e]
+        by_cases eb : b = a' <;> simp [eb] at ho hf ⊢ <;> omega
+  | @lget _ _ _ y x i _ hy hΓy hΓx hΓi hk =>
+    obtain ⟨a, β, c, hRx, hc⟩ := hI.slot hΓx
+    obtain ⟨ai, βi, ci, hRi, hci⟩ := hI.slot hΓi
+    cases hget : c.elems[ci.val]? with
+    | none => simp only [exec, hRx, hRi, hc, hci, hget]; trivial
+    | some b =>
+      have hmem : b ∈ c.elems := List.mem_of_getElem? hget
+      obtain ⟨cb, hcb⟩ := hI.live_elem hc hmem
+      simp only [exec, hRx, hRi, hc, hci, hget, hcb]
+      exact good_of hk htl ht (inv_retain hI hp hy hΓy hcb) hfr
+  | @lset _ _ _ x i y _ hΓx _ hΓi hΓy hnby hk =>
+    obtain ⟨a, hRx⟩ := hI.ctx.ctxOwn x hΓx
+    obtain ⟨ai, βi, ci, hRi, hci⟩ := hI.slot hΓi
+    obtain ⟨b, hRy⟩ := hI.ctx.ctxOwn y hΓy
+    obtain ⟨c, hc⟩ := hI.live_owner hRx
+    cases hget : c.elems[ci.val]? with
+    | none => simp only [exec, hRx, hRi, hRy, hc, hci, hget]; trivial
+    | some old =>
+      simp only [exec, hRx, hRi, hRy, hc, hci, hget]
+      have ha := hI.lt_next hc
+      have hyN := hI.ctx.lt hRy
+      refine good_of hk htl ht ⟨hI.ctx.upd_none hnby, hI.par.upd (by simp) _, ?_, ?_, ?_, ?_⟩ hfr
+      · intro a' h'
+        change s.next ≤ a' at h'
+        show upd s.H a _ a' = none
+        rw [upd_other _ _ (by omega)]; exact hI.heapBnd a' h'
+      · intro a' c' h'
+        change upd s.H a _ a' = some c' at h'
+        by_cases e : a' = a
+        · subst e; simp at h'; subst h'; simpa using hI.rcPos _ _ hc
+        · rw [upd_other _ _ e] at h'; exact hI.rcPos a' c' h'
+      · intro a'
+        show rcOf (upd s.H a (some { c with elems := c.elems.set ci.val b })) a' =
+          owners N (upd s.R y none) a' + stkOwners N s.stk a' +
+            fields (upd s.H a (some { c with elems := c.elems.set ci.val b })) s.next a' +
+            ((old, true) :: s.pend).count (a', true)
+        have ho := owners_upd hyN s.R none a'
+        rw [hRy, ind_some_pair] at ho
+        have hf := fields_upd ha s.H (some { c with elems := c.elems.set ci.val b }) a'
+        have e1 : fldCount s.H a' a = cellRefs c a' := by simp [fldCount, hc]
+        have e2 : fldCount (upd s.H a (some { c with elems := c.elems.set ci.val b })) a' a =
+            (if c.fld = some a' then 1 else 0) + (c.elems.set ci.val b).count a' := by
+          simp [fldCount, cellRefs]
+        have hset := list_count_set c.elems ci.val old b a' hget
+        rw [e1, e2] at hf
+        unfold cellRefs at hf
+        have hpc : ((old, true) :: s.pend).count (a', true) =
+            s.pend.count (a', true) + (if old = a' then 1 else 0) := by
+          rw [List.count_cons]; by_cases eo : old = a' <;> simp [eo] <;> omega
+        have h1 := hI.rcEq a'
+        rw [hpc, rcOf_upd_some]
+        unfold refs at h1
+        by_cases e : a' = a
+        · subst e
+          simp only [if_pos rfl]
+          simp [rcOf, hc] at h1
+          by_cases eb : b = a' <;> by_cases eo : old = a' <;> simp [eb, eo] at ho hf hset ⊢ <;> omega
+        · rw [if_neg e]
+          by_cases eb : b = a' <;> by_cases eo : old = a' <;> simp [eb, eo] at ho hf hset ⊢ <;> omega
+      · intro a' h'
+        simp at h'
+        exact (nomark hp h').elim
+  | @lpop _ _ _ y x _ hy hΓy hΓx _ hk =>
+    obtain ⟨a, hRx⟩ := hI.ctx.ctxOwn x hΓx
+    obtain ⟨c, hc⟩ := hI.live_owner hRx
+    cases hlast : c.elems.getLast? with
+    | none => simp only [exec, hRx, hc, hlast]; trivial
+    | some b =>
+      simp only [exec, hRx, hc, hlast]
+      have ha := hI.lt_next hc
+      have hRy := hI.ctx.ctxNone y hΓy
+      have hnb := noBor_of_not_own hI.ctx (x := y) (by simp [hΓy])
+      refine good_of hk htl ht ⟨hI.ctx.upd_own hy hnb b, hI.par.upd (by simp) _, ?_, ?_, ?_,
+        fun _ h => (nomark hp h).elim⟩ hfr
+      · intro a' h'
+        change s.next ≤ a' at h'
+        show upd s.H a _ a' = none
+        rw [upd_other _ _ (by omega)]; exact hI.heapBnd a' h'
+      · intro a' c' h'
+        change upd s.H a _ a' = some c' at h'
+        by_cases e : a' = a
+        · subst e; simp at h'; subst h'; simpa using hI.rcPos _ _ hc
+        · rw [upd_other _ _ e] at h'; exact hI.rcPos a' c' h'
+      · intro a'
+        show rcOf (upd s.H a (some { c with elems := c.elems.dropLast })) a' =
+          owners N (upd s.R y (some (b, true))) a' + stkOwners N s.stk a' +
+            fields (upd s.H a (some { c with elems := c.elems.dropLast })) s.next a' + s.pend.count (a', true)
+        have ho := owners_upd hy s.R (some (b, true)) a'
+        rw [hRy, ind_some_pair] at ho
+        have hf := fields_upd ha s.H (some { c with elems := c.elems.dropLast }) a'
+        have e1 : fldCount s.H a' a = cellRefs c a' := by simp [fldCount, hc]
+        have e2 : fldCount (upd s.H a (some { c with elems := c.elems.dropLast })) a' a =
+            (if c.fld = some a' then 1 else 0) + c.elems.dropLast.count a' := by
+          simp [fldCount, cellRefs]
+        have hpop := list_count_dropLast_getLast c.elems b a' hlast
+        rw [e1, e2] at hf
+        unfold cellRefs at hf
+        have h1 := hI.rcEq a'
+        rw [rcOf_upd_some]
+        unfold refs at h1
+        by_cases e : a' = a
+        · subst e
+          simp only [if_pos rfl]
+          simp [rcOf, hc] at h1
+          by_cases eb : b = a' <;> simp [eb] at ho hf hpop ⊢ <;> omega
+        · rw [if_neg e]
+          by_cases eb : b = a' <;> simp [eb] at ho hf hpop ⊢ <;> omega
 
 /-- The run-time continuation `[]` is only reachable at a frame's end. -/
 theorem KT_nil {F N L Γ Γe} (h : KT F N L Γ [] Γe) : Γe = Γ := by
@@ -557,7 +741,7 @@ theorem good_init {F N Γf P} (hP : WT F N Ctx.empty P Γf) : Good F N Γf (Conf
   · intro a _; rfl
   · intro a c h; cases h
   · intro a
-    simp [rcOf, refs, owners, fields, St.init, hasFld, stkOwners]
+    simp [rcOf, refs, owners, fields, sumOver, St.init, fldCount, stkOwners]
   · intro a h; cases h
 
 theorem good_stepN {F N Γf} (hF : FnsOK F N) :
@@ -651,7 +835,7 @@ theorem final_empty {F N L} {s : St} {Γ Γe : Ctx} (hk : KT F N L Γ [] Γe)
 theorem leak_only_via_fields {F : FnTab} {N : Nat} {P : List Stmt}
     (hF : FnsOK F N) (hP : WT F N Ctx.empty P Ctx.empty) (n : Nat) {s : St} {k : List Stmt}
     (h : stepN F N n (Conf.init P) = Conf.run s k) (hfin : k = [] ∧ s.pend = []) :
-    ∀ a c, s.H a = some c → ∃ p cp, s.H p = some cp ∧ cp.fld = some a := by
+    ∀ a c, s.H a = some c → ∃ p cp, s.H p = some cp ∧ (cp.fld = some a ∨ a ∈ cp.elems) := by
   have hg := good_stepN hF n (good_init hP)
   rw [h] at hg
   obtain ⟨_, Γ, Γe, hk, ht, hI, _⟩ := hg
@@ -667,18 +851,26 @@ theorem leak_only_via_fields {F : FnTab} {N : Nat} {P : List Stmt}
     simp [hR x] at hx
   simp [rcOf, hc, refs, ho, hfin.2, hst, stkOwners] at hrc
   have : 0 < fields s.H s.next a := by omega
-  obtain ⟨p, _, hp⟩ := List.countP_pos_iff.mp this
-  exact hasFld_iff.mp hp |>.elim fun cp h => ⟨p, cp, h.1, h.2⟩
+  obtain ⟨p, _, hp⟩ := sumOver_pos_iff.mp this
+  unfold fldCount at hp
+  cases hcp : s.H p with
+  | none => simp [hcp] at hp
+  | some cp =>
+    simp [hcp] at hp
+    exact ⟨p, cp, hcp, cellRefs_pos_iff.mp hp⟩
 
 theorem no_leak_without_fields {F : FnTab} {N : Nat} {P : List Stmt}
     (hF : FnsOK F N) (hP : WT F N Ctx.empty P Ctx.empty) (n : Nat) {s : St} {k : List Stmt}
     (h : stepN F N n (Conf.init P) = Conf.run s k) (hfin : k = [] ∧ s.pend = [])
-    (hnf : ∀ p cp, s.H p = some cp → cp.fld = none) : ∀ a, s.H a = none := by
+    (hnf : ∀ p cp, s.H p = some cp → cp.fld = none ∧ cp.elems = []) : ∀ a, s.H a = none := by
   intro a
   cases hc : s.H a with
   | none => rfl
   | some c =>
     obtain ⟨p, cp, hp, hf⟩ := leak_only_via_fields hF hP n h hfin a c hc
-    rw [hnf p cp hp] at hf; cases hf
+    obtain ⟨h1, h2⟩ := hnf p cp hp
+    rcases hf with hf | hm
+    · rw [h1] at hf; cases hf
+    · rw [h2] at hm; cases hm
 
 end Tauraro

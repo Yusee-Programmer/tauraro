@@ -2836,7 +2836,7 @@ pub def emit_lean_proof(hir: HirProgram, msum: MirSummary, pprog: PerceusProgram
     lean.append("    (hr : stepN emittedFns.toTab emittedN n (Conf.init emittedMain) = Conf.run s k)\n")
     lean.append("    (hfin : k = [] ∧ s.pend = []) :\n")
     lean.append("    ∀ a c, s.H a = some c →\n")
-    lean.append("      ∃ r m j, 0 < m ∧ fldIter s.H m r = some r ∧ fldIter s.H j r = some a :=\n")
+    lean.append("      ∃ r m j, 0 < m ∧ HeapPath s.H m r r ∧ HeapPath s.H j r a :=\n")
     lean.append("  validated_leak_only_cycles emitted_valid n hr hfin\n\n")
 
     lean.append("theorem emitted_elision_sound (n : Nat) :\n")

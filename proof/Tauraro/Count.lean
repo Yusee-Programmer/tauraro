@@ -82,56 +82,216 @@ theorem bors_pos {N : Nat} {R : Var → Option (Addr × Bool)} {x : Var} {a : Ad
     (hx : x < N) (h : R x = some (a, false)) : 1 ≤ bors N R a :=
   countP_pos_of (List.mem_range.mpr hx) (by simp [h])
 
-/-! ### fields -/
+/-! ### fields & list elements -/
+
+theorem sumOver_congr {L : List Nat} {f g : Nat → Nat} (h : ∀ x ∈ L, f x = g x) :
+    sumOver L f = sumOver L g := by
+  induction L with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [sumOver]
+    rw [h x (by simp), ih (fun y hy => h y (by simp [hy]))]
+
+theorem sumOver_append (L1 L2 : List Nat) (f : Nat → Nat) :
+    sumOver (L1 ++ L2) f = sumOver L1 f + sumOver L2 f := by
+  induction L1 with
+  | nil => simp [sumOver]
+  | cons x xs ih => simp [sumOver, ih, Nat.add_assoc]
+
+theorem sumOver_upd {L : List Nat} (hnd : L.Nodup) {x : Nat} (hx : x ∈ L)
+    {f g : Nat → Nat} (h : ∀ y, y ≠ x → f y = g y) :
+    sumOver L g + f x = sumOver L f + g x := by
+  induction L with
+  | nil => cases hx
+  | cons z L ih =>
+    rw [List.nodup_cons] at hnd
+    simp only [sumOver]
+    by_cases hz : z = x
+    · subst hz
+      have e : sumOver L f = sumOver L g :=
+        sumOver_congr (fun y hy => h y (fun e => hnd.1 (e ▸ hy)))
+      rw [e]; omega
+    · have hx' : x ∈ L := by
+        cases hx with
+        | head => exact absurd rfl hz
+        | tail _ h' => exact h'
+      have := ih hnd.2 hx'
+      rw [h z hz]; omega
+
+theorem sumOver_ge_of_mem {L : List Nat} {f : Nat → Nat} {x : Nat} (hx : x ∈ L) :
+    f x ≤ sumOver L f := by
+  induction L with
+  | nil => cases hx
+  | cons z L ih =>
+    simp only [sumOver]
+    cases hx with
+    | head => omega
+    | tail _ h' => have := ih h'; omega
+
+theorem sumOver_pos_iff {L : List Nat} {f : Nat → Nat} :
+    0 < sumOver L f ↔ ∃ x ∈ L, 0 < f x := by
+  induction L with
+  | nil => simp [sumOver]
+  | cons z L ih =>
+    simp only [sumOver, List.mem_cons]
+    constructor
+    · intro h
+      by_cases hz : 0 < f z
+      · exact ⟨z, Or.inl rfl, hz⟩
+      · have hL : 0 < sumOver L f := by omega
+        obtain ⟨y, hy, hfy⟩ := ih.mp hL
+        exact ⟨y, Or.inr hy, hfy⟩
+    · rintro ⟨y, rfl | hy, hfy⟩
+      · omega
+      · have := ih.mpr ⟨y, hy, hfy⟩; omega
+
+theorem sumOver_eq_zero {L : List Nat} {f : Nat → Nat} (h : ∀ x ∈ L, f x = 0) :
+    sumOver L f = 0 := by
+  induction L with
+  | nil => rfl
+  | cons z L ih =>
+    simp only [sumOver, h z (by simp), ih (fun y hy => h y (by simp [hy]))]
 
 theorem fields_upd {n p : Nat} (hp : p < n) (H : Addr → Option Cell) (v : Option Cell) (a : Addr) :
-    fields (upd H p v) n a + (if hasFld H a p then 1 else 0)
-      = fields H n a + (if hasFld (upd H p v) a p then 1 else 0) := by
-  have := countP_upd (L := List.range n) (List.nodup_range n) (List.mem_range.mpr hp)
-    (f := hasFld H a) (g := hasFld (upd H p v) a)
-    (by intro y hy; simp [hasFld, upd_other _ _ hy])
+    fields (upd H p v) n a + fldCount H a p
+      = fields H n a + fldCount (upd H p v) a p := by
+  have := sumOver_upd (L := List.range n) (List.nodup_range n) (List.mem_range.mpr hp)
+    (f := fldCount H a) (g := fldCount (upd H p v) a)
+    (by intro y hy; simp [fldCount, upd_other _ _ hy])
   simpa [fields] using this
 
 theorem fields_congr {n : Nat} {H H' : Addr → Option Cell} {a : Addr}
-    (h : ∀ p, p < n → hasFld H a p = hasFld H' a p) : fields H n a = fields H' n a :=
-  List.countP_congr (fun p hp => by rw [h p (List.mem_range.mp hp)])
+    (h : ∀ p, p < n → fldCount H a p = fldCount H' a p) : fields H n a = fields H' n a :=
+  sumOver_congr (fun p hp => h p (List.mem_range.mp hp))
 
 theorem fields_succ (H : Addr → Option Cell) (n a : Nat) :
-    fields H (n + 1) a = fields H n a + (if hasFld H a n then 1 else 0) := by
-  simp only [fields, List.range_succ, List.countP_append, List.countP_cons, List.countP_nil]
+    fields H (n + 1) a = fields H n a + fldCount H a n := by
+  simp only [fields, List.range_succ, sumOver_append, sumOver]
   omega
 
 theorem fields_pos {n p : Nat} {H : Addr → Option Cell} {a : Addr}
-    (hp : p < n) (h : hasFld H a p = true) : 1 ≤ fields H n a :=
-  countP_pos_of (List.mem_range.mpr hp) h
+    (hp : p < n) (h : 1 ≤ fldCount H a p) : 1 ≤ fields H n a := by
+  unfold fields
+  have := sumOver_ge_of_mem (f := fldCount H a) (List.mem_range.mpr hp)
+  omega
 
-theorem hasFld_iff {H : Addr → Option Cell} {a p : Addr} :
-    hasFld H a p = true ↔ ∃ c, H p = some c ∧ c.fld = some a := by
-  unfold hasFld
-  cases H p <;> simp
+theorem cellRefs_pos_of_fld {c : Cell} {a : Addr} (hf : c.fld = some a) : 1 ≤ cellRefs c a := by
+  simp [cellRefs, hf]
+
+theorem cellRefs_pos_of_mem {c : Cell} {a : Addr} (hm : a ∈ c.elems) : 1 ≤ cellRefs c a := by
+  have : 0 < c.elems.count a := List.count_pos_iff.mpr hm
+  unfold cellRefs; omega
+
+theorem cellRefs_pos_iff {c : Cell} {a : Addr} :
+    0 < cellRefs c a ↔ c.fld = some a ∨ a ∈ c.elems := by
+  unfold cellRefs
+  constructor
+  · intro h
+    by_cases hf : c.fld = some a
+    · exact Or.inl hf
+    · simp [hf] at h
+      exact Or.inr h
+  · rintro (hf | hm)
+    · simp [hf]; omega
+    · have := List.count_pos_iff.mpr hm; omega
+
+theorem list_count_set (xs : List Addr) (i : Nat) (old b a : Addr)
+    (hget : xs[i]? = some old) :
+    (xs.set i b).count a + (if old = a then 1 else 0) =
+      xs.count a + (if b = a then 1 else 0) := by
+  induction xs generalizing i with
+  | nil => simp at hget
+  | cons x xs ih =>
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hget
+      subst hget
+      simp only [List.set_cons_zero, List.count_cons, beq_iff_eq]
+      by_cases e1 : b = a <;> by_cases e2 : x = a <;> simp [e1, e2] <;> omega
+    | succ i' =>
+      simp only [List.getElem?_cons_succ] at hget
+      simp only [List.set_cons_succ, List.count_cons]
+      have := ih i' hget
+      omega
+
+theorem list_count_dropLast_getLast (xs : List Addr) (b a : Addr)
+    (hlast : xs.getLast? = some b) :
+    xs.dropLast.count a + (if b = a then 1 else 0) = xs.count a := by
+  induction xs with
+  | nil => simp at hlast
+  | cons x xs ih =>
+    cases xs with
+    | nil =>
+      simp only [List.getLast?_singleton, Option.some.injEq] at hlast
+      subst hlast
+      by_cases e : x = a <;> simp [List.dropLast, List.count_cons, e]
+    | cons y ys =>
+      have hne : (y :: ys) ≠ [] := List.cons_ne_nil y ys
+      have hlast' : (y :: ys).getLast? = some b := by
+        simpa [List.getLast?_cons_cons] using hlast
+      have hstep := ih hlast'
+      rw [List.dropLast_cons_of_ne_nil hne, List.count_cons, List.count_cons]
+      omega
 
 /-! ### pending list -/
 
-theorem count_gluePend_true (c : Cell) (l : List Slot) (a : Addr) :
-    (gluePend c ++ l).count (a, true) = l.count (a, true) + (if c.fld = some a then 1 else 0) := by
-  unfold gluePend
+theorem count_fldPend_true (c : Cell) (l : List Slot) (a : Addr) :
+    (fldPend c ++ l).count (a, true) = l.count (a, true) + (if c.fld = some a then 1 else 0) := by
+  unfold fldPend
   cases h : c.fld with
   | none => simp
   | some b =>
     simp only [Option.toList, List.map_cons, List.map_nil, List.singleton_append, List.count_cons]
     by_cases e : b = a <;> simp [e]
 
-theorem count_gluePend_false (c : Cell) (l : List Slot) (a : Addr) :
-    (gluePend c ++ l).count (a, false) = l.count (a, false) := by
-  unfold gluePend
+theorem count_fldPend_false (c : Cell) (l : List Slot) (a : Addr) :
+    (fldPend c ++ l).count (a, false) = l.count (a, false) := by
+  unfold fldPend
   cases h : c.fld with
   | none => simp
   | some b => simp [List.count_cons]
 
+theorem mem_fldPend_false {c : Cell} {l : List Slot} {a : Addr} :
+    (a, false) ∈ fldPend c ++ l ↔ (a, false) ∈ l := by
+  unfold fldPend
+  cases h : c.fld <;> simp
+
+theorem count_elemsPend_true (xs : List Addr) (l : List Slot) (a : Addr) :
+    (xs.map (fun b => (b, true)) ++ l).count (a, true) = l.count (a, true) + xs.count a := by
+  induction xs with
+  | nil => simp
+  | cons b bs ih =>
+    simp only [List.map_cons, List.cons_append, List.count_cons, beq_iff_eq, Prod.mk.injEq,
+               and_true, ih]
+    by_cases e : b = a <;> simp [e] <;> omega
+
+theorem count_elemsPend_false (xs : List Addr) (l : List Slot) (a : Addr) :
+    (xs.map (fun b => (b, true)) ++ l).count (a, false) = l.count (a, false) := by
+  induction xs with
+  | nil => simp
+  | cons b bs ih => simp [List.count_cons, ih]
+
+theorem mem_elemsPend_false {xs : List Addr} {l : List Slot} {a : Addr} :
+    (a, false) ∈ xs.map (fun b => (b, true)) ++ l ↔ (a, false) ∈ l := by
+  induction xs with
+  | nil => simp
+  | cons b bs ih => simp [ih]
+
+theorem count_gluePend_true (c : Cell) (l : List Slot) (a : Addr) :
+    (gluePend c ++ l).count (a, true) = l.count (a, true) + cellRefs c a := by
+  unfold gluePend elemsPend cellRefs
+  rw [List.append_assoc, count_fldPend_true, count_elemsPend_true]
+  omega
+
+theorem count_gluePend_false (c : Cell) (l : List Slot) (a : Addr) :
+    (gluePend c ++ l).count (a, false) = l.count (a, false) := by
+  unfold gluePend elemsPend
+  rw [List.append_assoc, count_fldPend_false, count_elemsPend_false]
+
 theorem mem_gluePend_false {c : Cell} {l : List Slot} {a : Addr} :
     (a, false) ∈ gluePend c ++ l ↔ (a, false) ∈ l := by
-  unfold gluePend
-  cases h : c.fld <;> simp
+  unfold gluePend elemsPend
+  rw [List.append_assoc, mem_fldPend_false, mem_elemsPend_false]
 
 theorem count_filterMap {α β : Type} [BEq β] [LawfulBEq β] [DecidableEq β] (L : List α) (g : α → Option β) (v : β) :
     (L.filterMap g).count v = L.countP (fun y => decide (g y = some v)) := by

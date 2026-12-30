@@ -61,8 +61,7 @@ with other jobs).
 A first-order, MIR-like statement language over a refcounted heap, with a
 function table and a call stack (`Core.lean`):
 
-* **Heap cells** `⟨rc, val, fld⟩`: a reference count, an integer payload, and one
-  **owning field** (a stand-in for a class field or container slot). The
+* **Heap cells** `⟨rc, val, fld⟩`: a reference count, an integer payload, one **owning field** (`fld`), and a list of **owned elements** (`elems : List Addr`, modeling `List` collections with multi-element drop glue). The
   allocator is monotone (addresses are never reused), so a stale pointer always
   hits a freed cell.
 * **Frames.** Every frame has `N` local slots; a slot is `(addr, owned)`.
@@ -209,18 +208,18 @@ theorem no_leak_store_free {F : FnTab} {N : Nat} {P : List Stmt}
     (h : stepN F N n (Conf.init P) = Conf.run s k) (hfin : k = [] ∧ s.pend = []) :
     ∀ a, s.H a = none
 
--- INV-2′: only reference cycles leak. fldIter H m r = follow the field m times from r
+-- INV-2′: only reference cycles leak. HeapPath H m r a = m-step heap-reference path (fld or elems)
 theorem leak_only_cycles {F : FnTab} {N : Nat} {P : List Stmt}
     (hF : FnsOK F N) (hP : WT F N Ctx.empty P Ctx.empty) (n : Nat) {s : St} {k : List Stmt}
     (h : stepN F N n (Conf.init P) = Conf.run s k) (hfin : k = [] ∧ s.pend = []) :
     ∀ a c, s.H a = some c →
-      ∃ r m j, 0 < m ∧ fldIter s.H m r = some r ∧ fldIter s.H j r = some a
+      ∃ r m j, 0 < m ∧ HeapPath s.H m r r ∧ HeapPath s.H j r a
 
 -- INV-2 under [S-2]: a final heap without field cycles is empty
 theorem no_leak_acyclic {F : FnTab} {N : Nat} {P : List Stmt}
     (hF : FnsOK F N) (hP : WT F N Ctx.empty P Ctx.empty) (n : Nat) {s : St} {k : List Stmt}
     (h : stepN F N n (Conf.init P) = Conf.run s k) (hfin : k = [] ∧ s.pend = [])
-    (hacyc : ∀ r m, 0 < m → fldIter s.H m r ≠ some r) : ∀ a, s.H a = none
+    (hacyc : ∀ r m, 0 < m → ¬ HeapPath s.H m r r) : ∀ a, s.H a = none
 
 -- THM-ELISION / THM-3: eliding the retain/release of checked borrows and of
 -- borrowed parameters is unobservable

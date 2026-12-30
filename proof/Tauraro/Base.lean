@@ -196,15 +196,23 @@ theorem Inv.lt_next {N Γ s} (h : Inv N Γ s) {a : Addr} {c : Cell} (hc : s.H a 
 theorem Inv.live_fld {N Γ s} (h : Inv N Γ s) {p b : Addr} {c : Cell}
     (hc : s.H p = some c) (hf : c.fld = some b) : ∃ cb, s.H b = some cb := by
   apply h.live_of_refs
-  have := fields_pos (h.lt_next hc) (hasFld_iff.mpr ⟨c, hc, hf⟩)
+  have hcr := cellRefs_pos_of_fld hf
+  have := fields_pos (H := s.H) (a := b) (h.lt_next hc) (by simp [fldCount, hc]; exact hcr)
   unfold refs; omega
 
-theorem hasFld_upd_samefld {H : Addr → Option Cell} {p : Addr} {c c' : Cell}
-    (hc : H p = some c) (hf : c'.fld = c.fld) (a q : Addr) :
-    hasFld (upd H p (some c')) a q = hasFld H a q := by
+theorem Inv.live_elem {N Γ s} (h : Inv N Γ s) {p b : Addr} {c : Cell}
+    (hc : s.H p = some c) (hm : b ∈ c.elems) : ∃ cb, s.H b = some cb := by
+  apply h.live_of_refs
+  have hcr := cellRefs_pos_of_mem hm
+  have := fields_pos (H := s.H) (a := b) (h.lt_next hc) (by simp [fldCount, hc]; exact hcr)
+  unfold refs; omega
+
+theorem fldCount_upd_same {H : Addr → Option Cell} {p : Addr} {c c' : Cell}
+    (hc : H p = some c) (hf : c'.fld = c.fld) (he : c'.elems = c.elems) (a q : Addr) :
+    fldCount (upd H p (some c')) a q = fldCount H a q := by
   by_cases e : q = p
-  · subst e; simp [hasFld, hc, hf]
-  · simp [hasFld, upd_other _ _ e]
+  · subst e; simp [fldCount, hc, cellRefs, hf, he]
+  · simp [fldCount, upd_other _ _ e]
 
 theorem rcOf_upd_none (H : Addr → Option Cell) (p a : Addr) :
     rcOf (upd H p none) a = if a = p then 0 else rcOf H a := by
@@ -265,10 +273,9 @@ theorem release_ok {N Γ} {s : St} {a : Addr}
       have h1 := hrc a'
       have hf := fields_upd ha s.H none a'
       have hcnt := count_gluePend_true c s.pend a'
-      have e1 : hasFld (upd s.H a none) a' a = false := by simp [hasFld]
-      have e2 : hasFld s.H a' a = decide (c.fld = some a') := by simp [hasFld, hc]
+      have e1 : fldCount (upd s.H a none) a' a = 0 := by simp [fldCount]
+      have e2 : fldCount s.H a' a = cellRefs c a' := by simp [fldCount, hc]
       rw [e1, e2] at hf
-      simp only [decide_eq_true_eq, Bool.false_eq_true, if_false, Nat.add_zero] at hf
       rw [hcnt, rcOf_upd_none]
       unfold refs at h1 hca
       by_cases e : a' = a
@@ -293,7 +300,7 @@ theorem release_ok {N Γ} {s : St} {a : Addr}
         owners N s.R a' + stkOwners N s.stk a' +
           fields (upd s.H a (some { c with rc := c.rc - 1 })) s.next a' + s.pend.count (a', true)
       have hf : fields (upd s.H a (some { c with rc := c.rc - 1 })) s.next a' = fields s.H s.next a' :=
-        fields_congr (fun q _ => hasFld_upd_samefld (c' := { c with rc := c.rc - 1 }) hc rfl a' q)
+        fields_congr (fun q _ => fldCount_upd_same (c' := { c with rc := c.rc - 1 }) hc rfl rfl a' q)
       have h1 := hrc a'
       rw [hf, rcOf_upd_some]
       unfold refs at h1 hca
@@ -370,7 +377,7 @@ theorem inv_retain {N Γ s} (hI : Inv N Γ s) (hp : s.pend = []) {y : Var} (hy :
       owners N (upd s.R y (some (a, true))) a' + stkOwners N s.stk a' +
         fields (upd s.H a (some { c with rc := c.rc + 1 })) s.next a' + s.pend.count (a', true)
     have hf : fields (upd s.H a (some { c with rc := c.rc + 1 })) s.next a' = fields s.H s.next a' :=
-      fields_congr (fun q _ => hasFld_upd_samefld (c' := { c with rc := c.rc + 1 }) hc rfl a' q)
+      fields_congr (fun q _ => fldCount_upd_same (c' := { c with rc := c.rc + 1 }) hc rfl rfl a' q)
     have ho := owners_upd hy s.R (some (a, true)) a'
     rw [hRy, ind_some_pair] at ho
     have h1 := hI.rcEq a'

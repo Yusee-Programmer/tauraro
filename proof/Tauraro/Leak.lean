@@ -10,7 +10,7 @@ namespace Tauraro
 mutual
 /-- The statement never stores a reference into a heap field. -/
 def sfS : Stmt → Bool
-  | .store _ _ => false
+  | .store _ _ | .lpush _ _ | .lset _ _ _ => false
   | .ite _ s1 s2 => sfL s1 && sfL s2
   | .loop _ body => sfL body
   | .lend _ body => sfL body
@@ -41,10 +41,10 @@ theorem sfL_dropfs (ds : List Var) (k : List Stmt) (h : sfL k = true) :
   | nil => exact h
   | cons d ds ih => simp [sfL, sfS, ih]
 
-def NoFldH (H : Addr → Option Cell) : Prop := ∀ p c, H p = some c → c.fld = none
+def NoFldH (H : Addr → Option Cell) : Prop := ∀ p c, H p = some c → c.fld = none ∧ c.elems = []
 
 theorem NoFldH.upd_some {H : Addr → Option Cell} (h : NoFldH H) {p : Addr} {c : Cell}
-    (hc : c.fld = none) : NoFldH (upd H p (some c)) := by
+    (hc : c.fld = none ∧ c.elems = []) : NoFldH (upd H p (some c)) := by
   intro q c' hq
   by_cases e : q = p
   · subst e; simp at hq; subst hq; exact hc
@@ -105,7 +105,7 @@ theorem exec_sf {F N} (hF : SFtab F) {s : St} {i : Stmt} {k : List Stmt} (hi : s
     (hk : sfL k = true) (hs : ∀ fr ∈ s.stk, sfL fr.k = true) (h : NoFldH s.H) :
     SF (exec F N s i k) := by
   cases i with
-  | alloc x n => exact ⟨hk, hs, h.upd_some rfl⟩
+  | alloc x n => exact ⟨hk, hs, h.upd_some ⟨rfl, rfl⟩⟩
   | dup y x =>
     simp only [exec]
     split <;> try trivial
@@ -148,7 +148,7 @@ theorem exec_sf {F N} (hF : SFtab F) {s : St} {i : Stmt} {k : List Stmt} (hi : s
     split <;> try trivial
     split <;> try trivial
     rename_i c hc
-    rw [h _ c hc]
+    rw [(h _ c hc).1]
     trivial
   | ite x s1 s2 =>
     simp only [sfS, Bool.and_eq_true] at hi
@@ -204,6 +204,23 @@ theorem exec_sf {F N} (hF : SFtab F) {s : St} {i : Stmt} {k : List Stmt} (hi : s
     split
     · exact ⟨by simp [sfL, sfS, hk], hs, h⟩
     · exact ⟨hk, hs, h⟩
+  | lnew x => exact ⟨hk, hs, h.upd_some ⟨rfl, rfl⟩⟩
+  | lpush x y => simp [sfS] at hi
+  | lget y x i =>
+    simp only [exec]
+    split <;> try trivial
+    split <;> try trivial
+    rename_i c ci hc hci
+    rw [(h _ c hc).2]
+    trivial
+  | lset x i y => simp [sfS] at hi
+  | lpop y x =>
+    simp only [exec]
+    split <;> try trivial
+    split <;> try trivial
+    rename_i c hc
+    rw [(h _ c hc).2]
+    trivial
   | dropf x =>
     simp only [exec]
     split <;> try trivial

@@ -8,7 +8,7 @@
 > **Status: paper specification with proof sketches, plus a mechanized core.** A Lean 4
 > development in [`proof/`](../../../proof/README.md) (core library only, checked in CI by
 > the `lean-proof` job, no `sorry`/`admit`/axioms beyond Lean's standard three) proves,
-> for a first-order fragment of §1-§4 -- heap cells with refcounts and one owning field,
+> for a first-order fragment of §1-§4 -- heap cells with refcounts, one owning field, and owned list elements (`lnew`/`lpush`/`lget`/`lset`/`lpop` with multi-element drop glue),
 > owned locals, shared borrows, explicit dup/drop/move/store/load, `if`, loops, function
 > calls whose parameters borrow / copy (retain) / move, returned owned values, `return`
 > from any depth with its cleanup chain, `break`/`continue` (flag-guarded release of the
@@ -26,8 +26,7 @@
 > `Send`/`Shareable`, `Mutex`, `Chan`, detached `spawn`, and THM-4 data-race freedom are
 > mechanized in `proof/Tauraro/Threads.lean`; and decidable core + live Perceus OC-MIR
 > translation validators (`§8 A1`) are mechanized in `proof/Tauraro/Validate.lean` and
-> `proof/Tauraro/MirValidate.lean`. Collections (`List`/`Dict` cells with multiple owned
-> elements), closures (environment cells and captures), scoped task groups, and verifying
+> `proof/Tauraro/MirValidate.lean`. Closures (environment cells and captures), scoped task groups, `Dict`/`Set` collections, and verifying
 > the emitted C/LLVM text itself are **not** mechanized; the rest of this page remains a
 > paper argument.
 > The model is a *faithful abstraction* of the compiler, not the compiler: where the
