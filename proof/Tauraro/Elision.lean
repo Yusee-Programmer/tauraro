@@ -131,8 +131,19 @@ theorem elemsPend_tr (c : Cell) : (elemsPend c).map tr = elemsPend c := by
   | nil => rfl
   | cons b bs ih => simp [tr, ih]
 
+theorem entriesPend_tr (c : Cell) : (entriesPend c).map tr = entriesPend c := by
+  unfold entriesPend; induction (entryAddrs c.entries) with
+  | nil => rfl
+  | cons b bs ih => simp [tr, ih]
+
+theorem setPend_tr (c : Cell) : (setPend c).map tr = setPend c := by
+  unfold setPend; induction (setAddrs c.setElems) with
+  | nil => rfl
+  | cons b bs ih => simp [tr, ih]
+
 theorem gluePend_tr (c : Cell) : (gluePend c).map tr = gluePend c := by
-  unfold gluePend; rw [List.map_append, fldPend_tr, elemsPend_tr]
+  unfold gluePend
+  rw [List.map_append, List.map_append, List.map_append, fldPend_tr, elemsPend_tr, entriesPend_tr, setPend_tr]
 
 theorem exc_eq {N : Nat} {s t : St} (hR : ∀ a, bors N t.R a = bors N s.R a)
     (hstk : t.stk = s.stk) (hp : ∀ a, t.pend.count (a, false) = s.pend.count (a, false))
@@ -829,6 +840,170 @@ theorem sim_exec {F N Γf L Γ Γb Γe s s' i k tl} (hF : FnsOK F N) (hk : WTL F
       refine ⟨hgood, rfl, SimSt.of_exc (exc N s) (exc_eq hb rfl (fun _ => rfl)) hS.next hS.out
         hS.pend (R_upd_sim hS.R y (some (b, true))) hS.stk ?_⟩
       exact H_upd_simE hS.H (fun _ => rfl) a { c with elems := c.elems.dropLast }
+
+  | @dnew _ _ _ x _ hx hΓx hk =>
+    simp only [exec, arcS] at hgood ⊢
+    have hRx := hI.ctx.ctxNone x hΓx
+    have hb := bors_upd_same (v := some (s.next, true)) hx (R := s.R) (by simp [hRx]) (by simp)
+    have h0 : exc N s s.next = 0 := hI.exc_dead hfr (hI.heapBnd _ (Nat.le_refl _))
+    refine ⟨hgood, rfl, SimSt.of_exc (exc N s) (exc_eq hb rfl (fun _ => rfl)) ?_ hS.out hS.pend
+      ?_ hS.stk ?_⟩
+    · show s'.next + 1 = s.next + 1; rw [hS.next]
+    · show ∀ x', upd s'.R x (some (s'.next, true)) x' = (upd s.R x (some (s.next, true)) x').map tr
+      rw [hS.next]; exact R_upd_sim hS.R x (some (s.next, true))
+    · intro a
+      show upd s'.H s'.next _ a = (upd s.H s.next _ a).map _
+      rw [hS.next]
+      by_cases e : a = s.next
+      · subst e; simp [h0]
+      · rw [upd_other _ _ e, upd_other _ _ e]; exact hS.H a
+  | @dset _ _ _ d kv vv _ hΓd _ hΓk _ hΓv _ _ _ hkv hk =>
+    obtain ⟨ad, hRd⟩ := hI.ctx.ctxOwn d hΓd
+    obtain ⟨ak, hRk⟩ := hI.ctx.ctxOwn kv hΓk
+    obtain ⟨av, hRv⟩ := hI.ctx.ctxOwn vv hΓv
+    obtain ⟨cd, hcd⟩ := hI.live_owner hRd
+    obtain ⟨ck, hck⟩ := hI.live_owner hRk
+    have hkN := hI.ctx.lt hRk
+    have hvN := hI.ctx.lt hRv
+    have hb1 := bors_upd_same (v := none) hkN (R := s.R) (by simp [hRk]) (by simp)
+    have hb2 := bors_upd_same (v := none) hvN (R := upd s.R kv none)
+      (by rw [upd_other _ _ (Ne.symm hkv)]; simp [hRv]) (by simp)
+    have hb : ∀ a', bors N (upd (upd s.R kv none) vv none) a' = bors N s.R a' := fun a' =>
+      (hb2 a').trans (hb1 a')
+    have hR2 : ∀ x', upd (upd s'.R kv none) vv none x' = (upd (upd s.R kv none) vv none x').map tr :=
+      R_upd_sim (R_upd_sim hS.R kv none) vv none
+    cases hrem : dictRemove ck.val cd.entries with
+    | mk old? es' =>
+      cases old? with
+      | none =>
+        simp only [exec, arcS, hRd, hRk, hRv, hcd, hck, hrem, List.nil_append,
+                   lookR hRd, lookR hRk, lookR hRv, lookH hcd, lookH hck] at hgood ⊢
+        refine ⟨hgood, rfl, SimSt.of_exc (exc N s) (exc_eq hb rfl (fun _ => rfl)) hS.next hS.out
+          hS.pend hR2 hS.stk ?_⟩
+        exact H_upd_simE hS.H (fun _ => rfl) ad { cd with entries := (ck.val, ak, av) :: es' }
+      | some p =>
+        rcases p with ⟨ok, ov⟩
+        simp only [exec, arcS, hRd, hRk, hRv, hcd, hck, hrem, List.cons_append, List.nil_append,
+                   lookR hRd, lookR hRk, lookR hRv, lookH hcd, lookH hck] at hgood ⊢
+        refine ⟨hgood, rfl, SimSt.of_exc (exc N s)
+          (exc_eq hb rfl (fun a' => by simp [List.count_cons])) hS.next hS.out ?_ hR2 hS.stk ?_⟩
+        · show (ok, true) :: (ov, true) :: s'.pend = ((ok, true) :: (ov, true) :: s.pend).map tr
+          simp [tr, hS.pend]
+        · exact H_upd_simE hS.H (fun _ => rfl) ad { cd with entries := (ck.val, ak, av) :: es' }
+  | @dget _ _ _ y d kv _ hy hΓy hΓd hΓk hk =>
+    obtain ⟨ad, βd, cd, hRd, hcd⟩ := hI.slot hΓd
+    obtain ⟨ak, βk, ck, hRk, hck⟩ := hI.slot hΓk
+    have hRy := hI.ctx.ctxNone y hΓy
+    cases hfind : dictFind ck.val cd.entries with
+    | none =>
+      simp only [exec, arcS, hRd, hRk, hcd, hck, hfind, lookR hRd, lookR hRk, lookH hcd, lookH hck]
+      trivial
+    | some p =>
+      rcases p with ⟨ka, av⟩
+      have hmem : av ∈ entryAddrs cd.entries := dictFind_val_mem hfind
+      obtain ⟨cv, hcv⟩ := hI.live_entry hcd hmem
+      simp only [exec, arcS, hRd, hRk, hcd, hck, hfind, hcv,
+                 lookR hRd, lookR hRk, lookH hcd, lookH hck, lookH hcv] at hgood ⊢
+      have hb := bors_upd_same (v := some (av, true)) hy (R := s.R) (by simp [hRy]) (by simp)
+      refine ⟨hgood, rfl, SimSt.of_exc (exc N s) (exc_eq hb rfl (fun _ => rfl)) hS.next hS.out
+        hS.pend (R_upd_sim hS.R y (some (av, true))) hS.stk ?_⟩
+      show ∀ a', upd s'.H av (some { cv with rc := cv.rc + exc N s av + 1 }) a' = _
+      have := H_upd_simE hS.H (fun _ => rfl) av { cv with rc := cv.rc + 1 }
+      simp only [Nat.add_right_comm cv.rc 1] at this
+      exact this
+  | @ddel _ _ _ y d kv _ hy hΓy hΓd _ hΓk hk =>
+    obtain ⟨ad, hRd⟩ := hI.ctx.ctxOwn d hΓd
+    obtain ⟨ak, βk, ck, hRk, hck⟩ := hI.slot hΓk
+    obtain ⟨cd, hcd⟩ := hI.live_owner hRd
+    have hRy := hI.ctx.ctxNone y hΓy
+    cases hrem : dictRemove ck.val cd.entries with
+    | mk old? es' =>
+      cases old? with
+      | none =>
+        simp only [exec, arcS, hRd, hRk, hcd, hck, hrem, lookR hRd, lookR hRk, lookH hcd, lookH hck]
+        trivial
+      | some p =>
+        rcases p with ⟨ok, ov⟩
+        simp only [exec, arcS, hRd, hRk, hcd, hck, hrem,
+                   lookR hRd, lookR hRk, lookH hcd, lookH hck] at hgood ⊢
+        have hb := bors_upd_same (v := some (ov, true)) hy (R := s.R) (by simp [hRy]) (by simp)
+        refine ⟨hgood, rfl, SimSt.of_exc (exc N s)
+          (exc_eq hb rfl (fun a' => by simp [List.count_cons])) hS.next hS.out ?_
+          (R_upd_sim hS.R y (some (ov, true))) hS.stk ?_⟩
+        · show (ok, true) :: s'.pend = ((ok, true) :: s.pend).map tr
+          simp [tr, hS.pend]
+        · exact H_upd_simE hS.H (fun _ => rfl) ad { cd with entries := es' }
+  | @snew _ _ _ x _ hx hΓx hk =>
+    simp only [exec, arcS] at hgood ⊢
+    have hRx := hI.ctx.ctxNone x hΓx
+    have hb := bors_upd_same (v := some (s.next, true)) hx (R := s.R) (by simp [hRx]) (by simp)
+    have h0 : exc N s s.next = 0 := hI.exc_dead hfr (hI.heapBnd _ (Nat.le_refl _))
+    refine ⟨hgood, rfl, SimSt.of_exc (exc N s) (exc_eq hb rfl (fun _ => rfl)) ?_ hS.out hS.pend
+      ?_ hS.stk ?_⟩
+    · show s'.next + 1 = s.next + 1; rw [hS.next]
+    · show ∀ x', upd s'.R x (some (s'.next, true)) x' = (upd s.R x (some (s.next, true)) x').map tr
+      rw [hS.next]; exact R_upd_sim hS.R x (some (s.next, true))
+    · intro a
+      show upd s'.H s'.next _ a = (upd s.H s.next _ a).map _
+      rw [hS.next]
+      by_cases e : a = s.next
+      · subst e; simp [h0]
+      · rw [upd_other _ _ e, upd_other _ _ e]; exact hS.H a
+  | @sadd _ _ _ x y _ hΓx _ hΓy _ _ hk =>
+    obtain ⟨ax, hRx⟩ := hI.ctx.ctxOwn x hΓx
+    obtain ⟨ay, hRy⟩ := hI.ctx.ctxOwn y hΓy
+    obtain ⟨cx, hcx⟩ := hI.live_owner hRx
+    obtain ⟨cy, hcy⟩ := hI.live_owner hRy
+    have hyN := hI.ctx.lt hRy
+    simp only [exec, arcS, hRx, hRy, hcx, hcy, lookR hRx, lookR hRy, lookH hcx, lookH hcy] at hgood ⊢
+    have hb := bors_upd_same (v := none) hyN (R := s.R) (by simp [hRy]) (by simp)
+    by_cases hhas : setHas cy.val cx.setElems = true
+    · simp only [if_pos hhas] at hgood ⊢
+      refine ⟨hgood, rfl, SimSt.of_exc (exc N s)
+        (exc_eq hb rfl (fun a' => by simp [List.count_cons])) hS.next hS.out ?_
+        (R_upd_sim hS.R y none) hS.stk hS.H⟩
+      show (ay, true) :: s'.pend = ((ay, true) :: s.pend).map tr
+      simp [tr, hS.pend]
+    · simp only [if_neg hhas] at hgood ⊢
+      refine ⟨hgood, rfl, SimSt.of_exc (exc N s) (exc_eq hb rfl (fun _ => rfl)) hS.next hS.out
+        hS.pend (R_upd_sim hS.R y none) hS.stk ?_⟩
+      exact H_upd_simE hS.H (fun _ => rfl) ax { cx with setElems := (cy.val, ay) :: cx.setElems }
+  | @sdel _ _ _ x kv _ hΓx _ hΓk hk =>
+    obtain ⟨ax, hRx⟩ := hI.ctx.ctxOwn x hΓx
+    obtain ⟨ak, βk, ck, hRk, hck⟩ := hI.slot hΓk
+    obtain ⟨cx, hcx⟩ := hI.live_owner hRx
+    cases hrem : setRemove ck.val cx.setElems with
+    | mk old? ss' =>
+      cases old? with
+      | none =>
+        simp only [exec, arcS, hRx, hRk, hcx, hck, hrem, lookR hRx, lookR hRk, lookH hcx, lookH hck] at hgood ⊢
+        exact ⟨hgood, rfl, hS⟩
+      | some oa =>
+        simp only [exec, arcS, hRx, hRk, hcx, hck, hrem, lookR hRx, lookR hRk, lookH hcx, lookH hck] at hgood ⊢
+        refine ⟨hgood, rfl, SimSt.of_exc (exc N s)
+          (exc_eq (fun _ => rfl) rfl (fun a' => by simp [List.count_cons])) hS.next hS.out ?_
+          hS.R hS.stk ?_⟩
+        · show (oa, true) :: s'.pend = ((oa, true) :: s.pend).map tr
+          simp [tr, hS.pend]
+        · exact H_upd_simE hS.H (fun _ => rfl) ax { cx with setElems := ss' }
+  | @shas _ _ _ y x kv _ hy hΓy hΓx hΓk hk =>
+    obtain ⟨ax, βx, cx, hRx, hcx⟩ := hI.slot hΓx
+    obtain ⟨ak, βk, ck, hRk, hck⟩ := hI.slot hΓk
+    have hRy := hI.ctx.ctxNone y hΓy
+    simp only [exec, arcS, hRx, hRk, hcx, hck, lookR hRx, lookR hRk, lookH hcx, lookH hck] at hgood ⊢
+    have hb := bors_upd_same (v := some (s.next, true)) hy (R := s.R) (by simp [hRy]) (by simp)
+    have h0 : exc N s s.next = 0 := hI.exc_dead hfr (hI.heapBnd _ (Nat.le_refl _))
+    refine ⟨hgood, rfl, SimSt.of_exc (exc N s) (exc_eq hb rfl (fun _ => rfl)) ?_ hS.out hS.pend
+      ?_ hS.stk ?_⟩
+    · show s'.next + 1 = s.next + 1; rw [hS.next]
+    · show ∀ x', upd s'.R y (some (s'.next, true)) x' = (upd s.R y (some (s.next, true)) x').map tr
+      rw [hS.next]; exact R_upd_sim hS.R y (some (s.next, true))
+    · intro a
+      show upd s'.H s'.next _ a = (upd s.H s.next _ a).map _
+      rw [hS.next]
+      by_cases e : a = s.next
+      · subst e; simp [h0]
+      · rw [upd_other _ _ e, upd_other _ _ e]; exact hS.H a
 
 theorem sim_step {F N Γf c c'} (hF : FnsOK F N) (h : Rel F N Γf c c') :
     Rel F N Γf (step F N c) (step (arcF F) N c') := by

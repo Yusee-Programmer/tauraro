@@ -144,7 +144,7 @@ theorem raise_exit {F : FnTab} {N : Nat} {Γf : Ctx} {P : List Stmt}
     ∃ a s', s.R x = some (a, true) ∧
       stepN F N 4 (.run s (.raise e x :: k)) = .run s' f.k ∧
       s'.R = upd f.R f.dst (some (s.next, true)) ∧ s'.stk = fs ∧
-      s'.H s.next = some ⟨1, 1, some a, []⟩ ∧ (∀ b, b ≠ s.next → s'.H b = s.H b) ∧
+      s'.H s.next = some ⟨1, 1, some a, [], [], []⟩ ∧ (∀ b, b ≠ s.next → s'.H b = s.H b) ∧
       s'.pend = slots N (upd s.R x none) ∧ s'.next = s.next + 1 ∧ s'.out = s.out := by
   obtain ⟨L, Γ, Γe, hK, _, hI, _⟩ := reach_good hF hP n h
   obtain ⟨k0, tl, Γb, he, hw, htl⟩ := KT_split hK
@@ -179,7 +179,7 @@ theorem raise_exit {F : FnTab} {N : Nat} {Γf : Ctx} {P : List Stmt}
         by_cases hy' : y = x
         · subst hy'; simp
         · rw [upd_other _ _ hy', upd_other _ _ hy', upd_other _ _ hy]
-    refine ⟨a, { s with H := upd (upd s.H s.next (some ⟨1, 1, none, []⟩)) s.next (some ⟨1, 1, some a, []⟩),
+    refine ⟨a, { s with H := upd (upd s.H s.next (some ⟨1, 1, none, [], [], []⟩)) s.next (some ⟨1, 1, some a, [], [], []⟩),
                         R := upd f.R f.dst (some (s.next, true)), stk := fs,
                         pend := slots N (upd s.R x none), next := s.next + 1 },
       hRx, ?_, rfl, rfl, by simp, fun b hb => ?_, rfl, rfl, rfl⟩

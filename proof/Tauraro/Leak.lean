@@ -10,7 +10,7 @@ namespace Tauraro
 mutual
 /-- The statement never stores a reference into a heap field. -/
 def sfS : Stmt → Bool
-  | .store _ _ | .lpush _ _ | .lset _ _ _ => false
+  | .store _ _ | .lpush _ _ | .lset _ _ _ | .dset _ _ _ | .sadd _ _ => false
   | .ite _ s1 s2 => sfL s1 && sfL s2
   | .loop _ body => sfL body
   | .lend _ body => sfL body
@@ -41,10 +41,10 @@ theorem sfL_dropfs (ds : List Var) (k : List Stmt) (h : sfL k = true) :
   | nil => exact h
   | cons d ds ih => simp [sfL, sfS, ih]
 
-def NoFldH (H : Addr → Option Cell) : Prop := ∀ p c, H p = some c → c.fld = none ∧ c.elems = []
+def NoFldH (H : Addr → Option Cell) : Prop := ∀ p c, H p = some c → c.fld = none ∧ c.elems = [] ∧ c.entries = [] ∧ c.setElems = []
 
 theorem NoFldH.upd_some {H : Addr → Option Cell} (h : NoFldH H) {p : Addr} {c : Cell}
-    (hc : c.fld = none ∧ c.elems = []) : NoFldH (upd H p (some c)) := by
+    (hc : c.fld = none ∧ c.elems = [] ∧ c.entries = [] ∧ c.setElems = []) : NoFldH (upd H p (some c)) := by
   intro q c' hq
   by_cases e : q = p
   · subst e; simp at hq; subst hq; exact hc
@@ -89,7 +89,7 @@ theorem bindArgs_nofld : ∀ (ps : List ((Var × Mode) × Var)) (s : St) {Rc s1 
     bindArgs s Rc ps = some (s1, Rc1) → NoFldH s.H → NoFldH s1.H ∧ s1.stk = s.stk
   | [], s, Rc, s1, Rc1, h, hH => by
     simp only [bindArgs, Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h; exact ⟨hH, rfl⟩
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := h; exact ⟨hH, rfl⟩
   | ((p, m), x) :: rest, s, Rc, s1, Rc1, h, hH => by
     simp only [bindArgs] at h
     split at h
@@ -105,7 +105,7 @@ theorem exec_sf {F N} (hF : SFtab F) {s : St} {i : Stmt} {k : List Stmt} (hi : s
     (hk : sfL k = true) (hs : ∀ fr ∈ s.stk, sfL fr.k = true) (h : NoFldH s.H) :
     SF (exec F N s i k) := by
   cases i with
-  | alloc x n => exact ⟨hk, hs, h.upd_some ⟨rfl, rfl⟩⟩
+  | alloc x n => exact ⟨hk, hs, h.upd_some ⟨rfl, rfl, rfl, rfl⟩⟩
   | dup y x =>
     simp only [exec]
     split <;> try trivial
@@ -204,14 +204,14 @@ theorem exec_sf {F N} (hF : SFtab F) {s : St} {i : Stmt} {k : List Stmt} (hi : s
     split
     · exact ⟨by simp [sfL, sfS, hk], hs, h⟩
     · exact ⟨hk, hs, h⟩
-  | lnew x => exact ⟨hk, hs, h.upd_some ⟨rfl, rfl⟩⟩
+  | lnew x => exact ⟨hk, hs, h.upd_some ⟨rfl, rfl, rfl, rfl⟩⟩
   | lpush x y => simp [sfS] at hi
   | lget y x i =>
     simp only [exec]
     split <;> try trivial
     split <;> try trivial
     rename_i c ci hc hci
-    rw [(h _ c hc).2]
+    rw [(h _ c hc).2.1]
     trivial
   | lset x i y => simp [sfS] at hi
   | lpop y x =>
@@ -219,8 +219,38 @@ theorem exec_sf {F N} (hF : SFtab F) {s : St} {i : Stmt} {k : List Stmt} (hi : s
     split <;> try trivial
     split <;> try trivial
     rename_i c hc
-    rw [(h _ c hc).2]
+    rw [(h _ c hc).2.1]
     trivial
+  | dnew x => exact ⟨hk, hs, h.upd_some ⟨rfl, rfl, rfl, rfl⟩⟩
+  | dset d kv vv => simp [sfS] at hi
+  | dget y d kv =>
+    simp only [exec]
+    split <;> try trivial
+    split <;> try trivial
+    rename_i cd ck hcd hck
+    rw [(h _ cd hcd).2.2.1]
+    trivial
+  | ddel y d kv =>
+    simp only [exec]
+    split <;> try trivial
+    split <;> try trivial
+    rename_i cd ck hcd hck
+    rw [(h _ cd hcd).2.2.1]
+    trivial
+  | snew x => exact ⟨hk, hs, h.upd_some ⟨rfl, rfl, rfl, rfl⟩⟩
+  | sadd x y => simp [sfS] at hi
+  | sdel x kv =>
+    simp only [exec]
+    split <;> try trivial
+    split <;> try trivial
+    rename_i cx ck hcx hck
+    rw [(h _ cx hcx).2.2.2]
+    exact ⟨hk, hs, h⟩
+  | shas y x kv =>
+    simp only [exec]
+    split <;> try trivial
+    split <;> try trivial
+    exact ⟨hk, hs, h.upd_some ⟨rfl, rfl, rfl, rfl⟩⟩
   | dropf x =>
     simp only [exec]
     split <;> try trivial

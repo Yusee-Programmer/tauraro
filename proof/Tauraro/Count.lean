@@ -176,24 +176,128 @@ theorem fields_pos {n p : Nat} {H : Addr → Option Cell} {a : Addr}
   omega
 
 theorem cellRefs_pos_of_fld {c : Cell} {a : Addr} (hf : c.fld = some a) : 1 ≤ cellRefs c a := by
-  simp [cellRefs, hf]
+  simp [cellRefs, hf]; omega
 
 theorem cellRefs_pos_of_mem {c : Cell} {a : Addr} (hm : a ∈ c.elems) : 1 ≤ cellRefs c a := by
   have : 0 < c.elems.count a := List.count_pos_iff.mpr hm
   unfold cellRefs; omega
 
+theorem cellRefs_pos_of_entry {c : Cell} {a : Addr} (hm : a ∈ entryAddrs c.entries) : 1 ≤ cellRefs c a := by
+  have : 0 < (entryAddrs c.entries).count a := List.count_pos_iff.mpr hm
+  unfold cellRefs; omega
+
+theorem cellRefs_pos_of_set {c : Cell} {a : Addr} (hm : a ∈ setAddrs c.setElems) : 1 ≤ cellRefs c a := by
+  have : 0 < (setAddrs c.setElems).count a := List.count_pos_iff.mpr hm
+  unfold cellRefs; omega
+
 theorem cellRefs_pos_iff {c : Cell} {a : Addr} :
-    0 < cellRefs c a ↔ c.fld = some a ∨ a ∈ c.elems := by
+    0 < cellRefs c a ↔ c.fld = some a ∨ a ∈ c.elems ∨ a ∈ entryAddrs c.entries ∨ a ∈ setAddrs c.setElems := by
   unfold cellRefs
   constructor
   · intro h
     by_cases hf : c.fld = some a
     · exact Or.inl hf
-    · simp [hf] at h
-      exact Or.inr h
-  · rintro (hf | hm)
+    · by_cases he : a ∈ c.elems
+      · exact Or.inr (Or.inl he)
+      · by_cases hd : a ∈ entryAddrs c.entries
+        · exact Or.inr (Or.inr (Or.inl hd))
+        · have h1 : c.elems.count a = 0 := List.count_eq_zero.mpr he
+          have h2 : (entryAddrs c.entries).count a = 0 := List.count_eq_zero.mpr hd
+          simp [hf, h1, h2] at h
+          exact Or.inr (Or.inr (Or.inr h))
+  · rintro (hf | he | hd | hs)
     · simp [hf]; omega
-    · have := List.count_pos_iff.mpr hm; omega
+    · have := List.count_pos_iff.mpr he; omega
+    · have := List.count_pos_iff.mpr hd; omega
+    · have := List.count_pos_iff.mpr hs; omega
+
+theorem entryAddrs_cons (t : Nat) (ka va : Addr) (es : List (Nat × Addr × Addr)) :
+    entryAddrs ((t, ka, va) :: es) = ka :: va :: entryAddrs es := rfl
+
+theorem entryAddrs_cons_count (t : Nat) (ka va : Addr) (es : List (Nat × Addr × Addr)) (a : Addr) :
+    (entryAddrs ((t, ka, va) :: es)).count a =
+      (entryAddrs es).count a + (if ka = a then 1 else 0) + (if va = a then 1 else 0) := by
+  simp only [entryAddrs_cons, List.count_cons, beq_iff_eq]
+  by_cases e1 : ka = a <;> by_cases e2 : va = a <;> simp [e1, e2] <;> omega
+
+theorem dictFind_val_mem {kt : Nat} {es : List (Nat × Addr × Addr)} {ka va : Addr}
+    (h : dictFind kt es = some (ka, va)) : va ∈ entryAddrs es := by
+  induction es with
+  | nil => simp [dictFind] at h
+  | cons e rest ih =>
+    rcases e with ⟨t, k', v'⟩
+    simp only [dictFind] at h
+    by_cases ht : (t == kt) = true
+    · rw [if_pos ht] at h; cases h; simp [entryAddrs_cons]
+    · rw [if_neg ht] at h
+      have := ih h
+      simp [entryAddrs_cons, this]
+
+theorem dictRemove_count_none {kt : Nat} {es es' : List (Nat × Addr × Addr)}
+    (h : dictRemove kt es = (none, es')) : es' = es := by
+  induction es generalizing es' with
+  | nil => simp [dictRemove] at h; exact h
+  | cons e rest ih =>
+    rcases e with ⟨t, k', v'⟩
+    simp only [dictRemove] at h
+    by_cases ht : (t == kt) = true
+    · rw [if_pos ht] at h; cases h
+    · rw [if_neg ht] at h
+      cases hr : dictRemove kt rest with
+      | mk r rest' =>
+        rw [hr] at h; simp only [Prod.mk.injEq] at h
+        rcases h with ⟨rfl, rfl⟩
+        rw [ih hr]
+
+theorem dictRemove_count_some {kt : Nat} {es es' : List (Nat × Addr × Addr)} {ok ov : Addr}
+    (h : dictRemove kt es = (some (ok, ov), es')) (a : Addr) :
+    (entryAddrs es').count a + (if ok = a then 1 else 0) + (if ov = a then 1 else 0) =
+      (entryAddrs es).count a := by
+  induction es generalizing es' with
+  | nil => simp [dictRemove] at h
+  | cons e rest ih =>
+    rcases e with ⟨t, k', v'⟩
+    simp only [dictRemove] at h
+    by_cases ht : (t == kt) = true
+    · rw [if_pos ht] at h; simp only [Prod.mk.injEq, Option.some.injEq] at h
+      rcases h with ⟨⟨rfl, rfl⟩, rfl⟩
+      rw [entryAddrs_cons_count]
+    · rw [if_neg ht] at h
+      cases hr : dictRemove kt rest with
+      | mk r rest' =>
+        rw [hr] at h; simp only [Prod.mk.injEq] at h
+        rcases h with ⟨rfl, rfl⟩
+        have hstep := ih hr
+        rw [entryAddrs_cons_count, entryAddrs_cons_count]
+        omega
+
+theorem setAddrs_cons (t : Nat) (ea : Addr) (ss : List (Nat × Addr)) :
+    setAddrs ((t, ea) :: ss) = ea :: setAddrs ss := rfl
+
+theorem setAddrs_cons_count (t : Nat) (ea : Addr) (ss : List (Nat × Addr)) (a : Addr) :
+    (setAddrs ((t, ea) :: ss)).count a = (setAddrs ss).count a + (if ea = a then 1 else 0) := by
+  simp only [setAddrs_cons, List.count_cons, beq_iff_eq]
+
+theorem setRemove_count_some {et : Nat} {ss ss' : List (Nat × Addr)} {oa : Addr}
+    (h : setRemove et ss = (some oa, ss')) (a : Addr) :
+    (setAddrs ss').count a + (if oa = a then 1 else 0) = (setAddrs ss).count a := by
+  induction ss generalizing ss' with
+  | nil => simp [setRemove] at h
+  | cons e rest ih =>
+    rcases e with ⟨t, e'⟩
+    simp only [setRemove] at h
+    by_cases ht : (t == et) = true
+    · rw [if_pos ht] at h; simp only [Prod.mk.injEq, Option.some.injEq] at h
+      rcases h with ⟨rfl, rfl⟩
+      rw [setAddrs_cons_count]
+    · rw [if_neg ht] at h
+      cases hr : setRemove et rest with
+      | mk r rest' =>
+        rw [hr] at h; simp only [Prod.mk.injEq] at h
+        rcases h with ⟨rfl, rfl⟩
+        have hstep := ih hr
+        rw [setAddrs_cons_count, setAddrs_cons_count]
+        omega
 
 theorem list_count_set (xs : List Addr) (i : Nat) (old b a : Addr)
     (hget : xs[i]? = some old) :
@@ -279,19 +383,22 @@ theorem mem_elemsPend_false {xs : List Addr} {l : List Slot} {a : Addr} :
 
 theorem count_gluePend_true (c : Cell) (l : List Slot) (a : Addr) :
     (gluePend c ++ l).count (a, true) = l.count (a, true) + cellRefs c a := by
-  unfold gluePend elemsPend cellRefs
-  rw [List.append_assoc, count_fldPend_true, count_elemsPend_true]
+  unfold gluePend elemsPend entriesPend setPend cellRefs
+  rw [List.append_assoc, List.append_assoc, List.append_assoc,
+      count_fldPend_true, count_elemsPend_true, count_elemsPend_true, count_elemsPend_true]
   omega
 
 theorem count_gluePend_false (c : Cell) (l : List Slot) (a : Addr) :
     (gluePend c ++ l).count (a, false) = l.count (a, false) := by
-  unfold gluePend elemsPend
-  rw [List.append_assoc, count_fldPend_false, count_elemsPend_false]
+  unfold gluePend elemsPend entriesPend setPend
+  rw [List.append_assoc, List.append_assoc, List.append_assoc,
+      count_fldPend_false, count_elemsPend_false, count_elemsPend_false, count_elemsPend_false]
 
 theorem mem_gluePend_false {c : Cell} {l : List Slot} {a : Addr} :
     (a, false) ∈ gluePend c ++ l ↔ (a, false) ∈ l := by
-  unfold gluePend elemsPend
-  rw [List.append_assoc, mem_fldPend_false, mem_elemsPend_false]
+  unfold gluePend elemsPend entriesPend setPend
+  rw [List.append_assoc, List.append_assoc, List.append_assoc,
+      mem_fldPend_false, mem_elemsPend_false, mem_elemsPend_false, mem_elemsPend_false]
 
 theorem count_filterMap {α β : Type} [BEq β] [LawfulBEq β] [DecidableEq β] (L : List α) (g : α → Option β) (v : β) :
     (L.filterMap g).count v = L.countP (fun y => decide (g y = some v)) := by

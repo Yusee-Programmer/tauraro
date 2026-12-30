@@ -206,7 +206,7 @@ theorem bind_ok {N : Nat} : ∀ (ps : List ((Var × Mode) × Var)) (s : St) (Rc 
               fields (upd s.H a (some { c with rc := c.rc + 1 })) s.next a' + s.pend.count (a', true)
           have hf : fields (upd s.H a (some { c with rc := c.rc + 1 })) s.next a' =
               fields s.H s.next a' :=
-            fields_congr (fun q _ => fldCount_upd_same (c' := { c with rc := c.rc + 1 }) hc rfl rfl a' q)
+            fields_congr (fun q _ => fldCount_upd_same (c' := { c with rc := c.rc + 1 }) hc rfl rfl rfl rfl a' q)
           have ho := owners_upd hpN Rc (some (a, true)) a'
           rw [hRcp, ind_some_pair] at ho
           have h1 := hrc a'

@@ -26,7 +26,7 @@
 > `Send`/`Shareable`, `Mutex`, `Chan`, detached `spawn`, structured-concurrency scoped task groups (`scopeOpen`/`scopeSpawnBor`/`scopeSpawnMut`/`scopeJoin`), and THM-4 data-race freedom are
 > mechanized in `proof/Tauraro/Threads.lean`; and decidable core + live Perceus OC-MIR
 > translation validators (`§8 A1`) are mechanized in `proof/Tauraro/Validate.lean` and
-> `proof/Tauraro/MirValidate.lean`. Closures with refcounted environment cells and `bor`/`cpy`/`mov` capture modes are mechanized in `proof/Tauraro/Closures.lean` (`clo_no_memory_error`, `clo_rc_invariant`, `clo_elision_sound`). `Dict`/`Set` collections, folding standalone `MutRef.lean`/`Threads.lean` results into the core calculus, and verifying
+> `proof/Tauraro/MirValidate.lean`. Closures with refcounted environment cells and `bor`/`cpy`/`mov` capture modes are mechanized in `proof/Tauraro/Closures.lean` (`clo_no_memory_error`, `clo_rc_invariant`, `clo_elision_sound`). Folding standalone `MutRef.lean`/`Threads.lean` results into the core calculus and verifying
 > the emitted C/LLVM text itself are **not** mechanized; the rest of this page remains a
 > paper argument.
 > The model is a *faithful abstraction* of the compiler, not the compiler: where the

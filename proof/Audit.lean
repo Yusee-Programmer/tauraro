@@ -32,6 +32,12 @@ open Tauraro
 #print axioms listProg_validated
 #print axioms listProg_no_memory_error
 #print axioms listProg_elision_sound
+#print axioms dictProg_validated
+#print axioms dictProg_no_memory_error
+#print axioms dictProg_elision_sound
+#print axioms setProg_validated
+#print axioms setProg_no_memory_error
+#print axioms setProg_elision_sound
 #print axioms lowerFin_no_raw_raise_or_qm
 #print axioms lowerExcept_no_raw_raise_or_qm
 #print axioms lowerFin_wt

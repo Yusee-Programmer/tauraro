@@ -97,6 +97,14 @@ inductive Stmt where
   | lget   (y x i : Var)                -- y := x[i] with retain (aborts if out of bounds)
   | lset   (x i y : Var)                -- x[i] := move y (old element released; aborts if OOB)
   | lpop   (y x : Var)                  -- y := x.pop() (ownership transfers out; aborts if empty)
+  | dnew   (x : Var)                    -- x := new empty dict cell, rc = 1, x owns it
+  | dset   (d k v : Var)                -- d[move k] := move v (old (k,v) released if key existed)
+  | dget   (y d k : Var)                -- y := d[k] with retain (aborts if key missing)
+  | ddel   (y d k : Var)                -- y := d.pop(k) (value moves to y, old key released; aborts if missing)
+  | snew   (x : Var)                    -- x := new empty set cell, rc = 1, x owns it
+  | sadd   (x y : Var)                  -- x.add(move y) (drops y if duplicate key tag)
+  | sdel   (x k : Var)                  -- x.discard(k) (drops matching element if present)
+  | shas   (y x k : Var)                -- y := (k in x) (fresh cell with val 1/0)
 
 /-- Loop-end markers (`lend`) in a continuation. -/
 def Stmt.isLend : Stmt → Bool
@@ -125,10 +133,12 @@ abbrev FnTab := Nat → Option FnDef
 /-! ## Machine -/
 
 structure Cell where
-  rc    : Nat
-  val   : Nat
-  fld   : Option Addr
-  elems : List Addr := []
+  rc       : Nat
+  val      : Nat
+  fld      : Option Addr
+  elems    : List Addr := []
+  entries  : List (Nat × Addr × Addr) := []   -- owned (keyTag, keyAddr, valAddr) dict entries
+  setElems : List (Nat × Addr) := []          -- owned (elemTag, elemAddr) set elements
 
 /-- A local slot: address and owned? -/
 abbrev Slot := Addr × Bool
@@ -161,8 +171,50 @@ def fldPend (c : Cell) : List Slot := c.fld.toList.map (fun b => (b, true))
 /-- Pending entries for a cell's owned list elements. -/
 def elemsPend (c : Cell) : List Slot := c.elems.map (fun b => (b, true))
 
-/-- Pending entries for the drop glue of a freed cell (field + list elements). -/
-def gluePend (c : Cell) : List Slot := fldPend c ++ elemsPend c
+/-- Owned addresses held by dict entries (both keys and values). -/
+def entryAddrs (es : List (Nat × Addr × Addr)) : List Addr :=
+  es.flatMap (fun e => [e.2.1, e.2.2])
+
+/-- Owned addresses held by set elements. -/
+def setAddrs (ss : List (Nat × Addr)) : List Addr :=
+  ss.map Prod.snd
+
+/-- Look up the first dict entry matching key tag `kt`. -/
+def dictFind (kt : Nat) : List (Nat × Addr × Addr) → Option (Addr × Addr)
+  | [] => none
+  | (t, ka, va) :: rest => if t == kt then some (ka, va) else dictFind kt rest
+
+/-- Remove the first dict entry matching key tag `kt`, returning `(removed?, remaining)`. -/
+def dictRemove (kt : Nat) : List (Nat × Addr × Addr) → Option (Addr × Addr) × List (Nat × Addr × Addr)
+  | [] => (none, [])
+  | (t, ka, va) :: rest =>
+    if t == kt then (some (ka, va), rest)
+    else
+      let (r, rest') := dictRemove kt rest
+      (r, (t, ka, va) :: rest')
+
+/-- Membership test on set elements by tag `et`. -/
+def setHas (et : Nat) : List (Nat × Addr) → Bool
+  | [] => false
+  | (t, _) :: rest => if t == et then true else setHas et rest
+
+/-- Remove the first set element matching tag `et`, returning `(removed?, remaining)`. -/
+def setRemove (et : Nat) : List (Nat × Addr) → Option Addr × List (Nat × Addr)
+  | [] => (none, [])
+  | (t, ea) :: rest =>
+    if t == et then (some ea, rest)
+    else
+      let (r, rest') := setRemove et rest
+      (r, (t, ea) :: rest')
+
+/-- Pending entries for a cell's owned dict entries (keys + values). -/
+def entriesPend (c : Cell) : List Slot := (entryAddrs c.entries).map (fun b => (b, true))
+
+/-- Pending entries for a cell's owned set elements. -/
+def setPend (c : Cell) : List Slot := (setAddrs c.setElems).map (fun b => (b, true))
+
+/-- Pending entries for the drop glue of a freed cell (field + list + dict + set). -/
+def gluePend (c : Cell) : List Slot := fldPend c ++ elemsPend c ++ entriesPend c ++ setPend c
 
 /-- Release one count on `a`; free on reaching zero, scheduling the release of
     the owned field. `none` = release of a freed cell (double free). -/
@@ -198,7 +250,7 @@ def bindArgs (s : St) (Rc : Var → Option Slot) : List ((Var × Mode) × Var) �
 
 def exec (F : FnTab) (N : Nat) (s : St) : Stmt → List Stmt → Conf
   | .alloc x n, k =>
-      .run { s with H := upd s.H s.next (some ⟨1, n, none, []⟩),
+      .run { s with H := upd s.H s.next (some ⟨1, n, none, [], [], []⟩),
                     R := upd s.R x (some (s.next, true)),
                     next := s.next + 1 } k
   | .dup y x, k =>
@@ -332,7 +384,7 @@ def exec (F : FnTab) (N : Nat) (s : St) : Stmt → List Stmt → Conf
         | none => .err
       | none => .err
   | .lnew x, k =>
-      .run { s with H := upd s.H s.next (some ⟨1, 0, none, []⟩),
+      .run { s with H := upd s.H s.next (some ⟨1, 0, none, [], [], []⟩),
                     R := upd s.R x (some (s.next, true)),
                     next := s.next + 1 } k
   | .lpush x y, k =>
@@ -382,6 +434,91 @@ def exec (F : FnTab) (N : Nat) (s : St) : Stmt → List Stmt → Conf
           | none => .abort
         | none => .err
       | none => .err
+  | .dnew x, k =>
+      .run { s with H := upd s.H s.next (some ⟨1, 0, none, [], [], []⟩),
+                    R := upd s.R x (some (s.next, true)),
+                    next := s.next + 1 } k
+  | .dset d kv vv, k =>
+      match s.R d, s.R kv, s.R vv with
+      | some (ad, _), some (ak, true), some (av, true) =>
+        match s.H ad, s.H ak with
+        | some cd, some ck =>
+          let (old?, es') := dictRemove ck.val cd.entries
+          let dropOld : List Slot := match old? with
+            | some (ok, ov) => [(ok, true), (ov, true)]
+            | none => []
+          .run { s with H := upd s.H ad (some { cd with entries := (ck.val, ak, av) :: es' }),
+                        R := upd (upd s.R kv none) vv none,
+                        pend := dropOld ++ s.pend } k
+        | _, _ => .err
+      | _, _, _ => .err
+  | .dget y d kv, k =>
+      match s.R d, s.R kv with
+      | some (ad, _), some (ak, _) =>
+        match s.H ad, s.H ak with
+        | some cd, some ck =>
+          match dictFind ck.val cd.entries with
+          | some (_, av) =>
+            match s.H av with
+            | some cv => .run { s with H := upd s.H av (some { cv with rc := cv.rc + 1 }),
+                                       R := upd s.R y (some (av, true)) } k
+            | none => .err
+          | none => .abort
+        | _, _ => .err
+      | _, _ => .err
+  | .ddel y d kv, k =>
+      match s.R d, s.R kv with
+      | some (ad, _), some (ak, _) =>
+        match s.H ad, s.H ak with
+        | some cd, some ck =>
+          match dictRemove ck.val cd.entries with
+          | (some (ok, ov), es') =>
+            .run { s with H := upd s.H ad (some { cd with entries := es' }),
+                          R := upd s.R y (some (ov, true)),
+                          pend := (ok, true) :: s.pend } k
+          | (none, _) => .abort
+        | _, _ => .err
+      | _, _ => .err
+  | .snew x, k =>
+      .run { s with H := upd s.H s.next (some ⟨1, 0, none, [], [], []⟩),
+                    R := upd s.R x (some (s.next, true)),
+                    next := s.next + 1 } k
+  | .sadd x y, k =>
+      match s.R x, s.R y with
+      | some (ax, _), some (ay, true) =>
+        match s.H ax, s.H ay with
+        | some cx, some cy =>
+          if setHas cy.val cx.setElems then
+            .run { s with R := upd s.R y none,
+                          pend := (ay, true) :: s.pend } k
+          else
+            .run { s with H := upd s.H ax (some { cx with setElems := (cy.val, ay) :: cx.setElems }),
+                          R := upd s.R y none } k
+        | _, _ => .err
+      | _, _ => .err
+  | .sdel x kv, k =>
+      match s.R x, s.R kv with
+      | some (ax, _), some (ak, _) =>
+        match s.H ax, s.H ak with
+        | some cx, some ck =>
+          match setRemove ck.val cx.setElems with
+          | (some oa, ss') =>
+            .run { s with H := upd s.H ax (some { cx with setElems := ss' }),
+                          pend := (oa, true) :: s.pend } k
+          | (none, _) => .run s k
+        | _, _ => .err
+      | _, _ => .err
+  | .shas y x kv, k =>
+      match s.R x, s.R kv with
+      | some (ax, _), some (ak, _) =>
+        match s.H ax, s.H ak with
+        | some cx, some ck =>
+          let hit := if setHas ck.val cx.setElems then 1 else 0
+          .run { s with H := upd s.H s.next (some ⟨1, hit, none, [], [], []⟩),
+                        R := upd s.R y (some (s.next, true)),
+                        next := s.next + 1 } k
+        | _, _ => .err
+      | _, _ => .err
 
 /-- One machine step. Pending releases run before the next statement. Falling
     off the end of a function body (no `ret`) is malformed. -/
@@ -548,6 +685,24 @@ inductive WTL (F : FnTab) (N : Nat) : List Ctx → Ctx → List Stmt → Ctx →
       WTL F N L (upd Γ y none) k Γ' → WTL F N L Γ (.lset x i y :: k) Γ'
   | lpop {L Γ Γ' y x k} : y < N → Γ y = none → Γ x = some .own → NoBor Γ x →
       WTL F N L (upd Γ y (some .own)) k Γ' → WTL F N L Γ (.lpop y x :: k) Γ'
+  | dnew {L Γ Γ' x k} : x < N → Γ x = none →
+      WTL F N L (upd Γ x (some .own)) k Γ' → WTL F N L Γ (.dnew x :: k) Γ'
+  | dset {L Γ Γ' d kv vv k} : Γ d = some .own → NoBor Γ d →
+      Γ kv = some .own → NoBor Γ kv → Γ vv = some .own → NoBor Γ vv →
+      d ≠ kv → d ≠ vv → kv ≠ vv →
+      WTL F N L (upd (upd Γ kv none) vv none) k Γ' → WTL F N L Γ (.dset d kv vv :: k) Γ'
+  | dget {L Γ Γ' y d kv k} : y < N → Γ y = none → Usable Γ d → Usable Γ kv →
+      WTL F N L (upd Γ y (some .own)) k Γ' → WTL F N L Γ (.dget y d kv :: k) Γ'
+  | ddel {L Γ Γ' y d kv k} : y < N → Γ y = none → Γ d = some .own → NoBor Γ d → Usable Γ kv →
+      WTL F N L (upd Γ y (some .own)) k Γ' → WTL F N L Γ (.ddel y d kv :: k) Γ'
+  | snew {L Γ Γ' x k} : x < N → Γ x = none →
+      WTL F N L (upd Γ x (some .own)) k Γ' → WTL F N L Γ (.snew x :: k) Γ'
+  | sadd {L Γ Γ' x y k} : Γ x = some .own → NoBor Γ x → Γ y = some .own → NoBor Γ y → x ≠ y →
+      WTL F N L (upd Γ y none) k Γ' → WTL F N L Γ (.sadd x y :: k) Γ'
+  | sdel {L Γ Γ' x kv k} : Γ x = some .own → NoBor Γ x → Usable Γ kv →
+      WTL F N L Γ k Γ' → WTL F N L Γ (.sdel x kv :: k) Γ'
+  | shas {L Γ Γ' y x kv k} : y < N → Γ y = none → Usable Γ x → Usable Γ kv →
+      WTL F N L (upd Γ y (some .own)) k Γ' → WTL F N L Γ (.shas y x kv :: k) Γ'
 
 /-- Typing outside any loop (function bodies, the main program). -/
 abbrev WT (F : FnTab) (N : Nat) : Ctx → List Stmt → Ctx → Prop := WTL F N []
@@ -591,6 +746,14 @@ theorem WTL.append {F N L Γ Γ1 Γ'} {s k : List Stmt} (h1 : WTL F N L Γ s Γ1
   | lget a b c d _ ih => exact .lget a b c d (ih h2)
   | lset a b c d e _ ih => exact .lset a b c d e (ih h2)
   | lpop a b c d _ ih => exact .lpop a b c d (ih h2)
+  | dnew a b _ ih => exact .dnew a b (ih h2)
+  | dset a b c d e f g h i _ ih => exact .dset a b c d e f g h i (ih h2)
+  | dget a b c d _ ih => exact .dget a b c d (ih h2)
+  | ddel a b c d e _ ih => exact .ddel a b c d e (ih h2)
+  | snew a b _ ih => exact .snew a b (ih h2)
+  | sadd a b c d e _ ih => exact .sadd a b c d e (ih h2)
+  | sdel a b c _ ih => exact .sdel a b c (ih h2)
+  | shas a b c d _ ih => exact .shas a b c d (ih h2)
 
 /-- A function is well-formed: distinct in-range parameters, and a body that
     is well-typed from the parameter context and returns on every path. -/
@@ -609,7 +772,8 @@ def rcOf (H : Addr → Option Cell) (a : Addr) : Nat :=
 
 /-- Number of owning references from cell `c` to address `a` (single field + list elements). -/
 def cellRefs (c : Cell) (a : Addr) : Nat :=
-  (if c.fld = some a then 1 else 0) + c.elems.count a
+  (if c.fld = some a then 1 else 0) + c.elems.count a +
+    (entryAddrs c.entries).count a + (setAddrs c.setElems).count a
 
 /-- Owning references from heap cell `p` to address `a` (0 if `p` is free). -/
 def fldCount (H : Addr → Option Cell) (a : Addr) (p : Addr) : Nat :=

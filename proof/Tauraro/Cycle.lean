@@ -11,7 +11,7 @@ namespace Tauraro
 
 /-- One heap-reference edge from `p` to `a` (via either `p.fld` or `p.elems`). -/
 def HeapEdge (H : Addr → Option Cell) (p a : Addr) : Prop :=
-  ∃ c, H p = some c ∧ (c.fld = some a ∨ a ∈ c.elems)
+  ∃ c, H p = some c ∧ (c.fld = some a ∨ a ∈ c.elems ∨ a ∈ entryAddrs c.entries ∨ a ∈ setAddrs c.setElems)
 
 /-- `HeapPath H n p a`: a directed path of `n` heap-reference edges from `p` to `a`. -/
 inductive HeapPath (H : Addr → Option Cell) : Nat → Addr → Addr → Prop where
@@ -48,7 +48,7 @@ theorem pigeonhole : ∀ (B : Nat) (f : Nat → Nat), (∀ i, i ≤ B → f i < 
 /-- In a bounded heap where every live cell has a live heap parent (via a field
     or list element), every live cell is reachable from a cell on a reference cycle. -/
 theorem cycle_of_parents (H : Addr → Option Cell) (B : Nat) (hB : ∀ a, B ≤ a → H a = none)
-    (hpar : ∀ a c, H a = some c → ∃ p cp, H p = some cp ∧ (cp.fld = some a ∨ a ∈ cp.elems)) :
+    (hpar : ∀ a c, H a = some c → ∃ p cp, H p = some cp ∧ (cp.fld = some a ∨ a ∈ cp.elems ∨ a ∈ entryAddrs cp.entries ∨ a ∈ setAddrs cp.setElems)) :
     ∀ a c, H a = some c → ∃ r m j, 0 < m ∧ HeapPath H m r r ∧ HeapPath H j r a := by
   intro a c hc
   have live_lt : ∀ q, (∃ c, H q = some c) → q < B := by

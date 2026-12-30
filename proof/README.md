@@ -62,7 +62,7 @@ with other jobs).
 A first-order, MIR-like statement language over a refcounted heap, with a
 function table and a call stack (`Core.lean`):
 
-* **Heap cells** `⟨rc, val, fld⟩`: a reference count, an integer payload, one **owning field** (`fld`), and a list of **owned elements** (`elems : List Addr`, modeling `List` collections with multi-element drop glue). The
+* **Heap cells** `⟨rc, val, fld⟩`: a reference count, an integer payload, one **owning field** (`fld`), a list of **owned elements** (`elems : List Addr`, `List` collections), **owned dict entries** (`entries : List (Nat × Addr × Addr)`, `Dict` keys and values with collision replacement drop glue), and **owned set elements** (`setElems : List (Nat × Addr)`, `Set` collections with duplicate-drop and discard), all released by multi-element drop glue (`gluePend`). The
   allocator is monotone (addresses are never reused), so a stale pointer always
   hits a freed cell.
 * **Frames.** Every frame has `N` local slots; a slot is `(addr, owned)`.

@@ -475,4 +475,104 @@ def listBorMutBad : List Stmt :=
 
 example : checkProg [] 6 listBorMutBad = none := by unfold listBorMutBad; valnorm
 
+
+/-! ## Dict & Set collections (dnew / dset / dget / ddel / snew / sadd / sdel / shas + borrows) -/
+
+/-- Dict example: allocate empty dict `d`, insert owned `(k1, v1)`, overwrite same key
+    with `(k2, v2)` (triggering replacement drop glue on `k1` and `v1`), borrow `d` and
+    a lookup key `kl` for `dget` (exercises THM-ELISION), pop with `ddel` (moves value
+    out, drops key), and drop `d` (drop glue on any remaining entries). -/
+def dictProg : List Stmt := [
+  .dnew 0,            -- d := {}
+  .alloc 1 7,         -- k1 := 7
+  .alloc 2 100,       -- v1 := 100
+  .dset 0 1 2,        -- d[k1] := v1  (k1, v1 moved)
+  .alloc 1 7,         -- k2 := 7
+  .alloc 2 200,       -- v2 := 200
+  .dset 0 1 2,        -- d[k2] := v2  (replaces & drops old k1, v1)
+  .alloc 1 7,         -- kl := 7
+  .borrow 3 0,        -- bd := &d
+  .borrow 4 1,        -- bk := &kl
+  .dget 5 3 4,        -- got := bd[bk] (retain)
+  .print 5,
+  .endb 4,
+  .endb 3,
+  .drop 5,
+  .ddel 5 0 1,        -- popped := d.pop(kl) (value moved, key dropped)
+  .print 5,
+  .drop 5,
+  .drop 1,
+  .drop 0
+]
+
+-- Observable output: [200, 200] (reversed), and all allocated cells freed at completion
+example : (stepN (fun _ => none) 6 80 (Conf.init dictProg)).obs = .trace [200, 200] true := rfl
+example : (match stepN (fun _ => none) 6 80 (Conf.init dictProg) with
+    | .run s _ => (List.range 8).map s.H
+    | _ => []) = List.replicate 8 none := rfl
+
+theorem dictProg_validated : checkProgEmpty [] 6 dictProg = true := by unfold dictProg; valnorm
+
+theorem dictProg_no_memory_error (n : Nat) :
+    stepN (FnList.toTab []) 6 n (Conf.init dictProg) ≠ Conf.err :=
+  no_memory_error (checkProgEmpty_sound dictProg_validated).1 (checkProgEmpty_sound dictProg_validated).2 n
+
+theorem dictProg_elision_sound (n : Nat) :
+    (stepN (FnList.toTab []) 6 n (Conf.init dictProg)).obs =
+      (stepN (arcF (FnList.toTab [])) 6 n (Conf.init (arcL dictProg))).obs ∧
+    stepN (arcF (FnList.toTab [])) 6 n (Conf.init (arcL dictProg)) ≠ Conf.err :=
+  elision_sound (checkProgEmpty_sound dictProg_validated).1 (checkProgEmpty_sound dictProg_validated).2 n
+
+/-- Negative test: mutating a dict (`dset`) while a borrow `3` of the dict is live is rejected. -/
+def dictBorMutBad : List Stmt :=
+  [.dnew 0, .borrow 3 0, .alloc 1 7, .alloc 2 100, .dset 0 1 2, .endb 3, .drop 0]
+
+example : checkProg [] 6 dictBorMutBad = none := by unfold dictBorMutBad; valnorm
+
+/-- Set example: allocate empty set `s`, add `10`, add duplicate `10` (immediately
+    dropped by `sadd`), borrow `s` and key `k` for `shas` (exercises THM-ELISION),
+    discard `10` with `sdel`, and drop `s`. -/
+def setProg : List Stmt := [
+  .snew 0,            -- s := set()
+  .alloc 1 10,        -- a := 10
+  .sadd 0 1,          -- s.add(a)
+  .alloc 1 10,        -- dup_a := 10
+  .sadd 0 1,          -- s.add(dup_a) (duplicate dropped!)
+  .alloc 1 10,        -- k := 10
+  .borrow 2 0,        -- bs := &s
+  .borrow 3 1,        -- bk := &k
+  .shas 4 2 3,        -- hit := (bk in bs)
+  .print 4,
+  .endb 3,
+  .endb 2,
+  .drop 4,
+  .sdel 0 1,          -- s.discard(k)
+  .drop 1,
+  .drop 0
+]
+
+-- Observable output: [1] (10 is present), and all allocated cells freed at completion
+example : (stepN (fun _ => none) 5 60 (Conf.init setProg)).obs = .trace [1] true := rfl
+example : (match stepN (fun _ => none) 5 60 (Conf.init setProg) with
+    | .run s _ => (List.range 6).map s.H
+    | _ => []) = List.replicate 6 none := rfl
+
+theorem setProg_validated : checkProgEmpty [] 5 setProg = true := by unfold setProg; valnorm
+
+theorem setProg_no_memory_error (n : Nat) :
+    stepN (FnList.toTab []) 5 n (Conf.init setProg) ≠ Conf.err :=
+  no_memory_error (checkProgEmpty_sound setProg_validated).1 (checkProgEmpty_sound setProg_validated).2 n
+
+theorem setProg_elision_sound (n : Nat) :
+    (stepN (FnList.toTab []) 5 n (Conf.init setProg)).obs =
+      (stepN (arcF (FnList.toTab [])) 5 n (Conf.init (arcL setProg))).obs ∧
+    stepN (arcF (FnList.toTab [])) 5 n (Conf.init (arcL setProg)) ≠ Conf.err :=
+  elision_sound (checkProgEmpty_sound setProg_validated).1 (checkProgEmpty_sound setProg_validated).2 n
+
+/-- Negative test: mutating a set (`sadd`) while a borrow `2` of the set is live is rejected. -/
+def setBorMutBad : List Stmt :=
+  [.snew 0, .borrow 2 0, .alloc 1 10, .sadd 0 1, .endb 2, .drop 0]
+
+example : checkProg [] 5 setBorMutBad = none := by unfold setBorMutBad; valnorm
+
 end Tauraro

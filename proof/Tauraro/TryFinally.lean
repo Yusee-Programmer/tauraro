@@ -126,7 +126,7 @@ theorem noRawExitS_no_raise_qm : ∀ (s : Stmt), noRawExitS s = true → hasRawR
     simp [hasRawRaiseQmS, noRawExit_no_raise_qm b h]
   | .alloc _ _, _ | .dup _ _, _ | .mov _ _, _ | .drop _, _ | .borrow _ _, _ |
     .endb _, _ | .print _, _ | .write _ _, _ | .store _ _, _ | .load _ _, _ |
-    .dropf _, _ | .nop, _ | .call _ _ _, _ | .lnew _, _ | .lpush _ _, _ | .lget _ _ _, _ | .lset _ _ _, _ | .lpop _ _, _ => rfl
+    .dropf _, _ | .nop, _ | .call _ _ _, _ | .lnew _, _ | .lpush _ _, _ | .lget _ _ _, _ | .lset _ _ _, _ | .lpop _ _, _ | .dnew _, _ | .dset _ _ _, _ | .dget _ _ _, _ | .ddel _ _ _, _ | .snew _, _ | .sadd _ _, _ | .sdel _ _, _ | .shas _ _ _, _ => rfl
 
 theorem noRawExit_no_raise_qm : ∀ (s : List Stmt), noRawExit s = true → hasRawRaiseQm s = false
   | [], _ => rfl
@@ -155,7 +155,7 @@ theorem noLend_lowerFinS (d : Nat) (fin : List Stmt) (hfin : noLend fin = true) 
   | .lend _ _, h => by simp [Stmt.isLend] at h
   | .alloc _ _, _ | .dup _ _, _ | .mov _ _, _ | .drop _, _ | .borrow _ _, _ |
     .endb _, _ | .print _, _ | .write _ _, _ | .store _ _, _ | .load _ _, _ |
-    .dropf _, _ | .nop, _ | .call _ _ _, _ | .lnew _, _ | .lpush _ _, _ | .lget _ _ _, _ | .lset _ _ _, _ | .lpop _ _, _ => rfl
+    .dropf _, _ | .nop, _ | .call _ _ _, _ | .lnew _, _ | .lpush _ _, _ | .lget _ _ _, _ | .lset _ _ _, _ | .lpop _ _, _ | .dnew _, _ | .dset _ _ _, _ | .dget _ _ _, _ | .ddel _ _ _, _ | .snew _, _ | .sadd _ _, _ | .sdel _ _, _ | .shas _ _ _, _ => rfl
 
 theorem noLend_lowerFin (d : Nat) (fin : List Stmt) (hfin : noLend fin = true) :
     ∀ {body : List Stmt}, noLend body = true → noLend (lowerFin d fin body) = true
@@ -182,7 +182,7 @@ theorem lowerFinS_no_raw_raise_or_qm (d : Nat) (fin : List Stmt) (hfin : noRawEx
     simp [lowerFinS, hasRawRaiseQm, hasRawRaiseQmS,
           lowerFin_no_raw_raise_or_qm (d + 1) fin hfin body]
   | .alloc _ _ | .dup _ _ | .mov _ _ | .drop _ | .borrow _ _ | .endb _ | .print _ |
-    .write _ _ | .store _ _ | .load _ _ | .dropf _ | .nop | .call _ _ _ | .lend _ _ | .lnew _ | .lpush _ _ | .lget _ _ _ | .lset _ _ _ | .lpop _ _ => rfl
+    .write _ _ | .store _ _ | .load _ _ | .dropf _ | .nop | .call _ _ _ | .lend _ _ | .lnew _ | .lpush _ _ | .lget _ _ _ | .lset _ _ _ | .lpop _ _ | .dnew _ | .dset _ _ _ | .dget _ _ _ | .ddel _ _ _ | .snew _ | .sadd _ _ | .sdel _ _ | .shas _ _ _ => rfl
 
 /-- Every `raise` and `qm` is eliminated by `lowerFin` (rewritten to execute `fin`
     before returning). -/
@@ -210,7 +210,7 @@ theorem lowerExceptS_no_raw_raise_or_qm (errVar : Var) (cleanup handler : List S
           lowerExcept_no_raw_raise_or_qm errVar cleanup handler hc hh body]
   | .alloc _ _ | .dup _ _ | .mov _ _ | .drop _ | .borrow _ _ | .endb _ | .print _ |
     .write _ _ | .store _ _ | .load _ _ | .dropf _ | .nop | .call _ _ _ | .ret _ |
-    .brk _ | .cont _ | .lend _ _ | .lnew _ | .lpush _ _ | .lget _ _ _ | .lset _ _ _ | .lpop _ _ => rfl
+    .brk _ | .cont _ | .lend _ _ | .lnew _ | .lpush _ _ | .lget _ _ _ | .lset _ _ _ | .lpop _ _ | .dnew _ | .dset _ _ _ | .dget _ _ _ | .ddel _ _ _ | .snew _ | .sadd _ _ | .sdel _ _ | .shas _ _ _ => rfl
 
 /-- `lowerExcept` eliminates all raw `raise` and `qm` nodes. -/
 theorem lowerExcept_no_raw_raise_or_qm (errVar : Var) (cleanup handler : List Stmt)
@@ -379,6 +379,15 @@ theorem lowerFin_wt {F : FnTab} {N : Nat} {fin : List Stmt} (hfin : FinValid F N
   | lget hy hn hux hui _ ih => exact .lget hy hn hux hui (ih d (mayOK_upd_own hmay))
   | lset hox hnbx hui hoy hnby _ ih => exact .lset hox hnbx hui hoy hnby (ih d (mayOK_upd_none hmay))
   | lpop hy hn hox hnbx _ ih => exact .lpop hy hn hox hnbx (ih d (mayOK_upd_own hmay))
+  | dnew hx hn _ ih => exact .dnew hx hn (ih d (mayOK_upd_own hmay))
+  | dset hod hnbd hok hnbk hov hnbv hdk hdv hkv _ ih =>
+      exact .dset hod hnbd hok hnbk hov hnbv hdk hdv hkv (ih d (mayOK_upd_none (mayOK_upd_none hmay)))
+  | dget hy hn hud huk _ ih => exact .dget hy hn hud huk (ih d (mayOK_upd_own hmay))
+  | ddel hy hn hod hnbd huk _ ih => exact .ddel hy hn hod hnbd huk (ih d (mayOK_upd_own hmay))
+  | snew hx hn _ ih => exact .snew hx hn (ih d (mayOK_upd_own hmay))
+  | sadd hox hnbx hoy hnby hxy _ ih => exact .sadd hox hnbx hoy hnby hxy (ih d (mayOK_upd_none hmay))
+  | sdel hox hnbx huk _ ih => exact .sdel hox hnbx huk (ih d hmay)
+  | shas hy hn hux huk _ ih => exact .shas hy hn hux huk (ih d (mayOK_upd_own hmay))
   | @qm L Γ Γ' r k hox hnb _ ih =>
     obtain ⟨_, hw, hox1, hnb1⟩ := hfin.onRet L Γ r hox hnb
     exact .ite (by simp [Usable, hox]) (WTL.append hw (.ret hox1 hnb1 rfl)) .nil
@@ -512,7 +521,7 @@ theorem noLend_lowerExceptS (errVar : Var) (cleanup handler : List Stmt)
     simp [noLend, Stmt.isLend] at h
   | .alloc _ _, _ | .dup _ _, _ | .mov _ _, _ | .drop _, _ | .borrow _ _, _ | .endb _, _
   | .print _, _ | .write _ _, _ | .store _ _, _ | .load _ _, _ | .dropf _, _ | .nop, _
-  | .call _ _ _, _ | .ret _, _ | .brk _, _ | .cont _, _ | .lnew _, _ | .lpush _ _, _ | .lget _ _ _, _ | .lset _ _ _, _ | .lpop _ _, _ => rfl
+  | .call _ _ _, _ | .ret _, _ | .brk _, _ | .cont _, _ | .lnew _, _ | .lpush _ _, _ | .lget _ _ _, _ | .lset _ _ _, _ | .lpop _ _, _ | .dnew _, _ | .dset _ _ _, _ | .dget _ _ _, _ | .ddel _ _ _, _ | .snew _, _ | .sadd _ _, _ | .sdel _ _, _ | .shas _ _ _, _ => rfl
 
 theorem noLend_lowerExcept (errVar : Var) (cleanup handler : List Stmt)
     (hc : noLend cleanup = true) (hh : noLend handler = true) :
@@ -606,6 +615,15 @@ theorem lowerExcept_wt {F : FnTab} {N : Nat} {errVar : Var}
   | lget hy hn hux hui _ ih => exact .lget hy hn hux hui (ih (mayOK_upd_own hmay))
   | lset hox hnbx hui hoy hnby _ ih => exact .lset hox hnbx hui hoy hnby (ih (mayOK_upd_none hmay))
   | lpop hy hn hox hnbx _ ih => exact .lpop hy hn hox hnbx (ih (mayOK_upd_own hmay))
+  | dnew hx hn _ ih => exact .dnew hx hn (ih (mayOK_upd_own hmay))
+  | dset hod hnbd hok hnbk hov hnbv hdk hdv hkv _ ih =>
+      exact .dset hod hnbd hok hnbk hov hnbv hdk hdv hkv (ih (mayOK_upd_none (mayOK_upd_none hmay)))
+  | dget hy hn hud huk _ ih => exact .dget hy hn hud huk (ih (mayOK_upd_own hmay))
+  | ddel hy hn hod hnbd huk _ ih => exact .ddel hy hn hod hnbd huk (ih (mayOK_upd_own hmay))
+  | snew hx hn _ ih => exact .snew hx hn (ih (mayOK_upd_own hmay))
+  | sadd hox hnbx hoy hnby hxy _ ih => exact .sadd hox hnbx hoy hnby hxy (ih (mayOK_upd_none hmay))
+  | sdel hox hnbx huk _ ih => exact .sdel hox hnbx huk (ih hmay)
+  | shas hy hn hux huk _ ih => exact .shas hy hn hux huk (ih (mayOK_upd_own hmay))
   | @qm L Γ Γ' r k hox hnb _ ih =>
     obtain ⟨herrNone, Γ1, hw, hsub⟩ := hex.onQm L Γ r hox hnb
     have hnb_r : NoBor Γ r := fun y hy => hnb y r hy

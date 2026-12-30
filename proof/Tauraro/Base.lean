@@ -207,11 +207,26 @@ theorem Inv.live_elem {N Γ s} (h : Inv N Γ s) {p b : Addr} {c : Cell}
   have := fields_pos (H := s.H) (a := b) (h.lt_next hc) (by simp [fldCount, hc]; exact hcr)
   unfold refs; omega
 
+theorem Inv.live_entry {N Γ s} (h : Inv N Γ s) {p b : Addr} {c : Cell}
+    (hc : s.H p = some c) (hm : b ∈ entryAddrs c.entries) : ∃ cb, s.H b = some cb := by
+  apply h.live_of_refs
+  have hcr := cellRefs_pos_of_entry hm
+  have := fields_pos (H := s.H) (a := b) (h.lt_next hc) (by simp [fldCount, hc]; exact hcr)
+  unfold refs; omega
+
+theorem Inv.live_set {N Γ s} (h : Inv N Γ s) {p b : Addr} {c : Cell}
+    (hc : s.H p = some c) (hm : b ∈ setAddrs c.setElems) : ∃ cb, s.H b = some cb := by
+  apply h.live_of_refs
+  have hcr := cellRefs_pos_of_set hm
+  have := fields_pos (H := s.H) (a := b) (h.lt_next hc) (by simp [fldCount, hc]; exact hcr)
+  unfold refs; omega
+
 theorem fldCount_upd_same {H : Addr → Option Cell} {p : Addr} {c c' : Cell}
-    (hc : H p = some c) (hf : c'.fld = c.fld) (he : c'.elems = c.elems) (a q : Addr) :
+    (hc : H p = some c) (hf : c'.fld = c.fld) (he : c'.elems = c.elems)
+    (hde : c'.entries = c.entries) (hse : c'.setElems = c.setElems) (a q : Addr) :
     fldCount (upd H p (some c')) a q = fldCount H a q := by
   by_cases e : q = p
-  · subst e; simp [fldCount, hc, cellRefs, hf, he]
+  · subst e; simp [fldCount, hc, cellRefs, hf, he, hde, hse]
   · simp [fldCount, upd_other _ _ e]
 
 theorem rcOf_upd_none (H : Addr → Option Cell) (p a : Addr) :
@@ -300,7 +315,7 @@ theorem release_ok {N Γ} {s : St} {a : Addr}
         owners N s.R a' + stkOwners N s.stk a' +
           fields (upd s.H a (some { c with rc := c.rc - 1 })) s.next a' + s.pend.count (a', true)
       have hf : fields (upd s.H a (some { c with rc := c.rc - 1 })) s.next a' = fields s.H s.next a' :=
-        fields_congr (fun q _ => fldCount_upd_same (c' := { c with rc := c.rc - 1 }) hc rfl rfl a' q)
+        fields_congr (fun q _ => fldCount_upd_same (c' := { c with rc := c.rc - 1 }) hc rfl rfl rfl rfl a' q)
       have h1 := hrc a'
       rw [hf, rcOf_upd_some]
       unfold refs at h1 hca
@@ -377,7 +392,7 @@ theorem inv_retain {N Γ s} (hI : Inv N Γ s) (hp : s.pend = []) {y : Var} (hy :
       owners N (upd s.R y (some (a, true))) a' + stkOwners N s.stk a' +
         fields (upd s.H a (some { c with rc := c.rc + 1 })) s.next a' + s.pend.count (a', true)
     have hf : fields (upd s.H a (some { c with rc := c.rc + 1 })) s.next a' = fields s.H s.next a' :=
-      fields_congr (fun q _ => fldCount_upd_same (c' := { c with rc := c.rc + 1 }) hc rfl rfl a' q)
+      fields_congr (fun q _ => fldCount_upd_same (c' := { c with rc := c.rc + 1 }) hc rfl rfl rfl rfl a' q)
     have ho := owners_upd hy s.R (some (a, true)) a'
     rw [hRy, ind_some_pair] at ho
     have h1 := hI.rcEq a'
