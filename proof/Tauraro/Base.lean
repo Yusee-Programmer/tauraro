@@ -11,9 +11,9 @@ namespace Tauraro
 
 theorem noBor_of_not_own {N Γ R} (h : CtxOK N Γ R) {x : Var} (hx : Γ x ≠ some .own) :
     NoBor Γ x := by
-  intro y hy
-  obtain ⟨_, _, hl, _⟩ := h.ctxBor y x hy
-  exact hx hl
+  intro y; constructor
+  · intro hy; obtain ⟨_, _, hl, _⟩ := h.ctxBor y x hy; exact hx hl
+  · intro hy; obtain ⟨_, _, hl, _, _⟩ := h.ctxMBor y x hy; exact hx hl
 
 theorem CtxOK.lt {N Γ R} (h : CtxOK N Γ R) {x : Var} {p} (hx : R x = some p) : x < N := by
   apply Classical.byContradiction; intro hn
@@ -39,8 +39,19 @@ theorem CtxOK.upd_none {N Γ R} (h : CtxOK N Γ R) {x : Var} (hnb : NoBor Γ x) 
     · simp [e] at hy
     · rw [upd_other _ _ e] at hy ⊢
       obtain ⟨a, h1, h2, h3⟩ := h.ctxBor y l hy
-      have hl : l ≠ x := fun e' => hnb y (e' ▸ hy)
+      have hl : l ≠ x := fun e' => (hnb y).1 (e' ▸ hy)
       exact ⟨a, h1, by rw [upd_other _ _ hl]; exact h2, by rw [upd_other _ _ hl]; exact h3⟩
+  ctxMBor y l hy := by
+    by_cases e : y = x
+    · simp [e] at hy
+    · rw [upd_other _ _ e] at hy ⊢
+      obtain ⟨a, h1, h2, h3, hex⟩ := h.ctxMBor y l hy
+      have hl : l ≠ x := fun e' => (hnb y).2 (e' ▸ hy)
+      refine ⟨a, h1, by rw [upd_other _ _ hl]; exact h2, by rw [upd_other _ _ hl]; exact h3, ?_⟩
+      intro z hz
+      by_cases ez : z = x
+      · subst ez; simp
+      · rw [upd_other _ _ ez]; exact hex z hz
   ctxMay y hy := by
     by_cases e : y = x
     · simp [e] at hy
@@ -64,15 +75,26 @@ theorem CtxOK.upd_own {N Γ R} (h : CtxOK N Γ R) {x : Var} (hx : x < N) (hnb : 
     · simp [e] at hy
     · rw [upd_other _ _ e] at hy ⊢
       obtain ⟨a', h1, h2, h3⟩ := h.ctxBor y l hy
-      have hl : l ≠ x := fun e' => hnb y (e' ▸ hy)
+      have hl : l ≠ x := fun e' => (hnb y).1 (e' ▸ hy)
       exact ⟨a', h1, by rw [upd_other _ _ hl]; exact h2, by rw [upd_other _ _ hl]; exact h3⟩
+  ctxMBor y l hy := by
+    by_cases e : y = x
+    · simp [e] at hy
+    · rw [upd_other _ _ e] at hy ⊢
+      obtain ⟨a', h1, h2, h3, hex⟩ := h.ctxMBor y l hy
+      have hl : l ≠ x := fun e' => (hnb y).2 (e' ▸ hy)
+      refine ⟨a', h1, by rw [upd_other _ _ hl]; exact h2, by rw [upd_other _ _ hl]; exact h3, ?_⟩
+      intro z hz
+      by_cases ez : z = x
+      · subst ez; simp
+      · rw [upd_other _ _ ez]; exact hex z hz
   ctxMay y hy := by
     by_cases e : y = x
     · simp [e] at hy
     · rw [upd_other _ _ e] at hy ⊢; exact h.ctxMay y hy
 
 theorem CtxOK.upd_bor {N Γ R} (h : CtxOK N Γ R) {x l : Var} (hx : x < N) (hnb : NoBor Γ x)
-    (hlx : l ≠ x) {a : Addr} (hl : Γ l = some .own) (hla : R l = some (a, true)) :
+    (hnm : NoMutBor Γ l) (hlx : l ≠ x) {a : Addr} (hl : Γ l = some .own) (hla : R l = some (a, true)) :
     CtxOK N (upd Γ x (some (.bor l))) (upd R x (some (a, false))) where
   bnd y hy := by
     have e : y ≠ x := by omega
@@ -92,8 +114,61 @@ theorem CtxOK.upd_bor {N Γ R} (h : CtxOK N Γ R) {x l : Var} (hx : x < N) (hnb 
       exact ⟨a, by simp, by rw [upd_other _ _ hlx]; exact hl, by rw [upd_other _ _ hlx]; exact hla⟩
     · rw [upd_other _ _ e] at hy ⊢
       obtain ⟨a', h1, h2, h3⟩ := h.ctxBor y l' hy
-      have hl' : l' ≠ x := fun e' => hnb y (e' ▸ hy)
+      have hl' : l' ≠ x := fun e' => (hnb y).1 (e' ▸ hy)
       exact ⟨a', h1, by rw [upd_other _ _ hl']; exact h2, by rw [upd_other _ _ hl']; exact h3⟩
+  ctxMBor y l' hy := by
+    by_cases e : y = x
+    · simp [e] at hy
+    · rw [upd_other _ _ e] at hy ⊢
+      obtain ⟨a', h1, h2, h3, hex⟩ := h.ctxMBor y l' hy
+      have hl' : l' ≠ x := fun e' => (hnb y).2 (e' ▸ hy)
+      refine ⟨a', h1, by rw [upd_other _ _ hl']; exact h2, by rw [upd_other _ _ hl']; exact h3, ?_⟩
+      intro z hz
+      by_cases ez : z = x
+      · subst ez; simp
+        intro heq; subst heq; exact hnm y hy
+      · rw [upd_other _ _ ez]; exact hex z hz
+  ctxMay y hy := by
+    by_cases e : y = x
+    · simp [e] at hy
+    · rw [upd_other _ _ e] at hy ⊢; exact h.ctxMay y hy
+
+theorem CtxOK.upd_mbor {N Γ R} (h : CtxOK N Γ R) {x l : Var} (hx : x < N) (hnb : NoBor Γ x)
+    (hnbl : NoBor Γ l) (hlx : l ≠ x) {a : Addr} (hl : Γ l = some .own) (hla : R l = some (a, true)) :
+    CtxOK N (upd Γ x (some (.mbor l))) (upd R x (some (a, false))) where
+  bnd y hy := by
+    have e : y ≠ x := by omega
+    rw [upd_other _ _ e]; exact h.bnd y hy
+  ctxNone y hy := by
+    by_cases e : y = x
+    · simp [e] at hy
+    · rw [upd_other _ _ e] at hy ⊢; exact h.ctxNone y hy
+  ctxOwn y hy := by
+    by_cases e : y = x
+    · simp [e] at hy
+    · rw [upd_other _ _ e] at hy ⊢; exact h.ctxOwn y hy
+  ctxBor y l' hy := by
+    by_cases e : y = x
+    · simp [e] at hy
+    · rw [upd_other _ _ e] at hy ⊢
+      obtain ⟨a', h1, h2, h3⟩ := h.ctxBor y l' hy
+      have hl' : l' ≠ x := fun e' => (hnb y).1 (e' ▸ hy)
+      exact ⟨a', h1, by rw [upd_other _ _ hl']; exact h2, by rw [upd_other _ _ hl']; exact h3⟩
+  ctxMBor y l' hy := by
+    by_cases e : y = x
+    · subst e
+      simp at hy; subst hy
+      refine ⟨a, by simp, by rw [upd_other _ _ hlx]; exact hl, by rw [upd_other _ _ hlx]; exact hla, ?_⟩
+      intro z hz; rw [upd_other _ _ hz]; exact hnbl z
+    · rw [upd_other _ _ e] at hy ⊢
+      obtain ⟨a', h1, h2, h3, hex⟩ := h.ctxMBor y l' hy
+      have hl' : l' ≠ x := fun e' => (hnb y).2 (e' ▸ hy)
+      refine ⟨a', h1, by rw [upd_other _ _ hl']; exact h2, by rw [upd_other _ _ hl']; exact h3, ?_⟩
+      intro z hz
+      by_cases ez : z = x
+      · subst ez; simp
+        intro heq; subst heq; exact (hnbl y).2 hy
+      · rw [upd_other _ _ ez]; exact hex z hz
   ctxMay y hy := by
     by_cases e : y = x
     · simp [e] at hy
@@ -127,7 +202,19 @@ theorem CtxOK.sub {N Γ Γ2 R} (h : CtxOK N Γ R) (hs : Sub Γ Γ2) (hm : MayOK 
       refine ⟨a, h1, ?_, h3⟩
       rcases hs l with e' | ⟨e', _⟩
       · rw [← e']; exact h2
-      · exact absurd hb ((hm l e').2 b)
+      · exact absurd hb ((hm l e').2 b).1
+    · rw [hb] at e; cases e
+  ctxMBor b l hb := by
+    rcases hs b with e | ⟨e, _⟩
+    · obtain ⟨a, h1, h2, h3, hex⟩ := h.ctxMBor b l (e.trans hb)
+      refine ⟨a, h1, ?_, h3, ?_⟩
+      · rcases hs l with e' | ⟨e', _⟩
+        · rw [← e']; exact h2
+        · exact absurd hb ((hm l e').2 b).2
+      · intro z hz
+        rcases hs z with ez | ⟨ez, _⟩
+        · rw [← ez]; exact hex z hz
+        · rw [ez]; simp
     · rw [hb] at e; cases e
   ctxMay x hx := by
     rcases hs x with e | ⟨_, e | e⟩
@@ -179,6 +266,10 @@ theorem Inv.live_slot {N Γ s} (h : Inv N Γ s) {x : Var} {a : Addr} {β : Bool}
         rw [ha'] at hx; cases hx
       | bor l =>
         obtain ⟨a', h1, _, h3⟩ := h.ctx.ctxBor x l hg
+        rw [h1] at hx; cases hx
+        exact h.live_owner h3
+      | mbor l =>
+        obtain ⟨a', h1, _, h3, _⟩ := h.ctx.ctxMBor x l hg
         rw [h1] at hx; cases hx
         exact h.live_owner h3
       | par =>
@@ -348,11 +439,15 @@ theorem Inv.slot {N Γ s} (h : Inv N Γ s) {x : Var} (hx : Usable Γ x) :
       obtain ⟨a, h1, _, h3⟩ := h.ctx.ctxBor x l hg
       obtain ⟨c, hc⟩ := h.live_owner h3
       exact ⟨a, false, c, h1, hc⟩
+    | mbor l =>
+      obtain ⟨a, h1, _, h3, _⟩ := h.ctx.ctxMBor x l hg
+      obtain ⟨c, hc⟩ := h.live_owner h3
+      exact ⟨a, false, c, h1, hc⟩
     | par =>
       obtain ⟨a, h1, h2⟩ := h.par x hg
       obtain ⟨c, hc⟩ := h.live_stk h2
       exact ⟨a, false, c, h1, hc⟩
-    | may => exact absurd hg hx.2
+    | may => exact absurd hg hx.2.1
 
 theorem Inv.sub {N Γ Γ2 s} (h : Inv N Γ s) (hs : Sub Γ Γ2) (hm : MayOK N Γ2) : Inv N Γ2 s :=
   ⟨h.ctx.sub hs hm, h.par.sub hs, h.heapBnd, h.rcPos, h.rcEq, h.mark⟩
@@ -419,7 +514,7 @@ theorem clr_noBorrows {Γ : Ctx} (h : ∀ y l, Γ y ≠ some (.bor l)) :
     · exact h y l
 
 /-- The context and the frame after clearing `ds` (no live local borrow) agree. -/
-theorem CtxOK.clr {N Γ R} (h : CtxOK N Γ R) (hnb : ∀ y l, Γ y ≠ some (.bor l)) :
+theorem CtxOK.clr {N Γ R} (h : CtxOK N Γ R) (hnb : NoLocalBor Γ) :
     ∀ ds : List Var, CtxOK N (_root_.Tauraro.clr Γ ds) (clrR R ds) := by
   intro ds
   induction ds generalizing Γ R with

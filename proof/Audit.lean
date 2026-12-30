@@ -38,6 +38,10 @@ open Tauraro
 #print axioms setProg_validated
 #print axioms setProg_no_memory_error
 #print axioms setProg_elision_sound
+#print axioms core_mut_exclusive
+#print axioms mborProg_validated
+#print axioms mborProg_no_memory_error
+#print axioms mborProg_elision_sound
 #print axioms lowerFin_no_raw_raise_or_qm
 #print axioms lowerExcept_no_raw_raise_or_qm
 #print axioms lowerFin_wt

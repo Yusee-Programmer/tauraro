@@ -251,6 +251,19 @@ theorem exec_sf {F N} (hF : SFtab F) {s : St} {i : Stmt} {k : List Stmt} (hi : s
     split <;> try trivial
     split <;> try trivial
     exact ⟨hk, hs, h.upd_some ⟨rfl, rfl, rfl, rfl⟩⟩
+  | mborrow b x =>
+    simp only [exec]
+    split <;> try trivial
+    split <;> first | exact ⟨hk, hs, h⟩ | trivial
+  | mwrite b n =>
+    simp only [exec]
+    split <;> try trivial
+    split <;> try trivial
+    rename_i c hc
+    exact ⟨hk, hs, h.upd_some (h _ c hc)⟩
+  | endmb b =>
+    simp only [exec]
+    split <;> first | exact ⟨hk, hs, h⟩ | trivial
   | dropf x =>
     simp only [exec]
     split <;> try trivial

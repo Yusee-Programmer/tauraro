@@ -23,6 +23,9 @@ mutual
 def arcS : Stmt → Stmt
   | .borrow b x => .dup b x
   | .endb b => .drop b
+  | .mborrow b x => .dup b x
+  | .mwrite b n => .write b n
+  | .endmb b => .drop b
   | .ite x s1 s2 => .ite x (arcL s1) (arcL s2)
   | .loop x body => .loop x (arcL body)
   | .lend x body => .lend x (arcL body)
@@ -181,6 +184,11 @@ theorem exc_zero {F N Γf Γ} {s : St} {a : Addr} (hctx : CtxOK N Γ s.R)
       | own => obtain ⟨a', ha'⟩ := hctx.ctxOwn b hg; rw [ha'] at hb; cases hb
       | bor l =>
         obtain ⟨a', h1, _, h3⟩ := hctx.ctxBor b l hg
+        rw [h1] at hb; cases hb
+        have := owners_pos (hctx.lt h3) h3
+        omega
+      | mbor l =>
+        obtain ⟨a', h1, _, h3, _⟩ := hctx.ctxMBor b l hg
         rw [h1] at hb; cases hb
         have := owners_pos (hctx.lt h3) h3
         omega
@@ -511,7 +519,7 @@ theorem sim_exec {F N Γf L Γ Γb Γe s s' i k tl} (hF : FnsOK F N) (hk : WTL F
       obtain ⟨t', hrel', hSt⟩ := drop_sim hI hfr hp hS hRx hnb hrel
       simp only [exec, arcS, hRx, lookR hRx, hrel, hrel'] at hgood ⊢
       exact ⟨hgood, rfl, hSt⟩
-  | @borrow _ _ _ b x _ hb hΓb hΓx hk =>
+  | @borrow _ _ _ b x _ hb hΓb hΓx _ hk =>
     obtain ⟨a, hRx⟩ := hI.ctx.ctxOwn x hΓx
     obtain ⟨c, hc⟩ := hI.live_owner hRx
     have hRb := hI.ctx.ctxNone b hΓb
@@ -1004,6 +1012,66 @@ theorem sim_exec {F N Γf L Γ Γb Γe s s' i k tl} (hF : FnsOK F N) (hk : WTL F
       by_cases e : a = s.next
       · subst e; simp [h0]
       · rw [upd_other _ _ e, upd_other _ _ e]; exact hS.H a
+
+  | @mborrow _ _ _ b x _ hb hΓb hΓx _ hk =>
+    obtain ⟨a, hRx⟩ := hI.ctx.ctxOwn x hΓx
+    obtain ⟨c, hc⟩ := hI.live_owner hRx
+    have hRb := hI.ctx.ctxNone b hΓb
+    have hbu := bors_upd hb s.R (some (a, false))
+    simp only [exec, arcS, hRx, hc, lookR hRx, lookH hc] at hgood ⊢
+    refine ⟨hgood, rfl, SimSt.of_exc (fun a' => exc N s a' + if a' = a then 1 else 0) ?_
+      hS.next hS.out hS.pend (R_upd_sim hS.R b (some (a, false))) hS.stk ?_⟩
+    · intro a'
+      have h2 := hbu a'
+      rw [hRb] at h2
+      show bors N (upd s.R b (some (a, false))) a' + stkBors N s.stk a' + s.pend.count (a', false) =
+        exc N s a' + _
+      unfold exc
+      by_cases e : a' = a
+      · subst e; simp at h2 ⊢; omega
+      · simp [Ne.symm e, e] at h2 ⊢; omega
+    · intro a'
+      show upd s'.H a _ a' = _
+      by_cases e : a' = a
+      · subst e; simp [hc]; omega
+      · rw [upd_other _ _ e, hS.H a']; simp [e]
+  | @mwrite _ _ _ b l n _ hΓb hk =>
+    obtain ⟨a, hRb, _, hRl, _⟩ := hI.ctx.ctxMBor b l hΓb
+    obtain ⟨c, hc⟩ := hI.live_owner hRl
+    simp only [exec, arcS, hRb, hc, lookR hRb, lookH hc] at hgood ⊢
+    refine ⟨hgood, rfl, SimSt.of_exc (exc N s) (fun _ => rfl) hS.next hS.out hS.pend hS.R hS.stk ?_⟩
+    exact H_upd_simE hS.H (fun _ => rfl) a { c with val := n }
+  | @endmb _ _ _ b l _ hΓb hk =>
+    obtain ⟨a, hRb, hΓl, hRl, _⟩ := hI.ctx.ctxMBor b l hΓb
+    have hbN := hI.ctx.lt hRb
+    obtain ⟨c, hc⟩ := hI.live_owner hRl
+    have hbpos := bors_pos hbN hRb
+    have hcpos := hI.rcPos a c hc
+    have hbu := bors_upd hbN s.R none
+    simp only [exec, arcS, hRb, lookR hRb] at hgood ⊢
+    have hc' : s'.H a = some { c with rc := c.rc + exc N s a } := lookH hc
+    have hexc : 1 ≤ exc N s a := by unfold exc; omega
+    have : release { s' with R := upd s'.R b none } a =
+        some { s' with R := upd s'.R b none,
+                       H := upd s'.H a (some { c with rc := c.rc + exc N s a - 1 }) } := by
+      unfold release; simp only [hc']; rw [if_neg (by first | omega | (simp; omega))]
+    simp only [this]
+    refine ⟨hgood, rfl, SimSt.of_exc (fun a' => exc N s a' - if a' = a then 1 else 0) ?_
+      hS.next hS.out hS.pend (R_upd_sim hS.R b none) hS.stk ?_⟩
+    · intro a'
+      have h2 := hbu a'
+      rw [hRb] at h2
+      show bors N (upd s.R b none) a' + stkBors N s.stk a' + s.pend.count (a', false) =
+        exc N s a' - _
+      unfold exc
+      by_cases e : a' = a
+      · subst e; simp at h2 ⊢; omega
+      · simp [Ne.symm e, e] at h2 ⊢ <;> omega
+    · intro a'
+      show upd s'.H a _ a' = _
+      by_cases e : a' = a
+      · subst e; simp [hc] <;> omega
+      · rw [upd_other _ _ e, hS.H a']; simp [e]
 
 theorem sim_step {F N Γf c c'} (hF : FnsOK F N) (h : Rel F N Γf c c') :
     Rel F N Γf (step F N c) (step (arcF F) N c') := by

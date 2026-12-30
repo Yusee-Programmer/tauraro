@@ -21,14 +21,11 @@
 > translation produce the same observable trace). Verified lowering of `try`/`except`/`finally` (including handler local
 > cleanup, re-raise, and `with` resource scopes) is mechanized in
 > `proof/Tauraro/TryFinally.lean` (inheriting INV-1, refcount invariance, and
-> THM-ELISION); standalone exclusive `mut ref` borrows and lexical regions/outlives are
-> mechanized in `proof/Tauraro/MutRef.lean`; standalone multi-threaded
+> THM-ELISION); single-level exclusive `mut ref` borrows (`mborrow`/`mwrite`/`endmb`, Aliasing XOR Mutability `core_mut_exclusive`, and THM-ELISION) are folded directly into `Core.lean`, while multi-level reborrowing chains and explicit lexical region `Outlives` remain in `proof/Tauraro/MutRef.lean`; standalone multi-threaded
 > `Send`/`Shareable`, `Mutex`, `Chan`, detached `spawn`, structured-concurrency scoped task groups (`scopeOpen`/`scopeSpawnBor`/`scopeSpawnMut`/`scopeJoin`), and THM-4 data-race freedom are
 > mechanized in `proof/Tauraro/Threads.lean`; and decidable core + live Perceus OC-MIR
 > translation validators (`§8 A1`) are mechanized in `proof/Tauraro/Validate.lean` and
-> `proof/Tauraro/MirValidate.lean`. Closures with refcounted environment cells and `bor`/`cpy`/`mov` capture modes are mechanized in `proof/Tauraro/Closures.lean` (`clo_no_memory_error`, `clo_rc_invariant`, `clo_elision_sound`). Folding standalone `MutRef.lean`/`Threads.lean` results into the core calculus and verifying
-> the emitted C/LLVM text itself are **not** mechanized; the rest of this page remains a
-> paper argument.
+> `proof/Tauraro/MirValidate.lean`. Closures with refcounted environment cells and `bor`/`cpy`/`mov` capture modes are mechanized in `proof/Tauraro/Closures.lean` (`clo_no_memory_error`, `clo_rc_invariant`, `clo_elision_sound`). What remains **unmechanized** in G-50: verifying the emitted C/LLVM text and runtime C helpers themselves (compiler-to-binary gap; `MirValidate.lean` validates Perceus OC-MIR IR only); atomic refcounts (`Arc` / cross-thread `dup`/`drop`, since `Threads.lean` stays standalone for nondeterministic interleavings while `Core.lean` is deterministic single-threaded); unifying closures (`Closures.lean`) and multi-level region-indexed reborrowing (`MutRef.lean`) into one combined calculus; user-defined `__del__` destructors, `Weak` references, multi-field structs / enum & tuple payloads, allocator reuse, `unsafe`/`Pointer`/FFI, static `[S-2]` cycle-checker soundness, and liveness (termination / deadlock / OOM). The rest of this page remains a paper argument.
 > The model is a *faithful abstraction* of the compiler, not the compiler: where the
 > implementation is weaker, the divergence is listed in §8 and in
 > [Known Soundness Gaps](10_known_soundness_gaps.md) (G-50). An executable model of

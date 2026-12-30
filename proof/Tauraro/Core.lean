@@ -105,6 +105,9 @@ inductive Stmt where
   | sadd   (x y : Var)                  -- x.add(move y) (drops y if duplicate key tag)
   | sdel   (x k : Var)                  -- x.discard(k) (drops matching element if present)
   | shas   (y x k : Var)                -- y := (k in x) (fresh cell with val 1/0)
+  | mborrow (b x : Var)                 -- b := &mut x (exclusive mutable borrow: no count)
+  | mwrite  (b : Var) (n : Nat)         -- *b := n (write through active mutable borrow)
+  | endmb   (b : Var)                   -- end of b's exclusive mutable borrow region
 
 /-- Loop-end markers (`lend`) in a continuation. -/
 def Stmt.isLend : Stmt → Bool
@@ -519,6 +522,24 @@ def exec (F : FnTab) (N : Nat) (s : St) : Stmt → List Stmt → Conf
                         next := s.next + 1 } k
         | _, _ => .err
       | _, _ => .err
+  | .mborrow b x, k =>
+      match s.R x with
+      | some (a, true) =>
+        match s.H a with
+        | some _ => .run { s with R := upd s.R b (some (a, false)) } k
+        | none => .err
+      | _ => .err
+  | .mwrite b n, k =>
+      match s.R b with
+      | some (a, _) =>
+        match s.H a with
+        | some c => .run { s with H := upd s.H a (some { c with val := n }) } k
+        | none => .err
+      | none => .err
+  | .endmb b, k =>
+      match s.R b with
+      | some (_, false) => .run { s with R := upd s.R b none } k
+      | _ => .err
 
 /-- One machine step. Pending releases run before the next statement. Falling
     off the end of a function body (no `ret`) is malformed. -/
@@ -552,7 +573,8 @@ def Conf.init (P : List Stmt) : Conf := .run St.init P
 
 inductive Ty where
   | own              -- holds a count
-  | bor (l : Var)    -- elided local borrow whose region is bounded by lender `l`
+  | bor  (l : Var)   -- elided shared local borrow whose region is bounded by lender `l`
+  | mbor (l : Var)   -- elided exclusive mutable borrow of lender `l` (suspends `l`)
   | par              -- borrowed parameter (lender lives in a caller frame)
   | may              -- maybe moved: holds a count iff its drop flag is `live`
   deriving DecidableEq
@@ -565,11 +587,17 @@ def Ctx.empty : Ctx := fun _ => none
     in `ret`; `nil` at this context is impossible since it violates `CtxOK.bnd`). -/
 def Ctx.dead : Ctx := fun _ => some .own
 
-/-- `x` is not currently lent out. -/
-def NoBor (Γ : Ctx) (x : Var) : Prop := ∀ y, Γ y ≠ some (.bor x)
+/-- `x` is not currently exclusively mutably borrowed. -/
+def NoMutBor (Γ : Ctx) (x : Var) : Prop := ∀ y, Γ y ≠ some (.mbor x)
 
-/-- `x` can be read (it holds a definite reference). -/
-def Usable (Γ : Ctx) (x : Var) : Prop := Γ x ≠ none ∧ Γ x ≠ some .may
+/-- `x` is not currently lent out (neither shared nor mutably borrowed). -/
+def NoBor (Γ : Ctx) (x : Var) : Prop := ∀ y, Γ y ≠ some (.bor x) ∧ Γ y ≠ some (.mbor x)
+
+/-- No local borrow (shared or mutable) is live anywhere in `Γ`. -/
+def NoLocalBor (Γ : Ctx) : Prop := ∀ y l, Γ y ≠ some (.bor l) ∧ Γ y ≠ some (.mbor l)
+
+/-- `x` can be read (it holds a definite reference and is not suspended by an active `mbor`). -/
+def Usable (Γ : Ctx) (x : Var) : Prop := Γ x ≠ none ∧ Γ x ≠ some .may ∧ NoMutBor Γ x
 
 /-- Context weakening at a join: a definitely-moved or definitely-live local
     may become maybe-moved (its release becomes conditional on its flag). -/
@@ -607,7 +635,7 @@ def ArgsOK : Ctx → List ((Var × Mode) × Var) → Prop
   | _, [] => True
   | Γ, ((_, m), x) :: rest =>
       Usable Γ x ∧ (m = .mov → Γ x = some .own ∧ NoBor Γ x) ∧ x ∉ movArgs rest ∧
-      (∀ l, Γ x = some (.bor l) → l ∉ movArgs rest) ∧
+      (∀ l, (Γ x = some (.bor l) ∨ Γ x = some (.mbor l)) → l ∉ movArgs rest) ∧
       ArgsOK (if m = .mov then upd Γ x none else Γ) rest
 
 /-- Clear a list of locals (the context after their flag-guarded releases). -/
@@ -630,7 +658,7 @@ inductive WTL (F : FnTab) (N : Nat) : List Ctx → Ctx → List Stmt → Ctx →
       WTL F N L (upd (upd Γ x none) y (some .own)) k Γ' → WTL F N L Γ (.mov y x :: k) Γ'
   | drop {L Γ Γ' x k} : Γ x = some .own → NoBor Γ x →
       WTL F N L (upd Γ x none) k Γ' → WTL F N L Γ (.drop x :: k) Γ'
-  | borrow {L Γ Γ' b x k} : b < N → Γ b = none → Γ x = some .own →
+  | borrow {L Γ Γ' b x k} : b < N → Γ b = none → Γ x = some .own → NoMutBor Γ x →
       WTL F N L (upd Γ b (some (.bor x))) k Γ' → WTL F N L Γ (.borrow b x :: k) Γ'
   | endb {L Γ Γ' b l k} : Γ b = some (.bor l) →
       WTL F N L (upd Γ b none) k Γ' → WTL F N L Γ (.endb b :: k) Γ'
@@ -656,23 +684,23 @@ inductive WTL (F : FnTab) (N : Nat) : List Ctx → Ctx → List Stmt → Ctx →
       dst < N → afterArgs Γ (fd.params.zip args) dst = none →
       WTL F N L (upd (afterArgs Γ (fd.params.zip args)) dst (some .own)) k Γ' →
       WTL F N L Γ (.call dst f args :: k) Γ'
-  | ret {L Γ Γ' x k} : Γ x = some .own → (∀ y l, Γ y ≠ some (.bor l)) → noLend k = true →
+  | ret {L Γ Γ' x k} : Γ x = some .own → NoLocalBor Γ → noLend k = true →
       WTL F N L Γ (.ret x :: k) Γ'
   /-- `break ds`: no live local borrow; the released locals are not borrowed
       parameters; after releasing `ds`, the context weakens to the loop's
       invariant `Γi` (so every owning local that is dead after the loop is in
       `ds`). The rest of the loop body is dead code. -/
-  | brk {L Γi Γ Γ' ds k} : (∀ y l, Γ y ≠ some (.bor l)) → (∀ d ∈ ds, Γ d ≠ some .par) →
+  | brk {L Γi Γ Γ' ds k} : NoLocalBor Γ → (∀ d ∈ ds, Γ d ≠ some .par) →
       Sub (clr Γ ds) Γi → noLend k = true → WTL F N (Γi :: L) Γ (.brk ds :: k) Γ'
-  | cont {L Γi Γ Γ' ds k} : (∀ y l, Γ y ≠ some (.bor l)) → (∀ d ∈ ds, Γ d ≠ some .par) →
+  | cont {L Γi Γ Γ' ds k} : NoLocalBor Γ → (∀ d ∈ ds, Γ d ≠ some .par) →
       Sub (clr Γ ds) Γi → noLend k = true → WTL F N (Γi :: L) Γ (.cont ds :: k) Γ'
   /-- `raise e x`: the payload `x` is owned and not lent (it is moved into the
       fresh error cell `e`); as for `ret`, no local borrow is live. -/
   | raise {L Γ Γ' e x k} : e < N → Γ e = none → Γ x = some .own →
-      (∀ y l, Γ y ≠ some (.bor l)) → noLend k = true → WTL F N L Γ (.raise e x :: k) Γ'
+      NoLocalBor Γ → noLend k = true → WTL F N L Γ (.raise e x :: k) Γ'
   /-- `r?`: `r` is owned (it is returned on the error path) and no local borrow
       is live (the error path is a `ret`); on the Ok path nothing changes. -/
-  | qm {L Γ Γ' r k} : Γ r = some .own → (∀ y l, Γ y ≠ some (.bor l)) →
+  | qm {L Γ Γ' r k} : Γ r = some .own → NoLocalBor Γ →
       WTL F N L Γ k Γ' → WTL F N L Γ (.qm r :: k) Γ'
   | lnew {L Γ Γ' x k} : x < N → Γ x = none →
       WTL F N L (upd Γ x (some .own)) k Γ' → WTL F N L Γ (.lnew x :: k) Γ'
@@ -703,6 +731,12 @@ inductive WTL (F : FnTab) (N : Nat) : List Ctx → Ctx → List Stmt → Ctx →
       WTL F N L Γ k Γ' → WTL F N L Γ (.sdel x kv :: k) Γ'
   | shas {L Γ Γ' y x kv k} : y < N → Γ y = none → Usable Γ x → Usable Γ kv →
       WTL F N L (upd Γ y (some .own)) k Γ' → WTL F N L Γ (.shas y x kv :: k) Γ'
+  | mborrow {L Γ Γ' b x k} : b < N → Γ b = none → Γ x = some .own → NoBor Γ x →
+      WTL F N L (upd Γ b (some (.mbor x))) k Γ' → WTL F N L Γ (.mborrow b x :: k) Γ'
+  | mwrite {L Γ Γ' b l n k} : Γ b = some (.mbor l) →
+      WTL F N L Γ k Γ' → WTL F N L Γ (.mwrite b n :: k) Γ'
+  | endmb {L Γ Γ' b l k} : Γ b = some (.mbor l) →
+      WTL F N L (upd Γ b none) k Γ' → WTL F N L Γ (.endmb b :: k) Γ'
 
 /-- Typing outside any loop (function bodies, the main program). -/
 abbrev WT (F : FnTab) (N : Nat) : Ctx → List Stmt → Ctx → Prop := WTL F N []
@@ -725,7 +759,7 @@ theorem WTL.append {F N L Γ Γ1 Γ'} {s k : List Stmt} (h1 : WTL F N L Γ s Γ1
   | dup a b c _ ih => exact .dup a b c (ih h2)
   | mov a b c d _ ih => exact .mov a b c d (ih h2)
   | drop a b _ ih => exact .drop a b (ih h2)
-  | borrow a b c _ ih => exact .borrow a b c (ih h2)
+  | borrow a b c d _ ih => exact .borrow a b c d (ih h2)
   | endb a _ ih => exact .endb a (ih h2)
   | print a _ ih => exact .print a (ih h2)
   | write a b _ ih => exact .write a b (ih h2)
@@ -754,6 +788,9 @@ theorem WTL.append {F N L Γ Γ1 Γ'} {s k : List Stmt} (h1 : WTL F N L Γ s Γ1
   | sadd a b c d e _ ih => exact .sadd a b c d e (ih h2)
   | sdel a b c _ ih => exact .sdel a b c (ih h2)
   | shas a b c d _ ih => exact .shas a b c d (ih h2)
+  | mborrow a b c d _ ih => exact .mborrow a b c d (ih h2)
+  | mwrite a _ ih => exact .mwrite a (ih h2)
+  | endmb a _ ih => exact .endmb a (ih h2)
 
 /-- A function is well-formed: distinct in-range parameters, and a body that
     is well-typed from the parameter context and returns on every path. -/
@@ -819,6 +856,9 @@ structure CtxOK (N : Nat) (Γ : Ctx) (R : Var → Option Slot) : Prop where
   ctxOwn  : ∀ x, Γ x = some .own → ∃ a, R x = some (a, true)
   ctxBor  : ∀ b l, Γ b = some (.bor l) →
               ∃ a, R b = some (a, false) ∧ Γ l = some .own ∧ R l = some (a, true)
+  ctxMBor : ∀ b l, Γ b = some (.mbor l) →
+              ∃ a, R b = some (a, false) ∧ Γ l = some .own ∧ R l = some (a, true) ∧
+              (∀ y, y ≠ b → Γ y ≠ some (.bor l) ∧ Γ y ≠ some (.mbor l))
   ctxMay  : ∀ x, Γ x = some .may → R x = none ∨ ∃ a, R x = some (a, true)
 
 /-- Borrowed parameters point at cells owned by a suspended caller frame. -/

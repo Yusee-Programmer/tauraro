@@ -126,7 +126,7 @@ theorem noRawExitS_no_raise_qm : ∀ (s : Stmt), noRawExitS s = true → hasRawR
     simp [hasRawRaiseQmS, noRawExit_no_raise_qm b h]
   | .alloc _ _, _ | .dup _ _, _ | .mov _ _, _ | .drop _, _ | .borrow _ _, _ |
     .endb _, _ | .print _, _ | .write _ _, _ | .store _ _, _ | .load _ _, _ |
-    .dropf _, _ | .nop, _ | .call _ _ _, _ | .lnew _, _ | .lpush _ _, _ | .lget _ _ _, _ | .lset _ _ _, _ | .lpop _ _, _ | .dnew _, _ | .dset _ _ _, _ | .dget _ _ _, _ | .ddel _ _ _, _ | .snew _, _ | .sadd _ _, _ | .sdel _ _, _ | .shas _ _ _, _ => rfl
+    .dropf _, _ | .nop, _ | .call _ _ _, _ | .lnew _, _ | .lpush _ _, _ | .lget _ _ _, _ | .lset _ _ _, _ | .lpop _ _, _ | .dnew _, _ | .dset _ _ _, _ | .dget _ _ _, _ | .ddel _ _ _, _ | .snew _, _ | .sadd _ _, _ | .sdel _ _, _ | .shas _ _ _, _ | .mborrow _ _, _ | .mwrite _ _, _ | .endmb _, _ => rfl
 
 theorem noRawExit_no_raise_qm : ∀ (s : List Stmt), noRawExit s = true → hasRawRaiseQm s = false
   | [], _ => rfl
@@ -155,7 +155,7 @@ theorem noLend_lowerFinS (d : Nat) (fin : List Stmt) (hfin : noLend fin = true) 
   | .lend _ _, h => by simp [Stmt.isLend] at h
   | .alloc _ _, _ | .dup _ _, _ | .mov _ _, _ | .drop _, _ | .borrow _ _, _ |
     .endb _, _ | .print _, _ | .write _ _, _ | .store _ _, _ | .load _ _, _ |
-    .dropf _, _ | .nop, _ | .call _ _ _, _ | .lnew _, _ | .lpush _ _, _ | .lget _ _ _, _ | .lset _ _ _, _ | .lpop _ _, _ | .dnew _, _ | .dset _ _ _, _ | .dget _ _ _, _ | .ddel _ _ _, _ | .snew _, _ | .sadd _ _, _ | .sdel _ _, _ | .shas _ _ _, _ => rfl
+    .dropf _, _ | .nop, _ | .call _ _ _, _ | .lnew _, _ | .lpush _ _, _ | .lget _ _ _, _ | .lset _ _ _, _ | .lpop _ _, _ | .dnew _, _ | .dset _ _ _, _ | .dget _ _ _, _ | .ddel _ _ _, _ | .snew _, _ | .sadd _ _, _ | .sdel _ _, _ | .shas _ _ _, _ | .mborrow _ _, _ | .mwrite _ _, _ | .endmb _, _ => rfl
 
 theorem noLend_lowerFin (d : Nat) (fin : List Stmt) (hfin : noLend fin = true) :
     ∀ {body : List Stmt}, noLend body = true → noLend (lowerFin d fin body) = true
@@ -182,7 +182,7 @@ theorem lowerFinS_no_raw_raise_or_qm (d : Nat) (fin : List Stmt) (hfin : noRawEx
     simp [lowerFinS, hasRawRaiseQm, hasRawRaiseQmS,
           lowerFin_no_raw_raise_or_qm (d + 1) fin hfin body]
   | .alloc _ _ | .dup _ _ | .mov _ _ | .drop _ | .borrow _ _ | .endb _ | .print _ |
-    .write _ _ | .store _ _ | .load _ _ | .dropf _ | .nop | .call _ _ _ | .lend _ _ | .lnew _ | .lpush _ _ | .lget _ _ _ | .lset _ _ _ | .lpop _ _ | .dnew _ | .dset _ _ _ | .dget _ _ _ | .ddel _ _ _ | .snew _ | .sadd _ _ | .sdel _ _ | .shas _ _ _ => rfl
+    .write _ _ | .store _ _ | .load _ _ | .dropf _ | .nop | .call _ _ _ | .lend _ _ | .lnew _ | .lpush _ _ | .lget _ _ _ | .lset _ _ _ | .lpop _ _ | .dnew _ | .dset _ _ _ | .dget _ _ _ | .ddel _ _ _ | .snew _ | .sadd _ _ | .sdel _ _ | .shas _ _ _ | .mborrow _ _ | .mwrite _ _ | .endmb _ => rfl
 
 /-- Every `raise` and `qm` is eliminated by `lowerFin` (rewritten to execute `fin`
     before returning). -/
@@ -210,7 +210,7 @@ theorem lowerExceptS_no_raw_raise_or_qm (errVar : Var) (cleanup handler : List S
           lowerExcept_no_raw_raise_or_qm errVar cleanup handler hc hh body]
   | .alloc _ _ | .dup _ _ | .mov _ _ | .drop _ | .borrow _ _ | .endb _ | .print _ |
     .write _ _ | .store _ _ | .load _ _ | .dropf _ | .nop | .call _ _ _ | .ret _ |
-    .brk _ | .cont _ | .lend _ _ | .lnew _ | .lpush _ _ | .lget _ _ _ | .lset _ _ _ | .lpop _ _ | .dnew _ | .dset _ _ _ | .dget _ _ _ | .ddel _ _ _ | .snew _ | .sadd _ _ | .sdel _ _ | .shas _ _ _ => rfl
+    .brk _ | .cont _ | .lend _ _ | .lnew _ | .lpush _ _ | .lget _ _ _ | .lset _ _ _ | .lpop _ _ | .dnew _ | .dset _ _ _ | .dget _ _ _ | .ddel _ _ _ | .snew _ | .sadd _ _ | .sdel _ _ | .shas _ _ _ | .mborrow _ _ | .mwrite _ _ | .endmb _ => rfl
 
 /-- `lowerExcept` eliminates all raw `raise` and `qm` nodes. -/
 theorem lowerExcept_no_raw_raise_or_qm (errVar : Var) (cleanup handler : List Stmt)
@@ -252,11 +252,11 @@ theorem lowerFin_inner_cont (d : Nat) (fin : List Stmt) (ds : List Var) (k : Lis
     context `Γ`. -/
 structure FinValid (F : FnTab) (N : Nat) (fin : List Stmt) : Prop where
   noLend : noLend fin = true
-  onRet  : ∀ L Γ x, Γ x = some .own → (∀ y l, Γ y ≠ some (.bor l)) →
-    ∃ Γ', WTL F N L Γ fin Γ' ∧ Γ' x = some .own ∧ (∀ y l, Γ' y ≠ some (.bor l))
-  onJump : ∀ L Γi Γ ds, (∀ y l, Γ y ≠ some (.bor l)) → (∀ v ∈ ds, Γ v ≠ some .par) →
+  onRet  : ∀ L Γ x, Γ x = some .own → NoLocalBor Γ →
+    ∃ Γ', WTL F N L Γ fin Γ' ∧ Γ' x = some .own ∧ NoLocalBor Γ'
+  onJump : ∀ L Γi Γ ds, NoLocalBor Γ → (∀ v ∈ ds, Γ v ≠ some .par) →
     Sub (clr Γ ds) Γi →
-    ∃ Γ', WTL F N (Γi :: L) Γ fin Γ' ∧ (∀ y l, Γ' y ≠ some (.bor l)) ∧
+    ∃ Γ', WTL F N (Γi :: L) Γ fin Γ' ∧ NoLocalBor Γ' ∧
       (∀ v ∈ ds, Γ' v ≠ some .par) ∧ Sub (clr Γ' ds) Γi
 
 theorem mayOK_upd_none {N : Nat} {Γ : Ctx} {x : Var} (h : MayOK N Γ) :
@@ -266,10 +266,10 @@ theorem mayOK_upd_none {N : Nat} {Γ : Ctx} {x : Var} (h : MayOK N Γ) :
   · subst e; simp [upd] at hy
   · simp [upd, e] at hy
     obtain ⟨hlt, hnb⟩ := h y hy
-    refine ⟨hlt, fun z hz => ?_⟩
+    refine ⟨hlt, fun z => ?_⟩
     by_cases ez : z = x
-    · subst ez; simp [upd] at hz
-    · simp [upd, ez] at hz; exact hnb z hz
+    · subst ez; simp [upd]
+    · simp [upd, ez]; exact hnb z
 
 theorem mayOK_upd_own {N : Nat} {Γ : Ctx} {x : Var} (h : MayOK N Γ) :
     MayOK N (upd Γ x (some .own)) := by
@@ -278,10 +278,10 @@ theorem mayOK_upd_own {N : Nat} {Γ : Ctx} {x : Var} (h : MayOK N Γ) :
   · subst e; simp [upd] at hy
   · simp [upd, e] at hy
     obtain ⟨hlt, hnb⟩ := h y hy
-    refine ⟨hlt, fun z hz => ?_⟩
+    refine ⟨hlt, fun z => ?_⟩
     by_cases ez : z = x
-    · subst ez; simp [upd] at hz
-    · simp [upd, ez] at hz; exact hnb z hz
+    · subst ez; simp [upd]
+    · simp [upd, ez]; exact hnb z
 
 theorem mayOK_upd_bor {N : Nat} {Γ : Ctx} {b x : Var} (h : MayOK N Γ) (hox : Γ x = some .own) :
     MayOK N (upd Γ b (some (.bor x))) := by
@@ -290,13 +290,22 @@ theorem mayOK_upd_bor {N : Nat} {Γ : Ctx} {b x : Var} (h : MayOK N Γ) (hox : �
   · subst e; simp [upd] at hy
   · simp [upd, e] at hy
     obtain ⟨hlt, hnb⟩ := h y hy
-    refine ⟨hlt, fun z hz => ?_⟩
+    refine ⟨hlt, fun z => ?_⟩
     by_cases ez : z = b
-    · subst ez
-      simp [upd] at hz
-      subst hz
-      rw [hox] at hy; cases hy
-    · simp [upd, ez] at hz; exact hnb z hz
+    · subst ez; simp [upd]; intro heq; subst heq; rw [hox] at hy; cases hy
+    · simp [upd, ez]; exact hnb z
+
+theorem mayOK_upd_mbor {N : Nat} {Γ : Ctx} {b x : Var} (h : MayOK N Γ) (hox : Γ x = some .own) :
+    MayOK N (upd Γ b (some (.mbor x))) := by
+  intro y hy
+  by_cases e : y = b
+  · subst e; simp [upd] at hy
+  · simp [upd, e] at hy
+    obtain ⟨hlt, hnb⟩ := h y hy
+    refine ⟨hlt, fun z => ?_⟩
+    by_cases ez : z = b
+    · subst ez; simp [upd]; intro heq; subst heq; rw [hox] at hy; cases hy
+    · simp [upd, ez]; exact hnb z
 
 theorem mayOK_afterArgs {N : Nat} {Γ : Ctx} (h : MayOK N Γ) :
     ∀ (as : List ((Var × Mode) × Var)), MayOK N (afterArgs Γ as)
@@ -318,7 +327,7 @@ theorem lowerFin_wt {F : FnTab} {N : Nat} {fin : List Stmt} (hfin : FinValid F N
   | dup hy hn hu _ ih => exact .dup hy hn hu (ih d (mayOK_upd_own hmay))
   | mov hy hn hox hnb _ ih => exact .mov hy hn hox hnb (ih d (mayOK_upd_own (mayOK_upd_none hmay)))
   | drop hox hnb _ ih => exact .drop hox hnb (ih d (mayOK_upd_none hmay))
-  | borrow hb hn hox _ ih => exact .borrow hb hn hox (ih d (mayOK_upd_bor hmay hox))
+  | borrow hb hn hox hnm _ ih => exact .borrow hb hn hox hnm (ih d (mayOK_upd_bor hmay hox))
   | endb hb _ ih => exact .endb hb (ih d (mayOK_upd_none hmay))
   | print hu _ ih => exact .print hu (ih d hmay)
   | write hox hnb _ ih => exact .write hox hnb (ih d hmay)
@@ -354,23 +363,20 @@ theorem lowerFin_wt {F : FnTab} {N : Nat} {fin : List Stmt} (hfin : FinValid F N
       exact .cont hnb hnp hs (noLend_lowerFin (d' + 1) fin hfin.noLend hnl)
   | @raise L Γ Γ' e x k he hne hox hnb hnl =>
     have hne_var : x ≠ e := fun h => by subst h; rw [hne] at hox; cases hox
-    have hnb1 : NoBor (upd Γ e (some .own)) x := fun y hy => by
-      simp only [upd] at hy; split at hy; cases hy; exact hnb y _ hy
+    have hnb1 : NoBor (upd Γ e (some .own)) x := fun y => by
+      unfold upd; by_cases ey : y = e <;> simp [ey]; exact hnb y x
     have hownx : upd Γ e (some .own) x = some .own := by
       rw [upd_other _ _ hne_var]; exact hox
     have hown_e : upd (upd Γ e (some .own)) x none e = some .own := by
       rw [upd_other _ _ (Ne.symm hne_var), upd_same]
-    have hnb_all : ∀ y l, upd (upd Γ e (some .own)) x none y ≠ some (.bor l) := by
-      intro y l hy
-      simp only [upd] at hy
-      split at hy
-      · cases hy
-      · split at hy
-        · cases hy
-        · exact hnb y l hy
+    have hnb_all : NoLocalBor (upd (upd Γ e (some .own)) x none) := by
+      intro y l; unfold upd
+      by_cases ex : y = x <;> simp [ex]
+      by_cases ee : y = e <;> simp [ee]
+      exact hnb y l
     obtain ⟨_, hw, hox1, hnb_end⟩ := hfin.onRet L _ e hown_e hnb_all
-    exact .alloc he hne (.store (by simp [upd]) (fun y hy => by
-        simp only [upd] at hy; split at hy; cases hy; exact hnb y _ hy)
+    exact .alloc he hne (.store (by simp [upd]) (fun y => by
+        unfold upd; by_cases ey : y = e <;> simp [ey]; exact hnb y e)
       hownx hnb1 (by
         simpa [lowerFin, lowerFinS, List.append_assoc] using
           WTL.append hw (.ret hox1 hnb_end (noLend_lowerFin d fin hfin.noLend hnl))))
@@ -388,9 +394,12 @@ theorem lowerFin_wt {F : FnTab} {N : Nat} {fin : List Stmt} (hfin : FinValid F N
   | sadd hox hnbx hoy hnby hxy _ ih => exact .sadd hox hnbx hoy hnby hxy (ih d (mayOK_upd_none hmay))
   | sdel hox hnbx huk _ ih => exact .sdel hox hnbx huk (ih d hmay)
   | shas hy hn hux huk _ ih => exact .shas hy hn hux huk (ih d (mayOK_upd_own hmay))
+  | mborrow hb hnb hox hnbx _ ih => exact .mborrow hb hnb hox hnbx (ih d (mayOK_upd_mbor hmay hox))
+  | mwrite hb _ ih => exact .mwrite hb (ih d hmay)
+  | endmb hb _ ih => exact .endmb hb (ih d (mayOK_upd_none hmay))
   | @qm L Γ Γ' r k hox hnb _ ih =>
     obtain ⟨_, hw, hox1, hnb1⟩ := hfin.onRet L Γ r hox hnb
-    exact .ite (by simp [Usable, hox]) (WTL.append hw (.ret hox1 hnb1 rfl)) .nil
+    exact .ite ⟨by simp [hox], by simp [hox], fun y hy => (hnb y r).2 hy⟩ (WTL.append hw (.ret hox1 hnb1 rfl)) .nil
       (Sub.refl _) (Sub.refl _) hmay (ih d hmay)
 
 /-- **Typing theorem for `try body finally fin`.** -/
@@ -521,7 +530,7 @@ theorem noLend_lowerExceptS (errVar : Var) (cleanup handler : List Stmt)
     simp [noLend, Stmt.isLend] at h
   | .alloc _ _, _ | .dup _ _, _ | .mov _ _, _ | .drop _, _ | .borrow _ _, _ | .endb _, _
   | .print _, _ | .write _ _, _ | .store _ _, _ | .load _ _, _ | .dropf _, _ | .nop, _
-  | .call _ _ _, _ | .ret _, _ | .brk _, _ | .cont _, _ | .lnew _, _ | .lpush _ _, _ | .lget _ _ _, _ | .lset _ _ _, _ | .lpop _ _, _ | .dnew _, _ | .dset _ _ _, _ | .dget _ _ _, _ | .ddel _ _ _, _ | .snew _, _ | .sadd _ _, _ | .sdel _ _, _ | .shas _ _ _, _ => rfl
+  | .call _ _ _, _ | .ret _, _ | .brk _, _ | .cont _, _ | .lnew _, _ | .lpush _ _, _ | .lget _ _ _, _ | .lset _ _ _, _ | .lpop _ _, _ | .dnew _, _ | .dset _ _ _, _ | .dget _ _ _, _ | .ddel _ _ _, _ | .snew _, _ | .sadd _ _, _ | .sdel _ _, _ | .shas _ _ _, _ | .mborrow _ _, _ | .mwrite _ _, _ | .endmb _, _ => rfl
 
 theorem noLend_lowerExcept (errVar : Var) (cleanup handler : List Stmt)
     (hc : noLend cleanup = true) (hh : noLend handler = true) :
@@ -546,13 +555,13 @@ structure ExceptValid (F : FnTab) (N : Nat) (errVar : Var)
   noLendCleanup : noLend cleanup = true
   noLendHandler : noLend handler = true
   onRaise : ∀ L Γ Γ' e x k_dead,
-    e < N → Γ e = none → Γ x = some .own → (∀ y l, Γ y ≠ some (.bor l)) →
+    e < N → Γ e = none → Γ x = some .own → NoLocalBor Γ →
     noLend k_dead = true →
     let Γ1 := upd (upd Γ e (some .own)) x none
     Γ1 errVar = none ∧
     WTL F N L (upd (upd Γ1 e none) errVar (some .own)) ((cleanup ++ handler) ++ k_dead) Γ'
   onQm : ∀ L Γ r,
-    Γ r = some .own → (∀ y l, Γ y ≠ some (.bor l)) →
+    Γ r = some .own → NoLocalBor Γ →
     Γ errVar = none ∧
     ∃ Γ1, WTL F N L (upd (upd Γ r none) errVar (some .own)) (cleanup ++ handler) Γ1 ∧ Sub Γ1 Γ
 
@@ -568,7 +577,7 @@ theorem lowerExcept_wt {F : FnTab} {N : Nat} {errVar : Var}
   | dup hy hn hu _ ih => exact .dup hy hn hu (ih (mayOK_upd_own hmay))
   | mov hy hn hox hnb _ ih => exact .mov hy hn hox hnb (ih (mayOK_upd_own (mayOK_upd_none hmay)))
   | drop hox hnb _ ih => exact .drop hox hnb (ih (mayOK_upd_none hmay))
-  | borrow hb hn hox _ ih => exact .borrow hb hn hox (ih (mayOK_upd_bor hmay hox))
+  | borrow hb hn hox hnm _ ih => exact .borrow hb hn hox hnm (ih (mayOK_upd_bor hmay hox))
   | endb hb _ ih => exact .endb hb (ih (mayOK_upd_none hmay))
   | print hu _ ih => exact .print hu (ih hmay)
   | write hox hnb _ ih => exact .write hox hnb (ih hmay)
@@ -590,24 +599,22 @@ theorem lowerExcept_wt {F : FnTab} {N : Nat} {errVar : Var}
     exact .cont hnb hnp hs (noLend_lowerExcept errVar cleanup handler hex.noLendCleanup hex.noLendHandler _ hnl)
   | @raise L Γ Γ' e x k he hne hox hnb hnl =>
     have hne_var : x ≠ e := fun h => by subst h; rw [hne] at hox; cases hox
-    have hnb1 : NoBor (upd Γ e (some .own)) x := fun y hy => by
-      simp only [upd] at hy; split at hy; cases hy; exact hnb y _ hy
+    have hnb1 : NoBor (upd Γ e (some .own)) x := fun y => by
+      unfold upd; by_cases ey : y = e <;> simp [ey]; exact hnb y x
     have hownx : upd Γ e (some .own) x = some .own := by
       rw [upd_other _ _ hne_var]; exact hox
     have hown_e : upd (upd Γ e (some .own)) x none e = some .own := by
       rw [upd_other _ _ (Ne.symm hne_var), upd_same]
-    have hnb_e : NoBor (upd (upd Γ e (some .own)) x none) e := fun y hy => by
-      simp only [upd] at hy
-      split at hy
-      · cases hy
-      · split at hy
-        · cases hy
-        · exact hnb y _ hy
+    have hnb_e : NoBor (upd (upd Γ e (some .own)) x none) e := fun y => by
+      unfold upd
+      by_cases ex : y = x <;> simp [ex]
+      by_cases ee : y = e <;> simp [ee]
+      exact hnb y e
     have hnl' : noLend (lowerExcept errVar cleanup handler k) = true :=
       noLend_lowerExcept errVar cleanup handler hex.noLendCleanup hex.noLendHandler k hnl
     obtain ⟨herrNone, hw⟩ := hex.onRaise L Γ Γ' e x _ he hne hox hnb hnl'
-    exact .alloc he hne (.store (by simp [upd]) (fun y hy => by
-        simp only [upd] at hy; split at hy; cases hy; exact hnb y _ hy)
+    exact .alloc he hne (.store (by simp [upd]) (fun y => by
+        unfold upd; by_cases ey : y = e <;> simp [ey]; exact hnb y e)
       hownx hnb1 (.mov hex.errLt herrNone hown_e hnb_e (by
         simpa [lowerExcept, lowerExceptS, List.append_assoc] using hw)))
   | lnew hx hn _ ih => exact .lnew hx hn (ih (mayOK_upd_own hmay))
@@ -624,10 +631,13 @@ theorem lowerExcept_wt {F : FnTab} {N : Nat} {errVar : Var}
   | sadd hox hnbx hoy hnby hxy _ ih => exact .sadd hox hnbx hoy hnby hxy (ih (mayOK_upd_none hmay))
   | sdel hox hnbx huk _ ih => exact .sdel hox hnbx huk (ih hmay)
   | shas hy hn hux huk _ ih => exact .shas hy hn hux huk (ih (mayOK_upd_own hmay))
+  | mborrow hb hnb hox hnbx _ ih => exact .mborrow hb hnb hox hnbx (ih (mayOK_upd_mbor hmay hox))
+  | mwrite hb _ ih => exact .mwrite hb (ih hmay)
+  | endmb hb _ ih => exact .endmb hb (ih (mayOK_upd_none hmay))
   | @qm L Γ Γ' r k hox hnb _ ih =>
     obtain ⟨herrNone, Γ1, hw, hsub⟩ := hex.onQm L Γ r hox hnb
-    have hnb_r : NoBor Γ r := fun y hy => hnb y r hy
-    exact .ite (by simp [Usable, hox])
+    have hnb_r : NoBor Γ r := fun y => hnb y r
+    exact .ite ⟨by simp [hox], by simp [hox], fun y hy => (hnb y r).2 hy⟩
       (.mov hex.errLt herrNone hox hnb_r hw)
       .nil hsub (Sub.refl _) hmay (ih hmay)
 
@@ -696,17 +706,17 @@ example : (match stepN (fun _ => none) 6 50 (Conf.init tfReraiseProg) with
 theorem tfExceptProg_wt : WT (fun _ => none) 6 Ctx.empty tfExceptProg Ctx.empty := by
   unfold tfExceptProg tryExceptFin tryFin lowerFin lowerFinS lowerExcept lowerExceptS
   refine .alloc (by omega) rfl (.alloc (by omega) (by decide) (.alloc (by omega) (by decide)
-    (.store (by decide) (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
-      (by decide) (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
+    (.store (by decide) (by intro y; constructor <;> (intro h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h)))
+      (by decide) (by intro y; constructor <;> (intro h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h)))
       (.mov (by omega) (by decide) (by decide)
-        (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
-        (.load (by omega) (by decide) (by simp [Usable, upd, Ctx.empty])
-          (.print (by simp [Usable, upd, Ctx.empty])
-            (.drop (by decide) (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
-              (.drop (by decide) (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
-                (.print (by simp [Usable, upd, Ctx.empty])
+        (by intro y; constructor <;> (intro h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h)))
+        (.load (by omega) (by decide) (by refine ⟨by decide, by decide, fun y h => ?_⟩; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
+          (.print (by refine ⟨by decide, by decide, fun y h => ?_⟩; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
+            (.drop (by decide) (by intro y; constructor <;> (intro h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h)))
+              (.drop (by decide) (by intro y; constructor <;> (intro h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h)))
+                (.print (by refine ⟨by decide, by decide, fun y h => ?_⟩; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
                   (.dropf (Or.inr (Or.inl (by decide)))
-                    (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
+                    (by intro y; constructor <;> (intro h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h)))
                     (by
                       have heq : upd (upd (upd (upd (upd (upd (upd (upd (upd (upd Ctx.empty 0 (some .own))
                         1 (some .own)) 2 (some .own)) 1 none) 2 none) 3 (some .own))
@@ -716,25 +726,36 @@ theorem tfExceptProg_wt : WT (fun _ => none) 6 Ctx.empty tfExceptProg Ctx.empty 
 
 /-- `tfReraiseProg` is well-typed in the core calculus (`WT`), proving INV-1, refcount
     invariance, and THM-ELISION for `try`/`except`/`finally` with cleanup and re-raise. -/
+private theorem nlb_empty : NoLocalBor Ctx.empty := fun _ _ => by simp [Ctx.empty]
+private theorem nlb_own {Γ : Ctx} {x : Var} (h : NoLocalBor Γ) : NoLocalBor (upd Γ x (some .own)) :=
+  fun y l => by unfold upd; by_cases e : y = x <;> simp [e]; exact h y l
+private theorem nlb_none {Γ : Ctx} {x : Var} (h : NoLocalBor Γ) : NoLocalBor (upd Γ x none) :=
+  fun y l => by unfold upd; by_cases e : y = x <;> simp [e]; exact h y l
+
 theorem tfReraiseProg_wt : WT (fun _ => none) 6 Ctx.empty tfReraiseProg Ctx.empty := by
   unfold tfReraiseProg tryExceptFin tryFin lowerFin lowerFinS lowerExcept lowerExceptS
+  have h0 : NoLocalBor Ctx.empty := nlb_empty
+  have h1 := nlb_own (x := 0) h0
+  have h2 := nlb_own (x := 5) h1
+  have h3 := nlb_own (x := 1) h2
+  have h4 := nlb_own (x := 2) h3
+  have h5 := nlb_none (x := 1) h4
+  have h6 := nlb_none (x := 2) h5
+  have h7 := nlb_own (x := 3) h6
+  have h8 := nlb_none (x := 5) h7
+  have h9 := nlb_own (x := 4) h8
+  have h10 := nlb_none (x := 3) h9
+  have h11 := nlb_none (x := 0) h10
   refine .alloc (by omega) rfl (.alloc (by omega) (by decide) (.alloc (by omega) (by decide)
     (.alloc (by omega) (by decide)
-      (.store (by decide) (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
-        (by decide) (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
-        (.mov (by omega) (by decide) (by decide)
-          (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
-          (.dropf (Or.inr (Or.inl (by decide)))
-            (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
-            (.print (by simp [Usable, upd, Ctx.empty])
+      (.store (by decide) (fun y => h4 y 2) (by decide) (fun y => h4 y 1)
+        (.mov (by omega) (by decide) (by decide) (fun y => h5 y 2)
+          (.dropf (Or.inr (Or.inl (by decide))) (fun y => h7 y 5)
+            (.print ⟨by decide, by decide, fun y => (h8 y 3).2⟩
               (.alloc (by omega) (by decide)
-                (.store (by decide) (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
-                  (by decide) (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
-                  (.print (by simp [Usable, upd, Ctx.empty])
-                    (.dropf (Or.inr (Or.inl (by decide)))
-                      (by intro y h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
-                      (.ret (by decide)
-                        (by intro y l h; simp only [upd, Ctx.empty] at h; repeat (split at h <;> try cases h))
-                        rfl))))))))))))
+                (.store (by decide) (fun y => h9 y 4) (by decide) (fun y => h9 y 3)
+                  (.print ⟨by decide, by decide, fun y => (h10 y 0).2⟩
+                    (.dropf (Or.inr (Or.inl (by decide))) (fun y => h10 y 0)
+                      (.ret (by decide) h11 rfl))))))))))))
 
 end Tauraro

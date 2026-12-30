@@ -45,9 +45,9 @@ example (F : FnTab) (N : Nat) (Γf : Ctx) : ¬ WT F N Ctx.empty uafProg Γf := b
   cases h with
   | alloc _ _ h =>
     cases h with
-    | borrow _ _ _ h =>
+    | borrow _ _ _ _ h =>
       cases h with
-      | drop _ hnb _ => exact hnb 1 (by simp [upd])
+      | drop _ hnb _ => exact (hnb 1).1 (by simp [upd])
 
 /-- Retain on a freed cell through a dangling borrow ("retain/release on a
     freed address" = the double-free class of 12_formal_core.md §1). -/
@@ -60,9 +60,9 @@ example (F : FnTab) (N : Nat) (Γf : Ctx) : ¬ WT F N Ctx.empty dfProg Γf := by
   cases h with
   | alloc _ _ h =>
     cases h with
-    | borrow _ _ _ h =>
+    | borrow _ _ _ _ h =>
       cases h with
-      | drop _ hnb _ => exact hnb 1 (by simp [upd])
+      | drop _ hnb _ => exact (hnb 1).1 (by simp [upd])
 
 /-- The ARC fallback of the rejected program is safe: the borrow becomes a
     retain, so the cell survives the lender's drop. -/
@@ -145,14 +145,14 @@ def exProg : List Stmt :=
 theorem pickFn_ok : FnOK exF 6 pickFn := by
   refine ⟨by decide, by decide, ?_⟩
   simp only [pickFn, paramCtx, paramCtxAux, modeTy]
-  refine .print (by simp [Usable, upd, Ctx.empty]) ?_
+  refine .print (by simp [Usable, NoMutBor, upd, Ctx.empty]; try ctxcases) ?_
   refine .alloc (by decide) (by simp [upd, Ctx.empty]) ?_
   refine .ite (Γj := upd (upd (upd Ctx.empty 0 (some .par)) 1 (some .own)) 2 (some .own))
-    (by simp [Usable, upd]) (.ret (by simp [upd]) (by ctxcases) rfl)
+    (by simp [Usable, NoMutBor, upd]; try ctxcases) (.ret (by simp [upd]) (by ctxcases) rfl)
     (.write (by simp [upd]) (by ctxcases) .nil) (Sub.refl _) (Sub.refl _)
     (by intro y hy; revert hy; revert y; ctxcases) ?_
   refine .loop (Γi := upd (upd (upd Ctx.empty 0 (some .par)) 1 (some .own)) 2 (some .own))
-    (Sub.refl _) (by intro y hy; revert hy; revert y; ctxcases) (by simp [Usable, upd])
+    (Sub.refl _) (by intro y hy; revert hy; revert y; ctxcases) (by simp [Usable, NoMutBor, upd]; try ctxcases)
     (.ret (by simp [upd]) (by ctxcases) rfl) (Sub.refl _) ?_
   refine .drop (by simp [upd]) (by ctxcases) ?_
   exact .ret (by simp [upd]) (by ctxcases) rfl
@@ -169,22 +169,22 @@ theorem exProg_wt : WT exF 6 Ctx.empty exProg Ctx.empty := by
   refine .alloc (by decide) rfl ?_
   refine .alloc (by decide) (by simp [upd, Ctx.empty]) ?_
   refine .call pickFn (by simp [exF]) rfl
-    (by simp [pickFn, ArgsOK, movArgs, Usable, upd]; ctxcases) (by decide)
+    (by simp [pickFn, ArgsOK, movArgs, Usable, NoMutBor, NoBor, upd, Ctx.empty]; repeat (first | constructor | ctxcases)) (by decide)
     (by simp [pickFn, afterArgs, upd, Ctx.empty]) ?_
   simp only [pickFn, List.zip, List.zipWith, afterArgs, if_neg (show Mode.bor ≠ Mode.mov by decide),
     if_pos rfl]
-  refine .print (by simp [Usable, upd]) ?_
+  refine .print (by simp [Usable, NoMutBor, upd]; try ctxcases) ?_
   refine .alloc (by decide) (by simp [upd, Ctx.empty]) ?_
   refine .call pickFn (by simp [exF]) rfl
-    (by simp [pickFn, ArgsOK, movArgs, Usable, upd]; ctxcases) (by decide)
+    (by simp [pickFn, ArgsOK, movArgs, Usable, NoMutBor, NoBor, upd, Ctx.empty]; repeat (first | constructor | ctxcases)) (by decide)
     (by simp [pickFn, afterArgs, upd, Ctx.empty]) ?_
   simp only [pickFn, List.zip, List.zipWith, afterArgs, if_neg (show Mode.bor ≠ Mode.mov by decide),
     if_pos rfl]
-  refine .print (by simp [Usable, upd]) ?_
+  refine .print (by simp [Usable, NoMutBor, upd]; try ctxcases) ?_
   refine .alloc (by decide) (by simp [upd, Ctx.empty]) ?_
   refine .ite
     (Γj := upd (upd (upd (upd Ctx.empty 0 (some .own)) 2 (some .own)) 3 (some .may)) 4 (some .own))
-    (by simp [Usable, upd])
+    (by simp [Usable, NoMutBor, upd]; try ctxcases)
     (.mov (by decide) (by simp [upd, Ctx.empty]) (by simp [upd]) (by ctxcases)
       (.drop (by simp [upd]) (by ctxcases) .nil))
     .nil (by ctxcases) (by ctxcases)
@@ -243,16 +243,16 @@ theorem bcProg_wt : WT noFns 6 Ctx.empty bcProg Ctx.empty := by
   refine .alloc (by decide) (by simp [upd, Ctx.empty]) ?_
   refine .loop (Γi := upd (upd Ctx.empty 0 (some .own)) 1 (some .own))
     (Γb := upd (upd Ctx.empty 0 (some .own)) 1 (some .own))
-    (Sub.refl _) (by intro y hy; revert hy; revert y; ctxcases) (by simp [Usable, upd])
+    (Sub.refl _) (by intro y hy; revert hy; revert y; ctxcases) (by simp [Usable, NoMutBor, upd]; try ctxcases)
     ?_ (Sub.refl _) ?_
   · refine .alloc (by decide) (by simp [upd, Ctx.empty]) ?_
     refine .ite (Γj := upd (upd (upd Ctx.empty 0 (some .own)) 1 (some .own)) 2 (some .own))
-      (by simp [Usable, upd])
+      (by simp [Usable, NoMutBor, upd]; try ctxcases)
       (.write (by simp [upd]) (by ctxcases)
         (.cont (by intro y l; revert y; ctxcases) (by simp [upd])
           (by intro y; left; revert y; simp only [clr]; ctxcases) rfl))
       .nil (Sub.refl _) (Sub.refl _) (by intro y hy; revert hy; revert y; ctxcases) ?_
-    refine .print (by simp [Usable, upd]) ?_
+    refine .print (by simp [Usable, NoMutBor, upd]; try ctxcases) ?_
     exact .brk (by intro y l; revert y; ctxcases) (by simp [upd])
       (by intro y; left; revert y; simp only [clr]; ctxcases) rfl
   · refine .drop (by simp [upd]) (by ctxcases) ?_
@@ -326,7 +326,7 @@ theorem failFn_ok : FnOK rxF 6 failFn := by
   refine .alloc (by decide) (by simp [upd, Ctx.empty]) ?_
   refine .loop (Γi := upd (upd (upd Ctx.empty 0 (some .par)) 1 (some .own)) 2 (some .own))
     (Γb := upd (upd (upd Ctx.empty 0 (some .par)) 1 (some .own)) 2 (some .own))
-    (Sub.refl _) (by intro y hy; revert hy; revert y; ctxcases) (by simp [Usable, upd])
+    (Sub.refl _) (by intro y hy; revert hy; revert y; ctxcases) (by simp [Usable, NoMutBor, upd]; try ctxcases)
     ?_ (Sub.refl _) ?_
   · refine .alloc (by decide) (by simp [upd, Ctx.empty]) ?_
     exact .raise (by decide) (by simp [upd, Ctx.empty]) (by simp [upd])
@@ -340,7 +340,7 @@ theorem midFn_ok : FnOK rxF 6 midFn := by
   simp only [midFn, paramCtx, paramCtxAux, modeTy]
   refine .alloc (by decide) (by simp [upd, Ctx.empty]) ?_
   refine .call failFn (by simp [rxF]) rfl
-    (by simp [failFn, ArgsOK, movArgs, Usable, upd]; ctxcases) (by decide)
+    (by simp [failFn, ArgsOK, movArgs, Usable, NoMutBor, NoBor, upd, Ctx.empty]; repeat (first | constructor | ctxcases)) (by decide)
     (by simp [failFn, afterArgs, upd, Ctx.empty]) ?_
   simp only [failFn, List.zip, List.zipWith, afterArgs, if_neg (show Mode.bor ≠ Mode.mov by decide),
     if_pos rfl]
@@ -360,11 +360,11 @@ theorem rxProg_wt : WT rxF 6 Ctx.empty rxProg Ctx.empty := by
   unfold rxProg
   refine .alloc (by decide) rfl ?_
   refine .call midFn (by simp [rxF]) rfl
-    (by simp [midFn, ArgsOK, movArgs, Usable, upd]) (by decide)
+    (by simp [midFn, ArgsOK, movArgs, Usable, NoMutBor, NoBor, upd, Ctx.empty]; repeat (first | constructor | ctxcases)) (by decide)
     (by simp [midFn, afterArgs, upd, Ctx.empty]) ?_
   simp only [midFn, List.zip, List.zipWith, afterArgs, if_neg (show Mode.bor ≠ Mode.mov by decide)]
-  refine .load (by decide) (by simp [upd, Ctx.empty]) (by simp [Usable, upd]) ?_
-  refine .print (by simp [Usable, upd]) ?_
+  refine .load (by decide) (by simp [upd, Ctx.empty]) (by simp [Usable, NoMutBor, upd]; try ctxcases) ?_
+  refine .print (by simp [Usable, NoMutBor, upd]; try ctxcases) ?_
   refine .drop (by simp [upd]) (by ctxcases) ?_
   refine .drop (by simp [upd]) (by ctxcases) ?_
   refine .drop (by simp [upd]) (by ctxcases) ?_
@@ -575,4 +575,55 @@ def setBorMutBad : List Stmt :=
 
 example : checkProg [] 5 setBorMutBad = none := by unfold setBorMutBad; valnorm
 
+
+/-! ## Core-calculus exclusive `mut ref` borrows (`mborrow` / `mwrite` / `endmb`) -/
+
+/-- Exclusive `mut ref` example inside the core calculus: allocate `x := 10`,
+    take `m := &mut x`, mutate `*m := 42`, read `*m`, end `m`, then read `x`
+    and drop `x`. Proves INV-1, refcount invariance, Aliasing XOR Mutability
+    (`core_mut_exclusive`), and THM-ELISION (`mborProg_elision_sound`). -/
+def mborProg : List Stmt := [
+  .alloc 0 10,        -- x := 10
+  .mborrow 1 0,       -- m := &mut x  (x suspended!)
+  .mwrite 1 42,       -- *m := 42
+  .print 1,           -- prints 42
+  .endmb 1,           -- end m        (x restored!)
+  .print 0,           -- prints 42
+  .drop 0
+]
+
+example : (stepN noFns 3 20 (Conf.init mborProg)).obs = .trace [42, 42] true := rfl
+example : (match stepN noFns 3 20 (Conf.init mborProg) with
+    | .run s _ => (List.range 2).map s.H
+    | _ => []) = List.replicate 2 none := rfl
+
+theorem mborProg_validated : checkProgEmpty [] 3 mborProg = true := by unfold mborProg; valnorm
+
+theorem mborProg_no_memory_error (n : Nat) :
+    stepN (FnList.toTab []) 3 n (Conf.init mborProg) ≠ Conf.err :=
+  no_memory_error (checkProgEmpty_sound mborProg_validated).1 (checkProgEmpty_sound mborProg_validated).2 n
+
+theorem mborProg_elision_sound (n : Nat) :
+    (stepN (FnList.toTab []) 3 n (Conf.init mborProg)).obs =
+      (stepN (arcF (FnList.toTab [])) 3 n (Conf.init (arcL mborProg))).obs ∧
+    stepN (arcF (FnList.toTab [])) 3 n (Conf.init (arcL mborProg)) ≠ Conf.err :=
+  elision_sound (checkProgEmpty_sound mborProg_validated).1 (checkProgEmpty_sound mborProg_validated).2 n
+
+/-- Negative test: double `&mut` of the same lender is rejected (Aliasing XOR Mutability). -/
+def mborDoubleBad : List Stmt := [.alloc 0 1, .mborrow 1 0, .mborrow 2 0, .endmb 2, .endmb 1, .drop 0]
+example : checkProg [] 3 mborDoubleBad = none := by unfold mborDoubleBad; valnorm
+
+/-- Negative test: shared `&x` while `&mut x` is active is rejected. -/
+def mborShrAliasBad : List Stmt := [.alloc 0 1, .mborrow 1 0, .borrow 2 0, .endb 2, .endmb 1, .drop 0]
+example : checkProg [] 3 mborShrAliasBad = none := by unfold mborShrAliasBad; valnorm
+
+/-- Negative test: reading lender `x` while `&mut x` is active is rejected. -/
+def mborReadLenderBad : List Stmt := [.alloc 0 1, .mborrow 1 0, .print 0, .endmb 1, .drop 0]
+example : checkProg [] 3 mborReadLenderBad = none := by unfold mborReadLenderBad; valnorm
+
+/-- Negative test: dropping lender `x` while `&mut x` is active is rejected. -/
+def mborDropLenderBad : List Stmt := [.alloc 0 1, .mborrow 1 0, .drop 0, .endmb 1]
+example : checkProg [] 3 mborDropLenderBad = none := by unfold mborDropLenderBad; valnorm
+
 end Tauraro
+

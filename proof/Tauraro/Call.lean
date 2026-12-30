@@ -50,6 +50,7 @@ theorem CalleeOK.ctxOK {N Δ Rc P} (h : CalleeOK N Δ Rc P) : CtxOK N Δ Rc wher
   ctxNone := h.2.1
   ctxOwn := h.2.2.1
   ctxBor b l hb := by rcases h.2.2.2.2 b with e | e | e <;> rw [hb] at e <;> cases e
+  ctxMBor b l hb := by rcases h.2.2.2.2 b with e | e | e <;> rw [hb] at e <;> cases e
   ctxMay x hx := by rcases h.2.2.2.2 x with e | e | e <;> rw [hx] at e <;> cases e
 
 theorem live_of_rcOf {H : Addr → Option Cell} {a : Addr} (h : 1 ≤ rcOf H a) : ∃ c, H a = some c := by
@@ -113,10 +114,14 @@ theorem bind_ok {N : Nat} : ∀ (ps : List ((Var × Mode) × Var)) (s : St) (Rc 
           obtain ⟨a', h1, _, h3⟩ := hctx.ctxBor x l hg
           rw [h1] at hx; cases hx
           have := owners_pos (hctx.lt h3) h3; omega
+        | mbor l =>
+          obtain ⟨a', h1, _, h3, _⟩ := hctx.ctxMBor x l hg
+          rw [h1] at hx; cases hx
+          have := owners_pos (hctx.lt h3) h3; omega
         | par =>
           obtain ⟨a', h1, h2⟩ := hpar x hg
           rw [h1] at hx; cases hx; omega
-        | may => exact absurd hg hU.2
+        | may => exact absurd hg hU.2.1
     cases m with
     | mov =>
       obtain ⟨hown, hnb⟩ := hmov rfl
@@ -167,8 +172,9 @@ theorem bind_ok {N : Nat} : ∀ (ps : List ((Var × Mode) × Var)) (s : St) (Rc 
           cases t with
           | own => obtain ⟨a, ha⟩ := hctx.ctxOwn x hg; exact ⟨a, true, ha⟩
           | bor l => obtain ⟨a, h1, _⟩ := hctx.ctxBor x l hg; exact ⟨a, false, h1⟩
+          | mbor l => obtain ⟨a, h1, _⟩ := hctx.ctxMBor x l hg; exact ⟨a, false, h1⟩
           | par => obtain ⟨a, h1, _⟩ := hpar x hg; exact ⟨a, false, h1⟩
-          | may => exact absurd hg hU.2
+          | may => exact absurd hg hU.2.1
       obtain ⟨c, hc⟩ := hlive hRx
       have ha : a < s.next := by
         apply Classical.byContradiction; intro hn
@@ -232,11 +238,14 @@ theorem bind_ok {N : Nat} : ∀ (ps : List ((Var × Mode) × Var)) (s : St) (Rc 
             exact ⟨a, true, ha, Or.inl ⟨x, ha, by simpa [movArgs] using hxm⟩⟩
           | bor l =>
             obtain ⟨a, h1, _, h3⟩ := hctx.ctxBor x l hg
-            exact ⟨a, false, h1, Or.inl ⟨l, h3, by simpa [movArgs] using hlm l hg⟩⟩
+            exact ⟨a, false, h1, Or.inl ⟨l, h3, by simpa [movArgs] using hlm l (Or.inl hg)⟩⟩
+          | mbor l =>
+            obtain ⟨a, h1, _, h3, _⟩ := hctx.ctxMBor x l hg
+            exact ⟨a, false, h1, Or.inl ⟨l, h3, by simpa [movArgs] using hlm l (Or.inr hg)⟩⟩
           | par =>
             obtain ⟨a, h1, h2⟩ := hpar x hg
             exact ⟨a, false, h1, Or.inr h2⟩
-          | may => exact absurd hg hU.2
+          | may => exact absurd hg hU.2.1
       have IH := bind_ok rest s (upd Rc p (some (a, false))) Γ (upd Δ p (some .par)) hctx hpar
         (by
           have := hcal.upd hpN .bor a (fun _ => by

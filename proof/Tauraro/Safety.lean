@@ -15,14 +15,15 @@ namespace Tauraro
 
 /-- A non-owning slot of the running frame, when no local borrow is live, is a
     borrowed parameter: its cell is owned by a suspended frame. -/
-theorem Inv.nonowning_par {N Γ s} (hI : Inv N Γ s) (hnb : ∀ y l, Γ y ≠ some (.bor l))
+theorem Inv.nonowning_par {N Γ s} (hI : Inv N Γ s) (hnb : NoLocalBor Γ)
     {y : Var} {a : Addr} (h : s.R y = some (a, false)) : 1 ≤ stkOwners N s.stk a := by
   cases hg : Γ y with
   | none => rw [hI.ctx.ctxNone y hg] at h; cases h
   | some t =>
     cases t with
     | own => obtain ⟨a', h'⟩ := hI.ctx.ctxOwn y hg; rw [h'] at h; cases h
-    | bor l => exact absurd hg (hnb y l)
+    | bor l => exact absurd hg (hnb y l).1
+    | mbor l => exact absurd hg (hnb y l).2
     | par => obtain ⟨a', h1, h2⟩ := hI.par y hg; rw [h1] at h; cases h; exact h2
     | may => rcases hI.ctx.ctxMay y hg with h' | ⟨a', h'⟩ <;> rw [h'] at h <;> cases h
 
@@ -52,7 +53,7 @@ theorem drop_ok {N Γ s} (hI : Inv N Γ s) (hp : s.pend = []) {x : Var} {a : Add
 /-- The flag-guarded releases of an exit (`dropf d` for every `d ∈ ds`) are
     typed when no local borrow is live and no `d` is a borrowed parameter. -/
 theorem wt_dropfs {F N L} : ∀ (ds : List Var) {Γ Γ' : Ctx} {k : List Stmt},
-    (∀ y l, Γ y ≠ some (.bor l)) → (∀ d ∈ ds, Γ d ≠ some .par) →
+    NoLocalBor Γ → (∀ d ∈ ds, Γ d ≠ some .par) →
     WTL F N L (clr Γ ds) k Γ' → WTL F N L Γ (ds.map .dropf ++ k) Γ'
   | [], _, _, _, _, _, h => h
   | d :: ds, Γ, Γ', k, hnb, hpar, h => by
@@ -63,7 +64,8 @@ theorem wt_dropfs {F N L} : ∀ (ds : List Var) {Γ Γ' : Ctx} {k : List Stmt},
         cases t with
         | own => exact Or.inr (Or.inl rfl)
         | may => exact Or.inr (Or.inr rfl)
-        | bor l => exact absurd hg (hnb d l)
+        | bor l => exact absurd hg (hnb d l).1
+        | mbor l => exact absurd hg (hnb d l).2
         | par => exact absurd hg (hpar d (List.mem_cons_self _ _))
     · unfold upd; split
       · simp
@@ -166,12 +168,12 @@ theorem exec_good {F N Γf L Γ Γb Γe s i k tl} (hF : FnsOK F N) (hk : WTL F N
     obtain ⟨s', hrel, hI', hst⟩ := drop_ok hI hp hRx hnb
     simp only [exec, hRx, hrel]
     exact good_of hk htl (hst ▸ ht) hI' (hst ▸ hfr)
-  | @borrow _ _ _ b x _ hb hΓb hΓx hk =>
+  | @borrow _ _ _ b x _ hb hΓb hΓx hnm hk =>
     obtain ⟨a, hRx⟩ := hI.ctx.ctxOwn x hΓx
     simp only [exec, hRx]
     have hRb := hI.ctx.ctxNone b hΓb
     have hxb : x ≠ b := by intro e; subst e; rw [hΓb] at hΓx; cases hΓx
-    refine good_of hk htl ht ⟨hI.ctx.upd_bor hb (noBor_of_not_own hI.ctx (by simp [hΓb])) hxb hΓx hRx,
+    refine good_of hk htl ht ⟨hI.ctx.upd_bor hb (noBor_of_not_own hI.ctx (by simp [hΓb])) hnm hxb hΓx hRx,
        hI.par.upd (by simp) _, hI.heapBnd, hI.rcPos, ?_, fun _ h => (nomark hp h).elim⟩ hfr
     intro a'
     show rcOf s.H a' = owners N (upd s.R b (some (a, false))) a' + stkOwners N s.stk a' +
@@ -407,7 +409,7 @@ theorem exec_good {F N Γf L Γ Γb Γe s i k tl} (hF : FnsOK F N) (hk : WTL F N
       refine ⟨[], Ctx.empty, Ctx.empty, .nil, Or.inr rfl, ?_, trivial⟩
       have hctx : CtxOK N Ctx.empty (fun _ => none) :=
         ⟨fun _ _ => rfl, fun _ _ => rfl, (by intro _ h; cases h), (by intro _ _ h; cases h),
-          (by intro _ h; cases h)⟩
+          (by intro _ _ h; cases h), (by intro _ h; cases h)⟩
       refine ⟨hctx, (by intro _ h; cases h), hI.heapBnd, hI.rcPos, ?_, ?_⟩
       · intro a'
         show rcOf s.H a' = owners N (fun _ => none) a' + stkOwners N [] a' +
@@ -442,11 +444,11 @@ theorem exec_good {F N Γf L Γ Γb Γe s i k tl} (hF : FnsOK F N) (hk : WTL F N
   | @raise _ _ _ e x _ he hΓe hΓx hnb hnl =>
     -- `raise e x` = `alloc e 1; store e x; ret e`: the payload moves into the error cell
     have hxe : x ≠ e := by intro h; subst h; rw [hΓe] at hΓx; cases hΓx
-    have hnb1 : ∀ y l, upd Γ e (some .own) y ≠ some (.bor l) := by
+    have hnb1 : NoLocalBor (upd Γ e (some .own)) := by
       intro y l; unfold upd; split
       · simp
       · exact hnb y l
-    have hnb2 : ∀ y l, upd (upd Γ e (some .own)) x none y ≠ some (.bor l) := by
+    have hnb2 : NoLocalBor (upd (upd Γ e (some .own)) x none) := by
       intro y l; unfold upd; split
       · simp
       · exact hnb1 y l
@@ -693,10 +695,10 @@ theorem exec_good {F N Γf L Γ Γb Γe s i k tl} (hF : FnsOK F N) (hk : WTL F N
     have hkN := hI.ctx.lt hRk
     have hvN := hI.ctx.lt hRv
     have hnbv' : NoBor (upd Γ kv none) vv := by
-      intro b hb
+      intro b
       by_cases e : b = kv
-      · subst e; simp at hb
-      · rw [upd_other _ _ e] at hb; exact hnbv b hb
+      · subst e; simp
+      · rw [upd_other _ _ e]; exact hnbv b
     have hctx1 := hI.ctx.upd_none hnbk
     have hctx2 := hctx1.upd_none hnbv'
     have hpar1 : ParOK N (upd Γ kv none) (upd s.R kv none) s.stk := hI.par.upd (by simp) none
@@ -1040,6 +1042,72 @@ theorem exec_good {F N Γf L Γ Γb Γe s i k tl} (hF : FnsOK F N) (hk : WTL F N
         simp at ho ⊢; omega
       · simp [e, Ne.symm e] at ho ⊢; omega
 
+  | @mborrow _ _ _ b x _ hb hΓb hΓx hnbx hk =>
+    obtain ⟨a, hRx⟩ := hI.ctx.ctxOwn x hΓx
+    obtain ⟨c, hc⟩ := hI.live_owner hRx
+    have hxb : x ≠ b := fun e => by rw [e, hΓb] at hΓx; cases hΓx
+    have hRb := hI.ctx.ctxNone b hΓb
+    simp only [exec, hRx, hc]
+    refine good_of hk htl ht ⟨hI.ctx.upd_mbor hb (noBor_of_not_own hI.ctx (by simp [hΓb])) hnbx hxb hΓx hRx,
+      hI.par.upd (by simp) _, hI.heapBnd, hI.rcPos, ?_, fun _ h => (nomark hp h).elim⟩ hfr
+    intro a'
+    show rcOf s.H a' = owners N (upd s.R b (some (a, false))) a' + stkOwners N s.stk a' +
+      fields s.H s.next a' + s.pend.count (a', true)
+    have ho := owners_upd hb s.R (some (a, false)) a'
+    rw [hRb, ind_some_pair] at ho
+    have h1 := hI.rcEq a'
+    unfold refs at h1
+    simp at ho; omega
+  | @mwrite _ _ _ b l n _ hΓb hk =>
+    obtain ⟨a, hRb, _, hRl, _⟩ := hI.ctx.ctxMBor b l hΓb
+    obtain ⟨c, hc⟩ := hI.live_owner hRl
+    simp only [exec, hRb, hc]
+    have ha := hI.lt_next hc
+    refine good_of hk htl ht ⟨hI.ctx, hI.par, ?_, ?_, ?_, hI.mark⟩ hfr
+    · intro a' h'
+      change s.next ≤ a' at h'
+      show upd s.H a _ a' = none
+      rw [upd_other _ _ (by omega)]; exact hI.heapBnd a' h'
+    · intro a' c' h'
+      change upd s.H a _ a' = some c' at h'
+      by_cases e : a' = a
+      · subst e; simp at h'; subst h'; simpa using hI.rcPos _ _ hc
+      · rw [upd_other _ _ e] at h'; exact hI.rcPos a' c' h'
+    · intro a'
+      show rcOf (upd s.H a (some { c with val := n })) a' =
+        owners N s.R a' + stkOwners N s.stk a' +
+          fields (upd s.H a (some { c with val := n })) s.next a' + s.pend.count (a', true)
+      have hf : fields (upd s.H a (some { c with val := n })) s.next a' = fields s.H s.next a' :=
+        fields_congr (fun q _ => fldCount_upd_same (c' := { c with val := n }) hc rfl rfl rfl rfl a' q)
+      have h1 := hI.rcEq a'
+      rw [hf, rcOf_upd_some]
+      unfold refs at h1
+      by_cases e : a' = a
+      · subst e; simp [rcOf, hc] at h1 ⊢; omega
+      · simp [e] at h1 ⊢; omega
+  | @endmb _ _ _ b l _ hΓb hk =>
+    obtain ⟨a, hRb, _, _, _⟩ := hI.ctx.ctxMBor b l hΓb
+    simp only [exec, hRb]
+    have hbN := hI.ctx.lt hRb
+    refine good_of hk htl ht ⟨hI.ctx.upd_none (noBor_of_not_own hI.ctx (by simp [hΓb])),
+      hI.par.upd (by simp) _, hI.heapBnd, hI.rcPos, ?_, fun _ h => (nomark hp h).elim⟩ hfr
+    intro a'
+    show rcOf s.H a' = owners N (upd s.R b none) a' + stkOwners N s.stk a' +
+      fields s.H s.next a' + s.pend.count (a', true)
+    have ho := owners_upd hbN s.R none a'
+    rw [hRb, ind_some_pair] at ho
+    have h1 := hI.rcEq a'
+    unfold refs at h1
+    simp at ho; omega
+
+/-- **Aliasing XOR Mutability in the core calculus:** whenever `b` holds an active
+    exclusive mutable borrow `mbor l` of lender `l`, `l` is suspended (`¬ Usable Γ l`)
+    and no other variable `y ≠ b` holds any shared or mutable borrow of `l`. -/
+theorem core_mut_exclusive {N Γ s b l} (h : Inv N Γ s) (hb : Γ b = some (.mbor l)) :
+    ¬ Usable Γ l ∧ (∀ y, y ≠ b → Γ y ≠ some (.bor l) ∧ Γ y ≠ some (.mbor l)) := by
+  obtain ⟨_, _, _, _, hex⟩ := h.ctx.ctxMBor b l hb
+  exact ⟨fun hu => hu.2.2 b hb, hex⟩
+
 /-- The run-time continuation `[]` is only reachable at a frame's end. -/
 theorem KT_nil {F N L Γ Γe} (h : KT F N L Γ [] Γe) : Γe = Γ := by
   obtain ⟨k0, tl, Γb, he, hw, htl⟩ := KT_split h
@@ -1126,10 +1194,11 @@ theorem good_step {F N Γf c} (hF : FnsOK F N) (h : Good F N Γf c) : Good F N �
 /-! ## Main theorems -/
 
 theorem good_init {F N Γf P} (hP : WT F N Ctx.empty P Γf) : Good F N Γf (Conf.init P) := by
-  refine ⟨[], Ctx.empty, Γf, hP, Or.inl rfl, ⟨⟨?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_⟩, trivial⟩
+  refine ⟨[], Ctx.empty, Γf, hP, Or.inl rfl, ⟨⟨?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_⟩, trivial⟩
   · intro x _; rfl
   · intro x _; rfl
   · intro x hx; cases hx
+  · intro b l hb; cases hb
   · intro b l hb; cases hb
   · intro x hx; cases hx
   · intro x hx; cases hx
@@ -1175,6 +1244,10 @@ theorem FramesOK.slot_owned {F N Γf} : ∀ {stk : List Frame}, FramesOK F N Γf
           | own => obtain ⟨a', h'⟩ := hctx.ctxOwn x hg; rw [h'] at hx; cases hx
           | bor l =>
             obtain ⟨a', h1, _, h3⟩ := hctx.ctxBor x l hg
+            rw [h1] at hx; cases hx
+            have := owners_pos (hctx.lt h3) h3; omega
+          | mbor l =>
+            obtain ⟨a', h1, _, h3, _⟩ := hctx.ctxMBor x l hg
             rw [h1] at hx; cases hx
             have := owners_pos (hctx.lt h3) h3; omega
           | par =>

@@ -51,7 +51,7 @@ with other jobs).
 | `Tauraro/Validate.lean` | decidable translation validator for `12 §8 A1` (`checkWTL`, `checkFnOK`, `checkFns`, `checkProg`, `checkProgEmpty`) with `joinCtx` LUB joins and bounded fixed-point `findLoopInv`; soundness theorems and end-to-end corollaries |
 | `Tauraro/MirValidate.lean` | mechanized live OC-MIR/Perceus CFG ownership validator mirroring `src/mir.tr` (`PerceusFunction`, `MirStmt`, `MirTerm`, `PerceusEdgeDrop`); proves `checkMirFn_no_error`, `checkMirFn_no_leak`, `checkMirFn_balanced_join`, and `checkMirProg_sound` using only `[propext, Quot.sound]` |
 | `Tauraro/TryFinally.lean` | verified lowering for `try`/`except`/`finally` (incl. handler local cleanup and re-raise) and `with` resource-scope blocks into the core calculus (`lowerFin`, `tryFin`, `lowerExcept`, `tryExceptFin`, `withBlock`, `lowerExcept_wt`, `tryExceptFin_wt`, `tryExceptFin_no_memory_error`, `tryExceptFin_rc_invariant`, `tryExceptFin_elision_sound`) |
-| `Tauraro/MutRef.lean` | standalone exclusive `mut ref` borrow and region/outlives calculus (`mut_no_memory_error`, `mut_rc_invariant`, `mut_exclusive`, `mut_region_outlives`) |
+| `Tauraro/MutRef.lean` | standalone multi-level `mut ref` reborrowing and lexical region/outlives calculus (`mut_no_memory_error`, `mut_rc_invariant`, `mut_exclusive`, `mut_region_outlives`); single-level exclusive `mut ref` (`mborrow`/`mwrite`/`endmb`, `core_mut_exclusive`, THM-ELISION) is also folded directly into `Core.lean` |
 | `Tauraro/Closures.lean` | closures with refcounted environment cells, capture modes (`bor` zero-RC / `cpy` retain / `mov` transfer), `mkClo` / `callClo`, lender liveness, and drop glue (`clo_no_memory_error`, `clo_rc_invariant`, `clo_elision_sound`, plus positive and negative typing tests) |
 | `Tauraro/Threads.lean` | multi-threaded ownership, `Send`/`Shareable` (`12 §5`), `Mutex`, `Chan`, detached `spawn`, structured-concurrency scoped task groups (`scopeOpen`/`scopeSpawnBor`/`scopeSpawnMut`/`scopeJoin`), and THM-4 data-race freedom (`no_data_race`, `stepN_no_data_race`, `ex_scoped_task_group_race_free`) |
 | `Audit.lean` | `#print axioms` for the main theorems |
@@ -446,11 +446,8 @@ The theorems are about this calculus only. In particular:
 4. **Drop flags:** a maybe-moved (`may`) local can only be released with `dropf`;
    re-initialising or reading it is not modelled. Joins only weaken `own`/moved to
    `may`; borrows must agree on both branches.
-5. **Not in the calculus:** multiple fields / collections / enum and tuple payloads
-   (one owning field per cell), `__del__`, `Weak`, threads and atomic counts (THM-4
-   is not addressed), `unsafe`/`Pointer`/FFI, allocator reuse.
-6. **Borrows:** shared only (no `mut ref`), no reborrowing, lexical regions closed by
-   `endb`, no region parameters, `from` or `outlives`.
+5. **Not in the core calculus:** multi-field structs / enum and tuple payloads (one owning field `fld` per cell, alongside owned `List`/`Dict`/`Set` collections), `__del__`, `Weak`, atomic refcounts (`Arc` cross-thread `dup`/`drop`; multi-threaded THM-4 data-race freedom and scoped task groups stay standalone in `Threads.lean` because `Core.lean` is deterministic single-threaded), `unsafe`/`Pointer`/FFI, allocator reuse, and emitted C/LLVM text fidelity.
+6. **Borrows:** `Core.lean` models both shared borrows (`borrow`/`endb`) and single-level exclusive `mut ref` borrows (`mborrow`/`mwrite`/`endmb`, Aliasing XOR Mutability `core_mut_exclusive`, and THM-ELISION `elision_sound`). Multi-level reborrowing chains and explicit lexical region `Outlives` stay in `MutRef.lean`.
 7. **Leaks:** INV-2′ is proved for the final state of a normally completing run; the
    static `[S-2]` check is not modelled (its semantic content is the `hacyc`
    premise of `no_leak_acyclic`).

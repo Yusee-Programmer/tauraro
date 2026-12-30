@@ -126,11 +126,11 @@ theorem toCtx_dClr (d : DCtx) (xs : List Var) : toCtx (dClr d xs) = clr (toCtx d
 
 /-! ## Decidable checks for ownership predicates -/
 
-def noBorB (N : Nat) (d : DCtx) (x : Var) : Bool :=
-  (List.range N).all (fun y => dGet d y != some (.bor x))
+def noMutBorB (N : Nat) (d : DCtx) (x : Var) : Bool :=
+  (List.range N).all (fun y => dGet d y != some (.mbor x))
 
-theorem noBorB_sound {N : Nat} {d : DCtx} {x : Var} (hlen : d.length = N)
-    (h : noBorB N d x = true) : NoBor (toCtx d) x := by
+theorem noMutBorB_sound {N : Nat} {d : DCtx} {x : Var} (hlen : d.length = N)
+    (h : noMutBorB N d x = true) : NoMutBor (toCtx d) x := by
   intro y hy
   by_cases hlt : y < N
   · have hm : y ∈ List.range N := List.mem_range.mpr hlt
@@ -140,23 +140,35 @@ theorem noBorB_sound {N : Nat} {d : DCtx} {x : Var} (hlen : d.length = N)
   · rw [toCtx_bnd (hlen ▸ Nat.le_of_not_lt hlt)] at hy
     cases hy
 
+def noBorB (N : Nat) (d : DCtx) (x : Var) : Bool :=
+  (List.range N).all (fun y => dGet d y != some (.bor x) && dGet d y != some (.mbor x))
+
+theorem noBorB_sound {N : Nat} {d : DCtx} {x : Var} (hlen : d.length = N)
+    (h : noBorB N d x = true) : NoBor (toCtx d) x := by
+  intro y
+  by_cases hlt : y < N
+  · have hm : y ∈ List.range N := List.mem_range.mpr hlt
+    have hall := List.all_eq_true.mp h y hm
+    simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at hall
+    exact hall
+  · constructor <;> (intro hy; rw [toCtx_bnd (hlen ▸ Nat.le_of_not_lt hlt)] at hy; cases hy)
+
 def noLocalBorB (N : Nat) (d : DCtx) : Bool :=
-  (List.range N).all (fun y => match dGet d y with | some (.bor _) => false | _ => true)
+  (List.range N).all (fun y => match dGet d y with | some (.bor _) | some (.mbor _) => false | _ => true)
 
 theorem noLocalBorB_sound {N : Nat} {d : DCtx} (hlen : d.length = N)
-    (h : noLocalBorB N d = true) : ∀ y l, toCtx d y ≠ some (.bor l) := by
-  intro y l hy
+    (h : noLocalBorB N d = true) : NoLocalBor (toCtx d) := by
+  intro y l
   by_cases hlt : y < N
   · have hall := List.all_eq_true.mp h y (List.mem_range.mpr hlt)
-    change dGet d y = some (.bor l) at hy
-    rw [hy] at hall
-    cases hall
-  · rw [toCtx_bnd (hlen ▸ Nat.le_of_not_lt hlt)] at hy
-    cases hy
+    constructor
+    · intro hy; change dGet d y = some (.bor l) at hy; rw [hy] at hall; cases hall
+    · intro hy; change dGet d y = some (.mbor l) at hy; rw [hy] at hall; cases hall
+  · constructor <;> (intro hy; rw [toCtx_bnd (hlen ▸ Nat.le_of_not_lt hlt)] at hy; cases hy)
 
 def usableB (d : DCtx) (x : Var) : Bool :=
   match dGet d x with
-  | some .own | some (.bor _) | some .par => true
+  | some .own | some (.bor _) | some (.mbor _) | some .par => noMutBorB d.length d x
   | _ => false
 
 theorem usableB_sound {d : DCtx} {x : Var} (h : usableB d x = true) :
@@ -167,6 +179,10 @@ theorem usableB_sound {d : DCtx} {x : Var} (h : usableB d x = true) :
   | none => rw [hx] at h; cases h
   | some t =>
     cases t <;> simp [hx] at h ⊢
+    · exact noMutBorB_sound rfl h
+    · exact noMutBorB_sound rfl h
+    · exact noMutBorB_sound rfl h
+    · exact noMutBorB_sound rfl h
 
 def subTyB (a b : Option Ty) : Bool :=
   a == b || (b == some .may && (a == none || a == some .own))
@@ -215,6 +231,7 @@ def joinTy : Option Ty → Option Ty → Option (Option Ty)
   | some .own, some .own => some (some .own)
   | some .par, some .par => some (some .par)
   | some (.bor l1), some (.bor l2) => if l1 = l2 then some (some (.bor l1)) else none
+  | some (.mbor l1), some (.mbor l2) => if l1 = l2 then some (some (.mbor l1)) else none
   | none, some .own => some (some .may)
   | some .own, none => some (some .may)
   | some .may, none => some (some .may)
@@ -255,6 +272,16 @@ theorem joinTy_sub {a b c : Option Ty} (h : joinTy a b = some c) :
       | some tb =>
         cases tb with
         | bor l2 =>
+          simp [joinTy] at h
+          obtain ⟨e, hc⟩ := h
+          subst e; subst hc; simp
+        | _ => simp [joinTy] at h
+    | mbor l1 =>
+      cases b with
+      | none => simp [joinTy] at h
+      | some tb =>
+        cases tb with
+        | mbor l2 =>
           simp [joinTy] at h
           obtain ⟨e, hc⟩ := h
           subst e; subst hc; simp
@@ -375,7 +402,7 @@ def dArgsOK (N : Nat) (d : DCtx) : List ((Var × Mode) × Var) → Bool
     (if m == .mov then (dGet d x == some .own) && noBorB N d x else true) &&
     !(movArgs rest).contains x &&
     (match dGet d x with
-     | some (.bor l) => !(movArgs rest).contains l
+     | some (.bor l) | some (.mbor l) => !(movArgs rest).contains l
      | _ => true) &&
     dArgsOK N (if m == .mov then dSet d x none else d) rest
 
@@ -397,11 +424,10 @@ theorem dArgsOK_sound {N : Nat} {d : DCtx} {as : List ((Var × Mode) × Var)}
       have hc : (movArgs rest).contains x = true := List.contains_iff_mem.mpr hm
       rw [hnm] at hc; cases hc
     · intro l hl
-      change dGet d x = some (.bor l) at hl
-      rw [hl] at hbl
-      intro hm
-      simp only [Bool.not_eq_true'] at hbl
-      rw [List.contains_iff_mem.mpr hm] at hbl; cases hbl
+      rcases hl with hl | hl <;>
+        (change dGet d x = _ at hl; rw [hl] at hbl; intro hm;
+         simp only [Bool.not_eq_true'] at hbl;
+         rw [List.contains_iff_mem.mpr hm] at hbl; cases hbl)
     · by_cases hm : m = .mov
       · subst hm
         simp only [beq_self_eq_true, ↓reduceIte] at hrest ⊢
@@ -527,7 +553,7 @@ def checkWTLF (F : FnTab) (N : Nat) : Nat → List DCtx → DCtx → List Stmt �
       checkWTLF F N fuel L (dSet Γ x none) k
     else none
   | .borrow b x :: k =>
-    if b < N && dGet Γ b == none && dGet Γ x == some .own then
+    if b < N && dGet Γ b == none && dGet Γ x == some .own && noMutBorB N Γ x then
       checkWTLF F N fuel L (dSet Γ b (some (.bor x))) k
     else none
   | .endb b :: k =>
@@ -663,6 +689,18 @@ def checkWTLF (F : FnTab) (N : Nat) : Nat → List DCtx → DCtx → List Stmt �
     if y < N && dGet Γ y == none && usableB Γ x && usableB Γ kv then
       checkWTLF F N fuel L (dSet Γ y (some .own)) k
     else none
+  | .mborrow b x :: k =>
+    if b < N && dGet Γ b == none && dGet Γ x == some .own && noBorB N Γ x then
+      checkWTLF F N fuel L (dSet Γ b (some (.mbor x))) k
+    else none
+  | .mwrite b _ :: k =>
+    match dGet Γ b with
+    | some (.mbor _) => checkWTLF F N fuel L Γ k
+    | _ => none
+  | .endmb b :: k =>
+    match dGet Γ b with
+    | some (.mbor _) => checkWTLF F N fuel L (dSet Γ b none) k
+    | _ => none
   | .lend _ _ :: _ => none
 
 /-- Decidable ownership checker for `WTL`. -/
@@ -751,7 +789,8 @@ theorem checkWTLF_sound {F : FnTab} {N : Nat} :
     split
     · rename_i hc
       simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hc
-      obtain ⟨⟨hb, hn⟩, hown⟩ := hc
+      obtain ⟨⟨⟨hb, hn⟩, hown⟩, hnm⟩ := hc
+      have hnm' := noMutBorB_sound hΓ hnm
       have hsub := checkWTLF_sound (F := F) fuel k L (dSet Γ b (some (.bor x))) (by rw [dSet_length]; exact hΓ) hL
       rw [toCtx_set (hΓ ▸ hb)] at hsub
       cases hr : checkWTLF F N fuel L (dSet Γ b (some (.bor x))) k with
@@ -759,8 +798,8 @@ theorem checkWTLF_sound {F : FnTab} {N : Nat} :
       | some o =>
         rw [hr] at hsub
         cases o with
-        | none => intro Γ' hm; exact .borrow hb hn hown (hsub Γ' hm)
-        | some Γ' => exact ⟨hsub.1, .borrow hb hn hown hsub.2⟩
+        | none => intro Γ' hm; exact .borrow hb hn hown hnm' (hsub Γ' hm)
+        | some Γ' => exact ⟨hsub.1, .borrow hb hn hown hnm' hsub.2⟩
     · trivial
   | .endb b :: k =>
     simp only [checkWTLF]
@@ -1342,6 +1381,56 @@ theorem checkWTLF_sound {F : FnTab} {N : Nat} :
         | none => intro Γ' hm; exact .shas hy hn (usableB_sound hux) (usableB_sound huk) (hsub Γ' hm)
         | some Γ' => exact ⟨hsub.1, .shas hy hn (usableB_sound hux) (usableB_sound huk) hsub.2⟩
     · trivial
+  | .mborrow b x :: k =>
+    simp only [checkWTLF]
+    split
+    · rename_i hc
+      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hc
+      obtain ⟨⟨⟨hb, hnb⟩, hx⟩, hnbx⟩ := hc
+      have hnbx' := noBorB_sound hΓ hnbx
+      have hsub := checkWTLF_sound (F := F) fuel k L (dSet Γ b (some (.mbor x))) (by rw [dSet_length]; exact hΓ) hL
+      rw [toCtx_set (hΓ ▸ hb)] at hsub
+      cases hr : checkWTLF F N fuel L (dSet Γ b (some (.mbor x))) k with
+      | none => trivial
+      | some o =>
+        rw [hr] at hsub
+        cases o with
+        | none => intro Γ' hm; exact .mborrow hb hnb hx hnbx' (hsub Γ' hm)
+        | some Γ' => exact ⟨hsub.1, .mborrow hb hnb hx hnbx' hsub.2⟩
+    · trivial
+  | .mwrite b n :: k =>
+    simp only [checkWTLF]
+    cases hb : dGet Γ b with
+    | none => trivial
+    | some t =>
+      cases t with
+      | mbor l =>
+        have hsub := checkWTLF_sound (F := F) fuel k L Γ hΓ hL
+        cases hr : checkWTLF F N fuel L Γ k with
+        | none => trivial
+        | some o =>
+          rw [hr] at hsub
+          cases o with
+          | none => intro Γ' hm; exact .mwrite hb (hsub Γ' hm)
+          | some Γ' => exact ⟨hsub.1, .mwrite hb hsub.2⟩
+      | _ => trivial
+  | .endmb b :: k =>
+    simp only [checkWTLF]
+    cases hb : dGet Γ b with
+    | none => trivial
+    | some t =>
+      cases t with
+      | mbor l =>
+        have hsub := checkWTLF_sound (F := F) fuel k L (dSet Γ b none) (by rw [dSet_length]; exact hΓ) hL
+        rw [toCtx_set_none] at hsub
+        cases hr : checkWTLF F N fuel L (dSet Γ b none) k with
+        | none => trivial
+        | some o =>
+          rw [hr] at hsub
+          cases o with
+          | none => intro Γ' hm; exact .endmb hb (hsub Γ' hm)
+          | some Γ' => exact ⟨hsub.1, .endmb hb hsub.2⟩
+      | _ => trivial
   | .lend _ _ :: _ => simp only [checkWTLF]; trivial
 
 /-- Soundness of `checkWTL`: every accepted statement list is well-typed under
