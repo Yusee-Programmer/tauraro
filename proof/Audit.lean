@@ -67,7 +67,12 @@ open Tauraro
 #print axioms Threads.chanRecv_preserves_good
 #print axioms Threads.step_preserves_good
 #print axioms Threads.stepN_no_data_race
+#print axioms Threads.scopeOpen_preserves_good
+#print axioms Threads.scopeSpawnBor_preserves_good
+#print axioms Threads.scopeSpawnMut_preserves_good
+#print axioms Threads.scopeJoin_preserves_good
 #print axioms Threads.ex_spawn_and_chan_race_free
+#print axioms Threads.ex_scoped_task_group_race_free
 #print axioms Closures.clo_no_memory_error
 #print axioms Closures.clo_rc_invariant
 #print axioms Closures.clo_elision_sound

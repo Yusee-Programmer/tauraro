@@ -12,6 +12,7 @@ there is no deprecation period.
 ## [Unreleased]
 
 ### Added
+- **Mechanized Lean 4 scoped task groups (`proof/Tauraro/Threads.lean`):** extended the multi-threaded THM-4 data-race-freedom model with structured-concurrency scoped task groups (`scopeOpen`, `scopeSpawnBor` lending non-`Send` owned cells read-only with freeze tracking `LocFrozen`, `scopeSpawnMut` lending owned cells exclusively as `mutBor` with parent-slot suspension, and `scopeJoin` unfreezing/restoring on child completion), proving `scopeOpen_preserves_good`, `scopeSpawnBor_preserves_good`, `scopeSpawnMut_preserves_good`, `scopeJoin_preserves_good`, and `ex_scoped_task_group_race_free`.
 - **Mechanized Lean 4 closure soundness (`proof/Tauraro/Closures.lean`):** mechanized refcounted closure environment cells, `bor`/`cpy`/`mov` capture modes, `mkClo`/`callClo`, lender liveness (`BorCapAll`), and closure drop glue, proving INV-1 (`clo_no_memory_error`), the refcount invariant (`clo_rc_invariant`), and THM-ELISION (`clo_elision_sound`, pure-ARC equivalence for borrows and borrowed captures), with positive and negative typing tests checked in `Audit.lean`.
 
 ### Fixed

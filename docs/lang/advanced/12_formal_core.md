@@ -23,10 +23,10 @@
 > `proof/Tauraro/TryFinally.lean` (inheriting INV-1, refcount invariance, and
 > THM-ELISION); standalone exclusive `mut ref` borrows and lexical regions/outlives are
 > mechanized in `proof/Tauraro/MutRef.lean`; standalone multi-threaded
-> `Send`/`Shareable`, `Mutex`, `Chan`, detached `spawn`, and THM-4 data-race freedom are
+> `Send`/`Shareable`, `Mutex`, `Chan`, detached `spawn`, structured-concurrency scoped task groups (`scopeOpen`/`scopeSpawnBor`/`scopeSpawnMut`/`scopeJoin`), and THM-4 data-race freedom are
 > mechanized in `proof/Tauraro/Threads.lean`; and decidable core + live Perceus OC-MIR
 > translation validators (`§8 A1`) are mechanized in `proof/Tauraro/Validate.lean` and
-> `proof/Tauraro/MirValidate.lean`. Closures with refcounted environment cells and `bor`/`cpy`/`mov` capture modes are mechanized in `proof/Tauraro/Closures.lean` (`clo_no_memory_error`, `clo_rc_invariant`, `clo_elision_sound`). Scoped task groups, `Dict`/`Set` collections, and verifying
+> `proof/Tauraro/MirValidate.lean`. Closures with refcounted environment cells and `bor`/`cpy`/`mov` capture modes are mechanized in `proof/Tauraro/Closures.lean` (`clo_no_memory_error`, `clo_rc_invariant`, `clo_elision_sound`). `Dict`/`Set` collections, folding standalone `MutRef.lean`/`Threads.lean` results into the core calculus, and verifying
 > the emitted C/LLVM text itself are **not** mechanized; the rest of this page remains a
 > paper argument.
 > The model is a *faithful abstraction* of the compiler, not the compiler: where the
@@ -320,9 +320,9 @@ representation (`proof/Tauraro/Validate.lean`, see §8 A1), verified lowering fo
 (`proof/Tauraro/TryFinally.lean`), an exclusive `mut ref` borrow and
 region/outlives core (`proof/Tauraro/MutRef.lean`, proving Aliasing XOR Mutability,
 reborrowing acyclicity, region outlives, refcount preservation, and memory safety),
-and a multi-threaded `Send`/`Shareable`/`Mutex`/`Chan`/`spawn` model
+and a multi-threaded `Send`/`Shareable`/`Mutex`/`Chan`/`spawn`/scoped-task-group model
 (`proof/Tauraro/Threads.lean`, proving THM-4 data-race freedom `no_data_race` /
-`stepN_no_data_race`) are now mechanized.
+`stepN_no_data_race` and `ex_scoped_task_group_race_free`) are now mechanized.
 Live refcount-annotated Perceus OC-MIR export and validation
 (`proof/Tauraro/MirValidate.lean`, `tauraroc --emit-proof`) is now mechanized and
 gated in CI by `scripts/check_translation_validation.sh`. Future work, in order
