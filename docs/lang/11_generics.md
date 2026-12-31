@@ -106,7 +106,8 @@ Use generic classes to build reusable container types, wrappers, or data structu
 
 ### How It Works
 
-Declare the type parameter on the class and repeat it on each method in the `extend` block:
+Declare the type parameter on the class. Methods in the `extend` block see the class's `T`;
+writing it again after the method name (`def get[T]`) is optional:
 
 ```python
 class Box[T]:
@@ -128,9 +129,9 @@ extend Box:
 Using a generic class:
 
 ```python
-mut int_box   = Box.init[int](42)
-mut str_box   = Box.init[str]("hello")
-mut float_box = Box.init[float](3.14)
+mut int_box   = Box[int].init(42)
+mut str_box   = Box[str].init("hello")
+mut float_box = Box[float].init(3.14)
 
 print(int_box.get())     # 42
 print(str_box.get())     # hello
@@ -141,20 +142,21 @@ print(str_box.get())     # hello
 ### Common Mistakes
 
 ```python
-# WRONG: Forgetting [T] on init or methods — they will not be generic
+# WRONG: Hard-coding a concrete type in a method of a generic class
 extend Box:
     pub def init(v: int) -> Box[int]:    # only works for int now
         ...
 
 # WRONG: Trying to use a class with a type param it was never called with
-mut b = Box[MyClass].init(obj)    # OK only if MyClass.init is compatible
-                                   # the compiler generates a new monomorphization
+mut b = Box[MyClass].init(obj)    # OK: the compiler generates a new monomorphization
+                                   # (an error only if a method body needs something
+                                   # MyClass does not provide)
 ```
 
 ### Best Practices
 
-- Always repeat the type parameter on every method in the `extend` block.
-- Use concrete types (e.g., `Box[int]`) at call sites — explicit is clear.
+- Name the type argument on the class when constructing: `Box[int].init(42)`. The forms
+  `Box.init[int](42)` and `Box.init(42)` do not compile.
 - Build the generic class using `List[T]`, `Option[T]`, or other generic built-ins for fields rather than raw arrays.
 
 ---
@@ -195,7 +197,7 @@ extend Stack:
         return len(self.items)
 
 def main():
-    mut s = Stack.init[int]()
+    mut s = Stack[int].init()
     s.push(1)
     s.push(2)
     s.push(3)
@@ -206,7 +208,8 @@ def main():
 ### Common Mistakes
 
 ```python
-# WRONG: Calling pop() on an empty stack — no bounds check on Stack[T].pop()
+# WRONG: Calling pop() on an empty stack — Stack[T].pop() does not check; popping an empty
+# List[int] silently yields 0
 # Always guard with is_empty() first:
 if not s.is_empty():
     mut top = s.pop()
@@ -227,7 +230,7 @@ The standard library ships these generic types that you can use directly:
 | Type | Purpose |
 |------|---------|
 | `List[T]` | Dynamic array |
-| `Vec[T]` | Low-level growable vector (import from `std.core.vec`) |
+| `Vec[T]` | Low-level growable vector (`std.core.vec`; usable without the import) |
 | `Map[K, V]` | Hash map |
 | `Option[T]` | Nullable value — `Some(v)` or `None` |
 | `Result[T, E]` | Success or failure — `Ok(v)` or `Err(e)` |
@@ -321,37 +324,40 @@ fns.push(42)    # ERROR: 42 is not a def(int) -> int
 
 ---
 
-## Type Constraints with `where`
+## Type Constraints (bounds)
 
 ### When to Use
 
-Use `where` constraints when you need to restrict which types can be substituted — for example, requiring that `T` implements a specific interface.
+Use a bound when you need to restrict which types can be substituted — for example, requiring that `T` implements a specific interface.
 
 ### How It Works
 
 ```python
-def max_of[T where T: Comparable](a: T, b: T) -> T:
-    if a > b:
+interface Ranked:
+    def rank(self) -> int
+
+def max_of[T: Ranked](a: T, b: T) -> T:
+    if a.rank() > b.rank():
         return a
     return b
 ```
 
-The `where T: Comparable` clause tells the compiler that `T` must satisfy the `Comparable` interface. If you call `max_of` with a type that does not implement `Comparable`, the compiler rejects it.
+The bound `[T: Ranked]` tells the compiler that `T` must provide the methods of the `Ranked` interface. If you call `max_of` with a type that lacks them, the compiler rejects it (`[G-1]`). There is no built-in `Comparable` interface: declare the interface you bound on. (`where` is not a bounds clause; after a signature it only declares region `outlives` relations.)
 
-Without a `where` clause, any type can be substituted, and type mismatches only surface as C compile errors.
+Without a bound, the compiler records what the body does with `T` and checks each call's concrete type against it, reporting `[G-1]` at the call.
 
 ### Common Mistakes
 
 ```python
-# WRONG: Omitting where when the body requires a specific operation
+# Without a bound, the requirement is implicit in the body
 def max_of[T](a: T, b: T) -> T:
-    if a > b: return a    # if T is a class without > defined, this is a C error
+    if a > b: return a    # calling this with a class that has no __gt__ is [G-1]
     return b
 ```
 
 ### Best Practices
 
-- Use `where T: InterfaceName` whenever the generic body calls an interface method.
+- Use `[T: InterfaceName]` whenever the generic body calls an interface method.
 - Fall back to the strategy pattern (see below) when you need behavior for concrete types that do not share an interface.
 
 ---
@@ -420,15 +426,17 @@ interface Builder:
 
 ### Recursive Generic Types
 
-Mutually recursive generic types (e.g., a tree where each node holds a `List[Node[T]]`) require `Pointer[T]` for the recursive reference and are partially supported:
+A generic class can refer to itself directly, for example a tree node holding a `List` of its
+own instantiation:
 
 ```python
 class TreeNode[T]:
     pub value: T
-    pub children: List[Pointer[TreeNode[T]]]   # partial support — use concrete types for complex cases
+    pub children: List[TreeNode[T]]
 ```
 
-Use concrete types for complex recursive structures.
+Reference cycles between instances are subject to the same rules as for any class (see
+[Memory & Ownership](13_memory_and_ownership.md)).
 
 ---
 
@@ -440,9 +448,9 @@ Use concrete types for complex recursive structures.
 | Generic classes `class Box[T]` | Working | Generates one C struct per concrete type |
 | Type inference for generics | Working | Inferred from arguments at call sites |
 | Multiple type params `[A, B]` | Working | |
-| `where` constraints | Working | Requires interface definition |
+| Bounds `[T: Iface]` | Working | Requires interface definition |
 | Higher-kinded types | Not yet | |
-| Recursive generic types | Partial | Use `Pointer[T]` for self-referential fields |
+| Self-referential generic classes | Working | e.g. `List[TreeNode[T]]` field |
 
 ---
 

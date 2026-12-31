@@ -70,7 +70,7 @@ is expected.
 ### How it works
 
 Add `implements InterfaceName` to the class header. The class must then define every method
-listed in the interface inside an `extend` block.
+listed in the interface, either in the class body or in an `extend` block.
 
 ```python
 class Dog implements IAnimal:
@@ -125,12 +125,12 @@ selects the correct vtable automatically.
 
 ### Common Mistakes
 
-**Forgetting `implements` in the class header** — the vtable wrapper is never generated:
+**Forgetting `implements` in the class header** — the class cannot be used as the interface:
 ```python
 class Bird:            # forgot "implements IAnimal"
     pub label: str
 
-introduce(bird)    # ERROR: no Bird_as_IAnimal wrapper — linker error
+introduce(bird)    # ERROR [G-1]: Bird does not say `implements IAnimal`
 ```
 Fix: `class Bird implements IAnimal:`
 
@@ -145,9 +145,9 @@ extend Dog:
 ```
 Fix: match the interface signature exactly, including return type and parameter types.
 
-**Missing one interface method** — the compiler does not verify at compile time that all methods
-are present. A missing method produces a **linker error** with a message like
-`undefined reference to Dog_speak`.
+**Missing one interface method** — the compiler checks at compile time that every method is
+present. A missing method is error `[I-2]`
+(`Class 'Dog' implements 'IAnimal' but is missing method 'speak'`).
 
 ### Best Practices
 
@@ -169,9 +169,11 @@ write an explicit cast, wrapper function, or conversion call.
 ### How it works
 
 When the compiler sees `class Dog implements IAnimal:`, it generates:
-1. A vtable struct `Dog_IAnimal_vtable` — one function pointer per interface method.
-2. A fat-pointer struct `IAnimal` — a pair `(void* obj, vtable* vt)`.
-3. An inline wrapper at every call site that converts a `Dog*` into an `IAnimal` fat-pointer.
+1. A vtable struct `IAnimal_vtable` (one function pointer per interface method) and a static
+   table of that type filled in for `Dog`.
+2. A fat-pointer struct `IAnimal_obj` — a pair `(vtable*, void* data)`.
+3. An inline wrapper `Dog_as_IAnimal` that converts a `Dog*` into an `IAnimal_obj`; the compiler
+   calls it wherever the upcast is needed.
 
 **Passing to a function:**
 ```python
@@ -262,12 +264,12 @@ storage itself.
 
 ### Common Mistakes
 
-**Appending a concrete instance directly to `List[IAnimal]` without an intermediate typed variable:**
+**Thinking an intermediate typed variable is required to append** — it is not; `append` on a
+`List[IAnimal]` upcasts the argument:
 ```python
 mut animals: List[IAnimal] = []
-animals.append(dog)    # may fail if compiler cannot infer the upcast target type
+animals.append(dog)    # OK: Dog → IAnimal
 ```
-Fix: wrap first: `mut a_dog: IAnimal = dog; animals.append(a_dog)`
 
 **Modifying the concrete object after wrapping** — the fat-pointer holds a raw pointer to the
 original concrete object. Modifications to the original object are visible through the interface
@@ -275,7 +277,8 @@ value, which may be surprising.
 
 ### Best Practices
 
-- Always wrap concrete instances into named interface-typed variables before appending to collections.
+- Keep a named owner of each concrete instance alive for as long as the collection holds it
+  (see [Interface Limitations](#8-interface-limitations)).
 - Document collection element types clearly: `mut handlers: List[IEventHandler] = []`.
 
 ---
@@ -444,11 +447,11 @@ mut c: Container[int] = s    # OK
 
 ---
 
-## 7. Constraining Generics with Interfaces (`where` clause)
+## 7. Constraining Generics with Interfaces (bounds)
 
 ### When to use
 
-Use the `where T: IName` clause on a generic function or generic class to restrict which types
+Write a bound, `[T: IName]`, on a generic function or generic class to restrict which types
 may be used as the type argument. This lets you call interface methods on `T` inside the generic
 body.
 
@@ -456,28 +459,30 @@ body.
 
 ```python
 interface IComparable:
-    def less_than(self, other: IComparable) -> bool
+    def rank(self) -> int
 
-def find_min[T](items: List[T]) -> T where T: IComparable:
+def find_min[T: IComparable](items: List[T]) -> T:
     mut best = items[0]
     mut i = 1
     while i < len(items):
-        if items[i].less_than(best):
+        if items[i].rank() < best.rank():
             best = items[i]
         i = i + 1
     return best
 ```
 
-The compiler verifies at instantiation time that the type argument implements the required interface.
+The compiler verifies at instantiation time that the type argument has the interface's methods
+(`[G-1]` otherwise). The check on a bounded type parameter is structural: a class with matching
+methods is accepted even without `implements`.
 
 ### Common Mistakes
 
-**Calling interface methods on a type parameter without a `where` clause** — the compiler has no
-proof the method exists.
+**Calling interface methods on a type parameter without a bound** — the requirement is then
+only checked at each call, against the concrete type, instead of being stated in the signature.
 
 ### Best Practices
 
-- Use `where` clauses to express the minimum interface contract needed, not more.
+- Use bounds to express the minimum interface contract needed, not more.
 
 ---
 
@@ -530,14 +535,14 @@ def good_example(dog: Dog) -> void:   # caller owns dog, passes it in
 
 | Error | Cause | Fix |
 |-------|-------|-----|
-| Linker: `undefined reference to Dog_speak` | `Dog` is missing the `speak` method | Add `speak` to `extend Dog:` |
-| Linker: `undefined reference to Dog_as_IAnimal` | `class Dog` is missing `implements IAnimal` | Add `implements IAnimal` to class header |
-| Compile: wrong return type | Method return type doesn't match interface signature | Match exactly |
-| Compile: `Animal is an interface, not a class` | Tried to construct `IAnimal.init(...)` | Construct the concrete class instead |
+| `[I-2] ... is missing method 'speak'` | `Dog` is missing the `speak` method | Add `speak` to `extend Dog:` |
+| `[G-1] ... does not say implements IAnimal` | `class Dog` is passed as `IAnimal` without `implements IAnimal` | Add `implements IAnimal` to class header |
+| `[I-3]` | Method return type or parameter count doesn't match the interface signature | Match exactly |
+| `[N-9] 'IAnimal' is an interface and cannot be instantiated` | Tried to construct `IAnimal()` | Construct the concrete class instead |
 
 ```python
 # ERROR: constructing an interface
-mut a = IAnimal.init("Rex")   # ERROR: IAnimal is an interface, not a class
+mut a = IAnimal()             # ERROR [N-9]: IAnimal is an interface
 
 # CORRECT: construct the concrete class, then use it as the interface
 mut dog = Dog.init("Rex", "Lab")

@@ -53,13 +53,11 @@ Pointer[T]`, `p as usize` and `addr as Pointer[T]` compile anywhere, as in Rust
 
 Use `unsafe:` when you need to:
 
-- Take the address of a variable (`&x`)
 - Dereference a raw pointer (`.read()`, `.write()`)
 - Perform pointer arithmetic (`.offset(n)`)
 - Manually allocate or free heap memory (`alloc`, `dealloc`)
 - Call C library functions that accept raw pointer arguments
 - Emit inline assembly instructions (`asm(...)`)
-- Cast a value to or from a `Pointer[T]`
 
 Do **not** use `unsafe:` for anything that does not require it. The block is an auditable surface — keep it as small as possible.
 
@@ -90,7 +88,7 @@ and assign it inside when the value is needed later (`mut n = 0` then `unsafe: n
 | `p.offset(n)` | May produce an out-of-bounds pointer — outside `unsafe:` this is `[P-2]` |
 | `alloc[T](n)` | Bypasses automatic memory management — outside `unsafe:` this is `[U-1]` |
 | `dealloc(ptr)` | Bypasses ownership tracking — outside `unsafe:` this is `[U-1]` |
-| `asm(...)` | Emits arbitrary machine instructions with side effects |
+| `asm(...)` | Emits arbitrary machine instructions. Exception to "every build": only `--strict` rejects it outside `unsafe:` (`[B-4]`) |
 
 **Allowed anywhere, but unchecked** (they only *produce* a pointer; nothing is
 dereferenced until a `read`/`write`/`offset` inside `unsafe:`):
@@ -238,7 +236,7 @@ unsafe:
         print("same location")
 ```
 
-Cast to `usize` to compare addresses as integers.
+`==` on two pointers compares addresses; cast to `usize` when you want the address as an integer.
 
 ### Common Mistakes
 
@@ -250,12 +248,12 @@ unsafe:
 ```
 `.offset(n)` counts elements, not bytes. For byte-level work use `Pointer[u8]`.
 
-**Mistake: comparing pointers without casting to `usize`.**
+**Comparing pointers.**
 ```python
 unsafe:
-    if p == q:    # may not compile or produce unexpected results
+    if p == q:                      # compares the addresses
         ...
-    if p as usize == q as usize:    # correct
+    if p as usize == q as usize:    # same, with the intent spelled out
         ...
 ```
 
@@ -351,7 +349,7 @@ def main():
 unsafe:
     mut p: Pointer[int] = alloc[int](4)
     dealloc(p)
-    dealloc(p)    # heap corruption — undefined behavior
+    dealloc(p)    # compile error [M-6] (at run time it would be heap corruption)
 ```
 
 **Mistake: use-after-free.**
@@ -359,7 +357,7 @@ unsafe:
 unsafe:
     mut p: Pointer[int] = alloc[int](4)
     dealloc(p)
-    print(p.read())    # reads freed memory — undefined behavior
+    print(p.read())    # compile error [M-6] (at run time it would read freed memory)
 ```
 
 **Mistake: forgetting to `dealloc` on all exit paths.**
@@ -367,7 +365,7 @@ unsafe:
 unsafe:
     mut buf: Pointer[int] = alloc[int](n)
     if some_condition:
-        raise("error")    # dealloc never called — memory leaks
+        raise("error")    # dealloc never called — memory leaks (warning [P-4])
     dealloc(buf)
 ```
 Use the class wrapper pattern above to avoid this.
@@ -508,7 +506,7 @@ class Vec3:
     pub y: float
     pub z: float
 
-mut vec3_size = sizeof(Vec3)    # 24 bytes (3 × 8-byte doubles)
+mut vec3_size = sizeof(Vec3)    # 32: three doubles plus an 8-byte object header
 ```
 
 ```python
@@ -519,8 +517,11 @@ unsafe:
 
 ### Common Mistakes
 
-**Mistake: assuming a class layout matches a C struct without verifying.**
+**Mistake: assuming a class layout matches a C struct without verifying.** An ordinary class
+carries a reference-count header; use `@value_type` for a plain struct (`sizeof` of a
+`@value_type` `Vec3` is 24).
 ```python
+@value_type
 class MyStruct:
     pub a: u32
     pub b: u64
@@ -544,7 +545,8 @@ Use `asm()` when:
 - Emitting memory barriers in lock-free data structures
 - Writing bare-metal OS code (port I/O, TLB invalidation, interrupt control)
 
-Inline assembly must always be inside `unsafe:`.
+Put inline assembly inside `unsafe:`. `--strict` rejects `asm` outside it (`[B-4]`); a default
+build currently accepts it.
 
 ### How it works
 
@@ -561,18 +563,23 @@ unsafe:
 asm(code, outputs, inputs, clobbers)
 ```
 
+All four arguments are **string literals**, pasted into the matching section of a GCC
+`__asm__ volatile` statement. Operands are therefore written in GCC's syntax inside the string,
+with the quotes escaped:
+
 ```python
+mut lo: u32 = 0
+mut hi: u32 = 0
 unsafe:
-    mut cycles: int = 0
-    asm("rdtsc", "=A"(cycles), "", "")    # read CPU timestamp counter
+    asm("rdtsc", "\"=a\"(lo), \"=d\"(hi)", "", "")    # read CPU timestamp counter
 ```
 
 | Argument | Description |
 |----------|-------------|
 | `code` | Assembly instruction string |
-| `outputs` | Output constraints: `"=constraint"(var)` |
-| `inputs` | Input constraints: `"constraint"(expr)` |
-| `clobbers` | Clobbered registers or `"memory"` for a compiler barrier |
+| `outputs` | GCC output operands as one string: `"\"=a\"(lo), \"=d\"(hi)"` |
+| `inputs` | GCC input operands as one string: `"\"Nd\"(port)"` |
+| `clobbers` | One clobbered register, or `"memory"` for a compiler barrier |
 
 **Memory barrier (compiler only — no instruction emitted):**
 ```python
@@ -594,7 +601,7 @@ def rdtsc() -> int:
     mut lo: u32 = 0
     mut hi: u32 = 0
     unsafe:
-        asm("rdtsc", "=a"(lo), "d"(hi), "")
+        asm("rdtsc", "\"=a\"(lo), \"=d\"(hi)", "", "")
     return (hi as int << 32) | lo as int
 ```
 
@@ -603,26 +610,26 @@ def rdtsc() -> int:
 def inb(port: u16) -> u8:
     mut data: u8 = 0
     unsafe:
-        asm("inb %1, %0", "=a"(data), "Nd"(port), "")
+        asm("inb %1, %0", "\"=a\"(data)", "\"Nd\"(port)", "")
     return data
 
 def outb(port: u16, data: u8) -> void:
     unsafe:
-        asm("outb %0, %1", "", "a"(data), "Nd"(port))
+        asm("outb %0, %1", "", "\"a\"(data), \"Nd\"(port)", "")
 ```
 
 **TLB invalidation (OS paging):**
 ```python
 def invlpg(addr: usize) -> void:
     unsafe:
-        asm("invlpg (%0)", "", "r"(addr), "memory")
+        asm("invlpg (%0)", "", "\"r\"(addr)", "memory")
 ```
 
 ### Common Mistakes
 
 **Mistake: using `asm()` outside `unsafe:`.**
 ```python
-asm("hlt")    # compile error — asm requires unsafe:
+asm("hlt")    # [B-4] under --strict (not rejected by a default build)
 ```
 
 **Mistake: missing the `"memory"` clobber on a barrier.**
@@ -685,7 +692,7 @@ unsafe:
 4. **Always match `alloc` with `dealloc`.** Use the class wrapper pattern for any non-trivial allocation.
 5. **Null-check C pointers.** Never dereference a pointer returned from C without checking for null.
 6. **Use `--strict`.** It adds the borrow/region/move checks and `[S-2]` cycle rejection on top of the default `[P-1]`/`[P-2]`/`[U-1]` containment.
-7. **Audit with search.** Find all unsafe usage in a project by searching for the literal string `unsafe:`.
+7. **Audit it.** `tauraroc audit <dir>` counts unsafe code per module (see [25 — Audit](25_audit.md)).
 
 ---
 

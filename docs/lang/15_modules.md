@@ -14,7 +14,7 @@ There are no explicit module declarations, no separate header files, no build ma
 **When to use modules:**
 - Any time you split code across multiple `.tr` files, you're working with modules
 - Every non-trivial project uses at least 2 modules — your `main.tr` and at least one helper
-- Standard library modules (`std.core.vec`, `std.fs`, etc.) are always imported when needed
+- Standard library modules (`std.core.vec`, `std.sys.fs`, etc.) are imported like any other module
 
 ---
 
@@ -42,11 +42,14 @@ The `mod.tr` form: a directory with a `mod.tr` file inside. This lets you split 
 
 | Style | When to use |
 |-------|-------------|
-| `import mod` | Importing a whole module, keeping names namespaced |
-| `import mod as alias` | Long module paths; alias makes usage concise |
-| `from mod import name` | Using 1-3 specific names from a module |
-| `from mod import name as alias` | Avoiding name collisions between two imports |
-| `from mod import *` | Bringing in *all* of a module's public names at once |
+| `from mod import name` | Using specific names from a module (preferred: it documents the dependency) |
+| `from mod import *` | Bringing in *all* of a module's public names |
+| `import mod` | Same effect as `from mod import *` |
+| `from mod import name as alias` | Calling an imported function or constructor under another name |
+
+**There are no module namespaces.** The program is built as one unit: once a module is imported
+(by any of these forms), its `pub` names are visible **unqualified**. `module.symbol` access does
+not work (`[N-3]`), and two modules' `pub` names share one namespace.
 
 ### `import`
 
@@ -54,31 +57,20 @@ The `mod.tr` form: a directory with a `mod.tr` file inside. This lets you split 
 import math.geometry
 
 def main():
-    mut area = math.geometry.circle_area(5.0)
+    mut area = circle_area(5.0)     # unqualified
     print(f"area = {area}")
 ```
 
-**How it works:** The module name becomes a prefix for all its public symbols. Access using `module.symbol` syntax.
-
-**Common mistake:** Forgetting the full module path:
+**Common mistake:** writing the module prefix, as in Python:
 ```python
 import math.geometry
-mut area = circle_area(5.0)       # ERROR: 'circle_area' not defined
-mut area = math.geometry.circle_area(5.0)  # OK
+mut area = math.geometry.circle_area(5.0)  # ERROR [N-3]: name 'math' is not defined
 ```
 
-### `import ... as` (alias)
+### `import ... as`
 
-```python
-import math.geometry as geo
-import core.string as cstr
-
-def main():
-    mut area = geo.circle_area(5.0)
-    mut upper = cstr.to_upper("hello")
-```
-
-**Best practice:** Use short aliases for frequently-used modules. Keep aliases consistent across files (`geo` always means `math.geometry`).
+`import math.geometry as geo` is accepted, but `geo` is not usable as a prefix (`geo.circle_area`
+is `[N-3]`). Use the unqualified name.
 
 ### `from ... import` (selective import)
 
@@ -91,17 +83,18 @@ def main():
     mut u = to_upper("hello")
 ```
 
-**How it works:** `from ... import` registers the imported names directly in the current scope. A name collision between two imported symbols is a compile error.
+**How it works:** `from ... import` checks that each listed name exists in the module and is `pub`
+(`[N-7]` / `[V-1]`). It does not hide the module's other `pub` names.
 
 **Common mistake — collision:**
 ```python
 from math.vec import Vec2
-from graphics.vec import Vec2   # ERROR: 'Vec2' already imported in this scope
+from graphics.vec import Vec2   # not diagnosed at the import
 ```
-**Fix:** Use aliased import:
-```python
-from graphics.vec import Vec2 as GVec2
-```
+**Fix:** give `pub` names that are unique across the program. The compiler does not currently
+report two modules that export the same public name: one definition is silently used (functions)
+or the build fails later with `[C-1]` (types). `as` does not separate them. (Private names are
+per-file and can repeat freely.)
 
 ### `from ... import *` (wildcard import)
 
@@ -116,8 +109,8 @@ def main():
 
 **How it works:** `*` brings in **all** of the module's public (`pub`) declarations — functions,
 classes, enums, constants — without listing them. Private (non-`pub`) names are never imported. Works
-with dotted paths (`from a.b.c import *`) and alongside other imports on separate lines. As with any
-import, a name collision with another in-scope symbol is a compile error.
+with dotted paths (`from a.b.c import *`) and alongside other imports on separate lines. The
+collision caveat above applies.
 
 **When to prefer it:** pulling in a module whose whole surface you use (a prelude, a math library). For
 1–3 names, an explicit `from mod import a, b` reads better and documents the dependency.
@@ -133,16 +126,20 @@ def main():
     print(upper_case("hello"))
 ```
 
+The alias applies only where the name is **called** (`area(5.0)`, `Alias()`). Using it as a value
+(`mut f = area`) is `[N-3]`.
+
 ---
 
 ## Module Resolution
 
 ### How the Compiler Finds Modules
 
-When the compiler encounters `import foo.bar`, it tries two patterns inside each search path:
+When the compiler encounters `import foo.bar`, it tries these patterns inside each search path:
 
-1. `<search_path>/foo/bar.tr`
-2. `<search_path>/foo/bar/mod.tr`
+1. `<search_path>/foo/bar/mod.tr`
+2. `<search_path>/foo/bar.tr`
+3. `<search_path>/foo/bar/src/bar.tr` (taupkg package layout)
 
 The first match wins.
 
@@ -150,20 +147,21 @@ The first match wins.
 
 | Priority | Path | Notes |
 |----------|------|-------|
-| 1 | `.` | Current working directory at compile time |
-| 2 | Directory of the entry `.tr` file | Lets a project import its own siblings |
-| 3 | Parent of the entry file's directory | Useful when entry lives in `src/` |
-| 4 | Grandparent of the entry file's directory | Needed when entry lives in `src/cmd/` |
-| 5 | `<compiler_bin>/` | Compiler installation root |
-| 6 | `<compiler_bin>/std/` | Built-in standard library |
-| 7 | `<compiler_bin>/packages/` | Globally installed third-party packages |
-| 8 | `<compiler_bin>/packages/sites/` | Site-specific installs (e.g. pip-style) |
-| 9 | `packages/` | Project-local packages (CWD-relative) |
-| 10 | `packages/sites/` | Project-local site packages (CWD-relative) |
-| 11+ | `TAURARO_PATH` entries | User-specified extra paths (see below) |
+| 1 | `.`, `tauraro/`, `..`, `../..`, `std/` | Relative to the current working directory |
+| 2 | `<compiler_bin>/` | Compiler installation root |
+| 3 | `<compiler_bin>/std/` | Built-in standard library |
+| 4 | `<compiler_bin>/packages/`, `packages/sites/` | Globally installed third-party packages |
+| 5 | `packages/`, `packages/sites/` | Project-local packages (CWD-relative) |
+| 6 | `TAURARO_PATH` entries | User-specified extra paths (see below) |
+| 7 | Directory of the entry `.tr` file | Lets a project import its own siblings |
+| 8 | Its parent and grandparent | Entry file in `src/` or `src/cmd/` |
+
+Because the standard library comes before the entry file's directory, a project module with the
+same path as a std module is **shadowed** when you compile from another directory: avoid names such
+as `config`, `math` (as a `mod.tr` hub), `log`, `test` or `version` for your own top-level modules.
 
 **Vendored taupkg dependencies:** Immediately after adding the grandparent
-search path (priority 4), the resolver scans the entry file's parent directory
+search path, the resolver scans the entry file's parent directory
 for subdirectories that contain a `src/` folder — the layout `taupkg build`
 produces when it vendors dependencies (e.g. `<project>/watax/src/`). Each such
 `<pkgname>/src` directory is added as a search path automatically, so a
@@ -171,10 +169,9 @@ vendored package's own sibling-relative imports (e.g. `from app import App`
 inside `watax.tr`) resolve without any extra configuration, and
 `from <pkgname> import X` finds `<pkgname>/src/<pkgname>.tr`.
 
-**The `std.` prefix is optional.** Search path 5 (`<compiler_bin>/`) and search
-path 6 (`<compiler_bin>/std/`) are BOTH always active, so a standard-library
-module resolves either way: `from core.vec import Vec` (via path 6) and `from
-std.core.vec import Vec` (via path 5) name the exact same file. Elsewhere in
+**The `std.` prefix is optional.** `<compiler_bin>/` and `<compiler_bin>/std/` are BOTH always active, so a standard-library
+module resolves either way: `from core.vec import Vec` and `from
+std.core.vec import Vec` name the exact same file. Elsewhere in
 these docs you'll see both spellings used interchangeably (compare the tables
 above, which use the `std.` form, against `examples/28_first_class_functions.tr`
 and `std/hal/mmio.c`-importing bare-metal examples, which don't) — neither is
@@ -185,11 +182,8 @@ already uses, for consistency within that file.
 
 **Error for missing module:**
 ```
-ERROR: cannot find module 'math.geometry'
-  searched: ./math/geometry.tr
-            ./math/geometry/mod.tr
-            (+ all other search paths)
-  FIX: check the file path and ensure it exists in a search path
+error: [N-7] Module 'math.geometry' was not found.
+  = help: check the module path (dots for directories), or add its directory to TAURARO_PATH.
 ```
 
 ### `TAURARO_PATH` — Extending the Search Path
@@ -258,7 +252,7 @@ extend Circle:
 |-------------|-------|-------------------------------|
 | `def f()` | No | No |
 | `pub def f()` | Yes | Yes |
-| `class C` | No | No — class cannot be used at all |
+| `class C` | No | No — cannot be imported (`[V-1]`) |
 | `pub class C` | Yes | Yes |
 | `pub class C` with field `x` | No `pub` on field | Field not accessible |
 | `pub class C` with `pub x` | Yes `pub` on field | Field accessible |
@@ -278,10 +272,9 @@ follow from it:
 
 **Compiler errors for visibility violations** (`[V-1]` for items, `[V-2]` for fields):
 ```
-error: [V-1] function '_deg_to_rad' is private to math/geometry.tr: it is declared without `pub`, so other modules cannot use it.
-  = help: add `pub` to its declaration (`pub def _deg_to_rad(...)`) if it is part of that module's API, or call one of its public functions instead.
-error: [V-2] field 'cached_area' of class 'Circle' is private to math/geometry.tr: ...
-error: [V-1] '_deg_to_rad' is private to module 'math.geometry': it is declared without `pub`, so it cannot be imported.
+error: [V-1] '_deg_to_rad' is private to module 'geometry': it is declared without `pub`, so it cannot be imported.
+error: [V-1] method 'Circle._cache_area' is private to geometry.tr: it is declared without `pub`, so other modules cannot call it.
+error: [V-2] field 'cached_area' of class 'Circle' is private to geometry.tr: ...
 ```
 
 ### Private constructors
@@ -329,12 +322,12 @@ print(cfg.host)     # ERROR: 'host' is private
 
 **Importing a private class:**
 ```python
-# config.tr:
+# settings.tr:
 class InternalConfig:   # no pub!
     pub host: str
 
 # main.tr:
-from config import InternalConfig  # ERROR: 'InternalConfig' is private
+from settings import InternalConfig  # ERROR [V-1]: 'InternalConfig' is private
 ```
 
 ### Best Practices for Visibility
@@ -363,9 +356,11 @@ pub export def tauraro_init() -> void:
     print("library initialized")
 ```
 
-**Without `export`:** A function `add` in module `utils` is accessible as `utils.add` — the module path is part of the name. In C it becomes `utils_add`.
+**Without `export`:** A `pub` function keeps its own name in the generated C (no module prefix);
+a name that would clash with a C library symbol is mangled (`_tr_fn_<name>`).
 
-**With `export`:** The function is exported with its plain name `add` — no module prefix, with full shared library visibility.
+**With `export`:** The function is additionally marked for shared-library visibility, so it is
+exported from a `--lib` build and listed in the generated header.
 
 **`export` implies `pub`:** You can write `export def f()` without `pub` — the function is still public.
 
@@ -377,13 +372,13 @@ pub export def tauraro_init() -> void:
 pub export def max(a: int, b: int) -> int: ...
 
 # utils.tr
-pub export def max(a: float, b: float) -> float: ...  # CONFLICT: same C symbol 'max'
+pub export def max(a: float, b: float) -> float: ...  # CONFLICT: same name in one program
 ```
-**Fix:** Only export from one module, or use distinct names.
+**Fix:** Use distinct names.
 
 ### Best Practices for `export`
 
-- Use `export` sparingly — it removes the module namespace guarantee
+- Use `export` sparingly — it fixes a public ABI name
 - Prefix exported names with your library name to avoid conflicts: `mylib_init()`, `mylib_process()`
 - Never `export` internal helpers — only export your stable public API
 
@@ -409,25 +404,21 @@ build/
   …
 ```
 
-4. Invokes the detected C compiler **once** with every `.c` file in `build/`:
+4. Compiles each `.c` file to an object file with the detected C compiler, then links them:
 
 ```bash
-gcc -O2 build/main.c build/module_utils.c build/include/std/io.c … -o program
+gcc -O2 -c build/module_utils.c -o build/module_utils.o   # one per file
+gcc -O2 build/main.o build/module_utils.o … -o program
 ```
 
-**With `-o <output>`:** The `.c` files in `build/` are removed after a successful link. Only the executable survives.
+**After a build:** the `.c` and `.o` files stay in `build/`, where unchanged objects are reused by the next build.
 
-**With `--emit c`:** No compilation occurs. The `.c` files are written to `build/` and kept. Use this to inspect generated C or integrate with an external build system.
+**With `--emit c`:** No compilation occurs. The `.c` files are written to `build/`. Use this to inspect generated C or integrate with an external build system.
 
-**Symbol naming:** Functions from module `math.geometry` are prefixed `math_geometry_` in C (dots → underscores):
+**Symbol naming:** Module paths do not become part of C symbol names: `circle_area` in module
+`math.geometry` is `circle_area` in C (clashes with C library names are mangled).
 
-| Tauraro | C symbol |
-|---------|----------|
-| `math.geometry.circle_area` | `math_geometry_circle_area` |
-| `core.string.to_upper` | `core_string_to_upper` |
-| `main.process` | `process` (main module has no prefix) |
-
-**Don't hardcode C names** — module hierarchy refactors change them. Use `export` for stable names.
+**Don't rely on C names** — use `export` for names that C code must call.
 
 ---
 
@@ -465,45 +456,41 @@ def main():
 ```
 project/
   main.tr
-  config.tr
+  settings.tr
   math/
     vec2.tr        # import as: math.vec2
     matrix.tr      # import as: math.matrix
   network/
     http.tr        # import as: network.http
     tcp.tr         # import as: network.tcp
-    mod.tr         # re-exports: import as network
+    mod.tr         # re-exports: from network import ...
 ```
 
 ```python
 # main.tr
-import math.vec2 as v2
-import math.matrix as mat
+from math.vec2 import Vec2
+from math.matrix import Matrix4
 from network.http import get, post
 ```
 
 ### `mod.tr` as Re-Export Hub
 
 ```python
-# math/mod.tr
-from math.vec2 import Vec2
-from math.matrix import Matrix4
+# linalg/mod.tr   (not math/mod.tr: that would be shadowed by std.math)
+from linalg.vec2 import Vec2
+from linalg.matrix import Matrix4
 
 # Other files can now do:
-# from math import Vec2, Matrix4
+# from linalg import Vec2, Matrix4
 ```
 
 **Best practice:** The `mod.tr` re-export hub is your module's public API. Keep it thin — just re-exports. All implementation lives in sub-files.
 
 ### Circular Import Warning
 
-Circular imports (module A imports B, and B imports A) are not supported. The compiler will error with a cycle detection message:
-
-```
-ERROR: circular import: main → utils → main
-```
-
-**Fix:** Extract the shared types into a third module that both A and B import.
+Circular imports (module A imports B, and B imports A) are not diagnosed: each file is loaded
+once and the program is resolved as a whole, so mutually importing modules currently build. Prefer
+to extract the shared types into a third module that both import.
 
 ---
 
@@ -516,10 +503,12 @@ The standard library is installed alongside the compiler binary in `<bin>/std/`.
 | `std.core.vec` | `from std.core.vec import Vec` | `Vec[T]` growable array (OOP class) |
 | `std.core.map` | `from std.core.map import Map` | Hash map |
 | `std.core.string` | `from std.core.string import StringBuilder` | String builder |
-| `std.core.ptr` | `from std.core.ptr import Pointer` | Raw pointer wrapper |
 | `std.string.str` | `from std.string.str import Str` | String utilities |
 | `std.string.fmt` | `from std.string.fmt import Fmt` | Number formatting |
-| `std.fs` | `from std.fs import File, Dir, Path` | File system |
+| `std.io.file` | `from std.io.file import File` | Files |
+| `std.io.dir` | `from std.io.dir import Dir` | Directories |
+| `std.io.path` | `from std.io.path import Path` | Paths |
+| `std.sys.fs` | `from std.sys.fs import Fs` | File-system operations |
 | `std.net.http` | `from std.net.http import HttpClient` | HTTP client |
 | `std.net.https` | `from std.net.https import HttpsClient` | HTTPS client (opt-in) |
 | `std.net.tcp` | `from std.net.tcp import TcpStream, TcpListener` | TCP sockets |
@@ -533,9 +522,11 @@ The standard library is installed alongside the compiler binary in `<bin>/std/`.
 | `std.crypto.uuid` | `from std.crypto.uuid import UUID` | UUID v4 generation |
 | `std.compress.zlib` | `from std.compress.zlib import Zlib` | zlib compress/decompress |
 | `std.unicode` | `from std.unicode import Unicode` | Unicode utilities |
-| `std.async.task` | `from std.async.task import Task, Pool` | Async task runtime |
-| `std.sync` | `from std.sync import Mutex, Atomic` | Synchronization primitives |
-| `std.time` | `from std.time import Time, Clock` | Time and clock |
+| `std.async.task` | `from std.async.task import Task` | Async task runtime |
+| `std.async.pool` | `from std.async.pool import AsyncPool` | Task pool |
+| `std.async.mutex` | `from std.async.mutex import Mutex` | Mutex, RWLock |
+| `std.async.thread` | `from std.async.thread import Atomic` | Threads and atomics |
+| `std.sys.time` | `from std.sys.time import Clock` | Time and clock |
 | `std.sys.env` | `from std.sys.env import Env` | Environment variables and `Env.path` |
 
 For the full API of each module see `docs/std/`.
@@ -549,7 +540,7 @@ For the full API of each module see `docs/std/`.
 ### Module not found
 
 ```
-ERROR: cannot find module 'utils.parser'
+error: [N-7] Module 'utils.parser' was not found.
 ```
 **Causes:**
 - File is at `utils/parser.tr` but you're running from a different working directory
@@ -561,25 +552,13 @@ ERROR: cannot find module 'utils.parser'
 ### Accessing private symbol
 
 ```
-ERROR: class 'Config' in module 'config' is private
+error: [V-1] 'Config' is private to module 'settings': it is declared without `pub`, so it cannot be imported.
 ```
-**Fix:** Add `pub` to `class Config:` in `config.tr`
+**Fix:** Add `pub` to `class Config:` in `settings.tr`
 
-### Name collision after `from ... import`
+### Two modules with the same public name
 
-```python
-from math.vec import Vec2
-from graphics.vec import Vec2   # ERROR: 'Vec2' already imported
-
-from graphics.vec import Vec2 as GVec2   # OK: aliased
-```
-
-### Circular import
-
-```
-ERROR: circular import: main → utils → main
-```
-**Fix:** Extract shared types into a new module that both import.
+See [the collision caveat](#from--import-selective-import): rename one of them.
 
 ---
 
@@ -589,10 +568,11 @@ ERROR: circular import: main → utils → main
 2. **Private by default** — only `pub` what callers actually need
 3. **Use `mod.tr` for large modules** — keeps a clean public API while splitting implementation
 4. **Don't use `export` unless you're building a C library** — it bypasses the module namespace
-5. **Prefer `from ... import` for 1-3 symbols** — more readable than `module.symbol` everywhere
+5. **Prefer `from ... import` with names listed** — it documents what a file depends on
 6. **Set `TAURARO_PATH` in your profile** for shared library paths, not per-invocation
 7. **Avoid circular imports** — refactor to a shared `types.tr` or `common.tr`
 8. **Test imports early** — run `tauraroc --check main.tr` to validate the entire import graph
+9. **Keep public names unique** — there is one namespace across modules
 
 ---
 

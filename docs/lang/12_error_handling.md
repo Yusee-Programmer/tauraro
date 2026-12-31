@@ -9,7 +9,7 @@ Tauraro provides two error handling styles that complement each other:
 | Style | Mechanism | C implementation | Overhead |
 |-------|-----------|-----------------|---------|
 | **Exception-style** | `try / except / finally` + `raise` | `setjmp` / `longjmp` | Small per `try`, none on happy path |
-| **Result-type** | `throws` + `?` + `Result[T, E]` | Struct return | Zero — plain C struct |
+| **Result-type** | `throws` + `?` + `Result[T, E]` | Struct return | No `setjmp`; a branch per check |
 
 The models are orthogonal: you choose based on where you are in the call stack and what you need to communicate. They also interoperate freely — you can call a `throws` function from inside a `try` block.
 
@@ -52,24 +52,24 @@ def validate_age(age: int) -> void:
 
 `raise(msg)` takes a `str` and jumps to the nearest enclosing `try` block. If there is no enclosing `try`, the runtime prints the error and calls `abort()` — correct behavior for unrecoverable errors.
 
-**Multiple except clauses:**
+**Filtering by message:** there is no exception type hierarchy. Use a single `except` clause and
+inspect the message:
 
 ```python
 try:
     connect(host, port)
     send_data(payload)
-except ConnectionError as e:
-    print(f"connection failed: {e}")
-    retry()
-except TimeoutError as e:
-    print(f"timed out: {e}")
-except Exception as e:
-    print(f"unexpected error: {e}")
+except e:
+    if e.starts_with("ConnectionError"):
+        print(f"connection failed: {e}")
+        retry()
+    else:
+        print(f"unexpected error: {e}")
 ```
 
-Clauses are checked top-to-bottom. The first matching clause executes. `except Exception as e:` is the catch-all base case.
-
-**Note on type matching:** `except ConnectionError as e:` is a string-prefix convention — it matches errors whose message starts with the type name. It is lightweight, not a full exception hierarchy.
+**Current limitation:** the parser accepts Python-style `except Type as e:` and several `except`
+clauses, but the types are not matched. A typed clause that uses `e` fails to compile (`[C-1]`),
+and when a `try` has several clauses every one of them runs, in order. Write one clause.
 
 **finally — always runs:**
 
@@ -83,6 +83,18 @@ def process_resource(path: str) -> void:
     finally:
         close_resource(handle)    # runs on both success and exception paths
 ```
+
+`finally` runs after a normal exit, after an `except` handler, when an exception passes through the
+`try`, and when a `return`, `break` or `continue` in the `try` body or a handler leaves the `try`.
+For `return expr`, `expr` is evaluated before the `finally` body runs, as in Python.
+
+Current limitations:
+
+- An exception raised by the `finally` body while it runs for an early `return`/`break`/`continue`
+  inside a `try` that has handlers can be caught by that same `try`'s handlers (Python would not).
+- In a `throws` function, an error that leaves through `?`, or a `raise` (which returns `Err`
+  directly), does **not** run `finally`; that `raise` is not caught by a local `except` either.
+  Do not rely on `finally` for cleanup on those paths (use `defer` or scoped ownership).
 
 **assert — contract checking:**
 
@@ -160,7 +172,8 @@ The `throws ErrorType` annotation changes the return type to `Result[ReturnType,
 - `return value` wraps the value as a success result.
 - `raise(err)` wraps the error and returns immediately.
 
-`Result[T, E]` is a plain C struct — no heap allocation, no `setjmp`, zero overhead.
+`Result[T, E]` is a small C struct (tag plus payload) and involves no `setjmp`. Payloads such as a
+`str` error are boxed on the heap.
 
 **The `?` propagation operator:**
 
@@ -185,7 +198,7 @@ if r.is_ok():
     print(f"parsed: {r.unwrap()}")
 
 if r.is_err():
-    print(f"error: {r.unwrap_or(0)}")
+    print(f"error: {r.unwrap_err()}")
 ```
 
 | Method | Meaning |
@@ -194,6 +207,9 @@ if r.is_err():
 | `r.is_err()` | Returns `true` if the result holds an error |
 | `r.unwrap()` | Returns the success value — panics if error |
 | `r.unwrap_or(default)` | Returns success value or `default` if error |
+| `r.unwrap_err()` | Returns the error value |
+| `r.expect(msg)` | Like `unwrap()`, with your own panic message |
+| `r.map(f)`, `r.map_err(f)`, `r.and_then(f)` | Transform the success or error value |
 
 **Explicit `Result[T, E]` variables:**
 
@@ -204,7 +220,7 @@ if r1.is_ok():
 
 mut r2: Result[int, str] = tripled("x")
 if r2.is_err():
-    print(f"error: {r2.unwrap_or(0)}")
+    print(f"error: {r2.unwrap_err()}")
 ```
 
 **Option[T] — nullable values:**
@@ -241,7 +257,7 @@ parse_int(s)    # ERROR [T-4]: unhandled Result — assign, use ?, or discard wi
 
 # WRONG: Using ? outside a throws function
 def not_throws(s: str) -> int:
-    mut n = parse_int(s)?    # ERROR: ? can only appear in a throws function
+    mut n = parse_int(s)?    # ERROR: ? needs a function that throws or returns Result/Option
 
 # WRONG: Mismatched error types with ? (and no conversion hook)
 def f() throws str -> int: ...
@@ -259,14 +275,14 @@ mut val = r.unwrap()    # panics at runtime — always check first
 ```python
 parse_int(s)?             # propagate with ?
 mut r = parse_int(s)      # assign and inspect manually
-_ = parse_int(s)          # explicitly discard (suppresses the warning)
+_ = parse_int(s)          # explicitly discard
 ```
 
 ### Best Practices
 
 - Use `throws str` for simple error messages; use a custom class for structured errors with extra fields.
 - Always annotate every function that can fail with `throws` — this makes failure visible in the call graph.
-- Use `?` to propagate errors up the chain rather than writing `if r.is_err(): raise(r.unwrap_or(...))` manually.
+- Use `?` to propagate errors up the chain rather than writing `if r.is_err(): raise(r.unwrap_err())` manually.
 - Match error types across `throws` boundaries, or give the outer error type a `from_error` hook so `?` converts (see "Layered errors" below).
 - Never call `unwrap()` without a preceding `is_ok()` / `is_some()` check unless you have a strict invariant that the value is present.
 
@@ -363,8 +379,8 @@ signature without `throws` does not promise that the function cannot fail.
 Under `--strict` failure is visible in the signature, as in Rust:
 
 - A `raise` that can leave a function requires `throws E` (`[F-7]`). Inside a `throws`
-  function `raise(e)` returns `Err(e)`; a `raise` caught by a `try:`/`except` in the same
-  function is also accepted.
+  function `raise(e)` returns `Err(e)`. In a function without `throws`, a `raise` caught by a
+  `try:`/`except` in the same function is also accepted.
 - `panic(msg)` is the unrecoverable error: it prints `panic: msg` and aborts. It is never
   caught by `except` (inside a spawned thread it ends that thread, like an index-out-of-range
   panic). Use it for broken invariants, Rust's `panic!`.
@@ -410,15 +426,19 @@ def parse_config(text: str) throws str -> Config: ...
 def connect_from_config(cfg: Config) throws str -> Db: ...
 def run_query(db: Db, sql: str) throws str -> List[Row]: ...
 
-# Top-level — uses try/except for recovery
+def load_users() throws str -> List[Row]:
+    mut cfg = parse_config(read_file("config.toml"))?
+    mut db  = connect_from_config(cfg)?
+    mut rows = run_query(db, "SELECT * FROM users")?
+    return rows
+
+# Top-level — handles the Result (a `throws` error is a value; `except` does not catch it)
 def main():
-    try:
-        mut cfg = parse_config(read_file("config.toml"))
-        mut db  = connect_from_config(cfg)
-        mut rows = run_query(db, "SELECT * FROM users")
-        for row in rows: print_row(row)
-    except e:
-        print(f"error: {e}")
+    mut res = load_users()
+    if res.is_err():
+        print(f"error: {res.unwrap_err()}")
+        return
+    for row in res.unwrap(): print_row(row)
 ```
 
 ### Mixed Pattern
@@ -464,20 +484,20 @@ def compute(x: float) throws str -> float:
 
 ## Compiler Rule T-4: Handle Throws Results
 
-If a `throws` function is called as a statement (not assigned to a variable and not using `?`), the compiler emits a warning:
+If a `throws` function is called as a statement (not assigned to a variable and not using `?`), the compiler reports an error:
 
 ```python
 def dangerous() throws str -> int:
     return 42
 
-dangerous()    # WARNING [T-4]: 'dangerous()' returns a Result — its error must be handled
+dangerous()    # ERROR [T-4]: 'dangerous()' returns a Result — its error must be handled
 ```
 
 **Fix options:**
 ```python
 dangerous()?             # propagate with ?
 mut r = dangerous()      # assign and inspect
-_ = dangerous()          # explicitly discard (suppresses the warning)
+_ = dangerous()          # explicitly discard
 ```
 
 ---
@@ -487,8 +507,8 @@ _ = dangerous()          # explicitly discard (suppresses the warning)
 | Feature | Keyword | Notes |
 |---------|---------|-------|
 | Exception block | `try` | `setjmp`-based |
-| Catch exception | `except` | Multiple clauses allowed |
-| Always-run cleanup | `finally` | Runs on success and error |
+| Catch exception | `except` | One clause; no type matching |
+| Cleanup | `finally` | Runs on success, error and early exit (see limitations above) |
 | Raise exception | `raise` | Jumps to nearest `try` |
 | Contract check | `assert` | Aborts on false |
 | Fallible function | `throws` | Changes return to `Result[T,E]` |
