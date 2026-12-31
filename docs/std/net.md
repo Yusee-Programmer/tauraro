@@ -13,14 +13,17 @@ from std.net.imap      import ImapClient
 from std.net.pop3      import Pop3Client
 from std.net.mime      import Mime, MediaType
 from std.net.email     import EmailMessage, Address, Attachment, MimePart
-from std.net.dnsmsg    import Dns, DnsMessage
+# std.net.dnsmsg and std.net.mdns are imported separately; see "Name clash" below
 from std.net.ntp       import Ntp
-from std.net.mdns      import Mdns
 from std.net.mqtt      import MqttClient, MqttOptions, MqttBroker
 ```
 
 > **Platform note** — All socket classes require `-lws2_32` on Windows (Winsock).  
-> The `tau_build.sh` script links this automatically.
+> `tauraroc` links this automatically for Windows targets.
+>
+> **Name clash** — `std.net.dns` and `std.net.dnsmsg` both define a class named `Dns`. Do not import
+> both in one program; `std.net.dnsmsg` (and `std.net.mdns`, which builds on it) also cannot currently be combined with `std.net.client`,
+> `std.net.proxy` or `std.net.oauth`, which import the other one.
 
 ---
 
@@ -103,7 +106,7 @@ else:
 | `UdpSocket.bind` | `(port: int) -> UdpSocket` | `UdpSocket` | Create and bind to a local port (for receiving). |
 | `send_to` | `(data: str, host: str, port: int) -> int` | `int` | Send `data` to `host:port`. Returns bytes sent, or `-1` on error. |
 | `recv` | `(cap: int) -> str` | `str` | Receive a datagram up to `cap` bytes. Returns `""` on error. |
-| `recv_from` | `(cap: int) -> str` | `str` | Same as `recv`; sender address is captured internally. |
+| `recv_from` | `(cap: int) -> str` | `str` | Same as `recv`; the sender's address is not returned (use `UdpEndpoint` from `std.net.udpx` for that). |
 | `close` | `()` | `void` | Close the socket. |
 | `is_open` | `() -> bool` | `bool` | `true` while the socket is valid. |
 
@@ -336,6 +339,7 @@ It interoperates with OpenSSL clients and with this module's own client.
 
 ```tauraro
 from std.net.tls import TlsServerConfig, TlsListener
+from std.io.file import File
 
 mut cfg = TlsServerConfig.from_pem(File.read_text("cert.pem"), File.read_text("key.pem"))?
 cfg.set_alpn("h2,http/1.1")?
@@ -383,7 +387,8 @@ acme.agree_to_terms(true)
 mut cert = acme.obtain(["example.com", "www.example.com"], CHALLENGE_HTTP01)?
 write_file("account.pem", acme.account_key.private_pem())
 mut cfg = TlsServerConfig.from_pem(cert.cert_pem, cert.key_pem)?
-if AcmeClient.needs_renewal(cert.cert_pem, 30): ...           # renew 30 days before expiry
+if AcmeClient.needs_renewal(cert.cert_pem, 30):    # true within 30 days of expiry
+    print("renew")
 ```
 
 **Challenges.** `http-01` is served by a built-in responder on port `http_port` (80) and
@@ -638,7 +643,7 @@ if r.is_ok():
 ## HTTP client toolkit — `std.net.client`, `std.net.cookie`, `std.net.multipart`
 
 **When**: You need more than one fixed `host:port` GET — following redirects (even across hosts), keeping cookies between requests, sending form / multipart bodies, or streaming a large response to disk instead of holding it in memory.
-**Why**: `HttpClient` above is bound to one host and does a single `recv()`. `HttpSession` is URL-based HTTP/1.1: it reads the whole response (Content-Length, chunked, or until close), follows redirects, and plugs into a `CookieJar`. It is a separate class (not a rewrite of `HttpClient`) so existing code keeps working.
+**Why**: `HttpClient` above is bound to one host and speaks HTTP/1.0 without following redirects or keeping cookies. `HttpSession` is URL-based HTTP/1.1: it reads the whole response (Content-Length, chunked, or until close), follows redirects, and plugs into a `CookieJar`. It is a separate class (not a rewrite of `HttpClient`) so existing code keeps working.
 
 ```tauraro
 from std.net.client    import HttpSession, ClientRequest
@@ -732,6 +737,7 @@ Proxies: `s.set_proxy("socks5h://user:pw@host:1080")` / `"http://proxy:3128"`, `
 ```tauraro
 from std.net.proxy import Proxy, ProxyUrl, Socks5, HttpTunnel
 from std.net.tls import TlsStream, TlsOptions
+from std.net.client import HttpSession
 
 mut px = ProxyUrl.parse("socks5h://user:pw@127.0.0.1:1080")?
 mut tcp = Proxy.connect(px, "example.com", 443, 10000)?      # connected TcpStream
@@ -770,6 +776,7 @@ mut c = OAuthClient.init("my-app", "secret", "http://127.0.0.1:8765/cb")
 c.discover("https://accounts.example.com")?                 # /.well-known/openid-configuration
 mut req = c.begin_authorization("openid profile email")?    # state, nonce, PKCE S256 verifier
 print(req.url)                                              # send the user here
+mut callback_url = input("callback URL: ")                  # the redirect your server received
 mut tok = c.handle_callback(callback_url, req)?             # checks state / error, exchanges the code
 mut id = c.validate_id_token(tok.id_token, req.nonce, tok.access_token)?
 print(id.subject())
@@ -1281,7 +1288,7 @@ from std.net.websocket import WebSocketClient, WebSocketServer, WsConn, WsMessag
 Implemented: opening handshake (client and server side, with `Sec-WebSocket-Accept` verification), text frames (opcode `0x1`), binary frames (opcode `0x2`), correct masking in both directions (client→server frames are masked with a fresh random key per RFC 6455 §5.3; server→client frames are sent unmasked), Ping/Pong (`recv()` auto-answers an incoming Ping with a Pong), and a clean close handshake (`close()` sends a Close frame and waits for the peer's Close reply before closing the TCP connection).
 
 **Not covered (v1 scope):**
-- `wss://` (TLS) — only plain `ws://` is supported. `std.net.https`'s OpenSSL wrapping is a separate opt-in build (`-DTAURARO_TLS_OPENSSL`) and isn't wired into this module; layering it in is future work, not a quick win.
+- `wss://` (TLS) — only plain `ws://` is supported; `std.net.tls` is not wired into this module.
 - Extensions (`permessage-deflate` and other `Sec-WebSocket-Extensions` negotiation).
 - Subprotocol negotiation (`Sec-WebSocket-Protocol`).
 - Fragmented messages: `recv()`/`recv_raw()` return each physical frame as received and do **not** reassemble a `FIN=0` continuation sequence into one logical message. This module's own `send_text`/`send_binary` always send a single unfragmented (`FIN=1`) frame, so round-tripping against another Tauraro `WsConn` is unaffected; a peer that deliberately fragments a message needs the caller to reassemble continuation frames itself.
