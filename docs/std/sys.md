@@ -230,7 +230,7 @@ mut ms = c.elapsed_ms()
 | `Clock.sleep_ms` | `(ms: int)` | `void` | Pause the current thread for at least `ms` milliseconds. |
 | `Clock.sleep_s` | `(s: int)` | `void` | Pause for at least `s` seconds. |
 | `Clock.timestamp` | `() -> int` | `int` | Wall-clock time as seconds since the Unix epoch. |
-| `Clock.now_ms` | `() -> int` | `int` | High-resolution wall-clock time in milliseconds (monotonic). |
+| `Clock.now_ms` | `() -> int` | `int` | Monotonic time in milliseconds, for measuring intervals (not wall-clock time). |
 | `elapsed_ms` | `(self) -> int` | `int` | Milliseconds elapsed since this `Clock` was created. |
 
 Fields: `start_time: int`.
@@ -272,6 +272,8 @@ print("unix time: " + str(ts))
 | `OS.getpid` | `() -> int` | `int` | Current process ID. |
 | `OS.sep` | `() -> str` | `str` | Directory separator (`"/"` or `"\\"` on Windows). |
 | `OS.linesep` | `() -> str` | `str` | Line ending (`"\r\n"` or `"\n"`). |
+| `OS.mkdir` | `(path: str) -> bool` | `bool` | Create a directory. |
+| `OS.args` | `() -> Vec[str]` | `Vec[str]` | Program arguments. |
 
 ### Example
 
@@ -362,7 +364,7 @@ print(td.to_string())   # "02:00:00"
 | `TimeDelta.from_hours` | `(h: int) -> TimeDelta` | `TimeDelta` | |
 | `TimeDelta.from_days` | `(d: int) -> TimeDelta` | `TimeDelta` | |
 | `total_seconds` | `() -> int` | `int` | Total duration expressed purely in seconds. |
-| `to_string` | `() -> str` | `str` | Format as `"D d HH:MM:SS"` (days part omitted when 0). |
+| `to_string` | `() -> str` | `str` | `"HH:MM:SS"`, prefixed with the day count when non-zero (e.g. `"3d 00:00:00"`). |
 
 Fields: `days: int`, `seconds: int`.
 
@@ -382,6 +384,8 @@ print(now.to_string())   # "2026-05-24 14:30:00"
 | `DateTime.now` | `() -> DateTime` | `DateTime` | Current local date and time. |
 | `DateTime.init` | `(year: int, month: int, day: int, hour: int, minute: int, second: int) -> DateTime` | `DateTime` | Construct from explicit components. |
 | `DateTime.from_timestamp` | `(ts: int) -> DateTime` | `DateTime` | Build from a Unix timestamp (seconds since epoch). |
+| `DateTime.utc_now` / `DateTime.from_timestamp_utc` | `() -> DateTime` / `(ts: int) -> DateTime` | `DateTime` | The same in UTC. |
+| `DateTime.in_zone` | `(year: int, month: int, day: int, hour: int, minute: int, second: int, tz: TimeZone) -> DateTime` | `DateTime` | Construct in a fixed zone. |
 
 #### Fields
 
@@ -411,6 +415,9 @@ print(now.to_string())   # "2026-05-24 14:30:00"
 | `to_string_tz` | `() -> str` | `str` | `"2024-03-10 03:00:00 EDT"` (wall time + zone abbreviation). |
 | `date_str` | `() -> str` | `str` | Date-only: `"YYYY-MM-DD"`. |
 | `time_str` | `() -> str` | `str` | Time-only: `"HH:MM:SS"`. |
+| `to_zone` | `(tz: TimeZone) -> DateTime` | `DateTime` | The same instant in another fixed zone. |
+| `utc_offset` | `() -> TimeDelta` | `TimeDelta` | Offset from UTC. |
+| `format_relative` | `() -> str` | `str` | Relative to now, e.g. `"just now"`. |
 
 #### Example
 

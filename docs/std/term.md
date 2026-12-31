@@ -15,6 +15,7 @@ results with `std.term`.
 
 ```tauraro
 from std.cli import Cli
+from std.sys.env import Env
 from std.term.style import Term, Color
 from std.term.progress import ProgressBar
 
