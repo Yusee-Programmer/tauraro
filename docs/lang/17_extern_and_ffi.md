@@ -54,8 +54,9 @@ tauraroc bindgen /usr/include/zlib.h -o zlib.tr --pkg zlib   # discovers -I… a
 tauraroc app.tr -o app                                       # from zlib import … — auto-links zlib
 ```
 
-No `--link`, no `-lz`. Verified end-to-end: a program computing `crc32("hello")` via the auto-bound,
-auto-linked zlib runs correctly. `--pkg` works on both the C and C++ (`-h cpp`) paths.
+No `--link`, no `-lz`. `--pkg` works on both the C and C++ (`-h cpp`) paths. (Current limitation:
+the generated binding for the system `zlib.h` uses `off_t`, which the compiler does not know, so
+importing it stops with `[N-4]` until you edit those declarations.)
 
 **Zero-cost, zero-build-step linking.** You don't compile or link the shim by hand. The generated
 binding records the shim in machine-readable header pragmas (`# tauraro-cpp-shim:` / `-cflags:` /
@@ -78,11 +79,26 @@ automatic. Opt out with `--no-auto-cpp` (then link `<out>_shim.o -lstdc++` manua
 | `float` | `double` |
 | `f32` | `float` |
 | `char` | `char` |
-| `str` | `const char*` |
+| `str` | Tauraro's string struct `TrStr`, **not** `const char*` (see below) |
 | `bool` | `bool` |
 | `Pointer[T]` | `T*` |
 | `Pointer[void]` | `void*` |
 | `lambda` | Function pointer |
+
+**C strings: use `Pointer[char]`.** A `str` in an `extern "C"` signature is passed as Tauraro's
+internal string struct (`TrStr`: data pointer plus refcount). That suits C shims written against
+`tauraro_rt.h`, as the standard library's are, but not an ordinary C library: your own `const char*`
+function crashes, and a libc function such as `puts` is rejected (`[C-1]`). For ordinary C, declare
+strings as `Pointer[char]`, pass `s as Pointer[char]`, and convert returned pointers with `p as str`.
+Bindgen output already uses `Pointer[char]`.
+
+```python
+extern "C":
+    def puts(s: Pointer[char]) -> c_int
+
+unsafe:
+    puts(name as Pointer[char])
+```
 
 **C string returns are safe by default.** A C function returning `const char*` (a string the library
 still owns — `zlibVersion()`, `sqlite3_errmsg()`, `getenv()`, …) binds as `-> Pointer[char]`; converting
@@ -156,10 +172,6 @@ class Simd4:
 
 See `examples/ffi_struct_layout.tr` for a runnable version.
 
-> Note: printing a raw `c_long`/`c_int` value directly needs a cast (`x as int`) — the
-> auto-formatter only dispatches Tauraro's own scalar types. Their main use (FFI signatures
-> and struct-layout matching) needs no cast.
->
 > FFI is the main place you cast with `as` — passing `str as Pointer[char]`, erasing types with
 > `x as Pointer[void]`, recovering them with `vp as Pointer[T]`, and `fn as Pointer[void]` for
 > callbacks. See [23 — Casting with `as`](23_casting_with_as.md) for every case, why it's needed,
@@ -231,8 +243,8 @@ Use `extern "C":` to declare any C function you want to call from Tauraro. Group
 
 ```python
 extern "C":
-    def puts(s: str) -> int
-    def strlen(s: str) -> int
+    def puts(s: Pointer[char]) -> c_int
+    def strlen(s: Pointer[char]) -> usize
     def malloc(size: usize) -> Pointer[void]
     def free(ptr: Pointer[void]) -> void
     def memcpy(dst: Pointer[void], src: Pointer[void], n: usize) -> Pointer[void]
@@ -352,7 +364,8 @@ pub export def greet(name: str) -> void:
     print(f"Hello, {name}!")
 ```
 
-`export` suppresses name mangling — the symbol appears in the object file exactly as written. `export` implies `pub`.
+`export` suppresses name mangling — the symbol appears in the object file exactly as written (except
+names that clash with C keywords or libc). `export` implies `pub`.
 
 Build a linkable library plus a C header for callers with `--lib`:
 ```sh
@@ -408,6 +421,10 @@ c.bump(5);                           // -> 15   (method forwards through the han
 counter::Counter c2 = c;             // copy => ARC retain; both released automatically
 auto f = counter::make_counter(100); // factory returning a Counter, owned by the C++ value
 ```
+
+**Current limitation:** in the current build the `.hpp` wrappers work for scalars, classes and
+`List[int]`, but not reliably for `str` (a function returning a concatenation aborts with `out of
+memory`), returned `Dict`s, or tuples holding a `str`. Test each signature you rely on.
 
 **Collections marshal to the C++ standard library:**
 
@@ -469,8 +486,12 @@ extern "C":
 
 ```python
 unsafe:
-    printf("%s has %d items\n", name, count)
+    printf("%s has %d items\n", name as Pointer[char], count)
 ```
+
+**Current limitation:** the compiler parses `args...` in an `extern` block but the argument-count
+check ignores it, so a call with extra arguments is rejected with `[E-4]`. Until this is fixed, wrap
+the variadic C function in a small fixed-arity C function and `--link` it.
 
 The type safety of variadic arguments is your responsibility — the compiler does not check that format strings match argument types.
 
@@ -485,7 +506,7 @@ unsafe:
 print(f"x = {x}")    # preferred — type-safe, no unsafe required
 ```
 
-**Mistake: passing a Tauraro `str` to `%s` in `printf`.** Tauraro `str` is already a `const char*` so this is safe, but passing an `int` to `%s` is undefined behavior with no compiler warning.
+**Mistake: passing a Tauraro `str` to `%s` in `printf`.** A Tauraro `str` is not a bare `const char*`; pass `name as Pointer[char]`. Passing an `int` to `%s` is undefined behavior with no compiler warning.
 
 ### Best Practices
 
@@ -506,7 +527,6 @@ Use `extern "C"` to call C math functions when you need operations not built int
 extern "C":
     def sqrt(x: float) -> float
     def pow(base: float, exp: float) -> float
-    def abs(x: int) -> int
     def fabs(x: float) -> float
     def floor(x: float) -> float
     def ceil(x: float) -> float
@@ -525,18 +545,18 @@ def main():
     print(ceil(3.2))     # 4.0
 ```
 
-Link with `-lm` on Linux:
+`libm` is linked automatically on hosted builds; no `-lm` is needed:
 ```bash
-tauraroc main.tr -lm --run
+tauraroc main.tr --run
 ```
 
 ### Common Mistakes
 
-**Mistake: forgetting `-lm` on Linux.** On Linux, math functions are in a separate `libm` — without `-lm` you get `undefined reference to 'sqrt'`. On Windows and macOS, math functions are included automatically.
+**Mistake: redeclaring a reserved name.** Names that are built-in math functions, such as `abs`, are reserved (`[N-1]`).
 
 ### Best Practices
 
-1. Always add `-lm` when using math functions on Linux.
+1. Prefer `std.math` or the built-ins where they exist.
 2. Group all math declarations in a single `extern "C":` block at the top of the file.
 
 ---
@@ -552,30 +572,31 @@ Use `extern "C"` to call POSIX or Win32 system APIs when Tauraro's standard libr
 **POSIX file I/O:**
 ```python
 extern "C":
-    def open(path: str, flags: int, mode: int) -> int
-    def close(fd: int) -> int
-    def read(fd: int, buf: Pointer[void], count: usize) -> int
-    def write(fd: int, buf: Pointer[void], count: usize) -> int
-    def lseek(fd: int, offset: int, whence: int) -> int
+    def open(path: Pointer[char], flags: c_int, mode: c_int) -> c_int
+    def close(fd: c_int) -> c_int
+    def read(fd: c_int, buf: Pointer[void], count: usize) -> c_ssize_t
 
-const O_RDONLY = 0
-const O_WRONLY = 1
-const O_RDWR   = 2
-const O_CREAT  = 64
-const O_TRUNC  = 512
+const FLAG_RDONLY = 0    # value of O_RDONLY; do not reuse the C macro's own name
 
 def read_file(path: str) -> str:
-    mut fd = open(path, O_RDONLY, 0)
-    if fd < 0:
-        raise("cannot open file: " + path)
-
+    mut out = ""
     unsafe:
+        mut fd = open(path as Pointer[char], FLAG_RDONLY as c_int, 0 as c_int)
+        if fd < 0:
+            raise("cannot open file: " + path)
+
         mut buf: Pointer[char] = alloc[char](4096)
-        mut n = read(fd, buf as Pointer[void], 4095 as usize)
-        buf.offset(n).write('\0')
+        mut n = read(fd, buf as Pointer[void], 4095 as usize) as int
         close(fd)
-        return buf as str
+        if n >= 0:
+            buf.offset(n).write('\0')
+            out = "" + (buf as str)    # copy into an owned str
+        dealloc(buf)
+    return out
 ```
+
+A module-level `const` whose name is also a C macro (`O_RDONLY`, `RTLD_LAZY`) currently breaks the
+generated C.
 
 **Win32 API:**
 ```python
@@ -624,16 +645,17 @@ Always check return values. POSIX calls return `-1` on error; Win32 calls return
 
 ### When to use
 
-Pass `-l` flags to link against any C library. Pass `-L` to add a directory to the library search path.
+Pass `-l` flags to link against any C library. There is no `-L` flag: for a library outside the
+linker's default directories, pass the file with `--link <path>` (or set `LIBRARY_PATH` for gcc).
 
 ### How it works
 
 ```bash
 # Link against libcurl on Linux
-tauraroc main.tr -L /usr/lib -l curl --run
+tauraroc main.tr -l curl --run
 
 # Link against a local static library
-tauraroc main.tr -L ./libs -l mylib --run
+tauraroc main.tr --link ./libs/libmylib.a --run
 
 # Link multiple libraries
 tauraroc main.tr -l curl -l ssl -l crypto --run
@@ -641,16 +663,12 @@ tauraroc main.tr -l curl -l ssl -l crypto --run
 
 On Windows with MinGW:
 ```bash
-tauraroc main.tr -L "C:/MinGW/lib" -l ws2_32 -l user32 -l gdi32 --run
+tauraroc main.tr -l ws2_32 -l user32 -l gdi32 --run
 ```
 
 ### Common Mistakes
 
-**Mistake: wrong flag order.** On Linux, libraries must come after object files:
-```bash
-tauraroc main.tr -l curl --run          # correct
-tauraroc -l curl main.tr --run          # may cause linker errors on Linux
-```
+**Mistake: passing `-L`.** It is not an option; the directory after it is read as the input file.
 
 **Mistake: using the full filename instead of the library name.**
 ```bash
@@ -661,7 +679,7 @@ tauraroc -l curl main.tr --run          # may cause linker errors on Linux
 ### Best Practices
 
 1. Document all required `-l` flags in a build comment at the top of the main file.
-2. Use `-L ./libs` to keep project-local libraries separate from system libraries.
+2. Keep project-local libraries in `./libs` and pass them with `--link`.
 
 ---
 
@@ -669,34 +687,37 @@ tauraroc -l curl main.tr --run          # may cause linker errors on Linux
 
 ### When to use
 
-When a C library passes or returns structs by pointer, declare a matching Tauraro class with the same field layout. Tauraro classes emit as C structs directly — no `extern "C" struct` is needed.
+When a C library passes or returns structs by pointer, declare a matching `@value_type` class with
+the same field layout. A `@value_type` class emits as a plain C struct — no `extern "C" struct` is
+needed. An ordinary class does **not** work here: it is a reference to a heap object with a header,
+so `&obj` is not a pointer to the fields.
 
 ### How it works
 
 ```python
-# C struct in libc:
-# struct stat {
-#     uint64_t st_size;
-#     uint64_t st_mtime;
-#     ...
-# };
+# C side:
+# struct file_info { uint64_t size; uint64_t mtime; };
+# int get_info(const char* path, struct file_info* out);
 
-class StatBuf:
-    pub st_size:  u64
-    pub st_mtime: u64
-    pub _pad:     u64    # extra padding to match actual C struct layout
+@value_type
+class FileInfo:
+    pub size:  u64
+    pub mtime: u64
 
 extern "C":
-    def stat(path: str, buf: Pointer[StatBuf]) -> int
+    def get_info(path: Pointer[char], out: Pointer[FileInfo]) -> c_int
 
 def file_size(path: str) -> int:
-    mut buf = StatBuf()
+    mut info = FileInfo()
     unsafe:
-        mut r = stat(path, &buf)
+        mut r = get_info(path as Pointer[char], &info)
         if r != 0:
-            raise("stat failed")
-        return buf.st_size as int
+            raise("get_info failed")
+    return info.size as int
 ```
+
+Do not redeclare a libc function whose header the runtime already includes with your own struct type
+(for example `stat`): the two prototypes conflict.
 
 ### Common Mistakes
 
@@ -705,6 +726,7 @@ C structs may have padding between fields for alignment. Use `sizeof(YourClass)`
 
 **Mistake: missing padding fields.**
 ```python
+@value_type
 class Stat:
     pub st_size:  u64    # offset 0
     # st_mtime may be at offset 16, not 8, depending on the OS struct definition
@@ -760,7 +782,7 @@ def main():
 
 A top-level Tauraro function can be passed directly as a `lambda` (C function pointer) to a C callback parameter.
 
-**Limitation:** Closures (functions that capture variables) cannot be passed as C callbacks — they carry a context pointer that C functions do not know about. Only plain, non-capturing functions work as C callbacks.
+**Limitation:** A closure (a function that captures variables) is not a plain C function pointer. To pass one, the C API must take a `userdata` argument and you use `c_callback(closure)` (see [Passing callbacks to C](#passing-callbacks-to-c-function-pointers--userdata)). For APIs without `userdata`, such as `qsort`, only non-capturing functions work.
 
 ### Common Mistakes
 
@@ -770,9 +792,9 @@ mut offset = 10
 def shifted_cmp(a: Pointer[void], b: Pointer[void]) -> int:
     # captures `offset` from outer scope — NOT a valid C callback
     ...
-qsort(base, n, size, shifted_cmp)    # compile error or undefined behavior
+qsort(base, n, size, shifted_cmp)    # wrong: qsort has no userdata to carry the captures
 ```
-Only non-capturing top-level functions can be passed as `lambda` to C.
+Pass only non-capturing top-level functions as `lambda` to C.
 
 ### Best Practices
 
@@ -792,25 +814,25 @@ Use `dlopen` / `LoadLibrary` when you need to load a library at runtime — for 
 **POSIX (`dlopen`):**
 ```python
 extern "C":
-    def dlopen(path: str, flags: int) -> Pointer[void]
-    def dlsym(handle: Pointer[void], name: str) -> Pointer[void]
-    def dlclose(handle: Pointer[void]) -> int
-    def dlerror() -> str
+    def dlopen(path: Pointer[char], flags: c_int) -> Pointer[void]
+    def dlsym(handle: Pointer[void], name: Pointer[char]) -> Pointer[void]
+    def dlclose(handle: Pointer[void]) -> c_int
+    def dlerror() -> Pointer[char]
 
-const RTLD_LAZY = 1
-const RTLD_NOW  = 2
+const LOAD_LAZY = 1    # value of RTLD_LAZY
 
 def load_plugin(path: str, func_name: str) -> lambda:
-    mut handle = dlopen(path, RTLD_LAZY)
     unsafe:
+        mut handle = dlopen(path as Pointer[char], LOAD_LAZY as c_int)
         if handle as usize == 0 as usize:
-            raise("cannot open library: " + dlerror())
-    mut fn_ptr = dlsym(handle, func_name)
-    unsafe:
+            raise("cannot open library: " + (dlerror() as str))
+        mut fn_ptr = dlsym(handle, func_name as Pointer[char])
         if fn_ptr as usize == 0 as usize:
             raise("cannot find symbol: " + func_name)
-    return fn_ptr as lambda
+        return fn_ptr as lambda
 ```
+
+`std.sys.dylib` wraps this portably.
 
 **Windows (`LoadLibraryA`):**
 ```python
@@ -848,9 +870,9 @@ unsafe:
 
 **Missing link flag:**
 ```
-undefined reference to `sqrt'
+error: [LNK-1] link failed: undefined symbol 'curl_easy_init'.
 ```
-Fix: add `-lm` to the compile command.
+Fix: add the library (`-lcurl`) or the file (`--link <path>`) to the compile command.
 
 **ABI mismatch:**
 ```python
@@ -861,6 +883,7 @@ extern "C":
 
 **Struct layout mismatch:**
 ```python
+@value_type
 class Stat:
     pub size: u32    # WRONG: st_size is uint64_t
     pub size: u64    # correct
