@@ -19,11 +19,13 @@ All dunder methods are declared inside an `extend` block, like any other method.
 | `a + b`  | `__add__` | `(self, other: T) -> T`     |
 | `a - b`  | `__sub__` | `(self, other: T) -> T`     |
 | `a * b`  | `__mul__` | `(self, scalar: S) -> T`    |
-| `a / b`  | `__div__` | `(self, other: T) -> T`     |
+| `a / b`  | `__truediv__` | `(self, other: T) -> T` |
+| `a // b` | `__floordiv__` | `(self, other: T) -> T` |
 | `a % b`  | `__mod__` | `(self, other: T) -> T`     |
 | `a ** b` | `__pow__` | `(self, exp: T) -> T`       |
 | `-a`     | `__neg__` | `(self) -> T`               |
-| `+a`     | `__pos__` | `(self) -> T`               |
+
+Unary `+a` does not parse, so there is no usable `__pos__`.
 
 **How it works:**
 
@@ -54,9 +56,13 @@ extend Vec2:
 mut a = Vec2.init(1.0, 2.0)
 mut b = Vec2.init(3.0, 4.0)
 mut c = a + b       # calls Vec2___add__(a, b)
-mut d = a * 2.0     # calls Vec2___mul__(a, 2.0)
+mut d: Vec2 = a * 2.0   # calls Vec2___mul__(a, 2.0)
 mut n = -a          # calls Vec2___neg__(a)
 ```
+
+**Current limitation:** when the right operand is a `float`, or the dunder is `__call__`, the
+result type of an unannotated binding is inferred wrongly (`mut d = a * 2.0` is `[C-1]`). Annotate
+it, as above.
 
 **Common Mistakes:** Returning a new value from `__add__` but accidentally mutating `self`. Arithmetic dunders should always return a new instance.
 
@@ -125,7 +131,9 @@ if a:              # calls Vec2___bool__(a)
 mut l = len(a)     # calls Vec2___len__(a) → 2
 ```
 
-**When to use `__bool__`:** When your class has a natural "empty" or "zero" state — an empty collection, a zero vector, an unset option. Without `__bool__`, using a class instance in a boolean context is a compile error.
+**When to use `__bool__`:** When your class has a natural "empty" or "zero" state — an empty collection, a zero vector, an unset option. Without `__bool__`, `if obj:` is currently accepted and is
+true for any instance (`__len__` is not consulted). `not obj` is safe in a condition, but its value
+is currently mistyped when stored or printed.
 
 ---
 
@@ -255,7 +263,12 @@ for n in Counter.init(5):
 
 **When to use:** Any resource that needs guaranteed cleanup — file handles, locks, connections, temporary state.
 
-`__enter__` is called when entering the `with` block and its return value is bound to the alias. `__exit__` is called when the block exits (on both success and exception). Return `false` from `__exit__` to propagate any exception; return `true` to suppress it.
+`__enter__` is called when entering the `with` block and its return value is bound to the alias. `__exit__` is called when the block **completes normally**.
+
+**Current limitation:** `__exit__` is **not** called when the block is left by an exception,
+`return`, `break` or `continue`, and its return value cannot suppress an exception. For cleanup
+that must happen on those paths, use `try` / `finally` (see
+[Error Handling](12_error_handling.md)).
 
 **How it works:**
 
@@ -291,9 +304,9 @@ The compiler expands `with obj as alias:` to:
 1. Store the expression in a temporary
 2. Call `__enter__()` — bind the result to `alias`
 3. Execute the body
-4. Call `__exit__()` in a `finally:` block — runs on both normal exit and exception
+4. Call `__exit__()` after the body
 
-**Common Mistakes:** Forgetting that `__exit__` is called even on exceptions — don't put logic in `__exit__` that assumes success.
+**Common Mistakes:** Relying on `__exit__` to run on an early exit or an exception — it does not (yet).
 
 ---
 
@@ -317,7 +330,7 @@ extend Multiplier:
         return x * self.factor
 
 mut triple = Multiplier.init(3)
-mut r = triple(7)    # calls Multiplier___call__(triple, 7) → 21
+mut r: int = triple(7)    # calls Multiplier___call__(triple, 7) → 21 (annotate: see above)
 print(r)             # 21
 ```
 
@@ -332,11 +345,11 @@ print(r)             # 21
 | `__add__`      | `a + b`                                              |
 | `__sub__`      | `a - b`                                              |
 | `__mul__`      | `a * b`                                              |
-| `__div__`      | `a / b`                                              |
+| `__truediv__`  | `a / b`                                              |
+| `__floordiv__` | `a // b`                                             |
 | `__mod__`      | `a % b`                                              |
 | `__pow__`      | `a ** b`                                             |
 | `__neg__`      | `-a`                                                 |
-| `__pos__`      | `+a`                                                 |
 | `__eq__`       | `a == b`                                             |
 | `__ne__`       | `a != b`                                             |
 | `__lt__`       | `a < b`                                              |
@@ -360,7 +373,9 @@ print(r)             # 21
 
 ## Notes
 
-- Dunders not defined on a class are silently skipped — the compiler falls back to its default behavior for that operation.
+- An operator with no dunder is not silently given a meaning: arithmetic and ordering operators are
+  rejected (`[E-5]`, or `[C-1]` for unary `-`). `==` and `!=` without `__eq__` compare identity.
+  `str()` and `len()` need `__str__`/`__repr__` and `__len__`.
 - Dunder method names are mangled in the generated C as `ClassName___dunder__` (three underscores between class name and method name).
 - The `__iter__` + `__next__` protocol takes priority over the `__len__` + `__getitem__` sequence protocol when both are defined.
 - See `examples/18_dunder_methods.tr` for a runnable demonstration of all dunders.
