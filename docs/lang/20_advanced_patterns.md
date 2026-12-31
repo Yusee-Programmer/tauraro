@@ -30,7 +30,7 @@ def process(input: str) -> str:
     return result
 ```
 
-The generated C is identical — this is purely a readability pattern.
+The two behave identically — this is purely a readability pattern.
 
 **Best Practices:** Put all precondition checks at the very top of the function, before any work begins. Each guard should be a single-line inline `if`.
 
@@ -223,7 +223,7 @@ def main():
     for n in nums: print(n)    # 9 8 5 3 2 1
 ```
 
-**Common Mistakes:** Using closures as strategies — strategy functions must be top-level `def`. Closures carry captured state that the calling convention cannot pass transparently.
+**Closures work too:** a `lambda` parameter accepts a capturing closure as well as a top-level `def`. A bare `lambda` slot is called as returning `int`, so a closure returning something else is `[F-5]`; declare the parameter as `def(int, int) -> R` for other return types.
 
 ---
 
@@ -236,25 +236,34 @@ def main():
 Pair `alloc`/`dealloc` with `try/finally` for guaranteed cleanup:
 
 ```python
-def process_file(path: str) -> str:
-    mut fd = open(path, O_RDONLY, 0)
-    if fd < 0: raise("cannot open: " + path)
+extern "C":
+    def open(path: Pointer[char], flags: c_int, mode: c_int) -> c_int
+    def close(fd: c_int) -> c_int
+    def read(fd: c_int, buf: Pointer[void], count: usize) -> c_ssize_t
 
+def process_file(path: str) -> str:
+    mut text = ""
     unsafe:
+        mut fd = open(path as Pointer[char], 0 as c_int, 0 as c_int)    # 0 = O_RDONLY
+        if fd < 0: raise("cannot open: " + path)
+
         mut buf: Pointer[char] = alloc[char](4096)
         try:
-            mut n = read(fd, buf as Pointer[void], 4095 as usize)
+            mut n = read(fd, buf as Pointer[void], 4095 as usize) as int
             buf.offset(n).write('\0')
-            close(fd)
-            return buf as str
+            text = "" + (buf as str)    # copy before the buffer is freed
         finally:
+            close(fd)
             dealloc(buf)    # always freed — even on exception
+    return text
 ```
 
 Pattern rules:
 1. Acquire the resource before `try:`
 2. All cleanup goes in `finally:`
-3. `finally:` runs on both success and exception paths
+3. `finally:` runs on success and exception paths and on early `return`/`break`/`continue`. It does
+   not yet run when an error leaves through `?` or through `raise` in a `throws` function
+   (see [Error Handling](12_error_handling.md))
 
 **Best Practices:** For classes that hold resources, implement `__enter__` and `__exit__` so callers can use the `with` statement. See chapter 21.
 
@@ -313,7 +322,7 @@ enum ConnState:
     Idle
     Connecting
     Connected
-    Disconnected(str)    # str = reason
+    Disconnected(reason: str)    # payload fields are named
 
 class Connection:
     pub state: ConnState
@@ -373,19 +382,18 @@ def main():
 **How it works:**
 
 ```python
-mut _fib_cache: Dict = {}
+mut _fib_cache: Dict[int, int] = {}
 
 def fib(n: int) -> int:
     if n <= 1: return n
-    mut key = str(n)
-    if key in _fib_cache:
-        return int(str(_fib_cache[key]))
+    if n in _fib_cache:
+        return _fib_cache[n]
     mut result = fib(n - 1) + fib(n - 2)
-    _fib_cache[key] = str(result)
+    _fib_cache[n] = result
     return result
 ```
 
-For integer-keyed memos, a typed `List[int]` is faster than a `Dict`:
+For dense integer keys, a `List[int]` is faster than a `Dict`:
 
 ```python
 mut _memo: List[int] = []
@@ -407,7 +415,7 @@ def fib_fast(n: int) -> int:
     return result
 ```
 
-**Common Mistakes:** Storing typed values in a `Dict` (which holds untyped values) and forgetting to `str()`/`int()` convert on read and write.
+**Common Mistakes:** Writing a bare `Dict` without type arguments. Declare `Dict[K, V]`; an unparameterised `Dict` can return wrong values or crash when non-`str` values are stored in it.
 
 ---
 
@@ -481,7 +489,7 @@ Most programs don't need manual optimization. Profile first. Apply these techniq
 
 ### Avoid Repeated len() in Loop Conditions
 
-`len(list)` is O(1) — it reads the `size` field. But GCC `-O2` may not always hoist it. Cache explicitly in tight inner loops:
+`len(list)` is O(1) — it reads a stored length. But GCC `-O2` may not always hoist it. Cache explicitly in tight inner loops:
 
 ```python
 # Better for hot loops:
@@ -508,11 +516,13 @@ for word in words:
 from core.string import StringBuilder
 
 def join_words(words: List[str]) -> str:
-    mut sb = StringBuilder.init()
+    mut sb = StringBuilder.init(64)      # initial capacity
     for word in words:
         sb.append(word)
         sb.append(" ")
-    return sb.build()
+    mut out = sb.to_owned()
+    sb.free()
+    return out
 ```
 
 ---
@@ -631,8 +641,8 @@ def normalize(n: int) -> void:
         Gpu.parallel(n, normalize_at as Pointer[void])
 ```
 
-Compile with `-fopenmp` to enable actual parallelism (`Gpu.parallel` falls back
-to sequential execution otherwise). Parallelism is a **library** feature
+`Gpu.parallel` runs sequentially unless the generated C is compiled with OpenMP (`tauraroc` has
+no switch for this; see chapter 18). Parallelism is a **library** feature
 (`std.gpu`), not a language block — there is no `gpu:` syntax. See chapter 18 for
 the full `std.gpu.Gpu` reference.
 
@@ -670,32 +680,38 @@ Dependency direction: `main` → everything; `logic` → `data.model`; `output` 
 ```
 Layer: I/O    →  throws str       (C errno → Tauraro error)
 Layer: Logic  →  throws str       (business rule violations)
-Layer: Top    →  try/except       (convert to user-facing message)
+Layer: Top    →  match the Result (convert to user-facing message)
 ```
 
 ```python
+from std.io.file import File
+
 # I/O layer: propagate errors up
 def read_config(path: str) throws str -> Config:
-    mut fd = open(path, O_RDONLY, 0)
-    if fd < 0: raise("cannot read config: " + path)
-    return config
+    if not File.file_exists(path): raise("cannot read config: " + path)
+    return parse_config(File.read_text(path))
 
 # Logic layer: validate, propagate
-def apply_config(cfg: Config) throws str -> void:
+def apply_config(cfg: Config) throws str -> int:
     if cfg.port < 1 or cfg.port > 65535:
         raise("invalid port: " + str(cfg.port))
+    return cfg.port
 
-# Top layer: handle and report
+def start() throws str -> int:
+    mut cfg = read_config("app.conf")?
+    return apply_config(cfg)?
+
+# Top layer: handle and report (`?` is only valid in functions that can return the error,
+# and `try/except` does not catch a returned `Result`)
 def main():
-    try:
-        mut cfg = read_config("config.tr")?
-        apply_config(cfg)?
-        run(cfg)
-    except e:
-        print("startup failed: " + e)
+    mut res = start()
+    if res.is_err():
+        print("startup failed: " + res.unwrap_err())
+        return
+    run(res.unwrap())
 ```
 
-**Best Practices:** Don't `raise` in a function that doesn't declare `throws`. Don't ignore `Result` values (T-4).
+**Best Practices:** Don't `raise` in a function that doesn't declare `throws` (`--strict` enforces this, `[F-7]`). Don't ignore `Result` values (T-4).
 
 ---
 
@@ -726,11 +742,11 @@ interface Writer:
 
 # A class can implement both
 class MemStore:
-    pub data: Dict
+    pub data: Dict[str, str]
 
 extend MemStore:
     pub def read(self, key: str) -> str:
-        if key in self.data: return str(self.data[key])
+        if key in self.data: return self.data[key]
         return ""
     pub def write(self, key: str, value: str) -> void:
         self.data[key] = value
@@ -804,18 +820,18 @@ After `validate()` succeeds, downstream code can trust the values — no re-chec
 ### Counter with Dict
 
 ```python
-def count_words(text: str) -> Dict:
-    mut counts: Dict = {}
+def count_words(text: str) -> Dict[str, int]:
+    mut counts: Dict[str, int] = {}
     mut words = text.split(" ")
     for word in words:
         if word in counts:
-            counts[word] = int(str(counts[word])) + 1
+            counts[word] = counts[word] + 1
         else:
             counts[word] = 1
     return counts
 ```
 
-Dict values are untyped. Store counts as strings (`str(n)`) or parse on read (`int(str(counts[key]))`).
+`Dict[K, V]` is typed: values are read back as `V` with no conversion.
 
 ---
 
@@ -855,14 +871,14 @@ Tuple returns are unpacked at the call site with zero overhead.
 
 ### Don't Store Everything in Dict
 
-`Dict` has `str` keys and untyped values — it hides type errors at compile time:
+A bare `Dict` (no type arguments) does not check its values, so mistakes surface only at run time:
 
 ```python
 # BAD: Dict masquerading as a typed struct
 mut config: Dict = {}
 config["port"]    = 8080
 config["host"]    = "localhost"
-config["workers"] = "4"    # inconsistent type!
+config["workers"] = "4"    # inconsistent types: reading these back can crash
 
 # GOOD: proper typed class
 class Config:
@@ -923,15 +939,16 @@ def run() throws str -> void:
 ### Don't Ignore Ownership for Shared Threads
 
 ```python
-# BAD: data race — shared mutable without protection
+# BAD: shared mutable without protection
 mut counter: int = 0
 
 def increment() -> void:
-    counter = counter + 1    # DATA RACE
+    counter = counter + 1
 
-task_group:
-    spawn increment()
-    spawn increment()
+async def main():
+    task_group:
+        spawn increment()    # compile error [T-8]: data race on 'counter'
+        spawn increment()
 
 # GOOD: design so each thread owns its own data
 def count_range(start: int, end_val: int) -> int:
@@ -954,7 +971,7 @@ See chapter 16 for the full thread safety model and [Advanced — Sendable](adva
 | Early return guards | Any function with preconditions |
 | Builder | Constructing objects with many optional fields |
 | Strategy (lambda) | Swappable algorithms at call sites |
-| RAII via try/finally | Any resource that must be cleaned up |
+| RAII via try/finally | Any resource that must be cleaned up (see the limitations in chapter 12) |
 | State machine (enum) | Objects with lifecycle stages |
 | Memoization | Pure functions with expensive repeated calls |
 | Narrow interfaces | Polymorphism with minimal coupling |
