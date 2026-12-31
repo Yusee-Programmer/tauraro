@@ -3,39 +3,39 @@
 `expr as T` converts a value to type `T`. Tauraro compiles to C, so `as` is either a **numeric
 conversion** (`(long long)x`, `(double)x`, …) or a **zero-cost pointer reinterpretation**
 (`(T*)x`) — never a checked conversion. This page lists **every** case where you need `as`,
-**why**, and **the exact error you get without it**. It matters most in the areas that touch raw
+**why**, and **what happens without it**. It matters most in the areas that touch raw
 memory: FFI, systems programming, and bare-metal.
 
-> Rule of thumb: Tauraro is permissive with **numbers** (C-style implicit conversions) but strict
-> with **pointers and strings**, because the C compiler rejects mismatched pointer/struct types.
-> When a value crosses a *type-kind* boundary — string↔pointer, pointer↔pointer, pointer↔integer,
-> function↔pointer — you almost always need `as`.
+> Rule of thumb: Tauraro converts `int` to `float` for you but never `float` to `int`, and it
+> rejects a `str` or a container where a `Pointer` is expected. Conversions between pointer types,
+> and between pointers and integers, are **not** all checked by Tauraro itself: some are left to the
+> C compiler, which the build runs with warnings off. Write the `as` anyway.
 
 ---
 
 ## Quick reference
 
-| Cast | Required? | Without the cast you get |
+| Cast | Required? | Without the cast |
 |---|---|---|
-| `str as Pointer[char]` (pass a string to C `char*`) | **Required** | C: `error: incompatible type for argument …` (a `str` is the `TrStr` struct, not `char*`) |
-| `Pointer[A] as Pointer[B]` (reinterpret) | **Required** | C: `error: … from incompatible pointer type [-Wincompatible-pointer-types]` |
-| `fn as Pointer[void]` (pass a function as a callback) | **Required** | Type mismatch — a `def` value isn't a `Pointer` |
-| `p as Pointer[void]` / `vp as Pointer[T]` (FFI userdata / handles) | **Required** | C: incompatible pointer type |
-| `p as usize` (address as integer: compare, log, align) | **Required** for arithmetic | C: `-Wint-conversion` / invalid operands to `%`/`&` on a pointer |
-| `addr as Pointer[T]` (integer → pointer, e.g. MMIO) | **Required** | Can't index/deref an integer |
-| `List/Vec as Pointer[T]` (decay to the data array) | **Required** | Passing a container where a pointer is expected |
-| `c_long`/`c_int` value `as int` (to print it) | **Required to print** | C: `_Generic`/`_tr__ptr_s` picks the wrong branch → compile error |
-| `x as u8`/`as i32` (narrowing an integer) | Recommended | Compiles; `-Woverflow` if a constant doesn't fit — the cast makes the truncation explicit |
-| `x as int` / `y as float` (int↔float) | Optional | Compiles (implicit C conversion); the cast documents intent and the rounding/truncation |
+| `str as Pointer[char]` (pass a string to C `char*`) | **Required** | `[E-5]`: expects `Pointer`, given a str |
+| `Pointer[A] as Pointer[B]` (reinterpret) | Recommended | Accepted at a call or typed assignment; **not diagnosed** |
+| `fn as Pointer[void]` (pass a function as a callback) | **Required** | `[C-1]` |
+| `p as Pointer[void]` / `vp as Pointer[T]` (FFI userdata / handles) | Optional | Converts implicitly, as `void*` does in C; the cast documents intent |
+| `p as usize` (address as integer: log, align) | **Required** for `%`/`&` on an address | `[C-1]` |
+| `addr as Pointer[T]` (integer → pointer, e.g. MMIO) | **Required** to use the value as a pointer | `addr.read()` is `[E-6]`; a bare integer-to-pointer assignment is left to the C compiler (GCC 13 accepts it, Clang rejects it) |
+| `List/Vec as Pointer[T]` (decay to the data array) | **Required** | `[E-5]`: expects `Pointer`, given a List |
+| `x as u8`/`as i32` (narrowing an integer) | Recommended | Compiles and truncates silently; the cast makes it explicit |
+| `y as int` (float → int) | **Required** | `[E-5]`: a float is never truncated implicitly |
+| `x as float` (int → float) | Optional | Converted implicitly |
 
-Everything below expands these rows with runnable snippets.
+Everything below expands these rows with snippets.
 
 ---
 
-## 1. Numbers — usually implicit, cast for intent
+## 1. Numbers
 
-Integer↔float and integer widening are **implicit** (C rules), so `as` here is about clarity and
-controlling truncation, not satisfying the compiler.
+Integer → float and integer widening are **implicit**. Float → integer is not: write `as int`
+(or `int(x)`).
 
 ```python
 mut i = 10
@@ -47,10 +47,10 @@ mut big = 300
 mut b = big as u8            # 44  — explicit two's-complement narrowing (300 & 0xFF)
 ```
 
-- `float as int` **truncates** (never rounds). Without the cast, `f(y)` where `y: float` and the
-  parameter is `int` still compiles (C truncates implicitly) — but the `as int` says you meant it.
-- Narrowing to `u8`/`i16`/`u32`/… performs C's modular truncation. A constant that doesn't fit
-  (`mut b: u8 = 300`) compiles with a `-Woverflow` warning; `300 as u8` documents the intent.
+- `float as int` **truncates** (never rounds). Passing a `float` where an `int` is expected, or
+  `mut x: int = 3.9`, is `[E-5]`.
+- Narrowing to `u8`/`i16`/`u32`/… is modular truncation. A constant that doesn't fit
+  (`mut c: u8 = 300`) also compiles, without a warning, and holds 44.
 
 ## 2. `str` ↔ `Pointer[char]` (FFI strings) — **required**
 
@@ -63,30 +63,33 @@ extern "C":
 
 mut s = "hello"
 c_log(s as Pointer[char])       # OK — passes the underlying char*
-# c_log(s)                      # ERROR: incompatible type for argument 1 (TrStr vs char*)
+# c_log(s)                      # ERROR [E-5]: expects 'Pointer' but is given a str
 ```
 
-The reverse — a freshly `malloc`'d `Pointer[char]` returned from C — becomes an **owned** string
-with `as str` (the buffer is freed when the string is released):
+The reverse, `ptr as str`, gives a **borrowed** view of a C string: Tauraro never frees it. For a
+`malloc`'d buffer returned by C, copy it and then free the original:
 
 ```python
-mut buf: Pointer[char] = read_c_buffer()   # C gave us a malloc'd char*
-mut owned = buf as str                      # owns it now; released via ARC
+unsafe:
+    mut buf: Pointer[char] = read_c_buffer()   # C gave us a malloc'd char*
+    mut owned = "" + (buf as str)              # copy into an owned str
+    free(buf as Pointer[void])                 # extern "C" free; `as str` alone would leak it
 ```
 
 > **Lifetime caveat:** `s as Pointer[char]` **borrows** the string's buffer. Keep `s` alive for as
 > long as C holds the pointer — if `s` is dropped, the `char*` dangles.
 
-## 3. Pointer ↔ pointer (reinterpret) — **required**
+## 3. Pointer ↔ pointer (reinterpret)
 
-Different `Pointer[T]` types are distinct C pointer types. Reinterpreting one as another needs
-`as`, or the C compiler rejects it:
+Different `Pointer[T]` types are distinct C pointer types. Tauraro does **not** reject passing or
+assigning one as another, so a mistake here goes unreported. Write the `as` to make the
+reinterpretation visible:
 
 ```python
 unsafe:
     mut p = alloc[int](4)
     mut bytes = p as Pointer[u8]     # view the ints as raw bytes
-    # sink_expecting_u8(p)           # ERROR: incompatible pointer type [-Wincompatible-pointer-types]
+    # sink_expecting_u8(p)           # also compiles: the mismatch is not diagnosed
     dealloc(p)
 ```
 
@@ -115,11 +118,9 @@ unsafe:
     dealloc(p)
 ```
 
-- A plain `p == 0` *does* compile for a raw `Pointer[T]`, but the `p as usize == 0 as usize` form
-  is the portable idiom and is **required** when the pointer comes from a struct value — e.g. a
-  string's buffer: `(name as Pointer[char]) as usize == 0 as usize`.
-- **Arithmetic** on an address (`%`, `&`, `<<`) requires `as usize` first — C forbids those
-  operators on a pointer.
+- A plain `p == 0` also compiles; `p as usize == 0 as usize` states the integer comparison
+  explicitly.
+- **Arithmetic** on an address (`%`, `&`, `<<`) requires `as usize` first (`[C-1]` otherwise).
 
 ## 5. Function → `Pointer[void]` (callbacks) — **required**
 
@@ -141,17 +142,16 @@ mut xs: Vec[u8] = make_buffer()
 c_write(fd, xs as Pointer[u8], xs.len)     # passes xs->data
 ```
 
-## 7. Printing `c_*` FFI scalars — `as int`
+## 7. `c_*` FFI scalars
 
-The `c_*` ABI-exact types (`c_int`, `c_long`, …) map to C `int`/`long`, which the auto-formatter
-doesn't dispatch. To **print** one, cast to `int` first:
+The `c_*` ABI-exact types (`c_int`, `c_long`, …) print like any other integer; no cast is needed:
 
 ```python
 mut sec = tv.tv_sec        # c_long
-print(sec as int)          # cast to print; without it: a C _Generic/compile error
+print(sec)                 # OK
 ```
 
-Their normal use (FFI signatures, struct-layout matching) needs no cast.
+Their normal use (FFI signatures, struct-layout matching) needs no cast either.
 
 ---
 
@@ -168,14 +168,14 @@ unsafe:
         i = i + 1
 ```
 
-- `(&hdr) as Pointer[u8]` — address-of + reinterpret to a byte pointer (**required**: `Pointer[Header]`≠`Pointer[u8]`).
+- `(&hdr) as Pointer[u8]` — address-of + reinterpret to a byte pointer (`Pointer[Header]` and `Pointer[u8]` are different types; see section 3).
 - `.read() as int` — a `u8` read widened to `int` for arithmetic (recommended for clarity).
 
 ## FFI
 
 Everything in sections 2–7 is FFI. The three you will hit constantly:
 1. `str as Pointer[char]` to pass strings,
-2. `something as Pointer[void]` to erase types at the boundary (and `void_ptr as Pointer[T]` to recover them),
+2. `something as Pointer[void]` to mark type erasure at the boundary (and `void_ptr as Pointer[T]` to recover the type),
 3. `fn as Pointer[void]` for callbacks.
 
 Match integer widths with the `c_*` family (`c_int`, `c_size_t`, …) so you rarely need integer
@@ -201,17 +201,12 @@ def gpio_set(pin: int):
 
 ---
 
-## Why the compiler needs these (and what breaks)
+## Who reports a missing cast
 
-Tauraro emits C. The C type system — not Tauraro's — is what rejects the un-cast cases:
-
-- **`str` is a `TrStr` struct.** Passing it where `char*` is expected is a struct-vs-pointer
-  mismatch → `error: incompatible type for argument`. `as Pointer[char]` emits the buffer extraction.
-- **`Pointer[A]` and `Pointer[B]` are distinct C types** (`A*` vs `B*`) →
-  `-Wincompatible-pointer-types` (an error in this codebase's build flags). `as` emits the `(B*)` cast.
-- **Pointers aren't integers.** Comparing/doing arithmetic mixes kinds → `-Wint-conversion` or an
-  invalid-operands error. `as usize` makes the address a real integer.
-- **A function value isn't a `Pointer`.** `as Pointer[void]` takes its address as `void*`.
+- **Tauraro's type checker** (`[E-5]`, `[E-6]`): `str` or a container where a `Pointer` is expected,
+  float where an int is expected, method calls on an integer address.
+- **Late, from the C compiler** (`[C-1]`): a function name used as a pointer, `%`/`&` on a pointer.
+- **Nobody**: one `Pointer[A]` used as `Pointer[B]`. The generated C is built with `-w`.
 
 Because these are **zero-cost reinterpretations**, the compiler inserts no runtime checks — an
 incorrect cast (wrong target type, an integer that isn't a valid address, a borrowed `char*` whose

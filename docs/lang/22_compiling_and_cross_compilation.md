@@ -13,7 +13,7 @@ a binary for another OS/CPU, targeting WebAssembly, or writing firmware.
 
 ```sh
 tauraroc app.tr                              # compile for THIS machine (C backend)
-tauraroc app.tr --backend llvm               # ... via the optimizing LLVM backend
+tauraroc app.tr --backend llvm               # ... via the LLVM backend
 tauraroc app.tr --target linux-arm64         # cross-compile for ARM64 Linux
 tauraroc app.tr --backend llvm --target wasm-wasi -o app.wasm   # WebAssembly
 tauraroc app.tr --freestanding --emit c      # bare-metal firmware (no OS, no libc)
@@ -29,25 +29,26 @@ unzip with **no system C compiler, no LLVM, and no per-target sysroot to install
 
 ## Backends — `--backend <b>`
 
-Tauraro lowers your program to a shared intermediate representation, then a *backend*
-turns that into a binary. Pick one with `--backend`:
+A *backend* turns your checked program into a binary. The C backend generates C from the
+type-checked syntax tree; the LLVM and native backends share a lower-level IR (taumir LIR).
+Pick one with `--backend`:
 
 | Backend | Flag | What it does | Use it when |
 |---|---|---|---|
 | **C** *(default)* | *(none)* / `--backend c` | Emits portable C, compiled by `gcc`/`clang`/`zig cc`. Widest feature coverage. | Almost always. The reference backend; every language feature works here. |
-| **LLVM** | `--backend llvm` | Lowers to LLVM IR, compiled by `clang`/`llc`/`zig cc`. Auto-vectorizes; often faster than C. | Numeric/array-heavy code, or when you want the LLVM optimizer. |
+| **LLVM** | `--backend llvm` | Lowers to LLVM IR, compiled by `clang`/`llc`/`zig cc`. Covers a subset of the language. | When you want LLVM IR or the LLVM optimizer; measure your own program. |
 | **native** | `--backend native` | Direct x86-64 → ELF (no C). | Under construction — use C or LLVM for now. |
 
 The **C backend is the default and the most complete** — the compiler self-hosts on it.
-The **LLVM backend** shares the same lowering and is *faster on most benchmarks* (a
-`getelementptr` codegen fix unblocked LLVM's auto-vectorizer: MatMul ~4×, Collatz ~3×);
-it covers a large feature subset — including fixed-size arrays `[T; N]`, which lower to an
+The **LLVM backend** is not generally faster: in the recorded comparison
+(`benchmarks/results_llvm.md`, 2026-08-30) it beat the C backend clearly only on Collatz,
+was level or slower on the other core benchmarks, and failed on the sieve. It covers a large feature subset — including fixed-size arrays `[T; N]`, which lower to an
 inline stack region (`alloca [N x i64]` with `getelementptr` access, **no heap**), so an
 array-heavy `--no-heap` firmware build stays heap-free on the LLVM backend too. If the LLVM
 backend can't lower something yet it tells you clearly — fall back to `--backend c`.
 
-Both backends produce identical observable output — a differential oracle (`LLVM ≡ C`)
-enforces this in CI.
+CI runs a differential oracle (`LLVM ≡ C`): every program in `tests/native/` must print
+byte-identical output under both backends. It covers that test set, not every program.
 
 ---
 
@@ -109,7 +110,8 @@ x86_64-linux-musl`, `--target aarch64-linux-android34`, etc.
 ### Static binaries
 
 `--static` links a fully static binary (no shared-library dependencies at runtime). On
-Linux this uses **musl** — pass a `*-musl` triple or a `linux-*` shorthand with `--static`:
+a Linux cross build, pass a `*-musl` triple. The `linux-*` shorthands name **glibc** triples,
+and `--static` does not switch them to musl:
 
 ```sh
 tauraroc app.tr --target aarch64-linux-musl --static   # runs anywhere, incl. bare qemu-user
@@ -165,9 +167,9 @@ tauraroc firmware.tr --freestanding --emit c --emit-ld build/app.ld
 ```
 
 `--freestanding` emits `#define TAURARO_KERNEL`; `--no-std` emits `#define
-TAURARO_NO_OS` — you never hand-pass those. The freestanding runtime is **memory-safe**:
-bounds checks, null safety, the `[P-2]` raw-pointer quarantine, and `@value_type` safety
-all stay on at every tier. See **[Advanced — Bare-Metal & Freestanding](advanced/11_bare_metal.md)**
+TAURARO_NO_OS` — you never hand-pass those. Bounds checks, null safety, the `[P-2]`
+raw-pointer quarantine, and `@value_type` safety stay on at every tier (the
+[known soundness gaps](advanced/10_known_soundness_gaps.md) apply here too). See **[Advanced — Bare-Metal & Freestanding](advanced/11_bare_metal.md)**
 for the full guide (reset vector, allocator wiring, `@entry`, RISC-V, qemu).
 
 ### `--no-heap` — a compile-time zero-heap guarantee
@@ -206,7 +208,11 @@ backends — see the note above — so array-heavy firmware stays heap-free ever
 | `--run` | Compile then immediately execute. |
 | `--check` | Semantic analysis only — no codegen. |
 | `--lib` | Build a shared library (`.so`/`.dll`/`.dylib`) of `export def`s + a C header. |
-| `--emit c\|ast\|mir` | Emit generated C (to `build/`), the AST, or MIR, and stop. |
+| `--emit c\|ast\|mir\|perceus` | Emit generated C (to `build/`), the AST, MIR, or Perceus dup/drop MIR, and stop. |
+| `--emit-proof <path>` | Emit a Lean 4 translation-validation proof and stop. |
+| `--export-cpp` | Also emit a C++ header for calling Tauraro from C++ (implies `--lib`). |
+| `--coverage` | Instrument for line coverage (see [Coverage](#coverage)). |
+| `--explain <CODE>` | Explain a diagnostic code and exit. |
 | `--emit-ld <path>` | Also write a linker script (bare-metal `@entry` builds). |
 | `--verbose` | Print every pipeline phase (and the chosen toolchain). |
 
@@ -216,13 +222,15 @@ backends — see the note above — so array-heavy firmware stays heap-free ever
 | `--backend c\|llvm\|native` | Choose the code generator (default `c`). |
 | `--target <name\|triple>` | Cross-compile (see the matrix above). |
 | `--sysroot <path>` | Override the cross toolchain's sysroot. |
-| `--static` | Statically link (musl on Linux). |
+| `--static` | Statically link (for Linux cross builds use a `*-musl` triple). |
+| `--wasm-memory <MB>` | Initial linear memory for `--target wasm` (default 64). |
 
 ### Optimization
 | Flag | Meaning |
 |---|---|
 | `-O0`/`-O1`/`-O2`/`-O3` | Optimization level (default `-O2`). |
 | `-Os` | Optimize for size. |
+| `--dev` | Fast-iteration build: `-O1` unless an `-O` level is given. |
 | `--debug` | AddressSanitizer + bounds-check assertions; implies `--ub-oracle`. |
 | `--ub-oracle` | Run-time UB oracle: every read of a borrow whose refcount was elided checks that its source is still live and unmodified, and raw pointers are checked against their `alloc` block. A violation aborts, naming the site. |
 | `--prof` | Auto-wrap `main()` with CPU sampling; prints a flat profile to stderr on exit (zero source changes). See [`std.prof`](../std/prof.md). |
@@ -237,6 +245,7 @@ backends — see the note above — so array-heavy firmware stays heap-free ever
 | Flag | Meaning |
 |---|---|
 | `--strict` | Opt-in proofs: borrows `[B-*]`, regions `[L-*]`, moves `[M-*]`, strong cycles `[S-2]`, plus the thread checks that are strict-only; implies `--checked-pointers`. (`[U-1]`, alloc/dealloc outside `unsafe:`, is on in every build.) |
+| `--checked-pointers` | Range-check raw `Pointer[T]` access against its `alloc` block in release builds. |
 | `--no-heap` | Reject all heap-allocating constructs (`[H-1]`). |
 | `--no-std` | `alloc` tier — pluggable allocator, no OS services. |
 | `--freestanding` | `core` tier — no OS, no libc. |
@@ -244,11 +253,12 @@ backends — see the note above — so array-heavy firmware stays heap-free ever
 ### Subcommands
 | Command | Meaning |
 |---|---|
-| `tauraroc fmt [-w] <file>` | Format source (to stdout, or in place with `-w`). |
+| `tauraroc fmt [-w\|--check] <file>` | Format source (to stdout, in place with `-w`; `--check` exits 1 if it would change). |
 | `tauraroc lint <file> [-A/-W/-D <lint>]` | `--check`, then the named lints ([26 — Lints](26_lints.md)). |
-| `tauraroc audit <file\|dir> [--json] [--forbid]` | Unsafe-surface report per module, dependencies included ([25 — audit](25_audit.md)). |
+| `tauraroc audit <file\|dir>... [--json] [--sites] [--std] [--forbid]` | Unsafe-surface report per module, dependencies included ([25 — audit](25_audit.md)). |
 | `tauraroc doc <file-or-dir>... [-o DIR] [--html]` | API documentation from source: every `pub const` / `def` / `class` (fields and `extend` methods) / `enum` / `interface` with the comment block above it and the module's leading comment. Markdown on stdout, or one page per module plus an index in `DIR` (`--html` writes HTML, default `docs/api`). |
 | `tauraroc cov <file> [--lcov FILE] [--include-std] [options]` | Build with coverage instrumentation, run, and print per-file line coverage with the missed lines; `--lcov` also writes an LCOV tracefile (for genhtml, Codecov, editors). `std/` modules are left out unless `--include-std`. |
+| `tauraroc bindgen <header> [-o out.tr] [-h cpp] [--pkg <name>]` | Generate FFI bindings from a C or C++ header ([24 — bindgen](24_bindgen.md)). |
 | `tauraroc --version` | Print the compiler version. |
 
 ### Coverage
