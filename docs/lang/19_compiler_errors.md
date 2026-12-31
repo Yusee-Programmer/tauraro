@@ -1,7 +1,7 @@
 # 19 — Compiler Error Reference
 
 Every error the Tauraro compiler emits includes a rule code `[X-N]`. This page
-documents every rule **as actually implemented in `src/sema.tr`**, organized by
+documents every rule **as implemented in the compiler (`src/`)**, organized by
 category, with its cause, a triggering example, and the fix.
 
 > Some codes are emitted from more than one check (see "Known overlaps" at the
@@ -74,7 +74,6 @@ category, with its cause, a triggering example, and the fix.
 | [P-1] | Unsafe | `.write()` on a `Pointer` outside `unsafe:` |
 | [P-2] | Unsafe | `.read()`, `*p`, `p[i]` (deref/index) or `.offset()` / `p + n` (pointer arithmetic) on a raw `Pointer` outside `unsafe:` — **on by default**, no `--strict` needed |
 | [P-3] | Unsafe | Statically certain raw-pointer misuse: null dereference, constant offset/index outside an `alloc[T](n)` block, `dealloc` of a stack address or null, negative `alloc` count |
-| [P-5] | Unsafe | Calling an `extern` function that has a raw `Pointer` parameter outside `unsafe:` (`--strict` only) |
 | [D-1] | Destructor | A malformed or misused `__del__`: wrong signature (anything but `def __del__(self)`), on a `@value_type`, on a class that also has a manual `free()` (or a `dispose()` that frees the instance or a field by hand), or called by hand |
 | [D-2] | Destructor | `__del__` stores `self` somewhere that outlives the object (resurrection) |
 | [D-3] | Destructor | A `raise` escapes `__del__` |
@@ -95,8 +94,8 @@ category, with its cause, a triggering example, and the fix.
 | [L-2] | Lifetime | A region named in `from` / `where … outlives …` is not a parameter |
 | [L-3] | Lifetime | A borrow-returning function returns an owned (fresh or local) value, or a function returns a value that borrows one of its own locals (`--strict`) |
 | [L-4] | Lifetime | A function returns a borrow (of any type), or an object holding one in a `ref` field, from a region its signature does not declare; a method stores a parameter into a `ref` field of a class without a region (`--strict`) |
-| [L-5] | Lifetime | A fresh owned string stored in a `ref` field; an escaping closure captures a reassigned local |
-| [L-6] | Lifetime | Use of a borrow whose source has gone out of scope |
+| [L-5] | Lifetime | A fresh owned string stored in a `ref` field; an escaping closure captures a reassigned local (`--strict`) |
+| [L-6] | Lifetime | Use of a borrow whose source has gone out of scope (`--strict`) |
 | [P-5] | Unsafe | Calling an `extern` with a raw `Pointer` parameter outside `unsafe:` (`--strict`) |
 | [C-1] | Codegen | The C compiler rejected generated C (mapped to a `.tr` line); also two definitions that would collide as one C symbol |
 | [C-4] | Async | `await` / `await_timeout` outside an `async def` |
@@ -132,7 +131,9 @@ model behind the M-series and L-1.
 **Message:** `'data' was moved and cannot be used again.`
 
 **Cause:** A variable was moved into another binding (`b = a`), then used
-again afterward. In default mode calls do not move: only binding transfers do.
+again afterward. In default mode calls do not move: only binding transfers do,
+and only of a non-`Copy` class or enum value (`str`, `List` and `Dict` bindings
+are allowed in default mode and move only under `--strict`).
 Under `--strict` a *consuming call* moves as well: passing a non-`Copy` local by
 value to a function / method / constructor, `append`/`insert`/`send`, a field or
 element store, `Some(x)`/`Ok(x)`/tuple/list/dict construction,
@@ -142,13 +143,21 @@ spawned / returned / stored closure consumes the variable (see
 The message names where it was consumed: `moved at line 6, into argument 1 of 'take'`.
 
 ```python
-# WRONG:
-data = load_bytes()
-owner = data         # data is moved here
-print(len(data))     # M-1: data was moved and cannot be used again
+class Buf:
+    pub items: List[int]
+    pub def init() -> Buf:
+        mut b = Buf()
+        b.items = [1]
+        return b
 
-# RIGHT: use before moving, or clone
-print(len(data))
+# WRONG:
+data = Buf.init()
+owner = data            # data is moved here
+print(data.items.len)   # M-1: 'data' was moved and cannot be used again
+
+# RIGHT: use before moving
+data = Buf.init()
+print(data.items.len)
 owner = data
 ```
 
@@ -205,12 +214,19 @@ merge(buf, buf)    # M-3: 'buf' appears twice in the same call
 **Message:** `Cannot mutate 'items' while 'view' holds a reference into it.`
 
 **Cause:** A container/value is mutated (e.g. `.append()`, re-assignment,
-`.clear()`) while a `ref`/`mut_ref` borrow into it is still live.
+`.clear()`) while a `ref`/`mut_ref` borrow into it is still live. The same code
+rejects growing or shrinking a collection inside a `for` loop over it
+(``Cannot mutate 'items' while iterating over it``).
 
 ```python
-mut items = [1, 2, 3]
-view = ref items[0]
-items.append(4)    # M-4: 'items' is mutated while 'view' borrows into it
+class P:
+    pub x: int
+
+def main():
+    mut items: List[P] = [P()]
+    mut view = items.get(0)    # 'view' refers to an element of 'items'
+    items.pop()                # M-4: 'items' is mutated while 'view' holds a reference into it
+    print(view.x)
 ```
 
 **FIX:** Finish using `view` before modifying `items`, or copy it first:
@@ -229,10 +245,10 @@ branches merge is unsafe in general. (A branch that ends in `return`, `raise`,
 `break` or `continue` does not contribute to the merge.)
 
 ```python
-data = load_bytes()
+data = Buf.init()        # the class from the [M-1] example
 if flag:
-    owner = data      # moved on this branch only
-print(len(data))       # M-5: 'data' may have been moved on some code paths
+    owner = data         # moved on this branch only
+print(data.items.len)    # M-5: 'data' may have been moved on some code paths
 ```
 
 **FIX:** Ensure `data` is not moved before this point on any branch, or
@@ -242,7 +258,8 @@ restructure so the use is inside the branch where it's still valid.
 
 ### [M-6] Use After `dealloc()`
 
-**Message:** `'buf' was freed by 'dealloc()' and can no longer be used.`
+**Message:** `'buf' was freed by 'dealloc()' and can no longer be used.` /
+`'buf' is deallocated twice (double free): ...`
 
 **Cause:** A `Pointer[T]` that was passed to `dealloc()` is used again. This
 also covers double-`dealloc()` (the second call is itself a use of a freed
@@ -252,7 +269,7 @@ pointer).
 unsafe:
     mut buf: Pointer[char] = alloc[char](128)
     dealloc(buf)
-    dealloc(buf)    # M-6: 'buf' was freed by 'dealloc()' and can no longer be used
+    dealloc(buf)    # M-6: 'buf' is deallocated twice (double free)
 ```
 
 **FIX:** Remove all uses of `buf` after `dealloc()`, or restructure so the
@@ -380,14 +397,17 @@ exception escaping through a call inside `__del__` aborts at runtime with
 
 ## No Double-Free, No Dangling Pointers
 
-These are *structural guarantees*, not separate error codes:
+These are design invariants of the compiler, not separate error codes. They are
+tested, not formally proven; see the
+[Safety Specification](advanced/09_safety_spec.md) and
+[Known Soundness Gaps](advanced/10_known_soundness_gaps.md):
 
-- **No double-free of `Own` variables**: the compiler injects exactly one
-  `free()` per `Own` variable at scope exit, on every path. Manual
-  double-`dealloc()` of an `unsafe:` pointer is caught by **[M-6]** above.
-- **No dangling pointers from local returns**: returning a pointer/borrow into
-  a local without a `from` annotation is caught by **[L-1]** (see below), not
-  an M-code.
+- **No double-free of owned values**: the compiler releases each owner's
+  reference once, on every path (some values are leaked instead, G-04). A manual
+  double-`dealloc()` of an `unsafe:` pointer that the compiler can follow is
+  reported as **[M-6]** above.
+- **No dangling pointers from local returns**: returning a raw pointer into
+  a local is caught by **[L-1]** (see below), not an M-code.
 
 ---
 
@@ -412,7 +432,9 @@ two threads appending race), and `Mutex[T]`/`RwLock[T]` need a Send `T` (a raw
 class Config:
     pub data: List[int]    # a List is not shareable
 
-def main():
+def process(c: Config): pass
+
+async def main():
     mut cfg = Config()
     task_group:
         spawn process(cfg)     # T-1: 'Config' is not Sendable
@@ -716,14 +738,14 @@ part of a mutually recursive group whose return types depend on each other.
 
 **Message:** `cannot infer the element type of 'xs': it was created empty and ... comes before anything shows its type.`
 
-**Cause:** `xs = []` (or `{}` / `set()`) is read before any `append`/insert or
-annotation shows the element type.
+**Cause:** an element of `xs = []` (or `{}` / `set()`) is read, as in `xs[0]`,
+before any `append`/insert or annotation shows the element type.
 
 **FIX:** annotate it (`xs: List[int] = []`) or add an element first.
 
 ### [R-4] Bad Tuple Unpacking
 
-**Message:** `cannot unpack List[int] into 2 names: it is not a tuple of 2 values.` / `cannot unpack into a mix of new and existing variables.`
+**Message:** `cannot unpack int into 2 names: it is not a tuple of 2 values.` / `cannot unpack into a mix of new and existing variables.`
 
 **Cause:** unpacking a value that is not a tuple of that size, or unpacking into a
 mix of new and already-declared names.
@@ -754,24 +776,26 @@ passed where no parameter types are known.
 
 ### [N-1] Reserved Name Used as Declaration
 
-**Message:** `'int' is a keyword/built-in type and cannot be used as a name.` /
-`'int' is a ... and is reserved.`
+**Message:** `'len' is a built-in len function and is reserved.` /
+`'List' is a built-in container type and is reserved.`
 
-**Cause:** A variable, function, or top-level declaration was given the name
-of a language keyword or built-in type (`int`, `float`, `str`, `bool`, `List`,
-`Dict`, `Option`, `Result`, ...).
+**Cause:** A top-level function, class, enum or interface was given the name of
+a built-in function or type (`print`, `len`, `range`, `int`, `str`, `List`,
+`Dict`, `Option`, `Result`, ...), or a binding was named `true`, `false`,
+`None`, `Some`, `Ok` or `Err`. A language keyword in a name position is a parse
+error instead (see "Parse Errors").
 
 ```python
 # WRONG:
-def int(x: str) -> int:    # N-1: 'int' is reserved
+def len(x: str) -> int:    # N-1: 'len' is reserved
     return 0
 
 # RIGHT:
-def to_int(x: str) -> int:
-    return int(x)
+def byte_len(x: str) -> int:
+    return len(x)
 ```
 
-**FIX:** Choose a different name (e.g. `my_int`, `to_int`).
+**FIX:** Choose a different name (e.g. `my_len`, `byte_len`).
 
 ---
 
@@ -938,9 +962,7 @@ returns a `Result` is also `[F-8]` when its result is dropped (in default mode t
 **FIX:** bind the value and use it (`g = acquire()`), or write `_ = acquire()` to discard it on
 purpose.
 
-> `[F-1]` and `[F-2]` are reserved for future function-call checks
-> (argument-count and parameter-shadowing) — see "Reserved / Not Yet
-> Implemented" below.
+> `[F-1]` and `[F-2]` are not used — see "Reserved / Not Yet Implemented" below.
 
 ---
 
@@ -1109,7 +1131,8 @@ which Tauraro never runs (`Name()` builds a zeroed value; write a static
 declaration requires. It checks function / method / static-method arguments,
 `return` values, annotated `mut x: T = value` initialisers, reassignment of a
 variable whose type is known, field assignment, and operators (`"a" + 1`,
-`-"a"`, `x in 5`, `x is 3`). "Kind" means: int / float / bool (interchangeable),
+`-"a"`, `x in 5`, `x is 3`). "Kind" means: int / float / bool (one numeric kind,
+except that a float is never implicitly truncated to an int),
 str, List, Dict, tuple, class or enum value.
 
 ```python
@@ -1139,12 +1162,13 @@ expression is not known for certain, so it never rejects a valid program.
 
 ### [E-6] No Such Method
 
-**Message:** `a List has no method 'push_back()'.` / `[E-1] No method 'x' found on type 'T'.`
+**Message:** `a List has no method 'push_back()'.`
 
-**Cause:** A method name that the receiver's type does not provide. Covered for
-`str`, `List`, `Dict`, `bool`, tuples, user classes and the `Chan` / `Mutex` /
-`RwLock` / `Atomic` / `ThreadLocal` / `Weak` built-ins. An `Atomic[Pointer[T]]` has no
-`add` / `sub` / `increment` / `decrement`: pointer arithmetic is not atomic.
+**Cause:** A method name that the receiver's type does not provide. `[E-6]` covers
+`List`, `Dict`, `int`, `bool` and tuple receivers. A missing method on `str`, a
+user class or a `Chan` / `Mutex` / `RwLock` / `ThreadLocal` value is reported as
+`[E-1] No method 'x' found on type 'T'.` An `Atomic[Pointer[T]]` has no
+`add` / `sub` / `increment` / `decrement` (`[E-6]`): pointer arithmetic is not atomic.
 
 **FIX:** Check the spelling and that the variable holds the object you meant.
 
@@ -1619,8 +1643,8 @@ the `from` lifetime annotation — see
 [Advanced — Lifetimes](advanced/01_lifetimes.md):
 
 ```python
-def get_first(data: List[int]) -> Pointer[int] from data:
-    return data.raw_ptr()
+def get_first(data: Pointer[int]) -> Pointer[int] from data:
+    return data
 ```
 
 **FIX:** Annotate the return type with `from <param>` if the pointer borrows
@@ -1690,7 +1714,7 @@ results borrow those arguments.
 or return a borrow of the named parameter. Callers then see the borrow: with
 `where b outlives a`, the result of `pick(xs, ys)` borrows both `xs` and `ys`.
 
-### [L-5] Owned Value in a Borrow Slot / Escaping Closure Over a Reassigned Local
+### [L-5] Owned Value in a Borrow Slot / Escaping Closure Over a Reassigned Local (`--strict`)
 
 **Message:** `storing a freshly-built (owned) string into the borrow field 'name' (declared 'ref').` / `this closure escapes the function ... but captures 'x' by reference, and 'x' is reassigned ...`
 
@@ -1701,7 +1725,7 @@ reassigned afterwards.
 **FIX:** store a borrow of the field's region or make the field an owned `str`; for
 closures, capture a never-reassigned copy or keep the state in an object.
 
-### [L-6] Borrow Used After Its Source Went Out of Scope
+### [L-6] Borrow Used After Its Source Went Out of Scope (`--strict`)
 
 **Message:** `'r' borrows 's', which has already gone out of scope (its block or loop iteration ended), so this use reads a dead value.`
 
@@ -1752,11 +1776,12 @@ unsafe:
 ```
 
 **Why this matters:** with `[P-2]` default-on, an *ordinary* Tauraro program is
-memory-safe with no flags at all — ARC gives no use-after-free / double-free,
-indexing is bounds-checked, and the **only** way to reach undefined behavior is an
-explicit `unsafe:` block. That is the same contract as Rust, but with **zero
-lifetime annotations** (the known exceptions are tracked in
-[Known Soundness Gaps](advanced/10_known_soundness_gaps.md)). Trusted standard-library / compiler code opts out of `[P-2]`
+designed to be memory-safe with no flags at all — ARC guards against
+use-after-free and double-free, indexing is bounds-checked, and raw-pointer
+misuse needs an explicit `unsafe:` block, with **no lifetime annotations**
+required. This is tested, not formally proven (see the
+[Safety Specification](advanced/09_safety_spec.md)), and the known exceptions are
+tracked in [Known Soundness Gaps](advanced/10_known_soundness_gaps.md). Trusted standard-library / compiler code opts out of `[P-2]`
 via the `# @trusted` module pragma (the audited unsafe core); user code never needs
 it. The pragma is honoured only for std/ and the compiler's own sources (or a module
 named by `--allow-trusted=<module>`); anywhere else it is ignored with `[U-2]`.
@@ -1796,8 +1821,8 @@ dereferenced), allocate before dereferencing, and only `dealloc` memory returned
 
 **Cause:** a local that owns an `alloc[T]` block is neither `dealloc`'d, returned, stored into a field /
 global / container, nor passed to a call before a `return`, a `raise`, the end of the function, or its
-re-assignment. This is a *warning* (a leak is not memory-unsafe); `defer dealloc(p)` or a class with
-`init`/`drop` silences it.
+re-assignment. This is a *warning* (a leak is not memory-unsafe); `defer dealloc(p)`, or storing the
+block in a class field (freed in `__del__`), silences it.
 
 ---
 
@@ -1836,6 +1861,17 @@ management.
 
 **Best Practice:** Always compile with `--strict` for production code — the
 `unsafe:` annotation documents that the block has been manually reviewed.
+
+### [U-2] Ignored `# @trusted` Pragma (warning)
+
+**Message:** ``the `# @trusted` pragma of this module is ignored: only the standard library and the compiler's own modules may declare themselves trusted``
+
+**Cause:** a user module carries `# @trusted`, which would switch off the raw-pointer
+checks. The pragma has no effect there, so the module is still checked. The code is
+also used when `--allow-trusted=<module>` names no loaded module that has the pragma.
+
+**FIX:** put raw-pointer operations in `unsafe:` blocks, or vouch for the module
+explicitly with `--allow-trusted=<module>`.
 
 ### [U-3] Calling an `unsafe def` Outside `unsafe:`
 
@@ -2022,7 +2058,7 @@ the binary.
 
 ## Known Overlaps (Same Code, Different Checks)
 
-These codes are emitted by more than one independent check in `src/sema.tr`.
+These codes are emitted by more than one independent check in the compiler.
 This is documented here for accuracy rather than fixed by renaming, to avoid
 an error-code churn for tooling that pattern-matches on codes mid-0.x. A
 future `0.x` release may split these into distinct codes (noted in
@@ -2031,51 +2067,37 @@ future `0.x` release may split these into distinct codes (noted in
 
 - **`[E-1]`**: non-exhaustive `match` / explicit `main()` call / no method on type.
 - **`[I-1]`**: undefined `implements` interface / variable used before assignment.
-- **`[I-2]`**: class missing an interface method / variable not initialized on all paths.
+- **`[I-2]`**: class missing an interface method / variable not initialized on all paths / field used before it is set.
 
 ---
 
 ## Reserved / Not Yet Implemented
 
-These codes (or specific checks) are referenced in other docs as planned
-diagnostics but are **not currently emitted** by `src/sema.tr`. Code that
-triggers these situations either compiles without a dedicated error, or fails
-later with a generic message:
+These codes are **not emitted** by the compiler:
 
-- **`[F-1]`** — Wrong number of arguments to a function call. Not currently
-  checked by sema; a mismatched call may fail at the C-compiler stage with a
-  generic error instead.
-- **`[B-2]`** — The "place" half of the borrow check (an invalidation while a borrow
+- **`[F-1]`** — a wrong number of arguments is reported as `[E-4]`.
+- **`[F-2]`** — re-declaring a parameter with `mut` is reported as `[N-2]`.
+- **`[B-2]`** — the "place" half of the borrow check (an invalidation while a borrow
   is live). It is reported as `[B-1]`.
-- **`[F-2]`** — A local variable shadowing a function parameter name. Not
-  currently detected; the shadowing local simply takes effect (see
-  [05 — Functions](05_functions.md#function-rules-quick-reference)).
-- **Numeric type-mismatch diagnostics** described in
-  [02 — Variables and Types](02_variables_and_types.md) (e.g. assigning `int`
-  to `float` without `as`, `int + float` without a cast) and
-  [03 — Operators](03_operators.md), [04 — Control Flow](04_control_flow.md)
-  (ternary branch type mismatch), and [07 — Collections](07_collections.md)
-  (list element / list-assignment type mismatch) — these produce a generic
-  type error today, not a stable `[T-N]` code. `[T-1]`/`[T-2]`/`[T-5]` are
-  already allocated to the concurrency and condition checks documented above.
-- **`mut x` with no type and no initializer** (["cannot infer type"], see
-  [02 — Variables and Types](02_variables_and_types.md)) — produces a generic
-  error, not a dedicated code.
+
+Some errors carry no dedicated code. **`mut x` with no type and no initializer**
+(see [02 — Variables and Types](02_variables_and_types.md)) is reported as
+`variable 'x' has neither a type nor an initial value`. Most type mismatches
+(a `float` given where an `int` is declared, a wrong list element, ternary branches
+of different kinds) are `[E-5]`.
 
 ---
 
 ## Parse Errors
 
-Parse errors have no rule code — they are reported directly with the source
-location.
+Most parse errors have no rule code (the lexer's `[LEX-*]` are the exception). They
+are reported with the file, line and column, and usually a `help:` line.
 
-### Unexpected Indentation
+### Inconsistent Indentation
 
 ```
-ParseError at line 5: unexpected indentation
+error: inconsistent indentation: this line does not line up with any enclosing block (check for mixed tabs and spaces, or an off-by-one indent)
 ```
-
-**Cause:** Inconsistent indentation — mixing tabs and spaces, or wrong depth.
 
 ```python
 # WRONG:
@@ -2091,18 +2113,18 @@ def foo():
 ### Unexpected Token
 
 ```
-ParseError at line 8: unexpected token '='
+error: unexpected token in expression
+error: unexpected token after the end of the statement
 ```
 
-**Cause:** Often a syntax error in an expression, or a keyword used in the
-wrong context.
+**Cause:** Often a syntax error in an expression, or two statements on one line.
 
 ---
 
 ### Missing Colon
 
 ```
-ParseError at line 3: expected ':' after 'if' condition
+error: expected ':' after the condition of 'if'
 ```
 
 **Fix:** Add `:` at the end of every `if`, `elif`, `else`, `while`, `for`,
@@ -2112,30 +2134,27 @@ ParseError at line 3: expected ':' after 'if' condition
 
 ### Missing Parameter Type Annotation
 
-```
-ParseError at line 2: expected ':' after parameter name
-```
-
-**Cause:** A function parameter was written without `: Type`. All parameters
-must be annotated (see [05 — Functions](05_functions.md)).
+This is not a parse error: a parameter without `: Type` is reported as `[R-1]`.
 
 ---
 
 ## Linker / C Compiler Errors
 
-These appear after the Tauraro compiler succeeds but the C compiler
-(GCC/Clang) fails.
+These appear after the Tauraro compiler succeeds but the C compile or link step
+fails.
 
 ### undefined reference to `function_name`
 
 **Cause:** A function declared in `extern "C"` is not present in any linked
 library.
 
+The driver reports it as `[LNK-1]`:
+
 ```
-undefined reference to `curl_easy_init`
+error: [LNK-1] link failed: undefined symbol 'curl_easy_init'.
 ```
 
-**Fix:** Pass the library: `tauraroc main.tr -l curl --run`
+**Fix:** Pass the library: `tauraroc main.tr -lcurl --run`
 
 ---
 
@@ -2152,7 +2171,9 @@ function signature.
 ### assignment from incompatible pointer type
 
 **Cause:** Assigning a `List_ptr*` (generic list) to a `List_i64*` (typed
-list). This happens when an empty list literal `[]` has no type context.
+list). An empty list literal `[]` normally takes its element type from later use
+(or is rejected with `[R-3]` / `[E-5]`), so seeing this C error indicates a
+compiler bug.
 
 **Fix:** Annotate empty list literals explicitly: `mut data: List[int] = []`
 
@@ -2166,28 +2187,26 @@ These are not compile errors — they crash at runtime.
 
 **Symptom:** Segmentation fault or access violation.
 
-**Cause:** Accessing a field or method through a null pointer.
+**Cause:** Dereferencing a null raw `Pointer[T]` inside `unsafe:`. Class handles
+cannot be `none` (`[M-7]`), and a null that is statically certain is rejected
+(`[P-3]`).
 
-```python
-mut p: Point = none
-p.x = 10    # CRASH: p is null
-```
-
-**Fix:** Initialize before use, or null-check:
+**Fix:** Check before dereferencing:
 ```python
 if p as usize != 0 as usize:
-    p.x = 10
+    unsafe:
+        p.write(10)
 ```
 
 ---
 
 ### Out-of-Bounds List Access
 
-**Symptom:** Crash or incorrect value.
+**Symptom:** The program aborts, for example `Index 5 out of bounds (length 2)`.
 
-**Cause:** `list[i]` where `i >= len(list)`.
+**Cause:** `list[i]` where `i` is outside the list. Indexing is bounds-checked.
 
-**Fix:** Bounds-check manually: `if i >= 0 and i < len(list): ...`
+**Fix:** Check the index first: `if i >= 0 and i < len(list): ...`
 
 ---
 
