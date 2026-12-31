@@ -1,0 +1,10 @@
+# EXPECT: [E-5]
+# Nightly fuzz 208180436 / 208181401: an element of an inferred generic call's result (List[int])
+# compared with a string was accepted (the result had no firm type) and reached C ([C-1]).
+def first[T](xs: List[T]) -> T:
+    return xs[0]
+
+def main():
+    ll: List[List[int]] = [[1, 2], [3]]
+    if first(ll)[1] == "str":
+        print("x")

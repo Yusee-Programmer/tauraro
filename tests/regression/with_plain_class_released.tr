@@ -1,0 +1,32 @@
+# `with make_res(5) as r:` on a class with no __enter__/__exit__ binds `r` for the block; it is now an
+# ordinary owned local: released at the end of the block, and still correct when it is returned or
+# stored. Before, the alias was never released (a leak found by the C-step trace validation).
+class Res:
+    pub val: int
+
+def make_res(v: int) -> Res:
+    mut r = Res()
+    r.val = v
+    return r
+
+def scoped() -> int:
+    with make_res(5) as r:
+        print(r.val)
+    return 0
+
+def returned() -> Res:
+    with make_res(6) as r:
+        return r
+    return make_res(0)    # not reached; the missing-return check does not look inside `with`
+
+def stored(xs: List[Res]):
+    with make_res(7) as r:
+        xs.append(r)
+
+def main():
+    scoped()
+    mut a = returned()
+    print(a.val)
+    mut xs: List[Res] = []
+    stored(xs)
+    print(xs[0].val)

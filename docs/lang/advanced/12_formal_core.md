@@ -282,18 +282,18 @@ retain THM-1..THM-4). `UnsafeSendable` likewise discharges `[T-*]` by assertion.
   exported+validated functions run; plus equal stdout with the default build.
   12/12 accepted programs, 7/7 corrupted-C variants rejected (missing,
   duplicated and one-path-only releases, missing and extra retains, a raw count
-  change bypassing the primitives), and one real divergence found and kept as a
-  recorded expected rejection: `tests/proof_validate/13_with_defer.tr` leaks
-  the `with` resource in C although the exported model releases it. This is
+  change bypassing the primitives). It found one real divergence, since fixed:
+  `tests/proof_validate/13_with_defer.tr` leaked the `with` resource in C although
+  the exported model releases it (now an accepted program). This is
   not an operation-level refinement check: `src/codegen/c.tr` is HIR-driven
   with its own parameter convention (class parameters borrowed, caller
   releases) and does not implement the exported OC-MIR operation by operation
   (e.g. no drop flag in the C of `04_branch_dropflag`). Not covered: paths not
   executed, strings/collections/payload boxes, use-after-free through plain
   field reads (ASan/UBSan gates), release timing within the allowed window,
-  and observable behaviour beyond stdout equality (the C of
-  `12_try_except_finally` skips `finally` on an early `return`, which the
-  exported model does not). Emitted C/LLVM in general remains backed by
+  and observable behaviour beyond stdout equality (comparing the model's
+  output with the C's by hand found that `12_try_except_finally` skipped
+  `finally` on an early `return`; fixed). Emitted C/LLVM in general remains backed by
   corpus, ASan/UBSan and leak gates.
 * **A2 — Backend compilers and linker.** `cc`/`clang`/LLVM are trusted to compile the
   emitted code without introducing UB-dependent miscompilation. The C output is

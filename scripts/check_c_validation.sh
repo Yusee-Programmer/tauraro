@@ -37,19 +37,15 @@ trap 'rm -rf "$WORK"' EXIT
 POSITIVE=(
   01_alloc_move_drop 02_field_store_load 03_borrow_elision 04_branch_dropflag
   05_loop_break_continue 06_calls_modes 07_throws_raise_qm 09_try_except
-  11_recursion 12_try_except_finally 14_for_range_match 15_try_loop_exits
+  11_recursion 12_try_except_finally 13_with_defer 14_for_range_match 15_try_loop_exits
 )
 
 # Known C-step divergences found by this gate. Each must still be REJECTED with
 # the recorded check and message fragment; once the compiler is fixed the gate
-# fails and asks for the program to be moved to POSITIVE.
-#   13_with_defer: `with make_res(5) as r:` -- the exported core program
-#   (`drop 0`) and OC-MIR (`mDrop 0`) release the resource at the end of the
-#   `with` block, the emitted C never releases it (`__auto_type r = make_res(5LL);`,
-#   no `_tr_obj_release`); LeakSanitizer confirms the 16-byte leak.
-XFAIL=(
-  "13_with_defer|V3|activation #1 of 'use_with_defer' returned while object 1 (allocated at make_res 6) is still live"
-)
+# fails and asks for the program to be moved to POSITIVE. None at present:
+# 13_with_defer (the `with` resource was never released in C) was fixed and moved
+# to POSITIVE.
+XFAIL=()
 
 TRACE_CFLAGS=(-O0 -fwrapv -fno-strict-aliasing -w -DTAURARO_OWN_TRACE
   -finstrument-functions -finstrument-functions-exclude-file-list=tauraro_rt.h,tauraro_types.h

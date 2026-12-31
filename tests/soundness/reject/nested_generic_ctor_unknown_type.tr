@@ -1,0 +1,9 @@
+# EXPECT: [N-4]
+# Nightly fuzz 208480431 (--strict): an unknown type four levels deep in a user generic class's
+# constructor type arguments (`Box[Box[Box[List[Foo]]]]()`) was not reported and reached C ([C-1]).
+class Box[T]:
+    pub v: T
+
+def main():
+    mut t = Box[Box[Box[List[Foo]]]]()
+    print("x")

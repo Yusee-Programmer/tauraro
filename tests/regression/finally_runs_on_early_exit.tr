@@ -1,0 +1,81 @@
+# `finally` runs on every exit: an early `return` in the try body or a handler, a `break`/`continue`
+# leaving the try, and nested try blocks (inner finally first). The return value is computed before
+# the finally body runs. Before, a `return` inside `try` returned straight past the finally.
+class Handle:
+    pub id: int
+
+def early(flag: int) -> int:
+    mut h = Handle()
+    h.id = 7
+    try:
+        if flag == 0:
+            print(h.id)
+            return 1
+        print(h.id)
+    except e:
+        print(0)
+    finally:
+        print(99)
+    return 0
+
+def from_handler() -> int:
+    try:
+        raise "boom"
+    except e:
+        return 5
+    finally:
+        print("fin-handler")
+    return 0
+
+def value_before_finally() -> int:
+    mut x = 1
+    try:
+        return x
+    finally:
+        x = 2
+        print("fin-x " + str(x))
+    return 0
+
+def nested() -> str:
+    try:
+        try:
+            return "inner"
+        finally:
+            print("fin-inner")
+    finally:
+        print("fin-outer")
+    return "end"
+
+def owned() -> Handle:
+    mut h = Handle()
+    h.id = 42
+    try:
+        return h
+    finally:
+        print("fin-owned")
+    return Handle()
+
+def loop_exits() -> int:
+    mut n = 0
+    mut i = 0
+    while i < 5:
+        i = i + 1
+        try:
+            if i == 2:
+                continue
+            if i == 4:
+                break
+            n = n + 1
+        finally:
+            print("fin-loop " + str(i))
+    return n
+
+def main():
+    print(early(0))
+    print(early(1))
+    print(from_handler())
+    print(value_before_finally())
+    print(nested())
+    mut o = owned()
+    print(o.id)
+    print(loop_exits())

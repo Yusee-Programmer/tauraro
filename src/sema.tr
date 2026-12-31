@@ -690,6 +690,7 @@ pub class Sema:
     pub real_assigned:  Map[str, bool]   # names assigned something other than None / a self-referential arithmetic update
     pub none_arith_names: Vec[str]     # deferred: arithmetic on a None-initialised global (name)
     pub none_arith_msgs: Vec[str]
+    pub fin_done: Map[str, bool]     # `try` statements whose exits were already rewritten to run their finally (by an outer try)
     pub global_firm: Map[str, str]   # module-level variables whose kind is certain (annotation / literal initialiser)
     pub extern_defs: Map[str, FunctionDef]   # extern "C" declarations (name -> signature) for call checks
     pub ambiguous_classes: Map[str, bool]   # class names declared more than once (different modules); member checks skip them
@@ -991,6 +992,7 @@ extend Sema:
         s.current_func_ret_family = ""
         s.ambiguous_classes = Map[str, bool].init(8)
         s.extern_defs = Map[str, FunctionDef].init(16)
+        s.fin_done = Map[str, bool].init(8)
         s.global_firm = Map[str, str].init(16)
         s.none_globals = Map[str, bool].init(8)
         s.assigned_names = Map[str, bool].init(64)
@@ -3121,6 +3123,161 @@ extend Sema:
                     self.error("[N-3] name 'Str' is not defined.\n      FIX: import it first: from std.string.str import Str")
             case _: pass
 
+    # ---- `finally` on early exits (see the STry case of lower_stmt) ----
+    pub def _fin_box_s(self, st: Stmt) -> Pointer[Stmt]:
+        unsafe:
+            mut p = alloc[Stmt](1)
+            p.write(st)
+            return p
+
+    pub def _fin_box_e(self, ex: Expr) -> Pointer[Expr]:
+        unsafe:
+            mut p = alloc[Expr](1)
+            p.write(ex)
+            return p
+
+    pub def _fin_box_b(self, bl: Block) -> Pointer[Block]:
+        unsafe:
+            mut p = alloc[Block](1)
+            p.write(bl)
+            return p
+
+    # `if True:` around the statements, so a temporary they declare stays scoped to them.
+    pub def _fin_wrap(self, parts: Vec[Pointer[Stmt]]) -> Pointer[Stmt]:
+        mut b = Block.init()
+        mut i = 0
+        while i < parts.len:
+            b.push(parts.get(i))
+            i = i + 1
+        return self._fin_box_s(Stmt.SIf(self._fin_box_e(Expr.ELitBool(true)), b, Vec[ElifClause].init(0), Block.init()))
+
+    pub def _fin_stack1(self, fin: Block) -> Vec[Block]:
+        mut v = Vec[Block].init(2)
+        v.push(fin)
+        return v
+
+    # the finally bodies of every enclosing try being exited, innermost first
+    pub def _fin_push_body(self, parts: Vec[Pointer[Stmt]], fins: Vec[Block]):
+        mut k = 0
+        while k < fins.len:
+            mut fin = fins.get(k)
+            mut i = 0
+            while i < fin.stmts.len:
+                parts.push(fin.stmts.get(i))
+                i = i + 1
+            k = k + 1
+
+    pub def _fin_nstmts(self, fins: Vec[Block]) -> int:
+        mut n = 0
+        mut k = 0
+        while k < fins.len:
+            n = n + fins.get(k).stmts.len
+            k = k + 1
+        return n
+
+    pub def _fin_rewrite_block(self, b: Block, fin: Vec[Block], in_loop: bool) -> Block:
+        mut out = Block.init()
+        mut i = 0
+        while i < b.stmts.len:
+            out.push(self._fin_rewrite_stmt(b.stmts.get(i), fin, in_loop))
+            i = i + 1
+        return out
+
+    pub def _fin_rewrite_ptr(self, bp: Pointer[Block], fin: Vec[Block], in_loop: bool) -> Pointer[Block]:
+        if bp as usize == 0 as usize: return bp
+        return self._fin_box_b(self._fin_rewrite_block(bp.read(), fin, in_loop))
+
+    pub def _fin_rewrite_stmt(self, st: Pointer[Stmt], fin: Vec[Block], in_loop: bool) -> Pointer[Stmt]:
+        if st as usize == 0 as usize: return st
+        match st.read():
+            case Stmt.SReturn(v):
+                mut parts = Vec[Pointer[Stmt]].init(self._fin_nstmts(fin) + 2)
+                if v as usize != 0 as usize:
+                    self.do_temp_ctr = self.do_temp_ctr + 1
+                    mut rvn = "_trfinrv" + self.do_temp_ctr.to_str()
+                    mut rty = Pointer[AstType](0)
+                    if self.cur_fn_ret as usize != 0 as usize:
+                        mut crt = self.cur_fn_ret.read()
+                        if not crt.is_borrow and crt.from_param == "" and crt.name != "void" and crt.name != "": rty = self.cur_fn_ret
+                    parts.push(self._fin_box_s(Stmt.SLet(rvn, Ownership.Own, true, false, false, rty, v)))
+                    self._fin_push_body(parts, fin)
+                    parts.push(self._fin_box_s(Stmt.SReturn(self._fin_box_e(Expr.EIdent(rvn)))))
+                else:
+                    self._fin_push_body(parts, fin)
+                    parts.push(st)
+                return self._fin_wrap(parts)
+            case Stmt.SBreak(bv):
+                if in_loop or bv as usize != 0 as usize: return st
+                mut parts = Vec[Pointer[Stmt]].init(self._fin_nstmts(fin) + 1)
+                self._fin_push_body(parts, fin)
+                parts.push(st)
+                return self._fin_wrap(parts)
+            case Stmt.SContinue:
+                if in_loop: return st
+                mut parts = Vec[Pointer[Stmt]].init(self._fin_nstmts(fin) + 1)
+                self._fin_push_body(parts, fin)
+                parts.push(st)
+                return self._fin_wrap(parts)
+            case Stmt.SIf(c, tb, elifs, eb):
+                mut nel = Vec[ElifClause].init(elifs.len)
+                mut ei = 0
+                while ei < elifs.len:
+                    mut ec = elifs.get(ei)
+                    mut nec = ElifClause()
+                    nec.cond = ec.cond
+                    nec.body = self._fin_rewrite_ptr(ec.body, fin, in_loop)
+                    nel.push(nec)
+                    ei = ei + 1
+                return self._fin_box_s(Stmt.SIf(c, self._fin_rewrite_block(tb, fin, in_loop), nel, self._fin_rewrite_block(eb, fin, in_loop)))
+            case Stmt.SWhile(c, wb, wd):
+                return self._fin_box_s(Stmt.SWhile(c, self._fin_rewrite_block(wb, fin, true), wd))
+            case Stmt.SFor(fv, fit, fb, fd, fr):
+                return self._fin_box_s(Stmt.SFor(fv, fit, self._fin_rewrite_block(fb, fin, true), fd, fr))
+            case Stmt.SForUnpack(fvs, fit2, fb2):
+                return self._fin_box_s(Stmt.SForUnpack(fvs, fit2, self._fin_rewrite_block(fb2, fin, true)))
+            case Stmt.SUnsafe(ub):
+                return self._fin_box_s(Stmt.SUnsafe(self._fin_rewrite_block(ub, fin, in_loop)))
+            case Stmt.SWith(wi, wa, wbb):
+                return self._fin_box_s(Stmt.SWith(wi, wa, self._fin_rewrite_block(wbb, fin, in_loop)))
+            case Stmt.SMatch(me, arms):
+                mut narms = Vec[MatchArm].init(arms.len)
+                mut ai = 0
+                while ai < arms.len:
+                    mut a = arms.get(ai)
+                    mut na = MatchArm()
+                    na.pat = a.pat
+                    na.guard = a.guard
+                    na.body = self._fin_rewrite_ptr(a.body, fin, in_loop)
+                    narms.push(na)
+                    ai = ai + 1
+                return self._fin_box_s(Stmt.SMatch(me, narms))
+            case Stmt.STry(itb, ics, ifb):
+                # an inner try: exits from its body / handlers run its own finally first, then the outer ones;
+                # it is marked done so its own lowering does not add its finally a second time
+                mut ifin = Vec[Block].init(fin.len + 1)
+                if ifb.stmts.len > 0: ifin.push(ifb)
+                mut fk = 0
+                while fk < fin.len:
+                    ifin.push(fin.get(fk))
+                    fk = fk + 1
+                mut ncs = Vec[Pointer[CatchClause]].init(ics.len)
+                mut ci = 0
+                while ci < ics.len:
+                    mut oc = ics.get(ci).read()
+                    mut nc = CatchClause()
+                    nc.err_name = oc.err_name
+                    nc.err_type = oc.err_type
+                    nc.body = self._fin_rewrite_ptr(oc.body, ifin, in_loop)
+                    unsafe:
+                        mut ncp = alloc[CatchClause](1)
+                        ncp.write(nc)
+                        ncs.push(ncp)
+                    ci = ci + 1
+                mut ires = self._fin_box_s(Stmt.STry(self._fin_rewrite_block(itb, ifin, in_loop), ncs, self._fin_rewrite_block(ifb, fin, in_loop)))
+                if ifb.stmts.len > 0: self.fin_done.insert((ires as usize).to_str(), true)
+                return ires
+            case _: return st
+
     # `Vec[Nope].init(4)`: the type arguments of a constructor call must name types that exist.
     pub def check_type_args_of_ctor(self, obj: Pointer[Expr]):
         match obj.read():
@@ -3153,6 +3310,9 @@ extend Sema:
                             self.error("[N-4] '" + bn2 + "' takes no type arguments (in a type argument of a constructor call).\n      FIX: write '" + bn2 + "' alone, or use a generic type such as List[" + bn2 + "].")
                         if not self.type_name_known(bn2):
                             self.error("[N-4] Unknown type '" + bn2 + "' (in a type argument of a constructor call).\n      FIX: check the spelling, or import it (e.g. `from std.x import " + bn2 + "`).")
+                        # a user generic class nests too (`Box[Box[List[Foo]]]()`): an unknown name deep inside reached C
+                        if (self.classes.contains(bn2) or bn2 == "Shared" or bn2 == "Weak" or bn2 == "Result" or bn2 == "Mutex" or bn2 == "RwLock" or bn2 == "Atomic" or bn2 == "Chan" or bn2 == "Channel") and self.type_name_known(bn2):
+                            self.check_type_arg_expr(idx2)
                         if bn2 == "Vec" or bn2 == "List" or bn2 == "Map" or bn2 == "Dict" or bn2 == "Set" or bn2 == "Option":
                             self.check_type_arg_expr(idx2)
                             # `Box[List[void]]()`: a void element is rejected here as it is in a declaration
@@ -16994,7 +17154,13 @@ extend Sema:
                 self.block_depth = self.block_depth + 1
                 self.open_block()
                 if catches.len > 0: self.try_catch_depth = self.try_catch_depth + 1
-                mut h_try_body = self.lower_block(try_body)
+                # `finally` runs on every exit: a `return` (and a `break`/`continue` that leaves the try) in the
+                # try body or a handler is rewritten to `rv = e; <finally body>; return rv` before lowering, so
+                # every later pass sees ordinary code. (It returned straight past the finally before.)
+                mut _fin_has = finally_b.stmts.len > 0 and not self.fin_done.contains((s_ptr as usize).to_str())
+                mut _try_src = try_body
+                if _fin_has: _try_src = self._fin_rewrite_block(try_body, self._fin_stack1(finally_b), false)
+                mut h_try_body = self.lower_block(_try_src)
                 if catches.len > 0: self.try_catch_depth = self.try_catch_depth - 1
                 mut h_catches = Vec[Pointer[HirCatchClause]].init(catches.len)
                 mut k = 0
@@ -17008,7 +17174,8 @@ extend Sema:
                     # (otherwise the [N-3] check would flag `e` as undefined).
                     if cc.err_name != "":
                         self.declare(cc.err_name, SymbolKind.SVariable, box_asttype(hcc_val.err_type), true)
-                    hcc_val.body = self.lower_block(cc.body.read())
+                    if _fin_has: hcc_val.body = self.lower_block(self._fin_rewrite_block(cc.body.read(), self._fin_stack1(finally_b), false))
+                    else: hcc_val.body = self.lower_block(cc.body.read())
                     unsafe:
                         mut hcc = alloc[HirCatchClause](1)
                         hcc.write(hcc_val)
@@ -17051,6 +17218,28 @@ extend Sema:
                                 if hir_expr_type(wl_h).name == "Mutex":
                                     return self._lower_with_lock(wl_obj, aliases.get(0), body)
                         case _: pass
+                # `with make_res(5) as r:` on a class with no __enter__/__exit__ is a scoped binding: lowered as
+                # `mut r = make_res(5)` + body so `r` is an ordinary owned local (released at the end of the block,
+                # moves and returns tracked). The alias was bound with no release before (a leak).
+                if items.len == 1 and aliases.len == 1 and aliases.get(0) != "" and items.get(0) as usize != 0 as usize:
+                    mut wb_e0 = self.errors.len
+                    mut wb_h = self.lower_expr(items.get(0))
+                    while self.errors.len > wb_e0: self.errors.pop()
+                    mut wb_tn = hir_expr_type(wb_h).name
+                    if wb_tn != "" and self.classes.contains(wb_tn) and not self.enums.contains(wb_tn) and not self.class_method_exists(wb_tn, "__enter__") and not self.class_method_exists(wb_tn, "__exit__"):
+                        mut wb_b = Block.init()
+                        wb_b.push(self._fin_box_s(Stmt.SLet(aliases.get(0), Ownership.Own, true, false, false, Pointer[AstType](0), items.get(0))))
+                        mut wb_i = 0
+                        while wb_i < body.stmts.len:
+                            wb_b.push(body.stmts.get(wb_i))
+                            wb_i = wb_i + 1
+                        # a `with` with no context items: a plain scope whose body ends with the block (the
+                        # return-path analysis treats a `with` body like straight-line code)
+                        self.enter_scope()
+                        mut wb_hb = self.lower_block(wb_b)
+                        self.finalize_scope_drops(wb_hb)
+                        self.exit_scope()
+                        return box_hirstmt(HirStmt.SWith(Vec[Pointer[HirExpr]].init(0), Vec[str].init(0), wb_hb))
                 self.enter_scope()
                 mut h_items = Vec[Pointer[HirExpr]].init(items.len)
                 mut k = 0
@@ -19080,6 +19269,39 @@ extend Sema:
                     mut _ue_c = self.firm_type(hleft).name
                     if _ue_c != "" and self.classes.contains(_ue_c) and not self.classes.get(_ue_c).is_class and self.classes.get(_ue_c).generics.len == 0 and not self.ambiguous_classes.contains(_ue_c) and not self.class_method_exists(_ue_c, "__eq__") and not self.class_method_exists(_ue_c, "__ne__") and not self._class_has_dec(_ue_c, "derive_eq"):
                         self.error("[E-5] Type mismatch: '" + op + "' on the value type '" + _ue_c + "' needs an `__eq__` method: two structs are not compared field by field implicitly.\n      FIX: define `def __eq__(self, other: " + _ue_c + ") -> bool` in an `extend " + _ue_c + ":` block, or compare the fields.")
+                if op == "==" or op == "!=" or op == "<" or op == ">" or op == "<=" or op == ">=":
+                    # A newtype (or a value type whose `__eq__` takes another struct) compared with a bare scalar
+                    # (`UserId(3) == 3`): its comparison is defined for two wrapped values only, so this reached C as
+                    # a struct-vs-int compare. Compare two wrapped values or the field (`a.value == 3`).
+                    mut _vs_i = 0
+                    while _vs_i < 2:
+                        mut _vs_c = hir_expr_type(hleft).name
+                        mut _vs_o = hright
+                        if _vs_i == 1:
+                            _vs_c = hir_expr_type(hright).name
+                            _vs_o = hleft
+                        mut _vs_of = self.firm_family(_vs_o)
+                        if _vs_of == "": _vs_of = self.decl_family(hir_expr_type(_vs_o))
+                        mut _vs_scalar = _vs_of == "int" or _vs_of == "float" or _vs_of == "bool" or _vs_of == "str"
+                        if _vs_scalar and _vs_c != "" and self.classes.contains(_vs_c) and not self.enums.contains(_vs_c) and not self.classes.get(_vs_c).is_class and self.classes.get(_vs_c).generics.len == 0 and not self.ambiguous_classes.contains(_vs_c):
+                            mut _vs_cd = self.classes.get(_vs_c)
+                            mut _vs_nt = false
+                            mut _vs_di = 0
+                            while _vs_di < _vs_cd.decorators.len:
+                                if _vs_cd.decorators.get(_vs_di).name == "newtype": _vs_nt = true
+                                _vs_di = _vs_di + 1
+                            mut _vs_bad = _vs_nt
+                            mut _vs_mi = 0
+                            while _vs_mi < _vs_cd.methods.len:
+                                mut _vs_m = _vs_cd.methods.get(_vs_mi)
+                                if _vs_m.name == "__eq__" and _vs_m.params.len >= 2 and _vs_m.params.get(1).ty as usize != 0 as usize:
+                                    mut _vs_pf = self.decl_family(_vs_m.params.get(1).ty.read())
+                                    _vs_bad = not (_vs_pf == "int" or _vs_pf == "float" or _vs_pf == "bool" or _vs_pf == "str" or _vs_pf == "")
+                                _vs_mi = _vs_mi + 1
+                            if _vs_bad:
+                                self.error("[E-5] Type mismatch: cannot compare the value type '" + _vs_c + "' with " + self.family_word(_vs_of) + " using '" + op + "'.\n      FIX: compare two '" + _vs_c + "' values (`a == " + _vs_c + "(3)`), or compare the wrapped field (`a.value == 3`).")
+                                _vs_i = 2
+                        _vs_i = _vs_i + 1
                 if op == "and" or op == "or":
                     # A value type / newtype is a struct, not a truth value: `a and UserId(3)` is a Tauraro diagnostic.
                     mut _ao_i = 0
@@ -19196,6 +19418,36 @@ extend Sema:
                     # a tuple / List / Dict compared with a scalar (`(1, 2) == 3`) has no meaning (it reached C)
                     if (op == "==" or op == "!=" or op == "<" or op == ">" or op == "<=" or op == ">=") and (((_bo_lf == "Tuple" or _bo_lf == "List" or _bo_lf == "Dict") and _bo_rs) or ((_bo_rf == "Tuple" or _bo_rf == "List" or _bo_rf == "Dict") and _bo_ls)):
                         self.error("[E-5] Type mismatch: cannot compare " + self.family_word(_bo_lf) + " with " + self.family_word(_bo_rf) + " using '" + op + "'.\n      FIX: compare an element (t[0] == 3) or two values of the same kind.")
+                    # a non-generic user class (a `newtype` included) compared with a scalar (`UserId(3) == 3`) has no
+                    # meaning unless the class defines that comparison itself; it reached C as a struct/int compare
+                    if op == "==" or op == "!=" or op == "<" or op == ">" or op == "<=" or op == ">=":
+                        mut _bc_cls = ""
+                        if _bo_lf == "class" and _bo_rs: _bc_cls = hir_expr_type(hleft).name
+                        if _bo_rf == "class" and _bo_ls: _bc_cls = hir_expr_type(hright).name
+                        if _bc_cls != "" and self.classes.contains(_bc_cls):
+                            mut _bc_m = "__eq__"
+                            if op == "!=": _bc_m = "__ne__"
+                            if op == "<": _bc_m = "__lt__"
+                            if op == ">": _bc_m = "__gt__"
+                            if op == "<=": _bc_m = "__le__"
+                            if op == ">=": _bc_m = "__ge__"
+                            mut _bc_sf = _bo_rf
+                            if _bo_lf != "class": _bc_sf = _bo_lf
+                            if not self.class_method_exists(_bc_cls, _bc_m) and not self.class_method_exists(_bc_cls, "__eq__") and not self.class_method_exists(_bc_cls, "__lt__"):
+                                self.error("[E-5] Type mismatch: cannot compare '" + _bc_cls + "' with " + self.family_word(_bc_sf) + " using '" + op + "'.\n      FIX: compare two '" + _bc_cls + "' values (a == " + _bc_cls + "(3)), or compare the wrapped field (a.value == 3).")
+                    # a str literal against an element of a list whose element type is known to be numeric (or the
+                    # mirror image): `first(ll)[1] == "str"` with `ll: List[List[int]]` (an inferred generic call
+                    # result has no firm family, so the scalar check below missed it and it reached C)
+                    if (op == "==" or op == "!=" or op == "<" or op == ">" or op == "<=" or op == ">=") and ((_bo_lf == "" and _bo_rf == "str") or (_bo_rf == "" and _bo_lf == "str")):
+                        mut _bi_e = hleft
+                        if _bo_rf == "": _bi_e = hright
+                        match _bi_e.read():
+                            case HirExpr.EIndex(_bi_b, _, _):
+                                mut _bi_bt = hir_expr_type(_bi_b)
+                                mut _bi_et = hir_expr_type(_bi_e).name
+                                if (_bi_bt.name == "List" or _bi_bt.name == "Vec") and _bi_bt.args.len == 1 and _bi_bt.args.get(0).read().name == _bi_et and (self.decl_family(_bi_bt.args.get(0).read()) == "int" or self.decl_family(_bi_bt.args.get(0).read()) == "float"):
+                                    self.error("[E-5] Type mismatch: cannot compare " + self.family_word(self.decl_family(_bi_bt.args.get(0).read())) + " with a string using '" + op + "'.\n      FIX: compare values of the same kind; convert explicitly with str(x) or int(s).")
+                            case _: pass
                     if _bo_ls and _bo_rs:
                         mut _bo_mixed = (_bo_lf == "str") != (_bo_rf == "str")
                         mut _bo_cmp = op == "==" or op == "!=" or op == "<" or op == ">" or op == "<=" or op == ">="

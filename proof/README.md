@@ -432,22 +432,28 @@ The theorems are about this calculus only. In particular:
 2. **Calls are simplified:** first-order calls to a static table; each frame has
    the same fixed number `N` of slots; argument binding is one atomic step; only
    owned values are returned (no returned borrows, so no `[L-1..5]` region
-   checking); no closures, methods, generics, varargs or default arguments; the
+   checking); no methods, generics, varargs or default arguments in `Core.lean`
+   (closures are covered separately in `Closures.lean`: env cells, `bor`/`cpy`/`mov`
+   captures, `clo_no_memory_error`, `clo_rc_invariant`, `clo_elision_sound`); the
    compiler's `consumes`/`returns_owned` *inference* is not modelled (only that
    the declared modes are respected by the callee body).
-3. **Early exits:** `return`, `break`, `continue`, `raise` and `?` are modelled;
-   `try`/`except` handlers (catching a raised error inside the raising function),
-   `finally`, `defer`, `with` blocks, labelled breaks and `break value` (loop
-   expressions) are not. `raise` is modelled only as the error *return* of a
-   `throws` function (which is how the compiler implements it: no unwinding);
-   propagation through several frames is one `?` per frame. Every exit
-   requires every local borrow to be ended first (`endb`); the compiler ends
-   borrows at last use instead. An exit's release list is explicit and checked,
-   not computed. Releases run in list / variable order, not reverse
-   declaration order; this is unobservable here because there is no `__del__`.
-   The exit theorems describe one step (`break`/`continue`/`?`) or four
-   (`raise`); the releases themselves and their drop glue then run in later
-   steps, covered by the invariant, not by a closed-form statement.
+3. **Early exits:** `return`, `break`, `continue`, `raise` and `?` are in the core
+   calculus. `try`/`except`/`finally` and `with` are covered in `TryFinally.lean` as
+   *verified lowerings* into the core (`tryFin`, `tryExceptFin`, `withBlock`; theorems
+   `tryExceptFin_wt`, `tryExceptFin_no_memory_error`, and `lowerFin_no_raw_raise_or_qm`:
+   every exit path runs the `finally` body), not as new primitive statements, so the
+   theorem is about the lowering the proof defines, not the one `src/` performs (that
+   link is the A1 validator's job). Not modelled: `defer`, labelled breaks and
+   `break value` (loop expressions). `raise` is modelled only as the error *return* of
+   a `throws` function (which is how the compiler implements it: no unwinding);
+   propagation through several frames is one `?` per frame. Every exit requires every
+   local borrow to be ended first (`endb`); the compiler ends borrows at last use
+   instead. An exit's release list is explicit and checked, not computed. Releases run
+   in list / variable order, not reverse declaration order; this is unobservable here
+   because there is no `__del__`. The exit theorems describe one step
+   (`break`/`continue`/`?`) or four (`raise`); the releases themselves and their drop
+   glue then run in later steps, covered by the invariant, not by a closed-form
+   statement.
 4. **Drop flags:** a maybe-moved (`may`) local can only be released with `dropf`;
    re-initialising or reading it is not modelled. Joins only weaken `own`/moved to
    `may`; borrows must agree on both branches.
@@ -511,12 +517,12 @@ program / live OC-MIR to the emitted C. What it is, exactly:
   field store and on an owned return (V1), an extra retain (V3), a retain done
   by a raw count increment that bypasses the primitives (V1), and a release
   missing on one path only (`12`, `flag == 0`, V3).
-* **Divergence found.** `13_with_defer` is rejected (V3): for
+* **Divergence found and fixed.** `13_with_defer` was rejected (V3): for
   `with make_res(5) as r:` the exported core program (`drop 0`) and OC-MIR
-  (`mDrop 0`) release the resource at the end of the block, the emitted C
-  never does (`__auto_type r = make_res(5LL);`, no release); LeakSanitizer
-  confirms the leak. The gate keeps it as a recorded expected rejection and
-  fails once it starts passing. The compiler is not changed here.
+  (`mDrop 0`) release the resource at the end of the block, but the emitted C
+  never did (`__auto_type r = make_res(5LL);`, no release). The compiler now
+  lowers that `with` (a class with no `__enter__`/`__exit__`) as a scoped owned
+  local, and `13_with_defer` is an accepted program of the gate.
 
 Why this is not a refinement proof, and not even an operation-level
 refinement test: the C backend (`src/codegen/c.tr`) is not generated from the
@@ -536,42 +542,48 @@ payload boxes are not traced); a use-after-free through a plain field read
 (no refcount operation; ASan/UBSan gates cover that), and *when* within its
 allowed window an object is released; observable behaviour beyond stdout
 equality between the two builds. The model's `print`s are not compared with
-the C's, and they disagree on one accepted program: `12_try_except_finally`
-prints `7 1 7 99 0`, i.e. the C skips the `finally` body on the early
-`return`, while the exported core program runs it (`print` of 99) before
-`ret` (and `docs/lang/12_error_handling.md` says `finally` always runs). This
-is a codegen bug outside what an ownership check sees; it is not fixed here. The recorder (macro layer, `-finstrument-functions`, `dladdr`), gcc
+the C's. They disagreed on one accepted program, `12_try_except_finally`,
+which printed `7 1 7 99 0`: the C skipped the `finally` body on the early
+`return`, while the exported core program runs it (`print` of 99) before `ret`
+(and `docs/lang/12_error_handling.md` says `finally` always runs). That
+codegen bug, outside what an ownership check sees, is fixed: the program now
+prints `7 99 1 7 99 0`. The recorder (macro layer, `-finstrument-functions`, `dladdr`), gcc
 (A2), the runtime (A3) and the default `-O2` build, which is not the traced
 binary, are trusted.
 
 ## How much of G-50 this closes
 
 G-50 says: "INV-1..INV-3 and THM-ELISION are tested … and proven only for a small
-mechanized core". With this development the **core** now also covers function calls
-with per-argument `bor`/`cpy`/`mov` effects, returned owned values, `return` from any
-nesting depth with its cleanup chain, drop flags with maybe-moved joins, and INV-2′.
-INV-1, the rc invariant, INV-2/INV-2′ and THM-ELISION are machine-checked for that
-calculus. Non-local exits (`break`, `continue`, `raise`, `?`, `return` from nested loops)
-are now in the calculus, with the same theorems plus `break_exit`,
-`continue_exit`, `raise_exit` and `qm_exit`. What stays unproven is the link
-from the calculus to the compiler (A1), plus the items above. So G-50 is
-narrowed but **not** closed. A fair row update would be: "partial: mechanized
-core (Lean 4, `proof/`): INV-1, rc invariant, INV-2 (store-free) and INV-2′
-(only field cycles leak), THM-ELISION for a first-order calculus with shared
-borrows, calls with borrow/copy/consume parameters, drop flags, and non-local
-exits (`return`, `break`/`continue`, `raise`/`?` as error returns) with their
-releases; compiler link (A1), `try`/`except`, `mut ref`, regions, collections,
-threads not mechanized".
+mechanized core". G-50 is narrowed a long way but **not** closed. What is machine-checked
+(Lean 4.15.0, no `sorry`/`admit`/custom axioms, `sh proof/check.sh`):
+
+- **Core calculus** (`Core`/`Safety`/`Leak`/`Cycle`/`Elision`/`Exit`): INV-1 (no memory
+  error), the rc invariant, INV-2 (store-free) and INV-2′ (only field cycles leak),
+  THM-ELISION, for calls with `bor`/`cpy`/`mov` parameters, returned owned values, drop
+  flags, shared borrows, single-level exclusive `mut ref`, owned `List`/`Dict`/`Set`
+  cells, and the exits `return`/`break`/`continue`/`raise`/`?`.
+- **Separate developments** (own calculi, not yet merged into `Core`): closures
+  (`Closures.lean`), `try`/`except`/`finally`/`with` as verified lowerings
+  (`TryFinally.lean`), multi-level `mut ref` reborrowing and region outlives
+  (`MutRef.lean`), threads, `Mutex`, `Chan`, scoped task groups and THM-4 data-race
+  freedom (`Threads.lean`).
+- **Front-end link (A1, partial):** `tauraroc --emit-proof` exports live programs in the
+  core subset and their OC-MIR/Perceus CFGs, checked in the kernel by `Tauraro.Validate`
+  and `Tauraro.MirValidate` (`scripts/check_translation_validation.sh`, gated in CI).
+
+Still open: that the emitted C (and gcc/clang) implements the validated OC-MIR (see the
+C-level check, if present, in the gap list above for what is and is not covered);
+constructs outside the subset (methods, generics, multi-field structs and enum/tuple
+payloads, `__del__`, `Weak`, atomic refcounts in `Core`, `unsafe`, `defer`); the
+compiler's `consumes`/`returns_owned` inference and computed release lists; the static
+`[S-2]` check; termination, deadlock and OOM (partial correctness only).
 
 Suggested next steps, in order of value:
 
-1. **Translation validation**: dump each function's RC-annotated MIR (with its
-   parameter modes and drop flags) in this calculus's vocabulary and check it with a
-   decidable `WT` proved equivalent to this one.
-2. `try`/`except`/`finally` (a handler marker in the continuation, like
-   `lend`, with the raised payload bound in the handler), `defer`, and exits
-   that end live borrows implicitly.
-3. `mut ref` borrows, region parameters (`from`/`outlives`), returned borrows and
-   non-lexical region ends.
-4. Multiple fields and collections with recursive drop glue (the pending list
-   already generalises to this), and the static `[S-2]` check.
+1. **C-level validation**: check that the C emitted for the validated subset performs
+   the same retain/release sequence as the exported OC-MIR.
+2. Merge the separate developments (closures, `try`/`finally`, threads) into `Core` so one
+   theorem covers programs that mix them.
+3. Multiple fields, enum/tuple payloads with recursive drop glue, `Weak`, and `__del__`.
+4. Model the compiler's ownership *inference* (not only check its output), and the
+   static `[S-2]` check.

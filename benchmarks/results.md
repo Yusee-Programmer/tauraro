@@ -74,13 +74,32 @@ See [rust_vs_tauraro/results.md](rust_vs_tauraro/results.md) (all 7 win on Peak 
 | threads_chan | 118 | 91 | 79 | 2388 | 1896 |
 | mutex_counter | 128 | 110 | 113 | 2316 | 1892 |
 
+## Fairness corrections (2026-12-31)
+
+Two head-to-heads above compared Tauraro with non-idiomatic Rust. Re-measured with Callgrind
+instruction counts (`Ir`, load-independent; Rust built with `-C opt-level=3 -C target-cpu=x86-64-v3`,
+because valgrind cannot decode the AVX-512 instructions `target-cpu=native` emits on this CPU and stops
+counting early), rustc 1.97.0, Tauraro at master:
+
+| Benchmark | Rust as above | Fair Rust | Tauraro | Verdict |
+|-----------|--------------:|----------:|--------:|---------|
+| `obj_churn` | 5,220M Ir (`Box` + `#[inline(never)]`) | 0.46M Ir (plain struct, [`obj_churn_idiomatic.rs`](memreuse/obj_churn_idiomatic.rs) without `black_box`) | 0.41M Ir | **tie**: both keep the object off the heap and fold the loop |
+| `dict_borrow` | 974M Ir (SipHash, one lookup per key) | 67M Ir (FNV-1a, `d.values()`, [`dict_borrow_fair.rs`](rust_vs_tauraro/dict_borrow_fair.rs)) | 170M Ir | **loss**: fair Rust runs 2.5x fewer instructions (wall clock 6 vs 21 ms) |
+
+- `obj_churn` shows Tauraro's escape analysis (a factory-built class instance that never escapes is not
+  heap-allocated), which matches what idiomatic Rust gets from a value type; it is not a win over Rust.
+- Tauraro's `Dict` hashes with FNV-1a, which is fast but not resistant to hash flooding; Rust's default
+  SipHash is. The fair comparison uses the same hash family on both sides.
+- Peak RSS was not re-measured for the fair variants.
+- With these two corrected, the wall-time tally below is **14 strict wins, 9 ties, 4 losses** (was 16/8/3).
+
 ## Summary across all 27 head-to-head benchmarks vs Rust
 
-- **Peak RSS:** **27 / 27 wins** (100%).
-- **`memreuse` Callgrind `Ir_small`:** **5 / 5 wins** (100%).
-- **Wall time (`TIME_MS`):** **16 strict wins, 8 ties/parity (≤0.5% or sub-ms rounding), 3 losses** (24 / 27 at parity or faster; 20 strictly faster by external `wait4` wall clock):
-  - **Strict wins (16):** `7_sieve` (218 vs 219 ms), `9_collatz` (1845 vs 1863 ms), all 5 `memreuse`, `class_field`, `list_sum`, `dict_borrow`, `value_dict`, `iface_call`, `map_wordfreq`, `parse_csv`, `threads_chan`, `mutex_counter`.
-  - **Ties/parity (8):** `1_sum` (0 vs 0; ext 0.535 vs 0.650 ms), `10_matmul` (14 vs 14; ext 14.371 vs 15.333 ms), `enum_payload` (2 vs 2; ext 2.164 vs 3.506 ms), `str_view` (1 vs 0; ext 1.463 vs 1.558 ms), `2_fibonacci` (314 vs 313 ms, +0.3%), `3_float_mul` (1262 vs 1257 ms, +0.4%), `4_xorshift` (1884 vs 1882 ms, +0.1%), `5_newton` (6719 vs 6717 ms, +0.03%).
-  - **Losses (3):** `6_mandelbrot` (438 vs 429 ms, +2.1%; `gcc -O3` C is 436 ms), `8_nbody` (272 vs 259 ms, +5.0%; `gcc -O3` C is 292 ms), `compute_nbody` (285 vs 205 ms at `-O2`, 276 vs 206 ms at `-O3`). All 3 are pure IEEE-754 floating-point codegen gaps between GCC 14.2 (`-ffp-contract=off`, required for exact `6_mandelbrot` checksum `138147`) and LLVM/rustc.
+- **Peak RSS:** **27 / 27 wins** (100%) against the Rust versions measured at the time (not re-measured for the two fair variants).
+- **`memreuse` Callgrind `Ir_small`:** **4 / 5 wins, 1 tie** (`obj_churn` ties idiomatic Rust; see Fairness corrections).
+- **Wall time (`TIME_MS`):** **14 strict wins, 9 ties/parity, 4 losses** after the fairness corrections (originally reported as 16 / 8 / 3 against the non-idiomatic `obj_churn` and `dict_borrow` Rust):
+  - **Strict wins (14):** `7_sieve` (218 vs 219 ms), `9_collatz` (1845 vs 1863 ms), 4 `memreuse` (not `obj_churn`, a tie), `class_field`, `list_sum`, `value_dict`, `iface_call`, `map_wordfreq`, `parse_csv`, `threads_chan`, `mutex_counter`.
+  - **Ties/parity (9):** `obj_churn` (vs idiomatic Rust, 0.41M vs 0.46M Ir), `1_sum` (0 vs 0; ext 0.535 vs 0.650 ms), `10_matmul` (14 vs 14; ext 14.371 vs 15.333 ms), `enum_payload` (2 vs 2; ext 2.164 vs 3.506 ms), `str_view` (1 vs 0; ext 1.463 vs 1.558 ms), `2_fibonacci` (314 vs 313 ms, +0.3%), `3_float_mul` (1262 vs 1257 ms, +0.4%), `4_xorshift` (1884 vs 1882 ms, +0.1%), `5_newton` (6719 vs 6717 ms, +0.03%).
+  - **Losses (4):** `dict_borrow` (vs fair Rust: FNV + `values()`, 67M vs 170M Ir), `6_mandelbrot` (438 vs 429 ms, +2.1%; `gcc -O3` C is 436 ms), `8_nbody` (272 vs 259 ms, +5.0%; `gcc -O3` C is 292 ms), `compute_nbody` (285 vs 205 ms at `-O2`, 276 vs 206 ms at `-O3`). All 3 are pure IEEE-754 floating-point codegen gaps between GCC 14.2 (`-ffp-contract=off`, required for exact `6_mandelbrot` checksum `138147`) and LLVM/rustc.
 
 _`Tau/C` and `Tau/Rust` are ratios: < 1.00x means Tauraro is faster / leaner._

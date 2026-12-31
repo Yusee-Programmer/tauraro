@@ -16,3 +16,5 @@ Measured 2026-12-27 at `8cc71eab` (median of 5 runs; Peak RSS via `wait4` `ru_ma
 | dict_borrow | 69 | 2272 | 15 | 1644 |
 | value_dict | 23 | 2268 | 17 | 1516 |
 | iface_call | 12 | 2084 | 9 | 1508 |
+
+> **Correction (2026-12-31):** `dict_borrow.rs` uses std's SipHash and does a second lookup per key, while Tauraro's `Dict` uses FNV-1a and tauraroc lowers the `keys()` + `get(k)` loop to a direct node read. Against [`dict_borrow_fair.rs`](dict_borrow_fair.rs) (FNV-1a + `d.values()`) Rust is faster: 67M vs 170M Callgrind instructions, 6 vs 21 ms. See [../results.md](../results.md#fairness-corrections-2026-12-31).

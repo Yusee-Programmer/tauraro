@@ -1,0 +1,9 @@
+# EXPECT: [E-5]
+# Nightly fuzz 208681733: a newtype compared with a bare int (`a == 3`) was accepted and reached C
+# as a struct-vs-int compare ([C-1]). Compare two wrapped values or the field (`a.value == 3`).
+newtype UserId = int
+
+def main():
+    a = UserId(3)
+    if a == 3:
+        print("same")
