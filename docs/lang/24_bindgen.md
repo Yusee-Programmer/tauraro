@@ -41,6 +41,11 @@ tauraroc app.tr -o app
 ./app
 ```
 
+> **Current limitation:** this zlib walk-through does not yet build as written. The generated
+> `zlib.tr` names `off_t` without defining it (`[N-4] Unknown type 'off_t'`), and printing a value
+> whose type is a C typedef alias such as `uLong` crashes unless you cast it first
+> (`crc32(…) as int`).
+
 **Bind once, then `import` + build.** Everything below is detail on each feature and how to use it well.
 
 ---
@@ -70,13 +75,14 @@ from graphics.render.mesh import *
 import graphics.render.mesh.*
 ```
 
-### Import gotchas (these produce `unexpected end of line in expression`)
+### Import gotchas
 
 - **Module names must be valid identifiers.** A file named `some-lib.tr` can't be imported as
-  `from some-lib import *` (the `-` parses as minus). **Name your binding output with underscores:**
+  `from some-lib import *` (`expected 'import' after the module path`). **Name your binding output with underscores:**
   `tauraroc bindgen … -o some_lib.tr`.
-- **No qualified access via alias.** `import zlib as z` then `z.crc32(…)` is **not** supported — the
-  unity build exposes names directly, so just write `crc32(…)`.
+- **No qualified access via alias.** `import zlib as z` then `z.crc32(…)` is **not** supported
+  (`[N-3] name 'z' is not defined`) — the unity build exposes names directly, so just write
+  `crc32(…)`.
 
 ---
 
@@ -254,10 +260,10 @@ compiler is asked to accept:
 
 ```sh
 tauraroc bindgen /usr/include/python3.14/Python.h -o python.tr --macros -I/usr/include/python3.14
-# bindgen: macro shims: 364 of 426 function-like macros bound … -> python_macros.c (m_<NAME>)
+# bindgen: macro shims: 364 of 426 function-like macros bound … -> python.tr_macros.c (m_<NAME>)
 ```
 
-Each macro `M` becomes `m_M(...)`, and `python_macros.c` is auto-compiled + linked via the shim
+Each macro `M` becomes `m_M(...)`, and `python.tr_macros.c` is auto-compiled + linked via the shim
 pragma — you just `from python import *` and call it. Arguments are passed as `Pointer[void]`
 (pointers) or `c_intptr_t` (integers); a value-returning macro returns `Pointer[void]`:
 
@@ -320,10 +326,15 @@ def main():
     Py_Finalize()
 ```
 ```sh
-tauraroc app.tr --link -lpython3.14 -o app && ./app
+tauraroc app.tr -lpython3.14 -o app && ./app
 ```
 
-**Variadic FFI works in both directions:** pass varargs *into* C (`Py_BuildValue("i", 42)`, correct C
+> **Current limitation:** with Python 3.12 headers the generated `python.tr` does not parse,
+> because some C field and parameter names (`const`, `shared`) are reserved words in Tauraro.
+> Separately, calling any `extern` variadic function with extra arguments is currently rejected
+> with `[E-4]`, so the `Py_BuildValue` / `PyArg_ParseTuple` lines do not compile.
+
+**Variadic FFI is meant to work in both directions:** pass varargs *into* C (`Py_BuildValue("i", 42)`, correct C
 ABI widths for `int`/`double`/`char*`) and receive results through *output pointers*
 (`PyArg_ParseTuple(t, "i", (&x) as Pointer[void])`, using `c_int`/`c_double` locals so the write width
 matches).
@@ -361,8 +372,12 @@ Function-pointer struct members (the vtable pattern, `void (*init)(void*, level)
 
 The mirror image: expose a Tauraro module to C++.
 
+> **Current limitation:** scalars, classes and `List[int]` marshal correctly, but returning a
+> built (concatenated) `str`, a `Dict`, or a tuple containing a `str` is currently broken (abort or
+> garbage values).
+
 ```sh
-tauraroc mylib.tr --export-cpp -o mylib   # -> mylib.dll/.so + mylib.h (C) + mylib.hpp (C++)
+tauraroc mylib.tr --export-cpp -o mylib   # -> mylib.so (.dll on Windows) + mylib.h (C) + mylib.hpp (C++)
 ```
 
 The `.hpp` is **self-contained** (no runtime header needed). Each `export def` becomes an inline
@@ -406,7 +421,8 @@ Full detail in the [FFI chapter](17_extern_and_ffi.md#calling-from-c-export-cpp)
 6. **Use `--macros` for macro-heavy C APIs** (CPython, Vulkan, SDL); the generated `m_<NAME>` shims are
    compile-verified and auto-linked. Remember pointer args → `as Pointer[void]`, int args → `c_intptr_t`.
 7. **Strings:** pass with `"…" as Pointer[char]`; a returned `const char*` is a **borrowed** `ptr as str`
-   (never freed). If *you* own a freshly-malloc'd buffer, adopt it with `_tr_str_wrap(ptr)` instead.
+   (never freed). If *you* own a freshly-malloc'd buffer, adopt it with `mut s: str = _tr_str_wrap(ptr)` instead (keep the `: str` annotation,
+   otherwise the string is not released).
 8. **Handle C++ exceptions.** After any C++ wrapper that might throw, check
    `tauraro_cpp_last_error() as str` — a non-empty message means the call was caught and returned zero.
 9. **Use `c_*` types at the ABI boundary** so widths always match the platform C ABI.
@@ -422,7 +438,8 @@ Full detail in the [FFI chapter](17_extern_and_ffi.md#calling-from-c-export-cpp)
 
 | Symptom | Cause / fix |
 |---------|-------------|
-| `unexpected end of line in expression` on an import | Invalid module name (a `-`/hyphen — rename the file to underscores), or you wrote `import mod as m; m.f()` — use unqualified `f()`. |
+| `expected 'import' after the module path` | Invalid module name (a `-`/hyphen): rename the file to use underscores. |
+| `[N-3] name 'm' is not defined` after `import mod as m` | Qualified access is not supported: call `f()` unqualified. |
 | `no bindable declarations found` | Umbrella header, missing `-I`/`-D`, or a pure-typedef/enum/fnptr header parsed with `-h cpp` — use **C mode** for those. |
 | `libclang could not fully parse the header` | Missing include dirs/macros. The tool prints the diagnostics — add the `-I`/`-D` (or `--pkg`) it names. |
 | C++ shim won't compile | A construct the binder can't express (an incomplete forward-declared template used by value, a non-copyable-by-value return, deep SFINAE/variadic templates). That method is **omitted** and the rest binds — bind a simpler entry point, include the defining header, or wrap it in your own small `extern "C"` shim. |
@@ -436,9 +453,10 @@ Full detail in the [FFI chapter](17_extern_and_ffi.md#calling-from-c-export-cpp)
 
 Bindgen is exercised against a broad set of real, installed library headers — see the published
 **[stress-test matrix](../../tools/bindgen/STRESS_MATRIX.md)**: **70 libraries, all PASS, 37,000+
-wrappers bound**, including GLib/GIO/GObject (8,400+), Pango, ATK, OpenSSL, SQLite, libcurl, libxml2,
+wrappers bound** (PASS means the header binds and, for C++, the shim compiles; it does not check
+that the generated `.tr` type-checks or runs), including GLib/GIO/GObject (8,400+), Pango, ATK, OpenSSL, SQLite, libcurl, libxml2,
 Cairo, HarfBuzz, FreeType, libpng/webp/jpeg/tiff, GMP/MPFR, the C standard library, wxWidgets C++
-widgets, `std::complex`/`std::valarray`, and LLVM ADT/Support. Additional validated targets: the full
+widgets, `std::complex`/`std::valarray`, and LLVM ADT/Support. Additional targets reported as validated: the full
 **CPython C API** (1,301 functions + 364/426 function-like macros, imported and *running* the
 interpreter), **Godot** GDExtension, and **gmpxx expression templates** (bignum round-trips through the
 C ABI).
