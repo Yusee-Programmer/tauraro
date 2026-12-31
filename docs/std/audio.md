@@ -16,7 +16,6 @@ An `AudioBuffer` holds interleaved float samples in [-1, 1] (`samples[frame * ch
 | `Wav.encode(buf, bits, float_format)? -> str` | PCM 8/16/24/32-bit (TPDF dither at 8/16-bit) or float 32. |
 | `Mp3.decode(data, len)?` | MPEG-1/2/2.5 Layer III, ID3v2 tags skipped (vendored minimp3, CC0). |
 | `Flac.decode(data, len)?` | FLAC (vendored dr_flac, public domain / MIT-0). |
-
 | `Ogg.decode(data, len)?` | Ogg Vorbis or Ogg Opus, whichever the first audio stream is. |
 | `Vorbis.decode(data, len)?` / `Opus.decode(data, len)?` | Same, but an error if the first audio stream is the other codec. |
 

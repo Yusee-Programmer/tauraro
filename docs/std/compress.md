@@ -5,8 +5,9 @@ from std.compress.zlib import Zlib
 from std.compress.gzip import Gzip
 ```
 
-> **Opt-in** — compile with `-DTAURARO_COMPRESS_ZLIB -lz` to enable real compression.
-> Without those flags, `compress` returns the original input and `decompress` returns the input unchanged.
+> **No build flag needed** — `std.compress.zlib` and `std.compress.gzip` work out of the box with the
+> built-in codec (`std.compress.flate`). Compiling with `-DTAURARO_COMPRESS_ZLIB -lz` makes them use
+> the system zlib instead.
 
 ---
 
@@ -89,7 +90,8 @@ A thin RFC 1952 container wrapper around the same raw-DEFLATE runtime routines `
 | `Gzip.decompress` | `(input: str, ilen: int, max_out: int) -> str` | `str` | Decompress a gzip member, up to `max_out` bytes. Verifies CRC32 and ISIZE; returns `""` with an error message on mismatch or malformed input. |
 | `Gzip.compressed_len` | `(s: str) -> int` | `int` | Exact byte length of a `Gzip.compress()` result. Not a `strlen` — gzip output always contains embedded NUL bytes (at minimum in the MTIME field); the result string carries its own length, so this is per-result (no "last call" global) and thread-safe. |
 
-> **No -DTAURARO_COMPRESS_ZLIB build?** `Gzip.compress` still produces a spec-valid gzip member (via a hand-written DEFLATE "stored block" fallback, RFC 1951 §3.2.4) that real `gunzip` can decompress — but `Gzip.decompress` cannot decode ANY gzip data on that build, since it depends on the same opt-in `_tr_inflate` runtime routine as `Zlib.inflate`.
+> **No -DTAURARO_COMPRESS_ZLIB build?** Both `Gzip.compress` and `Gzip.decompress` fall back to
+> `std.compress.flate`, so they compress and decode normally.
 
 ### Example
 

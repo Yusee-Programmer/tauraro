@@ -1,6 +1,6 @@
 # std.async — Concurrency Primitives
 
-All concurrency primitives are backed by real OS-level threading (Win32 on Windows, pthreads on POSIX). Zero fake synchronous implementations.
+The thread primitives on this page are backed by real OS-level threading (Win32 on Windows, pthreads on POSIX). `std.async.coro` is separate: cooperative coroutines scheduled on one thread.
 
 ## Quick Import
 
@@ -45,13 +45,15 @@ extend SafeCounter:
 ```
 
 **Built-in Sendable types** (always pass compiler check):
-- Primitives: `int`, `float`, `bool`, `str`, `char`
+- Primitives: `int`, `float`, `bool`, `str`, `char` (a detached `Thread.spawn` needs an owned `str`, `[T-12]`)
 - `Atomic[T]`, `Mutex[T]`, `RwLock[T]`, `Chan[T]`
 - `Thread`, `ThreadPool`, `ThreadLocal[T]`
 
 **Not Sendable** (compiler rejects at spawn sites):
 - `List[T]`, `Vec[T]`, `Dict`, `Map` — no internal synchronization
-- Any user class that does not declare `implements Sendable`
+- A user class that is not Sendable: a class is Sendable structurally (all its fields are Sendable) or by
+  declaring `implements Sendable`. A plain reference-counted class may be passed into a `taskgroup:` (joined)
+  but not to a detached thread (`[T-7]`)
 
 ---
 
@@ -337,6 +339,7 @@ from std.async.timer      import Timer, Ticker
 | `f.reject(msg)` | Fail with an error message |
 | `f.await_()` | Block until resolved |
 | `f.await_timeout(ms)` | `true` if resolved within deadline |
+| `f.is_ready()` / `f.has_error()` / `f.get_error()` | State queries and error message |
 | `f.free()` | |
 
 ### Channel
@@ -468,7 +471,9 @@ A value computed on first use, once, thread-safely (Rust's `LazyLock`):
 ```python
 from std.async.lazy import Lazy
 
-def load() -> int: ...
+def load() -> int:
+    return 42
+
 mut table = Lazy[int].new(load)
 table.get()                   # first call runs load(); others block, then read
 table.is_ready()

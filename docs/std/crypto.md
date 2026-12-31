@@ -33,14 +33,15 @@ from std.crypto.x509 import Certificate, TrustStore, X509, PURPOSE_SERVER
 > bytes; `_hex` variants return lower-case hex.
 
 > SHA-256, HMAC-SHA256, and MD5 are implemented in pure C — no external library required.
-> UUID v4 uses `/dev/urandom` on POSIX and `rand()` on Windows.
+> UUID v4 uses `/dev/urandom` on POSIX and `rand()` on Windows, so on Windows do not use
+> `UUID.v4()` values as secrets; use `std.crypto.random.SecureRandom`.
 > AES is implemented in pure Tauraro (same approach as SHA-256 — a standard
 > algorithm written directly in the language, compiled to native code, no
 > external library required) and verified against the official NIST/FIPS-197
 > known-answer test vectors.
 > SHA-512/384, ChaCha20-Poly1305, PBKDF2, and JWT (HS256) are all implemented
 > in pure Tauraro as well, following that same approach — no OpenSSL or other
-> C crypto library dependency anywhere in this package.
+> external C crypto library dependency anywhere in this package.
 
 ---
 
@@ -182,8 +183,9 @@ ciphertext.
 **IV requirement:** `encrypt_cbc` does **not** generate the IV for you —
 the caller must supply 16 fresh random bytes on every call with a given
 key (reusing an IV with the same key leaks information about plaintext
-relationships between messages). Use `std/math/random.tr` to generate
-one. This is deliberate: a "convenient" auto-generated default would
+relationships between messages). Use `SecureRandom.bytes(16)` from
+`std.crypto.random` to generate one (not `std.math.random`, which is not
+cryptographically secure). This is deliberate: a "convenient" auto-generated default would
 hide IV-reuse bugs instead of preventing them.
 
 **Security note — CBC alone is not authenticated.** An attacker who can
@@ -278,8 +280,8 @@ vector, and the section 2.5.2 standalone Poly1305 vector) — see
 and **must never be reused** with the same key — nonce reuse in
 ChaCha20-Poly1305 catastrophically breaks both confidentiality and
 authentication (it leaks the XOR of two plaintexts and lets an attacker
-forge tags). Generate a fresh random nonce per message (see
-`std/math/random.tr`), or use a counter that is guaranteed never to
+forge tags). Generate a fresh random nonce per message
+(`SecureRandom.bytes(12)` from `std.crypto.random`), or use a counter that is guaranteed never to
 repeat for a given key.
 
 **Security note — `decrypt` authenticates before returning plaintext.**
@@ -337,8 +339,8 @@ is a moving target). If you don't have a specific reason to use PBKDF2
 (e.g. FIPS compliance), a memory-hard KDF such as Argon2 or scrypt is
 generally a stronger choice for **new** password-storage designs, since
 PBKDF2 has no memory-hardness and is comparatively cheap to accelerate
-on GPU/ASIC. (Only PBKDF2 is implemented in this stdlib today — scrypt
-is a documented gap, not silently unsupported.)
+on GPU/ASIC. (See the `std.crypto.argon2` and `std.crypto.scrypt`
+sections below.)
 
 ### Example
 
@@ -357,8 +359,7 @@ mut key  = Kdf.pbkdf2_str("correct horse battery staple", salt, 600000, 32)
 
 JSON Web Tokens (RFC 7519); `Jwt.encode` / `decode` below are the **HS256-only** shared-secret API (for RS/PS/ES/EdDSA tokens and JWKS see the next section) — HMAC-SHA256 signing, no
 RSA/ECDSA ("RS256"/"ES256") or `"alg":"none"` support (asymmetric
-algorithms are out of scope: this stdlib has no public-key crypto
-primitives yet). Claims are `Dict[str, str]` (string-valued claims only).
+algorithms are handled by the JWK-based API below). Claims are `Dict[str, str]` (string-valued claims only).
 Header/payload/signature segments are base64url-encoded per the spec
 (via `std.encoding.base64`'s existing `encode_url`/`decode_url` — no
 padding, `-`/`_` alphabet, not standard base64). Claims JSON is built via
@@ -535,8 +536,8 @@ from std.crypto.native import ALG_SHA256
 
 mut mine = X25519.generate_private()?
 mut my_pub = X25519.public_key(mine)?          # send to the peer
-mut shared = X25519.shared_secret(mine, peer_pub)?   # raises on a low-order peer key
-mut key = Kdf.hkdf(ALG_SHA256, shared, "", "my protocol v1", 32)?
+mut secret = X25519.shared_secret(mine, peer_pub)?   # raises on a low-order peer key
+mut key = Kdf.hkdf(ALG_SHA256, secret, "", "my protocol v1", 32)?
 ```
 
 Also `X25519.scalar_mult(scalar, point)?`, `X25519.to_hex(key)`, `X25519.from_hex(hex)?`.
