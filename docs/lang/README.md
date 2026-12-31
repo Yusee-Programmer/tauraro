@@ -74,14 +74,14 @@ These topics are **optional** for everyday Tauraro development. Normal programs 
 | `float` | 64-bit | 64-bit IEEE 754 double (default float type) |
 | `bool` | 1 byte | boolean (`true`/`false`) |
 | `char` | 1 byte | single ASCII byte |
-| `str` | pointer | null-terminated UTF-8 string |
+| `str` | struct | reference-counted UTF-8 string (`{rc, len, data}`) |
 | `i8/i16/i32/i64` | 8/16/32/64-bit | fixed-width signed integers |
 | `u8/u16/u32/u64` | 8/16/32/64-bit | fixed-width unsigned integers |
 | `usize` / `isize` | 64-bit | platform word size |
 | `f32/f64` | 32/64-bit | floating point |
 | `List[T]` | heap | growable typed array (C-backed) |
 | `Vec[T]` | heap | growable array (OOP class, `from std.core.vec`) |
-| `Dict` | heap | string-keyed hash map |
+| `Dict` / `Dict[K,V]` | heap | hash map (`Dict` is str→str) |
 | `Map[K,V]` | heap | typed hash map (`from std.core.map`) |
 | `Set[T]` | heap | unordered unique collection |
 | `Pointer[T]` | pointer | raw pointer (unsafe only) |
@@ -96,19 +96,21 @@ These topics are **optional** for everyday Tauraro development. Normal programs 
 
 | Level | Operators |
 |-------|----------|
-| 1 (highest) | `**` (power) |
-| 2 | unary `-`, `+`, `~`, `not` |
-| 3 | `*`, `/`, `//`, `%` |
-| 4 | `+`, `-` |
-| 5 | `<<`, `>>` |
-| 6 | `&` |
-| 7 | `^` |
-| 8 | `\|` |
-| 9 | `==`, `!=`, `<`, `>`, `<=`, `>=`, `in`, `not in`, `is` |
-| 10 | `and` |
-| 11 | `or` |
-| 12 | `if ... else ...` (ternary) |
-| 13 (lowest) | `=`, `+=`, `-=`, etc. |
+| 1 (highest) | `.`, `[]`, call, `?`, `as` |
+| 2 | `**` (power) |
+| 3 | unary `-`, `~` |
+| 4 | `*`, `/`, `//`, `%` |
+| 5 | `+`, `-` |
+| 6 | `<<`, `>>` |
+| 7 | `&` |
+| 8 | `^` |
+| 9 | `\|` |
+| 10 | `==`, `!=`, `<`, `>`, `<=`, `>=`, `in`, `not in`, `is` |
+| 11 | `not` |
+| 12 | `and` |
+| 13 | `or` |
+| 14 | `... if ... else ...` (ternary) |
+| 15 (lowest) | `=`, `+=`, `-=`, etc. |
 
 ### Compiler Pipeline
 
@@ -118,7 +120,7 @@ source.tr
     ↓ Parser (src/parser.tr)     — recursive descent → AST
     ↓ Sema (src/sema.tr)         — types, ownership inference, HIR
     ↓ Codegen (src/codegen/c.tr) — one .c file per module into build/
-    ↓ GCC/Clang                  — one invocation for all .c files
+    ↓ GCC/Clang                  — each .c compiled to an object (in parallel, cached), then linked
     → native binary
 ```
 

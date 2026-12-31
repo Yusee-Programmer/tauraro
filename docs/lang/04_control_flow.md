@@ -11,8 +11,8 @@ Every block-opening construct (`if`, `elif`, `else`, `while`, `for`, `match`, `c
 
 ### How it works
 
-Tauraro uses **significant whitespace** — indentation defines block scope. The rule: increase
-indentation by exactly 4 spaces to open a new block. All lines in the block must share the same
+Tauraro uses **significant whitespace** — indentation defines block scope. The rule: indent
+further to open a new block (4 spaces by convention). All lines in the block must share the same
 indentation.
 
 ```python
@@ -25,8 +25,8 @@ print("always runs")    # outside the if block
 **Why significant whitespace?** It eliminates mismatched braces and inconsistent formatting.
 The indentation you see is the indentation the compiler sees — no hidden block structure.
 
-**Compiler rule:** Inconsistent indentation (mixing tabs and spaces, wrong depth) is a **parse
-error**, not a warning. The error message will indicate the offending line number.
+**Compiler rule:** Inconsistent indentation (a line that lines up with no enclosing block) is a
+**parse error**, not a warning. The error message will indicate the offending line number.
 
 ### Common Mistakes
 
@@ -44,7 +44,8 @@ if x > 0:
 ### Best Practices
 
 - Configure your editor to insert 4 spaces for the Tab key.
-- Never mix tabs and spaces — the compiler rejects this.
+- Do not mix tabs and spaces. The compiler counts a tab as 4 columns and rejects only lines that
+  end up misaligned.
 
 ---
 
@@ -153,9 +154,8 @@ abs_val = x if x >= 0 else -x
 
 The syntax is: `value_if_true if condition else value_if_false`.
 
-**Compiler rule:** If the two branches produce different types, the compiler errors.
-(This is a general type-mismatch diagnostic, not yet assigned a stable `[T-N]`
-code — see "Reserved" in [19 — Compiler Errors](19_compiler_errors.md).)
+**Compiler rule:** If the two branches produce incompatible types, the compiler reports `[E-5]`
+(`int` and `float` are compatible: the result is a `float`).
 
 #### Common Mistakes
 
@@ -362,14 +362,14 @@ for i in 0..10:    # 0, 1, 2, ..., 9
 
 ```python
 # Modifying a list while iterating over it:
-for item in items:
-    if condition(item):
-        items.remove(item)    # BUG: skips elements after removal
+for i in range(len(items)):
+    if condition(items[i]):
+        items.remove(i)       # BUG: skips elements after removal (remove takes an index)
 
 # Correct: iterate a copy or collect indices first
 for i in range(len(items) - 1, -1, -1):    # iterate backwards
     if condition(items[i]):
-        items.remove_at(i)
+        items.remove(i)
 ```
 
 ```python
@@ -419,9 +419,9 @@ large_doubled = [x * 2 for x in items if x > 2]   # [6, 8, 10]
 ### Common Mistakes
 
 ```python
-# Trying to use multiple statements inside the expression part:
-# [if x > 0: x else -x for x in items]    # WRONG — use ternary:
-[x if x > 0 else -x for x in items]        # CORRECT
+# A conditional expression inside a comprehension must be parenthesized:
+# [x if x > 0 else -x for x in items]      # parse error
+[(x if x > 0 else -x) for x in items]      # CORRECT
 ```
 
 ### Best Practices
@@ -543,22 +543,22 @@ When a match arm or block needs to be empty, use `pass`:
 match event:
     case Event.KeyPress(k): handle_key(k)
     case Event.MouseMove:   pass     # ignore mouse moves
-    case Event.Quit:        exit(0)
+    case Event.Quit:        Process.exit(0)   # from std.sys.process import Process
 ```
 
 `pass` compiles to nothing in C. It is purely a syntax marker for intentionally empty blocks.
 
 ### Exhaustiveness
 
-The compiler does NOT currently enforce exhaustive matching for all types. Always include
-`case _:` unless you are certain every variant is handled:
+A `match` on an `enum`, `Option` or `Result` must cover every variant or have a wildcard arm,
+otherwise it is `[E-1] Non-exhaustive match`. A `match` *statement* over an `int`, `str`,
+`float` or `bool` value may simply match nothing, so add `case _:` there when that matters:
 
 ```python
 match direction:
     case Direction.North: go_north()
     case Direction.South: go_south()
-    # BUG: East and West unhandled — silently falls through!
-    case _: pass   # safe: catches East, West, any future variants
+    case _: pass   # East, West and any future variants; without this line: [E-1]
 ```
 
 ### Common Mistakes
@@ -571,7 +571,7 @@ if s is Status.Failed:
 # Omitting case _: when not all variants are covered:
 match status:
     case Status.Ok: handle_ok()
-    # Status.Pending and Status.Failed fall through silently
+    # ERROR [E-1]: Status.Pending and Status.Failed are missing
 ```
 
 ```python
@@ -583,9 +583,8 @@ match shape:
 
 ### Best Practices
 
-- Always add `case _: pass` (or `case _: raise("unreachable")`) even when you think all
-  variants are covered. It costs nothing and protects against silent bugs when new variants are
-  added to an enum.
+- When you handle every variant of an enum, leave `case _:` out: adding a variant later then
+  produces an `[E-1]` error at each `match` that has to be updated.
 - Use guard expressions sparingly — they are most useful when the variant alone does not carry
   enough information for the decision.
 - For enums with many variants, `match` is faster than an equivalent `if`/`elif` chain because
@@ -752,14 +751,19 @@ for details.
 Declaring a new variable with the same name in an inner scope creates a new binding:
 
 ```python
-x = 10
+mut x = 10
 if true:
-    x = 20          # reassigns the outer x if x is mut, or errors if x is immutable
-    mut x = 30      # ERROR: re-declaring same name in same scope is an error
+    x = 20          # reassigns the outer x (an error, [M-8], if x were immutable)
+if true:
+    mut x = 30      # a new x that shadows the outer one inside this block
+    print(x)        # 30
+print(x)            # 20
+mut x = 40          # ERROR [N-2]: re-declaring a name in the same scope
 ```
 
-In Tauraro, shadowing (re-declaring with `mut`) in the **same scope** is an error. Reassigning
-in an inner scope works only if the outer variable is `mut`.
+In Tauraro, re-declaring with `mut` in the **same scope** is an error; an inner block may
+declare its own variable of the same name. Assigning without `mut` in an inner block updates the
+outer variable, which works only if it is `mut`.
 
 ### Common Mistakes
 
@@ -788,8 +792,9 @@ print(result)    # OK
 
 ### When to use
 Use `with` for any resource that needs deterministic cleanup: file handles, locks, network
-connections, database transactions. Any class that implements `__enter__` and `__exit__` can
-be used in a `with` block.
+connections, database transactions. A class that implements `__enter__` and `__exit__` gets the
+context-manager protocol. A class without them can still be used: the alias is then an ordinary
+local that is released at the end of the block (running `__del__` if the class has one).
 
 ### How it works
 
@@ -806,25 +811,25 @@ The compiler expands `with X as alias:` into:
 4. Call `X.__exit__(NULL, NULL, NULL)` unconditionally after the body
 
 ```python
-with File.open("data.txt") as f:
-    content = f.read_all()
+from std.io.file import File
+
+with File.init("data.txt", "r") as f:
+    content = f.read()
     process(content)
-# f is automatically closed here
+# f is released here; File's __del__ closes it
 ```
 
 ### Common Mistakes
 
 ```python
-# Opening a resource without 'with' and forgetting to close it:
-f = File.open("data.txt")
-content = f.read_all()
+# Without 'with', the file stays open until 'f' is released (end of its scope):
+f = File.init("data.txt", "r")
+content = f.read()
 process(content)
-# BUG: f.close() is never called if process() raises
 
-# Always use with for resources:
-with File.open("data.txt") as f:
-    content = f.read_all()
-    process(content)
+# 'with' makes the lifetime explicit and short:
+with File.init("data.txt", "r") as g:
+    process(g.read())
 ```
 
 ### Best Practices
@@ -883,6 +888,8 @@ def collatz_length(n: int) -> int:
 ### Enum Dispatch with `match`
 
 ```python
+from std.sys.process import Process
+
 enum Command:
     Quit
     Move(dx: int, dy: int)
@@ -891,7 +898,7 @@ enum Command:
 def run(cmd: Command) -> void:
     match cmd:
         case Command.Quit:
-            exit(0)
+            Process.exit(0)
         case Command.Move(dx, dy):
             player.x += dx
             player.y += dy

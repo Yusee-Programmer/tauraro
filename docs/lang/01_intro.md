@@ -4,7 +4,7 @@
 
 ## What Tauraro Is
 
-Tauraro is a **compiled, statically-typed, systems programming language** with Python-inspired syntax. It lowers to a shared intermediate representation, then a *backend* produces a native binary — the default **C** backend (via `gcc`/`clang`/bundled `zig cc`) or an optimizing **LLVM** backend. The result: Python-readable code that runs at C speed with no garbage collector and no virtual machine — memory is managed by compiler-inserted reference counting, much of which the compiler proves unnecessary and removes — and it **cross-compiles to any target** (Linux/Windows/macOS, ARM/RISC-V, WebAssembly, bare-metal) from a single download. See [Compiling, Backends & Cross-Compilation](22_compiling_and_cross_compilation.md).
+Tauraro is a **compiled, statically-typed, systems programming language** with Python-inspired syntax. It lowers to a shared intermediate representation, then a *backend* produces a native binary — the default **C** backend (via `gcc`/`clang`/bundled `zig cc`) or an optimizing **LLVM** backend. The result: Python-readable code that aims to run close to C speed (see `benchmarks/results.md` for measured results, including the losses) with no garbage collector and no virtual machine — memory is managed by compiler-inserted reference counting, much of which the compiler proves unnecessary and removes — and it **cross-compiles** to Linux, Windows, macOS, ARM/RISC-V, WebAssembly and bare-metal targets (some targets need their platform SDK). See [Compiling, Backends & Cross-Compilation](22_compiling_and_cross_compilation.md).
 
 > **Core promise:** Python syntax. C performance. The compiler handles the hard parts.
 
@@ -24,6 +24,9 @@ Systems languages force a trade-off:
 | Go | ~ | ✓ GC | ✓ easy |
 | Python | ✗ GC | ✓ GC | ✓ easy |
 | **Tauraro** | **✓** | **✓ inferred** | **✓ Python-like** |
+
+The table is a summary of design goals. Tauraro is pre-1.0: its safety guarantees are tested, not
+proven, and have [known gaps](advanced/10_known_soundness_gaps.md).
 
 Tauraro's answer to the trilemma: **move the burden to the compiler**. You write clean, readable code. The compiler inserts reference counting (ARC) for every owned heap value, removes the retain/release pairs it can prove unnecessary, frees values at scope exit, enforces type safety, and emits optimized C. Rust-style borrow, region and move proofs are available on request with `--strict`. You don't write lifetime annotations. You don't fight a borrow checker. You don't write `free`.
 
@@ -75,10 +78,10 @@ source.tr
     │   Produces: Program (list of declarations and statements)
     │
     ├─ Semantic Analysis  (src/sema.tr)
-    │   Type checking, ownership inference, scope management.
-    │   Injects free calls for every Own variable at scope exit.
-    │   Checks: type rules (T-1 through T-4), memory rules (M-1 through M-7),
-    │            function rules (F-1 through F-3), name rules (N-1).
+    │   Type checking, type inference, ownership inference, scope management.
+    │   Inserts releases for owned values at scope exit.
+    │   Reports the type, name, memory and concurrency diagnostics
+    │   listed in 19_compiler_errors.md.
     │   Produces: HIR (high-level intermediate representation)
     │
     ├─ C Code Generation  (src/codegen/c.tr)
@@ -94,15 +97,15 @@ source.tr
     │   Generics → monomorphized per type argument
     │
     └─ Compilation      (GCC or Clang, auto-detected)
-        Invokes the C compiler once with every .c file in build/:
-          gcc -O2 build/main.c build/module_foo.c build/include/std/io.c …
-        The compiler links them directly (no separate linker invocation).
-        With -o:   temporary .c files are deleted; only the exe survives.
-        With --emit c: .c files are kept; no compilation happens.
+        Compiles each .c file in build/ to an object file (in parallel,
+        reusing unchanged objects), then links them:
+          gcc -O2 -c build/module_foo.c …   then   gcc -o app build/*.o …
+        The .c and .o files stay in build/.
+        With --emit c: .c files are written; no compilation happens.
         Produces: native executable (.exe on Windows, ELF/Mach-O elsewhere)
 ```
 
-**Module resolution:** The compiler scans imports recursively from the entry file, loading each referenced `.tr` file or `mod.tr` directory. Each module produces its own `.c` file; the C compiler then links all of them in one pass, allowing GCC/Clang to inline across module boundaries at the object level.
+**Module resolution:** The compiler scans imports recursively from the entry file, loading each referenced `.tr` file or `mod.tr` directory. Each module produces its own `.c` file, compiled separately and then linked (no link-time optimisation by default).
 
 ---
 
@@ -199,7 +202,7 @@ distance squared = 25
 # Print version
 tauraroc --version
 
-# Compile and run immediately (no output file kept)
+# Compile and run immediately
 tauraroc --run program.tr
 
 # Compile to an executable
@@ -223,14 +226,14 @@ tauraroc --check program.tr
 # Show all pipeline phases (verbose output)
 tauraroc --verbose program.tr
 
-# Use the optimizing LLVM backend (self-hosting; often faster than C)
+# Use the LLVM backend
 tauraroc --backend llvm program.tr
 
 # Cross-compile to another target (works on both backends)
 tauraroc --target linux-arm64 program.tr
 tauraroc --backend llvm --target wasm-wasi -o program.wasm program.tr
 
-# Strict mode: treat unsafe-outside-unsafe as an error
+# Strict mode: opt-in borrow, region, move and cycle checks
 tauraroc --strict program.tr
 ```
 
@@ -245,14 +248,14 @@ tauraroc --strict program.tr
 | `--emit ast` | Print the AST and stop |
 | `--emit mir` | Print MIR basic blocks and stop |
 | `--check` | Semantic analysis only, no code generation |
-| `--backend c\|llvm\|native` | Code generator (default `c`; `llvm` self-hosts + auto-vectorizes) |
+| `--backend c\|llvm\|native` | Code generator (default `c`; `native` is under construction) |
 | `--no-heap` | Reject all heap-allocating constructs [H-1] (bare-metal zero-heap) |
 | `--freestanding` / `--no-std` | Bare-metal (`core`) / no-OS (`alloc`) runtime tiers |
 | `--strict` | Opt-in Rust-style proofs: borrows `[B-*]`, regions `[L-*]`, moves `[M-*]`, strong cycles `[S-2]`; implies `--checked-pointers` |
 | `-O0` | No optimization |
 | `-O1` | Basic optimization |
 | `-O2` | Standard optimization (default) |
-| `-O3` | Aggressive optimization (enables `-march=native -funroll-loops` on x86-64) |
+| `-O3` | Aggressive optimization (host builds add `-march=native -ffp-contract=off -funroll-loops`) |
 | `--verbose` | Show all pipeline phases |
 | `--static` | Link the output binary statically (no shared libs) |
 | `--target <triple>` | Cross-compile for a different target (see below) |
@@ -276,11 +279,11 @@ tauraroc --run myapp.tr
 
 ### Common Mistakes with the CLI
 
-**Forgetting `-o` in a pipeline:**
+**Expecting `tauraroc program.tr` to run the program:**
 ```bash
-tauraroc program.tr          # ERROR: no output — use --run or -o
-tauraroc --run program.tr    # OK: compile and run
-tauraroc -o out program.tr   # OK: produce binary named 'out'
+tauraroc program.tr          # builds ./program (.exe on Windows), does not run it
+tauraroc --run program.tr    # compile and run
+tauraroc -o out program.tr   # produce binary named 'out'
 ```
 
 **Using `--emit c` when you want to compile:**
@@ -305,29 +308,32 @@ tauraroc -O3 --run program.tr  # -O3 applies to the C compilation step
 
 ## Cross-Compilation (`--target`)
 
-`tauraroc` can cross-compile to any target the host C compiler supports.
+`tauraroc` accepts these shorthands (`tauraroc --help`); a raw LLVM triple such as
+`aarch64-linux-gnu` or `aarch64-unknown-linux-musl` is passed through unchanged.
 
 | Shorthand | Triple | Notes |
 |-----------|--------|-------|
 | `android-arm64` | `aarch64-linux-android34` | Android 14+, ARM64 |
 | `android-arm32` | `armv7a-linux-androideabi34` | Android 14+, 32-bit ARM |
 | `android-x86` | `i686-linux-android34` | Android x86 emulator |
-| `android-x64` | `x86_64-linux-android34` | Android x86-64 |
-| `ios-arm64` | `aarch64-apple-ios` | iOS device |
-| `ios-sim-x64` | `x86_64-apple-ios-simulator` | iOS Simulator, Intel |
-| `ios-sim-arm64` | `aarch64-apple-ios-simulator` | iOS Simulator, Apple Silicon |
+| `android-x86_64` | `x86_64-linux-android34` | Android x86-64 |
+| `ios` | `aarch64-apple-ios` | iOS device |
+| `ios-sim` | `aarch64-apple-ios-simulator` | iOS Simulator, Apple Silicon |
 | `embedded-arm` | `arm-none-eabi` | Bare-metal ARM (adds `-nostdlib`) |
 | `embedded-arm64` | `aarch64-none-elf` | Bare-metal AArch64 |
-| `embedded-riscv` | `riscv32-unknown-elf` | Bare-metal RISC-V 32 |
-| `wasm` | `wasm32-unknown-wasi` | WebAssembly (WASI) |
-| `wasm-bare` | `wasm32-unknown-unknown` | Bare WebAssembly |
-| `linux-arm64` | `aarch64-unknown-linux-gnu` | Linux AArch64 (glibc) |
-| `linux-arm32` | `armv7-unknown-linux-gnueabihf` | Linux ARMv7 (glibc) |
-| `linux-musl-arm64` | `aarch64-unknown-linux-musl` | Linux AArch64 (musl) |
-| `windows-x64` | `x86_64-pc-windows-gnu` | Windows 64-bit (MinGW) |
-| `windows-arm64` | `aarch64-pc-windows-gnu` | Windows ARM64 (MinGW) |
-| `macos-arm64` | `aarch64-apple-darwin` | macOS Apple Silicon |
-| `macos-x64` | `x86_64-apple-darwin` | macOS Intel |
+| `embedded-riscv32` | `riscv32-unknown-elf` | Bare-metal RISC-V 32 |
+| `embedded-riscv64` | `riscv64-unknown-elf` | Bare-metal RISC-V 64 |
+| `uefi-x64` | `x86_64-unknown-uefi` | UEFI `.efi` (with `--freestanding`) |
+| `wasm` | `wasm32-unknown-unknown` | Bare WebAssembly (with `--freestanding`) |
+| `wasm-wasi` | `wasm32-wasi` | WebAssembly (WASI) |
+| `linux-x86_64` | `x86_64-linux-gnu` | Linux x86-64 (glibc) |
+| `linux-arm64` | `aarch64-linux-gnu` | Linux AArch64 (glibc) |
+| `linux-arm32` | `armv7-linux-gnueabihf` | Linux ARMv7 (glibc) |
+| `linux-riscv64` | `riscv64-linux-gnu` | Linux RISC-V 64 (glibc) |
+| `windows-x64` | `x86_64-w64-mingw32` | Windows 64-bit (MinGW) |
+| `windows-arm64` | `aarch64-w64-mingw32` | Windows ARM64 (MinGW) |
+| `macos-arm64` | `aarch64-apple-macosx12.0` | macOS Apple Silicon |
+| `macos-x86_64` | `x86_64-apple-macosx12.0` | macOS Intel |
 
 For Android targets, `tauraroc` automatically searches for the Android NDK clang wrapper using
 the `ANDROID_NDK_ROOT`, `ANDROID_NDK_HOME`, and `NDK_HOME` environment variables.
@@ -352,7 +358,7 @@ tauraroc --target linux-arm64 --sysroot /opt/aarch64-sysroot -o app app.tr
 
 ## The Self-Hosted Compiler
 
-Tauraro's compiler is **self-hosted** — written in Tauraro itself (`src/main.tr`). The distributed `tauraroc` binary is produced by compiling the compiler source with itself. This means the compiler is its own reference implementation: any feature that works in example programs also works in the compiler source.
+Tauraro's compiler is **self-hosted** — written in Tauraro itself (`src/main.tr`). The distributed `tauraroc` binary is produced by compiling the compiler source with itself. This makes the compiler itself a large, continuously exercised Tauraro program.
 
 **Bootstrap process:**
 ```bash

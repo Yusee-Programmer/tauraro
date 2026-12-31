@@ -16,14 +16,14 @@ I/O handles, state machines, graph nodes, and so on.
 
 ### How it works
 
-`class Foo:` declares **field names and types** — nothing else. The result maps directly to a
-C struct with no indirection.
+`class Foo:` declares **field names and types** (methods may also be written in the class body,
+but this guide keeps them in `extend`). The result maps to a C struct.
 
 `extend Foo:` attaches **methods** to that struct. Multiple `extend` blocks can exist in the same
 file or spread across different files; they all contribute to the same C namespace (`Foo_*`).
 
 ```python
-# Data layout — maps 1:1 to a C struct
+# Data layout — becomes a C struct
 class Point:
     pub x: int
     pub y: int
@@ -51,27 +51,28 @@ extend Point:
 
 1. You can read the `class` block to understand memory layout without scrolling through methods.
 2. Multiple `extend` blocks let you organise methods by concern (construction, I/O, serialisation, etc.).
-3. The `class` block maps exactly to the C struct — no hidden fields, no vtable pointer, no surprises.
+3. The `class` block lists the fields of the C struct. The only extra member is the reference count
+   of a heap class; there is no vtable pointer.
 
 ### Common Mistakes
 
-**Declaring methods inside `class:`**
+**Mixing up the two styles**
 ```python
-# WRONG — class body is for fields only
+# Also valid: methods written in the class body
 class Point:
     pub x: int
     pub y: int
-    pub def init(x: int, y: int) -> Point:  # ERROR: methods not allowed inside class
-        ...
+    pub def sum(self) -> int:
+        return self.x + self.y
 ```
-Fix: move all `def` declarations into an `extend Point:` block.
+This behaves like an `extend Point:` block. Pick one style per class.
 
-**Forgetting `mut` on class instances**
+**Expecting an immutable binding to freeze the object**
 ```python
 p = Point.init(3, 4)
-p.x = 10              # ERROR: cannot assign field of immutable binding 'p'
+p.x = 10              # allowed: the binding is immutable, the object's fields are not
+p = Point.init(0, 0)  # ERROR [M-8]: cannot assign to 'p' a second time
 ```
-Fix: `mut p = Point.init(3, 4)`
 
 ### Best Practices
 
@@ -110,7 +111,7 @@ class Node:
 ```
 
 Any Tauraro type is valid as a field type: primitives (`int`, `float`, `bool`, `str`, `i32`,
-`i64`, `f32`, `f64`), other classes, `List[T]`, `Map[V]`, `Option[T]`, enums, and `Pointer[T]`
+`i64`, `f32`, `f64`), other classes, `List[T]`, `Dict[K, V]`, `Map[K, V]`, `Option[T]`, enums, and `Pointer[T]`
 for manual memory management.
 
 ### Common Mistakes
@@ -181,13 +182,13 @@ There is no virtual dispatch unless you use an [Interface](10_interfaces.md).
 
 ### Common Mistakes
 
-**Omitting `self` on an instance method** — the method becomes a static method. The compiler will
-not warn; you will get a linker error when trying to call it on an instance.
+**Omitting `self` on an instance method** — the method becomes a static method. Calling it on an
+instance is then an `[E-4]` error.
 
 **Calling a static method on an instance**
 ```python
 p = Point.init(1, 2)
-q = p.origin()       # ERROR: 'origin' is a static method — call as Point.origin()
+q = p.origin()       # ERROR [E-4]: 'origin' is a static method — call as Point.origin()
 ```
 Fix: `q = Point.origin()`
 
@@ -252,8 +253,8 @@ pattern for every class that needs non-trivial initialisation.
 
 ### How it works
 
-`ClassName()` allocates a new **zero-initialized** instance on the heap and returns a pointer to
-it. Allocation failures abort the program immediately — you never check for null.
+`ClassName()` creates a new **zero-initialized** instance (heap-allocated and reference-counted,
+unless the compiler can prove a stack copy is enough) and returns a reference to it. Allocation failures abort the program immediately — you never check for null.
 
 ```python
 extend Point:
@@ -498,7 +499,7 @@ def main():
 ```
 
 **`super.method()`** calls the parent's method directly. When there is ambiguity with multiple
-base classes, use `super[BaseClass].method()` to disambiguate.
+base classes, use `super(BaseClass).method()` to disambiguate.
 
 ### Common Mistakes
 
@@ -513,7 +514,7 @@ for struct embedding. Assign to an interface type if you need dynamic dispatch.
 - Limit inheritance depth to one or two levels; deep hierarchies are hard to reason about.
 - Prefer composition (a field of type `Animal`) over inheritance when the "is-a" relationship is
   not essential.
-- Use `super[Base].method()` explicitly when overriding a method that exists in a parent — it
+- Use `super(Base).method()` explicitly when overriding a method that exists in a parent — it
   makes the call chain visible to readers.
 
 ---
@@ -596,7 +597,7 @@ See [21 — Operator Overloading](21_operator_overloading.md) for the complete r
 
 **Wrong return type on `__eq__`** — it must return `bool`, not `int`.
 
-**Forgetting `__str__` causes `print(obj)` to print a raw pointer address** — always define
+**Forgetting `__str__` (or `__repr__`) makes `print(obj)` print `ClassName.obj at 0x...`** — define
 `__str__` on types you intend to print.
 
 ### Best Practices
@@ -615,8 +616,9 @@ the compiler treats that type. Two are built in.
 
 ### `@copy` — opt into shareable (value) semantics
 
-By default, a class with at least one non-primitive field (a `List`, `str`-bearing
-struct, another class, etc.) is **move-tracked**: assigning it transfers ownership.
+By default, a class with a collection field (`List`, `Dict`, `Set`) is **move-tracked**:
+assigning it to another variable transfers ownership. (Passing it to a function does not move
+it in default mode; see [13 — Memory and Ownership](13_memory_and_ownership.md).)
 
 ```python
 class Label:
@@ -653,8 +655,7 @@ compilation. Use it deliberately; do not slap it on types with unique ownership 
 a resource that must be freed exactly once.
 
 > Classes whose fields are **all** primitive (`int`, `float`, `bool`, `char`, and
-> the like) are already treated as copy automatically — you do not need `@copy`
-> for those.
+> the like) are never move-tracked — you do not need `@copy` for those.
 
 `@copy` is also accepted on `enum` and `interface` declarations, with the same
 "exempt from move-tracking" meaning.
@@ -692,17 +693,17 @@ Understanding what Tauraro emits helps you reason about performance and debug C-
 
 | Tauraro | Generated C |
 |---------|-------------|
-| `class Point:` | `typedef struct Point { ... } Point;` |
-| `pub x: int` | `int64_t x;` in the struct |
+| `class Point:` | `typedef struct Point { size_t __rc; ... } Point;` |
+| `pub x: int` | `long long x;` in the struct |
 | `extend Point:` | Functions prefixed `Point_` |
 | `def init(...)` in `extend Point:` | `Point* Point_init(...)` |
 | `def describe(self) -> void` | `void Point_describe(Point* self)` |
 | `p.describe()` | `Point_describe(p)` |
 | `p.x` | `p->x` |
-| `Point()` | `_tr_alloc(sizeof(Point)); memset(0)` |
+| `Point()` | `_tr_obj_alloc(sizeof(Point))` (zeroed) |
 
-There is no vtable in the struct unless an interface is involved. All dispatch is a direct
-function call — zero overhead compared to hand-written C.
+There is no vtable in the struct unless an interface is involved. Method calls are direct
+function calls; what a class costs beyond hand-written C is its reference counting.
 
 ---
 
@@ -723,8 +724,8 @@ pub class Point:
     pub y: int
 ```
 
-This is the lever that lets such types match Rust's performance on hot paths. The
-rules and trade-offs (POD fields only, value semantics, generic and mutating value
+This removes the allocation and reference-count cost on hot paths. The
+rules and trade-offs (value semantics, generic and mutating value
 types, value types in collections) are covered in
 [Advanced: Decorators → `@value_type`](../advanced/05_decorators.md).
 
@@ -740,6 +741,7 @@ from Rust (Python spells the idea `typing.NewType`):
 ```python
 newtype UserId = int
 newtype Meters = float
+newtype Seconds = float
 pub newtype Celsius = f64
 
 def speed(d: Meters, t: Seconds) -> float:

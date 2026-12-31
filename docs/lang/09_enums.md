@@ -89,9 +89,9 @@ Tauraro enums compile to **tagged unions** — the most efficient possible C rep
 struct Shape {
     int tag;           // 0 = Circle, 1 = Rect, 2 = Triangle, 3 = Point
     union {
-        struct { float radius; }         Circle;
-        struct { float width, height; }  Rect;
-        struct { float base, height; }   Triangle;
+        struct { double radius; }         Circle;
+        struct { double width, height; }  Rect;
+        struct { double base, height; }   Triangle;
     } data;
 };
 ```
@@ -256,15 +256,18 @@ Matching compiles to a C `switch` on the tag integer — one comparison per arm,
 **Matching with an unqualified variant name:**
 ```python
 match color:
-    case Red:          # ERROR: 'Red' is not in scope
-    case Color.Red:    # OK
+    case Red:          # NOT the variant: a capture name that matches every value
+    case Color.Red:    # the variant
 ```
+A bare name in a `case` binds the whole value, like Python. It compiles without an error, so
+always write the qualified name.
 
-**Destructuring wrong number of fields:**
+**Destructuring the wrong number of fields:**
 ```python
 match shape:
-    case Shape.Rect(w):        # ERROR: Shape.Rect has 2 fields
-    case Shape.Rect(w, h):     # OK
+    case Shape.Rect(w):        # allowed: binds the first field only
+    case Shape.Rect(w, h):     # binds both
+    case Shape.Rect(w, h, d):  # ERROR [E-7]: the variant carries 2 values
 ```
 
 **Forgetting `case _:` when not all variants are handled** — the compiler rejects a `match`
@@ -272,7 +275,7 @@ that does not cover every variant (arms with a guard do not count as covering). 
 variant or a catch-all:
 
 ```python
-# RISKY — East and West silently unhandled
+# ERROR [E-1] — East and West are not handled
 match d:
     case Direction.North: go_north()
     case Direction.South: go_south()
@@ -286,12 +289,9 @@ match d:
 
 ### Best Practices
 
-- Include `case _:` in every `match` unless you have explicitly handled every variant.
-- When you intentionally handle every variant and want to catch future additions, use:
-  ```python
-  case _: raise("unreachable: unhandled variant")
-  ```
-  This turns a silent miss into a loud runtime failure.
+- When you handle every variant, leave `case _:` out: adding a variant later then makes each
+  such `match` an `[E-1]` compile error.
+- Use `case _:` when a catch-all is really what you mean.
 - Keep match arm bodies short. If an arm needs more than 3–4 lines, extract a helper function.
 - Place the most common variant first — the compiler may use this for branch prediction hints.
 
@@ -346,20 +346,15 @@ def main():
     print(d.is_vertical())          # true
 ```
 
-**Note:** Declare the variable with an explicit type annotation (`mut d: Direction = ...`) before
-calling methods on it. This ensures the compiler knows which vtable / method set to use.
-
 ### Common Mistakes
-
-**Calling methods on an untyped enum variable** — the compiler may fail to resolve the method if
-the variable's type is not explicitly declared.
 
 **Treating `self` as mutable inside an enum method** — `self` is a copy of the enum value. You
 can return a new variant but you cannot mutate the original caller's variable from inside the method.
 
 ### Best Practices
 
-- Implement `to_str` / `__str__` on every enum you print during debugging.
+- Implement `to_str` / `__str__` on every enum you print during debugging, and call it explicitly
+  (`print(d)` on an enum value is an `[E-5]` error).
 - Implement `opposite`, `next`, `prev`, or domain-specific transformations as methods rather than
   standalone match blocks.
 
@@ -465,10 +460,10 @@ def main():
         case Option.None:    print("not found")
 ```
 
-Safe access with `.?` (returns `None` if the inner value is absent):
+Using the value with a fallback:
 ```python
 mut val: Option[int] = find_index(items, 99)
-mut doubled = val.? * 2    # doubled is Option[int]: None if val was None
+mut doubled = val.unwrap_or(0) * 2    # 0 if val is None
 ```
 
 **`Result[T, E]`** is equivalent to:
@@ -494,8 +489,8 @@ if r.is_err: print(f"error: {r.err}")
 
 ### Common Mistakes
 
-**Accessing `r.ok` without checking `r.is_ok` first** — if `r` holds `Err`, this is undefined
-behavior. Always match or check before accessing the payload directly.
+**Accessing `r.ok` without checking `r.is_ok` first** — if `r` holds `Err`, the program panics
+(`Result.unwrap() called on Err`). Match or check before accessing the payload directly.
 
 **Returning raw `None` / `null` from a function instead of `Option.None`** — `None` is a
 Tauraro keyword meaning the enum variant; do not confuse it with null pointer semantics.
@@ -512,8 +507,8 @@ Tauraro keyword meaning the enum variant; do not confuse it with null pointer se
 
 ### When to use
 
-The `case _:` wildcard catches any variant not explicitly handled. Use it in every `match` unless
-you have provably handled all variants.
+The `case _:` wildcard catches any variant not explicitly handled. Leave it out when you list
+every variant, so the compiler can tell you about a newly added one.
 
 ### How it works
 
@@ -538,24 +533,23 @@ match d:
     case Direction.South: go_south()
     case _: pass
 
-# ASSERTIVE — treats missing case as a programmer error
+# CHECKED — every variant listed, no `case _:`: a new variant becomes an [E-1] here
 match d:
     case Direction.North: go_north()
     case Direction.South: go_south()
     case Direction.East:  go_east()
     case Direction.West:  go_west()
-    case _: raise("unreachable: unexpected Direction variant")
 ```
 
 ### Common Mistakes
 
-**Omitting `case _:` and later adding a new variant** — the new variant silently does nothing
-when matched. This is a common source of logic bugs.
+**Adding `case _:` to a `match` that lists every variant** — a variant added later falls into the
+catch-all with no compile error.
 
 ### Best Practices
 
-- Always include `case _:` unless every variant is explicitly handled.
-- When every variant is explicitly handled, add `case _: raise("unreachable")` as a safety net.
+- List variants explicitly where you want the compiler to flag new ones.
+- Use `case _:` for genuine "everything else" handling.
 
 ---
 

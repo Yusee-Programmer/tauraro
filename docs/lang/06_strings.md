@@ -1,6 +1,6 @@
 # 06 — Strings and F-Strings
 
-A `str` in Tauraro is a pointer to a null-terminated UTF-8 byte sequence. The compiler distinguishes between string literals (stored in read-only memory, never freed) and dynamic strings (heap-allocated, freed automatically at scope exit). Understanding this distinction is the key to using strings correctly.
+A `str` in Tauraro is a reference-counted UTF-8 byte string (`{rc, len, data}`; the data is also null-terminated for C). The compiler distinguishes between string literals (stored in read-only memory, never freed) and dynamic strings (heap-allocated, freed automatically at scope exit). Understanding this distinction is the key to using strings correctly.
 
 ---
 
@@ -17,7 +17,7 @@ A `str` in Tauraro is a pointer to a null-terminated UTF-8 byte sequence. The co
 9. [Character Access](#character-access)
 10. [StringBuilder Pattern](#stringbuilder-pattern)
 11. [Raw Byte Access](#raw-byte-access)
-12. [Memory: Avoiding String-Related Leaks and Corruption](#memory-avoiding-string-related-leaks-and-corruption)
+12. [Memory: Temporary Strings](#memory-temporary-strings)
 13. [StringBuilder: as_str() vs to_owned() / to_string()](#stringbuilder-as_str-vs-to_owned--to_string)
 14. [Common String Mistakes](#common-string-mistakes)
 
@@ -50,10 +50,9 @@ mut combined = "prefix_" + name   # heap — freed at end of scope
 
 **Assigning `none` to a `str`:**
 ```python
-mut s: str = none
-print(len(s))    # undefined behavior — null pointer dereference
+mut s: str = none    # ERROR [M-7]: only Option[T] can hold 'none'
 ```
-Fix: Always initialize with `""` for an empty string, or a real value.
+Fix: Always initialize with `""` for an empty string, or use `Option[str]`.
 
 ### Best Practices
 
@@ -322,11 +321,11 @@ print(f"result = {result}")
 
 ### Common Mistakes
 
-**Nesting f-strings:**
+**Nesting f-strings deeply:**
 ```python
-mut outer = f"outer {f"inner {x}"}"    # ERROR: nested f-strings not supported
+mut outer = f"outer {f"inner {x}"}"    # accepted, but hard to read
 ```
-Fix: Assign the inner f-string to a variable first:
+Clearer: assign the inner f-string to a variable first:
 ```python
 mut inner = f"inner {x}"
 mut outer = f"outer {inner}"
@@ -337,15 +336,12 @@ mut outer = f"outer {inner}"
 f"value = {}"    # ERROR: empty expression in f-string
 ```
 
-**Expecting format specifiers (like Python's `:.2f`):**
-```python
-f"score = {score:.2f}"    # ERROR: format specifiers not supported
-```
-Fix: Use a helper function or manual formatting:
-```python
-def fmt_float(f: float, decimals: int) -> str: ...
-f"score = {fmt_float(score, 2)}"
-```
+**Assuming every Python format specifier works:**
+Format specifiers map to C `printf` formats. These work: precision and type for floats
+(`{score:.2f}`, `{score:e}`), width, sign and zero padding (`{n:5}`, `{n:+d}`, `{n:04d}`),
+hex and octal (`{n:x}`, `{n:X}`, `{n:o}`), alignment (`{name:<10}`, `{n:>5}`; `^` aligns
+right, it does not center), and nested fields (`{x:.{p}f}`). Python-only forms such as
+binary `:b` or a lone thousands separator `:,` are not supported.
 
 ### Best Practices
 
@@ -358,7 +354,7 @@ f"score = {fmt_float(score, 2)}"
       out = out + f"  [{i}] {items[i]}\n"
       i = i + 1
   ```
-- Never nest f-strings. Assign intermediate values to named variables.
+- Avoid nesting f-strings. Assign intermediate values to named variables.
 
 ---
 
@@ -378,7 +374,7 @@ mut n = len(s)     # 14 — built-in function
 mut m = s.len()    # 14 — method form
 ```
 
-`len(s)` is O(n) — it scans the null-terminated string. Cache the result if you need it multiple times.
+`len(s)` is O(1): the length is stored in the string.
 
 **String methods (no import required):**
 
@@ -442,7 +438,7 @@ Fix: Check `len(parts) > 1` before accessing `parts[1]`.
 
 ### Best Practices
 
-- Cache `len(s)` in a variable when you need it inside a loop — each call is O(n).
+- `len(s)` is cheap (the length is stored), so calling it in a loop condition is fine.
 - Chain method calls for readability: `s.strip().lower().replace("-", "_")`
 - For searching, always compare `.find()` against `!= -1`, never use it as a truthy/falsy value.
 
@@ -475,7 +471,8 @@ mut n = int("42")       # 42   — parses decimal integer
 mut f = float("3.14")   # 3.14 — parses floating point
 ```
 
-Note: `int()` and `float()` return 0 on invalid input — they do not raise an error. Use a `throws` wrapper for safe parsing:
+Note: `int()` and `float()` return 0 on invalid input, and `int()` stops at the first non-digit
+(`int("12abc")` is 12) — they do not raise an error. Use a `throws` wrapper for safe parsing:
 
 ```python
 def safe_int(s: str) throws str -> int:
@@ -543,7 +540,6 @@ Comparison is byte-by-byte (`strcmp` semantics). Lexicographic order follows ASC
 
 **Case-insensitive comparison:**
 ```python
-import std.string
 mut same = (a.lower() == b.lower())
 ```
 
@@ -595,11 +591,11 @@ mut c: char = s[0]
 mut byte    = c as int    # 72 (ASCII for 'H')
 ```
 
-**No automatic bounds checking.** Accessing beyond the string length is undefined behavior:
+**Indexing is bounds-checked.** Accessing beyond the string length stops the program with a panic:
 
 ```python
 mut s = "hi"
-mut c = s[5]    # undefined behavior — out of bounds
+mut c = s[5]    # panics: Index 5 out of bounds (length 2)
 ```
 
 Always check bounds manually when the index is not statically known:
@@ -613,14 +609,14 @@ if i >= 0 and i < len(s):
 
 **Using negative indexing:**
 ```python
-mut last = s[-1]    # NOT supported — undefined behavior
+mut last = s[-1]    # NOT supported — panics: Index -1 out of bounds
 ```
 Fix: `mut last = s[len(s) - 1]`
 
 **Not checking bounds on user-provided index:**
 ```python
 def char_at(s: str, i: int) -> char:
-    return s[i]    # unsafe if i is out of range
+    return s[i]    # panics if i is out of range
 ```
 Fix:
 ```python
@@ -731,11 +727,11 @@ def hex_nibble(c: char) -> int:
 
 ### Common Mistakes
 
-**Comparing a `char` directly to an integer:**
+**Magic byte numbers:**
 ```python
-if s[i] == 65:    # ERROR: char cannot be compared to int directly
+if s[i] == 65:    # compiles (a char compares with its byte value), but is unclear
 ```
-Fix: `if s[i] as int == 65:`  or  `if s[i] == 'A':`
+Prefer `if s[i] == 'A':`.
 
 ### Best Practices
 
@@ -748,90 +744,20 @@ Fix: `if s[i] as int == 65:`  or  `if s[i] == 'A':`
 
 ---
 
-## Memory: Avoiding String-Related Leaks and Corruption
+## Memory: Temporary Strings
 
-### When to use
-
-Read this section any time you pass a **freshly computed string expression**
-(not a plain variable) directly into a function or method call — especially
-`+` concatenation results, `.to_str()`/`.to_string()` results, or the return
-value of another call.
-
-### How it works
-
-Under the hood, `str` is a reference-counted `TrStr` (`{rc, len, data}`). The
-compiler automatically inserts `retain`/`release` calls so that heap strings
-are freed exactly once, at scope exit, with no manual `free()`. This works
-correctly for the overwhelming majority of code, including:
+`str` is a reference-counted `TrStr` (`{rc, len, data}`). The compiler inserts
+`retain`/`release` calls, so heap strings are freed with no manual `free()`. This
+includes temporaries passed straight into a call:
 
 ```python
-mut name = "Tauraro"
-mut msg  = "Hello, " + name + "!"   # heap TrStr, freed at scope exit — fine
-print(msg)
-
-mut combined = a.to_str() + "-" + b.to_str()   # fine: bound to a local first
-log(combined)
-```
-
-**The one pattern to avoid** is passing a *freshly constructed* string
-expression **directly** as a call argument, without binding it to a local
-first:
-
-```python
-# AVOID — fresh concat expression passed directly as a call argument
 resp.set_header("Cache-Control", "public, max-age=" + max_age.to_str())
+log.info("user " + user.name + " logged in")
 ```
 
-In most cases the compiler's wrap-hoist pass handles this safely. But for some
-call-site shapes (e.g. inside conditionals, nested calls, or methods on
-objects that store the string), a fresh `+`/`.to_str()`/`.to_string()`/call
-expression passed straight into another call can corrupt unrelated memory or
-leak — and the symptom often shows up far away from the actual call (a
-different `Dict`/`Map` entry comes back garbled, or a crash appears only under
-load), which makes it hard to diagnose from the call site alone.
-
-### Fix — bind fresh string expressions to a `mut` local first
-
-```python
-# SAFE — bind the fresh expression to a local, then pass the local
-mut cache_val = "public, max-age=" + max_age.to_str()
-resp.set_header("Cache-Control", cache_val)
-```
-
-This costs nothing at runtime (the compiler would have created a temporary
-either way) and removes any ambiguity about the temporary's lifetime.
-
-### Common Mistakes
-
-```python
-# WRONG — fresh f-string passed directly as an argument deep in a call chain
-log.info("user " + user.name + " logged in at " + now().to_str())
-
-# RIGHT — bind first
-mut entry = "user " + user.name + " logged in at " + now().to_str()
-log.info(entry)
-```
-
-```python
-# WRONG — fresh .to_string() result passed directly
-emit(sb.to_string())
-
-# RIGHT
-mut out = sb.to_string()
-emit(out)
-```
-
-### Best Practices
-
-- **Rule of thumb:** if the argument expression contains `+`, `.to_str()`,
-  `.to_string()`, or a call that returns `str`, assign it to a `mut` local on
-  its own line, then pass the local.
-- Apply this proactively in hot paths that build headers, log lines, keys, or
-  messages from concatenation — these are the spots where this pattern shows
-  up most often.
-- This is purely a call-argument concern. Assigning a fresh string expression
-  to a variable and using that variable normally (printing it, storing it,
-  returning it) is always safe.
+Binding such an expression to a local first is a style choice, not a safety
+requirement. Places where the implementation still falls short of the safety
+specification are listed in [Known Soundness Gaps](advanced/10_known_soundness_gaps.md).
 
 ---
 
@@ -839,53 +765,33 @@ emit(out)
 
 ### When to use
 
-Use [`StringBuilder`](#stringbuilder-pattern) for building strings
-incrementally. When you're done, you must choose the right accessor depending
-on whether the builder will be freed before or after you're done with the
-result.
+Use `StringBuilder` (from `std.core.string`) for building strings incrementally.
 
 ### How it works
 
 ```python
 import std.core.string
 
-mut sb = StringBuilder.init()
-sb.append("Hello, ")
-sb.append("world!")
+def main():
+    mut sb = StringBuilder.init(16)    # initial capacity
+    sb.append("Hello, ")
+    sb.append("world!")
 
-# as_str(): borrows the builder's internal buffer — valid only while
-# `sb` is alive and not mutated further. Do NOT free `sb` while still
-# using the result of as_str().
-mut view = sb.as_str()
-print(view)
-
-# to_owned() / to_string(): returns an independent heap copy — safe to
-# use after `sb` goes out of scope or is freed/cleared.
-mut owned = sb.to_string()
-sb.free()          # sb's buffer is gone, but `owned` is still valid
-print(owned)
+    mut a = sb.as_str()      # an independent `str` copy
+    mut b = sb.to_owned()    # the same: an independent `str` copy
+    sb.free()                # `a` and `b` stay valid
+    print(a)
+    print(b)
 ```
 
-### Common Mistakes
-
-```python
-# WRONG — using as_str()'s result after freeing/clearing the builder
-mut sb = StringBuilder.init()
-sb.append("data")
-mut view = sb.as_str()
-sb.free()
-print(view)          # use-after-free: view pointed into sb's buffer
-```
+`as_str()` and `to_owned()` both return an owned `str`, so neither can dangle after a later
+`append`, `clear()` or `free()`. `to_string()` returns a `StringObj`, not a `str`.
 
 ### Best Practices
 
-- If the result needs to outlive the `StringBuilder` (returned from a
-  function, stored in a struct/collection, used after `.clear()`/`.free()`),
-  use `.to_string()` / `.to_owned()`.
-- If the result is used immediately, in the same scope, before any further
-  mutation of the builder, `.as_str()` avoids an extra copy.
+- Use `.to_owned()` or `.as_str()` to get the finished `str`.
 - Call `sb.free()` once you're done with the builder if it was constructed
-  with `StringBuilder.init()` inside a long-lived loop — see [13 — Memory and
+  inside a long-lived loop — see [13 — Memory and
   Ownership §Advanced: Releasing Memory Early](13_memory_and_ownership.md#advanced-releasing-memory-early)
   for when and why to do this manually.
 
@@ -905,17 +811,16 @@ mut msg = "count: " + str(n)  # OK
 
 ```python
 mut s = "hi"
-mut c = s[5]    # undefined behavior — no bounds check
+mut c = s[5]    # panics: Index 5 out of bounds (length 2)
 ```
 Fix: `if i < len(s): c = s[i]`
 
 ### Null String Dereference
 
 ```python
-mut s: str = none
-print(len(s))    # undefined behavior — null pointer dereference
+mut s: str = none    # ERROR [M-7]: 'str' cannot hold 'none'
 ```
-Fix: Initialise with `""` or a real value. Never leave `str` as `none`.
+Fix: Initialise with `""` or a real value, or use `Option[str]`.
 
 ### Comparing Numeric Strings Lexicographically
 

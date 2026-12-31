@@ -116,8 +116,8 @@ const FLAG_WRITE  = 0x02
 ```
 
 Constants are:
-- Evaluated at **compile time**
-- Inlined as C `#define`-style literals wherever used — zero runtime overhead
+- Emitted as C globals that are assigned once at program start-up (they are not `#define`s;
+  a scalar or string literal costs one store)
 - Cannot be assigned to or have `mut` applied
 - Usable in any scope (global or local)
 - Conventional naming is `UPPER_SNAKE_CASE`
@@ -125,11 +125,12 @@ Constants are:
 #### Common Mistakes
 
 ```python
-const BUFFER: List[int] = []    # ERROR: constants must be scalar literals
+const BUFFER: List[int] = []    # accepted: `const` fixes the binding, not the contents
 ```
 
-Constants can only hold scalar literals (integers, floats, booleans, string literals). They
-cannot hold heap-allocated values like lists or class instances.
+Use `const` for scalar values (integers, floats, booleans, string literals). The compiler does
+not currently reject other initialisers (a list, a class instance, a function call), and `const`
+does not make such a value deeply immutable.
 
 #### Best Practices
 
@@ -159,18 +160,21 @@ x = 20    # OK
 
 ```python
 data = load_bytes()
-send(data)            # data moved into 'send'
-print(len(data))      # ERROR [M-1]: 'data' was moved into 'send' and is no longer valid
+send(data)            # --strict: passing by value consumes 'data'
+print(len(data))      # ERROR [M-1] under --strict: 'data' was moved
 ```
 
-**Fix:** Do not use `data` after it is passed to a function that takes ownership. If you need
-`data` afterward, restructure so all reads happen before the move.
+In default mode a call does not move: this program compiles and `data` stays valid (see
+[13 — Memory & Ownership](13_memory_and_ownership.md)).
+
+**Fix (under `--strict`):** pass a copy (`send(data.clone())`), declare the parameter `ref`, or
+do all reads before the move.
 
 ---
 
 ## The Type System
 
-### Compiler Rule T-1: No Implicit Coercion
+### Compiler Rule: No Implicit Coercion
 
 #### When to use `as`
 Use `as` (or `int(x)` / `float(x)`) whenever a value must change numeric type in a way that can
@@ -202,9 +206,12 @@ extension, precision loss. Explicit casts make every conversion visible and audi
 
 ```python
 def area(width: int, height: int) -> float:
-    return width * height    # ERROR: int expression in float return
+    return width * height    # OK: the int result widens to float
+
+def half(x: float) -> int:
+    return x / 2             # ERROR [E-5]: a float is never truncated to an int
     # Fix:
-    return (width * height) as float
+    return (x / 2) as int
 ```
 
 Another common mistake is performing integer arithmetic then casting the final result, losing
@@ -225,14 +232,14 @@ result = a as float / b     # CORRECT: cast before dividing — 7.0 / 2 = 3.5
 ```python
 mut a: int = 10
 mut b: float = 3.14
-mut c = a + b          # ERROR: cannot add int and float
-mut c = a as float + b  # OK
+mut c = a + b          # OK: 'a' widens to float, so c is a float (13.14)
+mut d: int = a + b     # ERROR [E-5]: a float is never truncated to an int
+mut s = "x" + a        # ERROR [E-5]: cannot apply '+' to a str and an int
 ```
 
-> Note: the codes `[T-1]`/`[T-2]` are already used for the Sendable/concurrency
-> checks described in [16 — Concurrency](16_concurrency.md). The numeric
-> type-mismatch diagnostics shown here are not yet assigned a stable code —
-> see "Reserved" in [19 — Compiler Errors](19_compiler_errors.md).
+> Note: type mismatches are reported as `[E-5]` (see
+> [19 — Compiler Errors](19_compiler_errors.md)). The codes `[T-1]`/`[T-2]` belong to the
+> Sendable/concurrency checks described in [16 — Concurrency](16_concurrency.md).
 
 ---
 
@@ -273,7 +280,7 @@ mut i: u8 = 200
 i += 100    # WRAPS: 300 % 256 = 44, no runtime error
 ```
 
-Unsigned overflow wraps silently, matching C semantics. If you need overflow detection, check
+Integer overflow wraps silently by default (`--debug` and `--strict` builds trap some overflows). If you need overflow detection, check
 before the operation or use a wider type.
 
 ```python
@@ -283,7 +290,7 @@ print(arr[idx])    # OK — compiler accepts int as index
 ```
 
 Using a signed type as an array index is accepted but can produce a negative index if the value
-is negative. The bounds checker will catch this at runtime (in safe mode), but it is better to
+is negative. The bounds check will catch this at runtime, but it is better to
 use `usize` for indices.
 
 #### Best Practices
@@ -328,7 +335,8 @@ Always use `float`/`f64` when precision matters.
 
 - Use `float`/`f64` everywhere except when you have large arrays where memory bandwidth is
   the bottleneck (e.g., 3D mesh vertex data, neural network weights).
-- If you mix `f32` and `f64` in the same expression, you must cast explicitly: `val as float`.
+- Mixing `f32` and `f64` in one expression widens to `f64`; narrowing back to `f32` is where to
+  write `as f32`.
 
 ### Boolean
 
@@ -338,7 +346,8 @@ disabled: bool = false
 ```
 
 Stored as a single byte internally. `true`/`false` are lowercase. `True`/`False` are also
-accepted. `1`/`0` are NOT booleans — use explicit `as bool` if you need to convert.
+accepted. A number is not a condition (`if x:` on an int is `[T-5]`); convert with `as bool` or a
+comparison such as `x != 0`.
 
 ### Character
 
@@ -365,7 +374,7 @@ greeting: str = "Hello, world!"
 empty: str = ""
 ```
 
-A `str` is a pointer to a null-terminated UTF-8 byte sequence. String literals are in read-only
+A `str` is a reference-counted UTF-8 byte string with a stored length. String literals are in read-only
 memory. Dynamically-built strings (from `+` concatenation or f-strings) are heap-allocated.
 
 **Ownership note:** A `str` holding a heap-allocated string (e.g., `f"..."` or `s + t`) is
@@ -609,7 +618,8 @@ format specifiers for each embedded type.
 - Function calls: `{len(items)}`
 - Method calls: `{obj.method()}`
 
-Nested f-strings are not supported. Build complex strings with `+`.
+An f-string may contain another f-string with the other quote character (`f"{f'{x}'}"`), but
+building the inner string first is easier to read.
 
 F-strings produce a heap-allocated string owned by the declaring scope.
 
@@ -636,11 +646,12 @@ b = false
 ### None / Null
 
 ```python
-mut ptr: str = none
-mut obj: MyClass = none
+mut ptr: Pointer[int] = none
+mut obj: Option[MyClass] = none
 ```
 
-`none` represents a null pointer. It is only valid for pointer types and optional types.
+`none` (also written `None`) is only valid for pointer types and `Option[T]`. `str`, class and
+other value types cannot hold it (`mut obj: MyClass = none` is `[M-7]`).
 Assigning `none` to a value type is a compiler error:
 
 ```python
@@ -718,6 +729,7 @@ class Point:
   methods:
     def dist(self) -> float
         """Returns distance from origin."""
+
 int: 64-bit signed integer (C long long).
 ```
 
@@ -728,8 +740,9 @@ other modules as well as types/functions defined in the current file.
 
 #### Common Mistakes
 
-**Passing a value instead of a name.** `inspect(p)` (where `p` is a
-variable) inspects `p`'s static type, not `p` itself — there is no runtime
+**Passing a value instead of a name.** A bare identifier is always read as a
+name, so `inspect(p)` (where `p` is a variable) returns
+`No info available for 'p'.` — write `inspect(Point)`. There is no runtime
 object introspection.
 
 ---
@@ -737,8 +750,8 @@ object introspection.
 ## The `as` Cast Operator
 
 ### When to use
-Use `as` for every explicit type conversion. It is mandatory — there is no implicit coercion
-(Rule T-1). Use it for widening, narrowing, float-to-int, int-to-float, and pointer
+Use `as` for every explicit type conversion. It is mandatory except for the lossless
+`int` → `float` widening described above. Use it for widening, narrowing, float-to-int, int-to-float, and pointer
 reinterpretation (the last only inside `unsafe:`).
 
 ### How it works
@@ -804,8 +817,9 @@ before the cast when the value is from user input or a calculation with unbounde
 | Type parameters | Single uppercase | `T`, `K`, `V` |
 | Modules | `snake_case` | `math.geometry` |
 
-**Indentation:** 4 spaces. Tabs are not allowed. Indentation is significant — it defines block
-scope. The wrong indentation depth is a parse error, not a warning.
+**Indentation:** use 4 spaces (a tab is accepted and counts as 4 columns, but do not mix them).
+Indentation is significant — it defines block scope. A line that dedents to a column matching no
+enclosing block is a parse error.
 
 **Comments:** Use `#` for line comments:
 ```python

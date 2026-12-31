@@ -114,8 +114,9 @@ result = a as float / b     # CORRECT: cast before dividing
 ## Comparison Operators
 
 ### When to use
-Use comparison operators to produce a `bool` result from two values of the same type. All
-comparisons are between values of the same type (no implicit coercion — see Rule T-1).
+Use comparison operators to produce a `bool` result from two values of the same type. The only
+mixed case that works without a cast is `int` with `float` (the `int` widens). Comparisons chain
+as in Python: `0 <= i < n`.
 
 ### How it works
 
@@ -146,11 +147,13 @@ Using `<`, `>`, `<=`, `>=` on strings performs lexicographic (byte-by-byte) comp
 ### Common Mistakes
 
 ```python
-# Comparing int and float without cast:
+# int against float is fine (the int widens):
 n: int = 10
 f: float = 10.0
-n == f    # ERROR: cannot compare int and float
-n as float == f    # OK
+n == f      # true
+
+# unrelated types are rejected:
+n == "10"   # ERROR [E-5]: cannot apply '==' to an int and a str
 ```
 
 ### Best Practices
@@ -194,12 +197,12 @@ if cache_hit or disk_read():
 
 ```python
 # Using & and | instead of and/or on booleans:
-if x > 0 & y > 0:    # WRONG: & is bitwise, not logical; unexpected precedence
+if x > 0 & y > 0:    # WRONG: & binds tighter than >, so this is the chain x > (0 & y) > 0
 if x > 0 and y > 0:  # CORRECT
 
-# not applied to the wrong operand:
-if not x == 0:    # parsed as: (not x) == 0 — likely not what you meant
-if not (x == 0):  # CORRECT — or write: if x != 0:
+# not binds looser than comparisons, as in Python:
+if not x == 0:    # parsed as: not (x == 0)
+if x != 0:        # clearer
 ```
 
 ### Best Practices
@@ -262,11 +265,10 @@ perms = perms ^ PERM_EXEC
 ### Common Mistakes
 
 ```python
-# Bitwise & vs comparison precedence:
-if x & 1 == 1:      # WRONG: == has higher precedence than &
-                    # parsed as: x & (1 == 1) = x & true (which is x & 1 but misleading)
+# Unlike C, bitwise operators bind tighter than comparisons (as in Python):
+if x & 1 == 1:      # parsed as: (x & 1) == 1
 
-if (x & 1) == 1:    # CORRECT: parentheses make intent explicit
+if (x & 1) == 1:    # same meaning; parentheses help readers who know C
 ```
 
 ```python
@@ -351,16 +353,15 @@ if "world" in sentence:
     print("contains world")
 ```
 
-For `List[T]`, `in` compiles to a linear scan: O(n). There is no built-in set type with O(1)
-membership (yet). For repeated membership checks on large collections, use a `Dict` with
-sentinel values or maintain a sorted list and use binary search.
+For `List[T]`, `in` compiles to a linear scan: O(n). `Set[T]` and `Dict` are hash tables, so
+`in` on them is O(1) on average; use one for repeated membership checks on large collections.
 
 ### Common Mistakes
 
 ```python
 # Using in on a Dict checks keys, not values:
-d = Dict[str, int]()
-d.insert("a", 1)
+d: Dict[str, int] = {}
+d["a"] = 1
 if "a" in d:    # checks keys — this is correct for Dict
     ...
 ```
@@ -368,7 +369,7 @@ if "a" in d:    # checks keys — this is correct for Dict
 ### Best Practices
 
 - For lists where membership is checked many times in a hot path, consider restructuring to use
-  a `Dict` with the values as keys.
+  a `Set` of the values.
 - Use `not in` instead of `not (x in items)` — the former is more readable.
 
 ---
@@ -423,8 +424,8 @@ match s:
 ## The `as` Cast Operator
 
 ### When to use
-Use `as` every time you need a value in a different type. It is mandatory — there is no
-implicit coercion. See Rule T-1 in the type system documentation.
+Use `as` when you need a value in a different type. The only implicit conversion is the lossless
+`int` → `float` widening; see [Variables & Types](02_variables_and_types.md).
 
 ### How it works
 
@@ -436,7 +437,7 @@ b: i8    = 300 as i8           # int → i8 (wraps: 300 % 256 = 44)
 u: u64   = -1 as u64           # signed → unsigned (all bits set → 2^64 - 1)
 ```
 
-**Pointer Casts (unsafe only):**
+**Pointer Casts:**
 
 ```python
 unsafe:
@@ -446,8 +447,9 @@ unsafe:
     p2: Pointer[int] = n as Pointer[int]      # integer → pointer
 ```
 
-Pointer casts must be inside `unsafe:`. Outside unsafe, the compiler rejects casting to
-`Pointer[T]`.
+The cast itself is allowed anywhere; reading, writing or offsetting through the resulting pointer
+requires `unsafe:` (`[P-1]`/`[P-2]`), so keep casts next to that code. See
+[23 — Casting with `as`](23_casting_with_as.md).
 
 ### Common Mistakes
 
@@ -474,21 +476,21 @@ operators.
 
 | Level | Operators | Associativity |
 |-------|-----------|---------------|
-| 1 (highest) | `()` grouping, `.` field access, `[]` index, function call | left |
+| 1 (highest) | `()` grouping, `.` field access, `[]` index, function call, `?`, `as` (cast) | left |
 | 2 | `**` (power; the exponent may carry a sign: `2 ** -1`) | right |
-| 3 | Unary: `-`, `not`, `~` (so `-2 ** 2` is `-4`) | right |
-| 4 | `as` (cast) | left |
-| 5 | `*`, `/`, `//`, `%` | left |
-| 6 | `+`, `-` | left |
-| 7 | `<<`, `>>` | left |
-| 8 | `&` (bitwise AND) | left |
-| 9 | `^` (bitwise XOR) | left |
-| 10 | `\|` (bitwise OR) | left |
-| 11 | `==`, `!=`, `<`, `>`, `<=`, `>=`, `in`, `not in`, `is` | left |
-| 12 | `not` | right |
-| 13 | `and` | left |
-| 14 | `or` | left |
-| 15 (lowest) | `=`, `+=`, `-=`, `*=`, `/=`, `%=` | right |
+| 3 | Unary: `-`, `~` (so `-2 ** 2` is `-4`; there is no unary `+`) | right |
+| 4 | `*`, `/`, `//`, `%` | left |
+| 5 | `+`, `-` | left |
+| 6 | `<<`, `>>` | left |
+| 7 | `&` (bitwise AND) | left |
+| 8 | `^` (bitwise XOR) | left |
+| 9 | `\|` (bitwise OR) | left |
+| 10 | `==`, `!=`, `<`, `>`, `<=`, `>=`, `in`, `not in`, `is` | chained |
+| 11 | `not` | right |
+| 12 | `and` | left |
+| 13 | `or` | left |
+| 14 | `x if cond else y` (conditional expression) | right |
+| 15 (lowest) | `=`, `+=`, `-=`, `*=`, `/=`, `//=`, `%=`, `**=`, `&=`, `\|=`, `^=`, `<<=`, `>>=` (statements) | — |
 
 **When in doubt, use parentheses.** This makes precedence explicit and prevents common mistakes:
 
@@ -564,8 +566,10 @@ extend Money:
     pub def __lt__(self, other: Money) -> bool:
         return self.cents < other.cents
 
-mut a = Money.init(100)
-mut b = Money.init(50)
+mut a = Money()
+a.cents = 100
+mut b = Money()
+b.cents = 50
 mut total = a + b      # calls Money___add__
 mut cheap = a < b      # calls Money___lt__
 ```
@@ -599,7 +603,7 @@ dunders.
 # Overloading __add__ for two different right-hand side types requires two methods:
 pub def __add__(self, other: Vec2) -> Vec2: ...   # Vec2 + Vec2
 pub def __mul__(self, scalar: float) -> Vec2: ... # Vec2 * float
-# There is no implicit conversion: Vec2 * 2 (int) will error — cast: Vec2 * (2 as float)
+# Vec2 * 2 works: the int argument widens to the float parameter
 ```
 
 ### Best Practices
@@ -628,26 +632,22 @@ avg = total / count     # integer division if both are int!
 ```python
 mut a: int = 10
 mut b: float = 3.0
-mut c = a * b    # ERROR: cannot multiply int and float
+mut c = a * b         # OK: 'a' widens, c = 30.0
+mut d: int = a * b    # ERROR [E-5]: a float is never truncated to an int
 ```
 
-**Fix:** `mut c = a as float * b`
-
-> Note: `[T-2]` is reserved for the Sendable field-type check described in
-> [16 — Concurrency](16_concurrency.md); the numeric type-mismatch diagnostics
-> on this page are not yet assigned a stable code (see "Reserved" in
-> [19 — Compiler Errors](19_compiler_errors.md)).
+**Fix:** `mut d = (a * b) as int`
 
 ### Bitwise vs Logical Confusion
 
 ```python
-if x & 1 == 1:     # WRONG: == binds tighter than &
-                   # parsed as: x & (1 == 1)
+if x > 0 & y > 0:       # WRONG: the chain x > (0 & y) > 0
+if x > 0 and y > 0:     # CORRECT
 
-if (x & 1) == 1:   # CORRECT: parentheses make precedence explicit
+if x & 1 == 1:          # OK: (x & 1) == 1, unlike C
 ```
 
-**Rule:** Always parenthesize when mixing bitwise and comparison operators.
+**Rule:** Use `and`/`or` to combine conditions; `&`/`|` are for integer bits.
 
 ---
 

@@ -39,7 +39,7 @@ Use `List[T]` whenever you need an ordered, indexable, growable sequence of same
 **Creating lists:**
 
 ```python
-# Empty list — type annotation required when the list starts empty
+# Empty list — annotate it (otherwise the element type must come from its first use)
 mut scores: List[int] = []
 
 # List literal — type inferred from elements
@@ -176,11 +176,12 @@ def sort_asc(items: List[int]) -> void:
 
 ### Common Mistakes
 
-**Empty list without type annotation:**
+**Empty list that nothing gives a type:**
 ```python
-mut data = []    # ERROR: cannot infer element type from empty list literal
+mut data = []    # typed by its first use (e.g. data.append(1) makes it List[int])
 ```
-Fix: `mut data: List[int] = []`
+Inside a function this is inferred from how `data` is used; a module-level empty list is an
+`[E-5]` error. Writing `mut data: List[int] = []` is clearest.
 
 **Mixed element types:**
 ```python
@@ -212,13 +213,13 @@ the index first when it comes from user input: `if i < len(items): x = items[i]`
 
 **Using negative indices:**
 ```python
-mut last = items[-1]    # NOT supported — undefined behavior
+mut last = items[-1]    # NOT supported — panics: Index -1 out of bounds
 ```
 Fix: `mut last = items[len(items) - 1]`
 
 ### Best Practices
 
-- When the list starts empty, always provide the type annotation: `mut data: List[int] = []`.
+- When the list starts empty, prefer to write the type annotation: `mut data: List[int] = []`.
 - Prefer `for x in items:` over index-based while loops unless you specifically need the index.
 - Use `enumerate(items)` when you need both the index and the value — it is cleaner than a manual counter.
 - For index-based access from user input or computed values, always validate: `if i >= 0 and i < len(items):`.
@@ -342,7 +343,7 @@ def count_words_typed(words: List[str]) -> Dict[str, int]:
 ```python
 mut cfg: Dict[str, str] = {}
 mut val = cfg["host"]        # panics: KeyError: key "host" is not in the dict
-mut v2 = cfg.get("host")     # undefined value if "host" was never set
+mut v2 = cfg.get("host")     # returns the zero value ("" or 0) if "host" was never set
 ```
 Fix:
 ```python
@@ -363,7 +364,7 @@ Fix: Use `str(5)` or switch to `Dict[str, int]`.
 **Modifying a Dict while iterating over `.items()`:**
 ```python
 for k, v in scores.items():
-    scores.set(k + "_copy", v)    # undefined behavior — modifying during iteration
+    scores.set(k + "_copy", v)    # avoid: modifying during iteration
 ```
 Fix: Collect modifications in a separate list and apply them after the loop.
 
@@ -384,8 +385,8 @@ Use `Set[T]` when you need to track whether elements have been seen, remove dupl
 
 ### How it works
 
-A `Set[T]` is created with `Set[T].init()` (there is no `{...}` set literal —
-`{}` is always a Dict literal). Supported element types are `str` and `int`.
+A `Set[T]` is created with `Set[T].init()`, `set()`, a set literal such as `{1, 2, 3}`, or a
+set comprehension (`{}` alone is an empty Dict). Supported element types are `str` and `int`.
 
 ```python
 # Create a set:
@@ -519,7 +520,7 @@ def main() -> void:
 
 **Tuple limits:**
 - Up to 8 elements per tuple.
-- All elements are stored as 64-bit integers internally. Pointer types work correctly. Mixed-type tuples with non-integer values may need explicit `as` casts when unpacking.
+- Element types are tracked: unpacking a mixed tuple gives each name its own type, with no casts.
 
 ### Common Mistakes
 
@@ -532,10 +533,10 @@ Fix: Use a class or `List`.
 **Forgetting to unpack before using tuple elements:**
 ```python
 mut result = min_max(items)
-print(result)       # prints the raw tuple — probably not what you want
-print(result[0])    # ERROR: tuple element access by index not supported
+print(result)       # prints the whole tuple: (1, 9)
+print(result[0])    # works with a literal index, but the name says nothing
 ```
-Fix: Unpack: `mut lo, hi = min_max(items)`
+Clearer: unpack with `mut lo, hi = min_max(items)`
 
 ### Fixed-Size Arrays `[T; N]`
 
@@ -610,16 +611,16 @@ mut upper_names: List[str] = [n.to_upper() for n in names]
 
 > A comprehension body is a single transform expression with an optional
 > trailing `if` filter: `[expr for x in seq]` or `[expr for x in seq if cond]`.
-> Conditional (`a if cond else b`) expressions inside the body and generator
-> expressions (`(... for ...)`) are not currently supported — use a regular
-> `for` loop for those cases.
+> A conditional expression in the body must be parenthesized:
+> `[(x if x > 0 else -x) for x in seq]`. Generator expressions (`(... for ...)`)
+> are not currently supported — use a list comprehension or a `for` loop.
 
 ### Common Mistakes
 
 **Missing type annotation on a comprehension result:**
 ```python
 mut squares = [x * x for x in numbers]    # OK if numbers is List[int] — type inferred
-mut evens   = []                           # ERROR: type cannot be inferred from empty literal
+mut evens   = []                           # needs a later use (or an annotation) to get a type
 ```
 
 **Complex logic inside a comprehension (hard to read):**
@@ -758,24 +759,29 @@ def main() -> void:
     # scope ends: List_i64_free(nums) injected
 ```
 
-**Compiler rule:** You must never manually call `free()` on a `List` or `Dict`. The compiler tracks ownership and inserts exactly one `free()` call. Calling `free()` manually would cause a double-free.
+**Compiler rule:** You must never manually call `free()` on a `List` or `Dict`. The compiler tracks ownership and inserts exactly one `free()` call. There is no `free()` function to call on them.
 
 ### Common Mistakes
 
 **Accessing a collection after it has left scope:**
 ```python
-mut ptr: List[int] = none
+mut saved: List[int] = []
+
 def fill() -> void:
     mut local: List[int] = [1, 2, 3]
-    ptr = local    # UNSAFE: ptr holds a reference to a local that is freed on return
-fill()
-print(ptr[0])    # use-after-free
+    saved = local          # UNSAFE today: see below
+
+def fill_ok() -> void:
+    mut local: List[int] = [1, 2, 3]
+    saved = local.clone()  # OK: the global gets its own copy
 ```
-Fix: Return the list and assign it in the calling scope.
+**Known defect:** assigning a function's local collection or string directly to a module-level
+variable does not currently keep it alive, so reading `saved` after `fill()` is a
+use-after-free. Assign a copy, or return the value and assign it in the calling scope.
 
 **Manually freeing a collection:**
 ```python
-free(items)    # ERROR or double-free — compiler already injects free at scope exit
+free(items)    # ERROR [N-3]: there is no free() for collections
 ```
 
 ### Best Practices
@@ -789,13 +795,13 @@ free(items)    # ERROR or double-free — compiler already injects free at scope
 
 ## Common Collection Errors
 
-### Empty list without type annotation
+### Module-level empty list without type annotation
 
 ```python
-mut data = []
-# ERROR: cannot infer element type from empty list literal
+data = []      # at module level:
+# ERROR [E-5]: ... its element type cannot be inferred
 ```
-Fix: `mut data: List[int] = []`
+Fix: `data: List[int] = []`
 
 ### Wrong element type in list literal
 
@@ -834,7 +840,7 @@ Indexing is bounds-checked at runtime. Fix: `if i < len(items): x = items[i]`
 
 ```python
 for x in items:
-    if x < 0: items.remove(0)    # undefined behavior — modifying during for-in iteration
+    if x < 0: items.remove(0)    # ERROR [M-4]: cannot mutate 'items' while iterating over it
 ```
 Fix: Collect indices to remove first, then remove after the loop. Or use a `while` loop with manual index management.
 

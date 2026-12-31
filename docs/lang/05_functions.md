@@ -202,9 +202,8 @@ def find_first(items: List[int], target: int) -> int:
 **Compiler rule [R-1]:** All parameters must have type annotations; a missing one is reported
 as `[R-1]` with a FIX line.
 
-**Compiler rule [F-2]** *(reserved, not yet implemented)*: Parameters may not be
-shadowed by local variables of the same name. The compiler does not currently
-detect this — the example below compiles without error today.
+**Parameters cannot be re-declared:** `mut x = ...` on a parameter name in the function body is
+an `[N-2]` error. Assign to it, or pick a different name.
 
 **Compiler rule [F-3]:** A non-void function must have a `return` on every reachable code path:
 
@@ -219,11 +218,10 @@ ERROR [F-3]: Function 'max_of' returns 'int' but is missing a return statement
 **Shadowing a parameter name:**
 ```python
 def scale(value: int, factor: int) -> int:
-    mut value = value * factor    # not currently an error ([F-2] reserved),
-                                   # but shadows the parameter and hurts readability
+    mut value = value * factor    # ERROR [N-2]: 'value' is a parameter of this function
     return value
 ```
-Prefer a different name regardless: `mut result = value * factor`
+Use a different name: `mut result = value * factor`
 
 **Non-void function with a missing return branch:**
 ```python
@@ -325,7 +323,8 @@ class Circle:
         return 3.14159 * self.radius * self.radius
 
 def main():
-    mut c = Circle.init(5.0)
+    mut c = Circle()
+    c.radius = 5.0
     print(c.area)    # called without parentheses
 ```
 
@@ -357,8 +356,8 @@ def factorial(n: int) -> int:    # @inline silently ignored — recursion cannot
 ```python
 class Foo:
     @staticmethod
-    def bar(self, x: int) -> int:   # ERROR: static method must not have self
-        return x
+    def bar(self, x: int) -> int:   # 'self' makes this an instance method:
+        return x                    # Foo.bar(1) is then an [E-4] error
 ```
 
 ### Best Practices
@@ -377,7 +376,7 @@ Use a closure when you need a short anonymous function — especially one that c
 
 ### How it works
 
-Create a closure with `def (params) -> RetType: body` and assign it to a `mut` variable:
+Create a closure with `def (params) -> RetType: body` and assign it to a variable:
 
 **Basic closure:**
 ```python
@@ -417,7 +416,8 @@ def main():
     print(add_to_base(5))     # 205 — closure sees the updated value
 ```
 
-Closures capture `mut` variables **by reference** — they see and can modify the current value of the outer variable:
+While a closure stays inside the function that created it, it captures `mut` variables **by
+reference** — it sees, and can modify, the current value of the outer variable:
 
 ```python
 mut total: int = 0
@@ -430,38 +430,28 @@ print(total)    # 15 — outer variable was modified
 ```
 
 > **Portable (GCC + Clang).** A closure compiles to a **top-level function plus a
-> heap-allocated capture environment** that holds pointers to the captured
-> variables (capture-by-reference). This works on both GCC and Clang — closures
-> no longer require GCC-only nested functions. A closure value and a plain
-> function name are interchangeable wherever a `def(...)->R` is expected.
+> reference-counted capture environment**. This works on both GCC and Clang — closures
+> do not use GCC nested functions. A closure value and a plain function name are
+> interchangeable wherever a `def(...)->R` is expected.
 >
-> Two things to know: (1) captures are **by reference**, so a closure that
-> *escapes* the function that created it (is returned or stored past that call)
-> must not outlive the captured variables — same rule as before. (2) The capture
-> environment is currently heap-allocated and not yet reclaimed, so creating many
-> closures in a hot loop leaks a small amount; binding a closure once and reusing
-> it is fine. (Env reclamation via scope-based drop is a planned follow-up.)
->
-> "Interchangeable wherever a `def(...)->R` is expected" means what it says and
-> no more: a `lambda`-typed variable that happens to hold a plain function
-> reference (not an actual closure) can flow into `def(...)->R`-typed code. It
-> does NOT mean `lambda` and `def(...)->R` are the same type or can be swapped
-> as *parameter* declarations — see [Common Mistakes](#common-mistakes) below
-> and [First-Class Functions](#first-class-functions-callables) further below
-> for that distinction.
+> A closure that *escapes* the function that created it (is returned, stored or
+> appended) may only capture variables that are never reassigned; otherwise it is
+> an `[L-5]` error, because a by-reference capture would dangle.
 
-**Stateful counter:**
+**Stateful counter** (the state lives in a list the closure holds, so no captured
+variable is reassigned):
 ```python
 def make_counter() -> lambda:
-    mut count: int = 0
+    cell = [0]
     return def () -> int:
-        count = count + 1
-        return count
+        cell[0] = cell[0] + 1
+        return cell[0]
 
-mut counter = make_counter()
-print(counter())    # 1
-print(counter())    # 2
-print(counter())    # 3
+def main():
+    mut counter = make_counter()
+    print(counter())    # 1
+    print(counter())    # 2
+    print(counter())    # 3
 ```
 
 **Passing closures as function parameters:**
@@ -490,46 +480,35 @@ mut doubled = map_list([1, 2, 3, 4], lambda x: x * 2)
 
 ### Common Mistakes
 
-**Forgetting `mut` on the closure variable:**
+**Mixing up `lambda` and `def(...) -> R`:**
 ```python
-square = def (x: int) -> int: return x * x    # ERROR: closure must be assigned to mut var
-```
-Fix: `mut square = def (x: int) -> int: return x * x`
-
-**Confusing `lambda` (closures) with `def(...) -> R` (function values):**
-```python
-def run(f: lambda) -> void:             # a CLOSURE param — accepts `lambda x: ...`
-                                         # or a `def (x) -> R:` closure literal,
-                                         # NOT a bare top-level function name.
+def run(f: lambda) -> void:             # a closure slot: called as returning `int`
     ...
 
-def run2(f: def(int) -> int) -> void:   # a FUNCTION-VALUE param — this IS valid
-    ...                                 # syntax, and accepts a top-level function
-                                         # name directly: run2(add1, ...).
+def run2(f: def(int) -> int) -> void:   # a typed function value: full signature checked
+    ...
 ```
-`lambda` is the type of **closures** (capture an environment; see
-[First-Class Functions](#first-class-functions-callables) below for the difference).
-`def(...) -> R` is the type of a **named top-level function value** (zero-cost
-function pointer, no captured environment) — it is valid as a parameter type,
-a class field type, and a local variable type, and is "the idiomatic way to
-take a callback or handler" (see the `def(...) -> R` section below). Don't mix
-the two up: passing a bare function name where `lambda` is declared, or a
-closure literal where `def(...) -> R` is declared, is the actual error.
+Both accept a closure or a top-level function name. `def(...) -> R` states the whole
+signature, so it is "the idiomatic way to take a callback or handler" (see the
+`def(...) -> R` section below). Passing something that returns a non-`int` to a bare
+`lambda` parameter is `[F-5]`.
 
-**Closing over a loop variable and expecting a snapshot:**
+**Escaping closures over a variable that changes:**
 ```python
 mut fns: List[lambda] = []
-for i in range(3):
-    fns.append(lambda: i)    # all three closures share the same 'i' by reference
-# After the loop, i = 2 — all closures return 2
+mut k = 0
+while k < 3:
+    fns.append(lambda: k)    # ERROR [L-5]: 'k' is captured by reference and reassigned
+    k += 1
 ```
-Fix: Capture a copy by passing as a parameter or use an intermediate variable.
+A `for` loop variable is different: each closure created in `for i in range(3)` keeps that
+iteration's value (0, 1, 2).
 
 ### Best Practices
 
 - Prefer `lambda x: expr` for single-expression closures; use `def (params) -> T: body` when the body needs multiple statements.
 - Use closures for short-lived logic (callbacks, filters, comparators). For complex reusable logic, define a named function.
-- Be aware that captured variables are shared by reference. Modifying the outer variable after creating a closure affects what the closure sees.
+- Be aware that a non-escaping closure shares captured variables by reference: modifying the outer variable after creating it affects what the closure sees.
 
 See `examples/20_closures.tr` and `examples/21_closure_params.tr` for full working examples.
 
@@ -629,8 +608,8 @@ def parse_digit(s: str) throws str -> int:
 ```
 
 Inside a `throws` function:
-- `return value` wraps as `Result { is_err: false, value: value }`
-- `raise(err)` wraps as `Result { is_err: true, error: err }` and returns immediately
+- `return value` wraps as `Result.Ok(value)` (read it as `r.ok`, with `r.is_err == false`)
+- `raise(err)` wraps as `Result.Err(err)` (read it as `r.err`, with `r.is_err == true`) and returns immediately
 
 **The `?` propagation operator** unwraps the success value or propagates the error to the caller:
 
@@ -649,9 +628,9 @@ def tripled(s: str) throws str -> int:
 def main() -> void:
     mut result = parse_digit("7")
     if result.is_err:
-        print(f"error: {result.error}")
+        print(f"error: {result.err}")
     else:
-        print(f"digit: {result.value}")
+        print(f"digit: {result.ok}")
 ```
 
 **Function values and closures can `throw` too.** Put `throws E` between the parameter list and
@@ -666,31 +645,32 @@ def run(op: def(int) throws str -> int, v: int) -> int:
     return r.ok
 
 mut bump = def (v: int) throws str -> int:
-    mut x = parse_digit(str_of(v))?
+    mut x = parse_digit(str(v))?
     return x + 100
 ```
 
 A `throws` function value must be given a `throws` function or closure (and vice versa): the two have
 different C return types and the compiler does not convert between them.
 
-**Compiler rule [T-4]:** The result of a `throws` call must be handled — either with `?`, with an `if result.is_err` check, or explicitly discarded. Silently ignoring it is a compile error.
+**Compiler rule [T-4]:** The result of a `throws` call must be handled — bind it, propagate it with `?`, or explicitly discard it (`_ = f()`). A bare call statement that drops the result is a compile error. Binding it is enough for the compiler; checking `is_err` before reading `.ok` is up to you.
 
 ### Common Mistakes
 
-**Using `raise` in a non-`throws` function:**
+**Expecting `raise` in a non-`throws` function to return an error value:**
 ```python
 def parse(s: str) -> int:
-    raise("bad input")    # ERROR: raise() only valid in throws functions
+    raise("bad input")    # raises an exception (catch with try/except);
+                          # under --strict this is [F-7]
 ```
-Fix: Add `throws str` to the signature.
+Fix: Add `throws str` to the signature if the caller should get a `Result`.
 
-**Not propagating `?` and reading `.value` blindly:**
+**Reading `.ok` without checking `is_err`:**
 ```python
 def process(s: str) -> int:
     mut r = parse_digit(s)
-    return r.value    # ERROR [T-4]: unhandled Result — must check is_err first
+    return r.ok       # compiles, but on failure there is no success value to read
 ```
-Fix: Either `return parse_digit(s)?` (if this is also a `throws` function) or check `r.is_err` before using `r.value`.
+Fix: Either `return parse_digit(s)?` (if this is also a `throws` function) or check `r.is_err` before using `r.ok`.
 
 **Mismatched error types in `?` chain:**
 ```python
@@ -718,7 +698,7 @@ See [Error Handling](12_error_handling.md) for the complete error handling guide
 
 ### When to use
 
-Mark a function `async` when it represents logically asynchronous work — I/O operations, network calls, tasks that will eventually be suspended and resumed. Even though the current implementation executes synchronously, using `async`/`await` now makes the code forward-compatible with the full async runtime.
+Mark a function `async` when it represents logically asynchronous work — I/O operations, network calls, tasks that are suspended and resumed while they wait.
 
 ### How it works
 
@@ -730,14 +710,14 @@ async def pipeline(n: int) -> int:
     mut data = await fetch(n)
     return len(data)
 
-async def run() -> void:
+async def main() -> void:
     mut r1 = await pipeline(1)
     mut r2 = await pipeline(42)
-    print(f"pipeline(1)={r1}")
-    print(f"pipeline(42)={r2}")
+    print(f"pipeline(1)={r1}")     # pipeline(1)=6
+    print(f"pipeline(42)={r2}")    # pipeline(42)=7
 ```
 
-**Current semantics:** `async`/`await` executes synchronously in the current compiler. `await fn()` is a direct function call — there is no scheduler, no event loop, no coroutine suspension. The syntax is intentionally forward-compatible: when a true async runtime is added, all `async`/`await` code will continue to work without changes.
+**Semantics:** `await f()` runs `f` as a coroutine (a green thread) on the calling thread's scheduler and suspends the caller until it completes. While one coroutine waits on I/O, a timer or a channel, others on the same thread can run. Consecutive `await`s run one after the other; use `await_all` or `task_group:` for parallel work. `await` outside an `async def` is `[C-4]`.
 
 **`spawn` and task groups** are available for concurrent task dispatch:
 
@@ -757,22 +737,22 @@ See [Concurrency](16_concurrency.md) for `spawn`, `task_group`, `await_timeout`,
 **Forgetting `await` on an async call:**
 ```python
 async def main() -> void:
-    mut data = fetch(1)    # ERROR: fetch returns a Future[str], not str — missing await
-    print(data)
+    mut data = fetch(1)    # compiles: a call without await is a normal, direct call
+    print(data)            # item-1
 ```
-Fix: `mut data = await fetch(1)`
+Write `await fetch(1)` when `fetch` should run as a coroutine.
 
 **Using `async def` for purely CPU-bound functions:**
 ```python
 async def square(x: int) -> int:    # unnecessary — no I/O or suspension
     return x * x
 ```
-`async` adds no overhead today, but it signals intent. Reserve it for I/O-bound or logically concurrent operations.
+An `await` costs more than a plain call. Reserve `async` for I/O-bound or logically concurrent operations.
 
 ### Best Practices
 
-- Prefix all I/O functions with `async` even when I/O is currently synchronous — this documents intent and enables future migration.
-- `await` every call to an `async` function; never discard the future.
+- Mark a function `async` when it awaits something or waits on I/O.
+- `await` calls to `async` functions from `async` code so they are scheduled as coroutines.
 - Put `spawn` calls inside `task_group:` blocks so the compiler can enforce structured concurrency.
 
 ---
@@ -934,6 +914,9 @@ A callable's type is written with `def`, mirroring how functions are declared:
 def add1(x: int) -> int:
     return x + 1
 
+def mul2(x: int) -> int:
+    return x * 2
+
 def main():
     mut h: def(int) -> int = add1   # a variable holding a function
     print(h(41))                    # 42 — call through the value
@@ -976,7 +959,7 @@ def main():
 ```
 
 > **Note:** a callable *element type* in a generic type argument —
-> `Vec[def(int) -> int].init()` — **is** supported (see
+> `Vec[def(int) -> int].init(4)` — **is** supported (see
 > [Generics §Function-Pointer Type Arguments](11_generics.md#function-pointer-type-arguments)).
 > Use it for a homogeneous list of callables with no extra per-entry data.
 > When each entry also needs metadata (a route pattern, a name, a priority),
@@ -990,7 +973,7 @@ def main():
 | Rule | Description | Error |
 |------|-------------|-------|
 | R-1 | All parameters must have type annotations | `[R-1] parameter 'a' of 'add' needs a type` |
-| F-2 *(reserved)* | Parameters may not be shadowed by local variables | not currently detected |
+| N-2 | A parameter cannot be re-declared with `mut` | `[N-2] 'value' is a parameter of this function` |
 | F-3 | Non-void function must return on all code paths | `[F-3] Missing return on code path` |
 | T-4 | Result from a `throws` call must be handled | `[T-4] Unhandled Result from throws call` |
 | E-1 | Method must exist on the receiver's type (or a base class) | `[E-1] No method 'x' found on type 'Y'` |
