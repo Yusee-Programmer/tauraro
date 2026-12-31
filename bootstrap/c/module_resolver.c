@@ -6,51 +6,51 @@ __attribute__((malloc,returns_nonnull,hot)) ModuleResolver* ModuleResolver_init(
 #line 93 "src/resolver.tr"
     ModuleResolver* r = ((ModuleResolver*)_tr_obj_alloc(sizeof(ModuleResolver)));
 #line 94 "src/resolver.tr"
-    { void* _cfn_t1898 = (void*)(_tr_dict_new(128LL)); void* _cfo_t1898 = (void*)(r->visited); r->visited = (TrMap*)_cfn_t1898; _tr_ar_coll(_cfo_t1898, ({ static const _TrDropDesc _tdd_t1897 = {_TR_DK_DICT, 0, 0}; &_tdd_t1897; })); }
+    { void* _cfn_t1899 = (void*)(_tr_dict_new(128LL)); void* _cfo_t1899 = (void*)(r->visited); r->visited = (TrMap*)_cfn_t1899; _tr_ar_coll(_cfo_t1899, ({ static const _TrDropDesc _tdd_t1898 = {_TR_DK_DICT, 0, 0}; &_tdd_t1898; })); }
 #line 95 "src/resolver.tr"
-    { void* _cfn_t1900 = (void*)((void*)List_ptr_new()); void* _cfo_t1900 = (void*)(r->all_decls); r->all_decls = (List_ptr*)_cfn_t1900; _tr_ar_coll(_cfo_t1900, ({ static const _TrDropDesc _tdd_t1899 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t1899; })); }
+    { void* _cfn_t1901 = (void*)((void*)List_ptr_new()); void* _cfo_t1901 = (void*)(r->all_decls); r->all_decls = (List_ptr*)_cfn_t1901; _tr_ar_coll(_cfo_t1901, ({ static const _TrDropDesc _tdd_t1900 = {_TR_DK_LIST_PTR, 0, 0}; &_tdd_t1900; })); }
 #line 96 "src/resolver.tr"
-    { void* _cfn_t1902 = (void*)((void*)List_TrStr_new()); void* _cfo_t1902 = (void*)(r->search_paths); r->search_paths = (List_TrStr*)_cfn_t1902; _tr_ar_coll(_cfo_t1902, ({ static const _TrDropDesc _tdd_t1901 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1901; })); }
+    { void* _cfn_t1903 = (void*)((void*)List_TrStr_new()); void* _cfo_t1903 = (void*)(r->search_paths); r->search_paths = (List_TrStr*)_cfn_t1903; _tr_ar_coll(_cfo_t1903, ({ static const _TrDropDesc _tdd_t1902 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1902; })); }
 #line 97 "src/resolver.tr"
-    { void* _cfn_t1904 = (void*)((void*)List_TrStr_new()); void* _cfo_t1904 = (void*)(r->mod_dot_paths); r->mod_dot_paths = (List_TrStr*)_cfn_t1904; _tr_ar_coll(_cfo_t1904, ({ static const _TrDropDesc _tdd_t1903 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1903; })); }
+    { void* _cfn_t1905 = (void*)((void*)List_TrStr_new()); void* _cfo_t1905 = (void*)(r->mod_dot_paths); r->mod_dot_paths = (List_TrStr*)_cfn_t1905; _tr_ar_coll(_cfo_t1905, ({ static const _TrDropDesc _tdd_t1904 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1904; })); }
 #line 98 "src/resolver.tr"
-    { void* _cfn_t1906 = (void*)((void*)List_TrStr_new()); void* _cfo_t1906 = (void*)(r->mod_file_paths); r->mod_file_paths = (List_TrStr*)_cfn_t1906; _tr_ar_coll(_cfo_t1906, ({ static const _TrDropDesc _tdd_t1905 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1905; })); }
+    { void* _cfn_t1907 = (void*)((void*)List_TrStr_new()); void* _cfo_t1907 = (void*)(r->mod_file_paths); r->mod_file_paths = (List_TrStr*)_cfn_t1907; _tr_ar_coll(_cfo_t1907, ({ static const _TrDropDesc _tdd_t1906 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1906; })); }
 #line 99 "src/resolver.tr"
-    { void* _cfn_t1908 = (void*)((void*)List_TrStr_new()); void* _cfo_t1908 = (void*)(r->all_decl_modules); r->all_decl_modules = (List_TrStr*)_cfn_t1908; _tr_ar_coll(_cfo_t1908, ({ static const _TrDropDesc _tdd_t1907 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1907; })); }
+    { void* _cfn_t1909 = (void*)((void*)List_TrStr_new()); void* _cfo_t1909 = (void*)(r->all_decl_modules); r->all_decl_modules = (List_TrStr*)_cfn_t1909; _tr_ar_coll(_cfo_t1909, ({ static const _TrDropDesc _tdd_t1908 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1908; })); }
 #line 100 "src/resolver.tr"
-    TrStr _sfo_t1909 = r->current_mod;
+    TrStr _sfo_t1910 = r->current_mod;
     r->current_mod = _tr_str_lit_len("", 0LL);
-    _tr_str_release(_sfo_t1909);
+    _tr_str_release(_sfo_t1910);
 #line 101 "src/resolver.tr"
     r->parse_errors = 0LL;
 #line 102 "src/resolver.tr"
-    { void* _cfn_t1912 = (void*)(_tr_dict_new(256LL)); void* _cfo_t1912 = (void*)(r->fn_owner); r->fn_owner = (TrMap*)_cfn_t1912; _tr_ar_coll(_cfo_t1912, ({ static const _TrDropDesc _tdd_t1910 = {_TR_DK_STRBOX, 0, 0}; static const _TrDropDesc _tdd_t1911 = {_TR_DK_DICT, &_tdd_t1910, 0}; &_tdd_t1911; })); }
+    { void* _cfn_t1913 = (void*)(_tr_dict_new(256LL)); void* _cfo_t1913 = (void*)(r->fn_owner); r->fn_owner = (TrMap*)_cfn_t1913; _tr_ar_coll(_cfo_t1913, ({ static const _TrDropDesc _tdd_t1911 = {_TR_DK_STRBOX, 0, 0}; static const _TrDropDesc _tdd_t1912 = {_TR_DK_DICT, &_tdd_t1911, 0}; &_tdd_t1912; })); }
 #line 103 "src/resolver.tr"
-    { void* _cfn_t1914 = (void*)((void*)List_TrStr_new()); void* _cfo_t1914 = (void*)(r->import_errors); r->import_errors = (List_TrStr*)_cfn_t1914; _tr_ar_coll(_cfo_t1914, ({ static const _TrDropDesc _tdd_t1913 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1913; })); }
+    { void* _cfn_t1915 = (void*)((void*)List_TrStr_new()); void* _cfo_t1915 = (void*)(r->import_errors); r->import_errors = (List_TrStr*)_cfn_t1915; _tr_ar_coll(_cfo_t1915, ({ static const _TrDropDesc _tdd_t1914 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1914; })); }
 #line 104 "src/resolver.tr"
-    { void* _cfn_t1916 = (void*)((void*)List_TrStr_new()); void* _cfo_t1916 = (void*)(r->pending_syms); r->pending_syms = (List_TrStr*)_cfn_t1916; _tr_ar_coll(_cfo_t1916, ({ static const _TrDropDesc _tdd_t1915 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1915; })); }
+    { void* _cfn_t1917 = (void*)((void*)List_TrStr_new()); void* _cfo_t1917 = (void*)(r->pending_syms); r->pending_syms = (List_TrStr*)_cfn_t1917; _tr_ar_coll(_cfo_t1917, ({ static const _TrDropDesc _tdd_t1916 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1916; })); }
 #line 105 "src/resolver.tr"
     r->last_found = true;
 #line 106 "src/resolver.tr"
-    { void* _cfn_t1918 = (void*)((void*)List_TrStr_new()); void* _cfo_t1918 = (void*)(r->allow_trusted); r->allow_trusted = (List_TrStr*)_cfn_t1918; _tr_ar_coll(_cfo_t1918, ({ static const _TrDropDesc _tdd_t1917 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1917; })); }
+    { void* _cfn_t1919 = (void*)((void*)List_TrStr_new()); void* _cfo_t1919 = (void*)(r->allow_trusted); r->allow_trusted = (List_TrStr*)_cfn_t1919; _tr_ar_coll(_cfo_t1919, ({ static const _TrDropDesc _tdd_t1918 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1918; })); }
 #line 107 "src/resolver.tr"
     r->audit_root = false;
 #line 108 "src/resolver.tr"
-    { void* _cfn_t1920 = (void*)((void*)List_bool_new()); void* _cfo_t1920 = (void*)(r->allow_used); r->allow_used = (List_bool*)_cfn_t1920; _tr_ar_coll(_cfo_t1920, ({ static const _TrDropDesc _tdd_t1919 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t1919; })); }
+    { void* _cfn_t1921 = (void*)((void*)List_bool_new()); void* _cfo_t1921 = (void*)(r->allow_used); r->allow_used = (List_bool*)_cfn_t1921; _tr_ar_coll(_cfo_t1921, ({ static const _TrDropDesc _tdd_t1920 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t1920; })); }
 #line 109 "src/resolver.tr"
-    { void* _cfn_t1922 = (void*)((void*)List_TrStr_new()); void* _cfo_t1922 = (void*)(r->trust_notes); r->trust_notes = (List_TrStr*)_cfn_t1922; _tr_ar_coll(_cfo_t1922, ({ static const _TrDropDesc _tdd_t1921 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1921; })); }
+    { void* _cfn_t1923 = (void*)((void*)List_TrStr_new()); void* _cfo_t1923 = (void*)(r->trust_notes); r->trust_notes = (List_TrStr*)_cfn_t1923; _tr_ar_coll(_cfo_t1923, ({ static const _TrDropDesc _tdd_t1922 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1922; })); }
 #line 110 "src/resolver.tr"
-    { void* _cfn_t1924 = (void*)((void*)List_TrStr_new()); void* _cfo_t1924 = (void*)(r->trust_warnings); r->trust_warnings = (List_TrStr*)_cfn_t1924; _tr_ar_coll(_cfo_t1924, ({ static const _TrDropDesc _tdd_t1923 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1923; })); }
+    { void* _cfn_t1925 = (void*)((void*)List_TrStr_new()); void* _cfo_t1925 = (void*)(r->trust_warnings); r->trust_warnings = (List_TrStr*)_cfn_t1925; _tr_ar_coll(_cfo_t1925, ({ static const _TrDropDesc _tdd_t1924 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1924; })); }
 #line 111 "src/resolver.tr"
-    { void* _cfn_t1926 = (void*)(_tr_dict_new(8LL)); void* _cfo_t1926 = (void*)(r->root_cache); r->root_cache = (TrMap*)_cfn_t1926; _tr_ar_coll(_cfo_t1926, ({ static const _TrDropDesc _tdd_t1925 = {_TR_DK_DICT, 0, 0}; &_tdd_t1925; })); }
+    { void* _cfn_t1927 = (void*)(_tr_dict_new(8LL)); void* _cfo_t1927 = (void*)(r->root_cache); r->root_cache = (TrMap*)_cfn_t1927; _tr_ar_coll(_cfo_t1927, ({ static const _TrDropDesc _tdd_t1926 = {_TR_DK_DICT, 0, 0}; &_tdd_t1926; })); }
 #line 112 "src/resolver.tr"
-    { void* _cfn_t1928 = (void*)((void*)List_TrStr_new()); void* _cfo_t1928 = (void*)(r->pub_globals); r->pub_globals = (List_TrStr*)_cfn_t1928; _tr_ar_coll(_cfo_t1928, ({ static const _TrDropDesc _tdd_t1927 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1927; })); }
+    { void* _cfn_t1929 = (void*)((void*)List_TrStr_new()); void* _cfo_t1929 = (void*)(r->pub_globals); r->pub_globals = (List_TrStr*)_cfn_t1929; _tr_ar_coll(_cfo_t1929, ({ static const _TrDropDesc _tdd_t1928 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1928; })); }
 #line 113 "src/resolver.tr"
-    { void* _cfn_t1930 = (void*)((void*)List_TrStr_new()); void* _cfo_t1930 = (void*)(r->loaded_paths); r->loaded_paths = (List_TrStr*)_cfn_t1930; _tr_ar_coll(_cfo_t1930, ({ static const _TrDropDesc _tdd_t1929 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1929; })); }
+    { void* _cfn_t1931 = (void*)((void*)List_TrStr_new()); void* _cfo_t1931 = (void*)(r->loaded_paths); r->loaded_paths = (List_TrStr*)_cfn_t1931; _tr_ar_coll(_cfo_t1931, ({ static const _TrDropDesc _tdd_t1930 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1930; })); }
 #line 114 "src/resolver.tr"
-    { void* _cfn_t1932 = (void*)((void*)List_TrStr_new()); void* _cfo_t1932 = (void*)(r->loaded_mods); r->loaded_mods = (List_TrStr*)_cfn_t1932; _tr_ar_coll(_cfo_t1932, ({ static const _TrDropDesc _tdd_t1931 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1931; })); }
+    { void* _cfn_t1933 = (void*)((void*)List_TrStr_new()); void* _cfo_t1933 = (void*)(r->loaded_mods); r->loaded_mods = (List_TrStr*)_cfn_t1933; _tr_ar_coll(_cfo_t1933, ({ static const _TrDropDesc _tdd_t1932 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t1932; })); }
 #line 115 "src/resolver.tr"
-    { void* _cfn_t1934 = (void*)((void*)List_bool_new()); void* _cfo_t1934 = (void*)(r->loaded_trusted); r->loaded_trusted = (List_bool*)_cfn_t1934; _tr_ar_coll(_cfo_t1934, ({ static const _TrDropDesc _tdd_t1933 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t1933; })); }
+    { void* _cfn_t1935 = (void*)((void*)List_bool_new()); void* _cfo_t1935 = (void*)(r->loaded_trusted); r->loaded_trusted = (List_bool*)_cfn_t1935; _tr_ar_coll(_cfo_t1935, ({ static const _TrDropDesc _tdd_t1934 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t1934; })); }
 #line 116 "src/resolver.tr"
     List_TrStr_append(r->search_paths, _tr_str_lit_len(".", 1LL));
 #line 117 "src/resolver.tr"
@@ -76,7 +76,7 @@ __attribute__((hot)) void ModuleResolver_add_search_path(ModuleResolver* self, T
 #line 126 "src/resolver.tr"
     while ((i < self->search_paths->len)) {
 #line 127 "src/resolver.tr"
-        if (({ TrStr _cmpa_t1935 = (List_TrStr_get(self->search_paths, i)); TrStr _cmpb_t1936 = (p); _Bool _cmpr_t1937 = _tr_str_eqv(_cmpa_t1935, _cmpb_t1936); _tr_str_release(_cmpa_t1935); _cmpr_t1937; })) {
+        if (({ TrStr _cmpa_t1936 = (List_TrStr_get(self->search_paths, i)); TrStr _cmpb_t1937 = (p); _Bool _cmpr_t1938 = _tr_str_eqv(_cmpa_t1936, _cmpb_t1937); _tr_str_release(_cmpa_t1936); _cmpr_t1938; })) {
 #line 127 "src/resolver.tr"
             return;
         }
@@ -178,9 +178,9 @@ __attribute__((hot)) Program* ModuleResolver_resolve_main(ModuleResolver* self, 
 #line 177 "src/resolver.tr"
         { /* unsafe block */
 #line 178 "src/resolver.tr"
-            TrStr _strtmp_t1938 = _tr_str_slicev((main_path), 0LL, dir_end);
+            TrStr _strtmp_t1939 = _tr_str_slicev((main_path), 0LL, dir_end);
             _tr_str_release(dir_str);
-            dir_str = _strtmp_t1938;
+            dir_str = _strtmp_t1939;
         }
 #line 179 "src/resolver.tr"
         List_TrStr_append(self->search_paths, dir_str);
@@ -209,9 +209,9 @@ __attribute__((hot)) Program* ModuleResolver_resolve_main(ModuleResolver* self, 
 #line 197 "src/resolver.tr"
             { /* unsafe block */
 #line 198 "src/resolver.tr"
-                TrStr _strtmp_t1939 = _tr_str_slicev((dir_str), 0LL, par_end);
+                TrStr _strtmp_t1940 = _tr_str_slicev((dir_str), 0LL, par_end);
                 _tr_str_release(parent_dir);
-                parent_dir = _strtmp_t1939;
+                parent_dir = _strtmp_t1940;
             }
 #line 199 "src/resolver.tr"
             List_TrStr_append(self->search_paths, parent_dir);
@@ -240,9 +240,9 @@ __attribute__((hot)) Program* ModuleResolver_resolve_main(ModuleResolver* self, 
 #line 209 "src/resolver.tr"
                 { /* unsafe block */
 #line 210 "src/resolver.tr"
-                    TrStr _strtmp_t1940 = _tr_str_slicev((parent_dir), 0LL, gp_end);
+                    TrStr _strtmp_t1941 = _tr_str_slicev((parent_dir), 0LL, gp_end);
                     _tr_str_release(gp_dir);
-                    gp_dir = _strtmp_t1940;
+                    gp_dir = _strtmp_t1941;
                 }
 #line 211 "src/resolver.tr"
                 List_TrStr_append(self->search_paths, gp_dir);
@@ -269,9 +269,9 @@ __attribute__((hot)) Program* ModuleResolver_resolve_main(ModuleResolver* self, 
                     _tr_str_release(vpkg_src);
                 }
 #line 227 "src/resolver.tr"
-                TrStr _strtmp_t1941 = _tr_str_wrap(_tr_readdir(vh));
+                TrStr _strtmp_t1942 = _tr_str_wrap(_tr_readdir(vh));
                 _tr_str_release(vname);
-                vname = _strtmp_t1941;
+                vname = _strtmp_t1942;
             }
 #line 228 "src/resolver.tr"
             _tr_closedir(vh);
@@ -309,9 +309,9 @@ __attribute__((hot)) long long ModuleResolver__import_line(ModuleResolver* self,
 #line 243 "src/resolver.tr"
     while ((i <= n)) {
 #line 244 "src/resolver.tr"
-        if (((i == n) || ({ TrStr _cmpa_t1942 = (_tr_str_slicev((source), i, (i + 1LL))); TrStr _cmpb_t1943 = (_tr_str_lit_len("\n", 1LL)); _Bool _cmpr_t1944 = _tr_str_eqv(_cmpa_t1942, _cmpb_t1943); _tr_str_release(_cmpa_t1942); _cmpr_t1944; }))) {
+        if (((i == n) || ({ TrStr _cmpa_t1943 = (_tr_str_slicev((source), i, (i + 1LL))); TrStr _cmpb_t1944 = (_tr_str_lit_len("\n", 1LL)); _Bool _cmpr_t1945 = _tr_str_eqv(_cmpa_t1943, _cmpb_t1944); _tr_str_release(_cmpa_t1943); _cmpr_t1945; }))) {
 #line 245 "src/resolver.tr"
-            TrStr l = ({ TrStr _rt_t1945 = (_tr_str_slicev((source), start, i)); __auto_type _wr = (_tr_str_stripv((_rt_t1945))); _tr_str_release(_rt_t1945); _wr; });
+            TrStr l = ({ TrStr _rt_t1946 = (_tr_str_slicev((source), start, i)); __auto_type _wr = (_tr_str_stripv((_rt_t1946))); _tr_str_release(_rt_t1946); _wr; });
 #line 246 "src/resolver.tr"
             if (((_tr_str_starts_withv((l), (_tr_str_lit_len("import ", 7LL))) || _tr_str_starts_withv((l), (_tr_str_lit_len("from ", 5LL)))) && (_tr_str_index_ofv((l), (mod_path)) >= 0LL))) {
 #line 246 "src/resolver.tr"
@@ -338,58 +338,58 @@ __attribute__((hot)) bool ModuleResolver__program_declares(ModuleResolver* self,
 #line 255 "src/resolver.tr"
     while ((k < self->all_decls->len)) {
 #line 256 "src/resolver.tr"
-        __auto_type _t1946 = _TR_PTR_DEREF(((Decl*)List_ptr_get(self->all_decls, k)));
-        if (_t1946.tag == Decl_DFunction) {
-            __auto_type f = _t1946.data.DFunction.func;
+        __auto_type _t1947 = _TR_PTR_DEREF(((Decl*)List_ptr_get(self->all_decls, k)));
+        if (_t1947.tag == Decl_DFunction) {
+            __auto_type f = _t1947.data.DFunction.func;
 #line 258 "src/resolver.tr"
             if (_tr_str_eqv((f->name), (name))) {
 #line 258 "src/resolver.tr"
                 return true;
             }
-        } else if (_t1946.tag == Decl_DClass) {
-            __auto_type c = _t1946.data.DClass.cls;
+        } else if (_t1947.tag == Decl_DClass) {
+            __auto_type c = _t1947.data.DClass.cls;
 #line 260 "src/resolver.tr"
             if (_tr_str_eqv((c->name), (name))) {
 #line 260 "src/resolver.tr"
                 return true;
             }
-        } else if (_t1946.tag == Decl_DActor) {
-            __auto_type c = _t1946.data.DActor.cls;
+        } else if (_t1947.tag == Decl_DActor) {
+            __auto_type c = _t1947.data.DActor.cls;
 #line 262 "src/resolver.tr"
             if (_tr_str_eqv((c->name), (name))) {
 #line 262 "src/resolver.tr"
                 return true;
             }
-        } else if (_t1946.tag == Decl_DEnum) {
-            __auto_type e = _t1946.data.DEnum.enm;
+        } else if (_t1947.tag == Decl_DEnum) {
+            __auto_type e = _t1947.data.DEnum.enm;
 #line 264 "src/resolver.tr"
             if (_tr_str_eqv((e->name), (name))) {
 #line 264 "src/resolver.tr"
                 return true;
             }
-        } else if (_t1946.tag == Decl_DInterface) {
-            __auto_type i = _t1946.data.DInterface.iface;
+        } else if (_t1947.tag == Decl_DInterface) {
+            __auto_type i = _t1947.data.DInterface.iface;
 #line 266 "src/resolver.tr"
             if (_tr_str_eqv((i->name), (name))) {
 #line 266 "src/resolver.tr"
                 return true;
             }
-        } else if (_t1946.tag == Decl_DTypeAlias) {
-            __auto_type an = _t1946.data.DTypeAlias.name;
+        } else if (_t1947.tag == Decl_DTypeAlias) {
+            __auto_type an = _t1947.data.DTypeAlias.name;
 #line 268 "src/resolver.tr"
             if (_tr_str_eqv((an), (name))) {
 #line 268 "src/resolver.tr"
                 return true;
             }
-        } else if (_t1946.tag == Decl_DDecoratorDef) {
-            __auto_type f = _t1946.data.DDecoratorDef.func;
+        } else if (_t1947.tag == Decl_DDecoratorDef) {
+            __auto_type f = _t1947.data.DDecoratorDef.func;
 #line 270 "src/resolver.tr"
             if (_tr_str_eqv((f->name), (name))) {
 #line 270 "src/resolver.tr"
                 return true;
             }
-        } else if (_t1946.tag == Decl_DExtern) {
-            __auto_type fns = _t1946.data.DExtern.functions;
+        } else if (_t1947.tag == Decl_DExtern) {
+            __auto_type fns = _t1947.data.DExtern.functions;
 #line 272 "src/resolver.tr"
             long long ei = 0LL;
 #line 273 "src/resolver.tr"
@@ -402,23 +402,23 @@ __attribute__((hot)) bool ModuleResolver__program_declares(ModuleResolver* self,
 #line 275 "src/resolver.tr"
                 ei = (ei + 1LL);
             }
-        } else if (_t1946.tag == Decl_DTopLevelStmt) {
-            __auto_type gs = _t1946.data.DTopLevelStmt.stmt;
+        } else if (_t1947.tag == Decl_DTopLevelStmt) {
+            __auto_type gs = _t1947.data.DTopLevelStmt.stmt;
 #line 277 "src/resolver.tr"
-            __auto_type _t1947 = _TR_PTR_DEREF(gs);
-            if (_t1947.tag == Stmt_SLet) {
-                __auto_type gn = _t1947.data.SLet.name;
+            __auto_type _t1948 = _TR_PTR_DEREF(gs);
+            if (_t1948.tag == Stmt_SLet) {
+                __auto_type gn = _t1948.data.SLet.name;
 #line 279 "src/resolver.tr"
                 if (_tr_str_eqv((gn), (name))) {
 #line 279 "src/resolver.tr"
                     return true;
                 }
             } else if (1) {
-                __auto_type _ = _t1947;
+                __auto_type _ = _t1948;
                 /* pass */
             }
         } else if (1) {
-            __auto_type _ = _t1946;
+            __auto_type _ = _t1947;
             /* pass */
         }
 #line 282 "src/resolver.tr"
@@ -451,11 +451,11 @@ __attribute__((hot)) long long ModuleResolver__import_visibility(ModuleResolver*
 #line 296 "src/resolver.tr"
     while ((mi < self->mod_dot_paths->len)) {
 #line 297 "src/resolver.tr"
-        if ((({ TrStr _cmpa_t1948 = (List_TrStr_get(self->mod_dot_paths, mi)); TrStr _cmpb_t1949 = (mod); _Bool _cmpr_t1950 = _tr_str_eqv(_cmpa_t1948, _cmpb_t1949); _tr_str_release(_cmpa_t1948); _cmpr_t1950; }) && (mi < self->mod_file_paths->len))) {
+        if ((({ TrStr _cmpa_t1949 = (List_TrStr_get(self->mod_dot_paths, mi)); TrStr _cmpb_t1950 = (mod); _Bool _cmpr_t1951 = _tr_str_eqv(_cmpa_t1949, _cmpb_t1950); _tr_str_release(_cmpa_t1949); _cmpr_t1951; }) && (mi < self->mod_file_paths->len))) {
 #line 297 "src/resolver.tr"
-            TrStr _strtmp_t1951 = List_TrStr_get(self->mod_file_paths, mi);
+            TrStr _strtmp_t1952 = List_TrStr_get(self->mod_file_paths, mi);
             _tr_str_release(mfile);
-            mfile = _strtmp_t1951;
+            mfile = _strtmp_t1952;
         }
 #line 298 "src/resolver.tr"
         mi = (mi + 1LL);
@@ -467,13 +467,13 @@ __attribute__((hot)) long long ModuleResolver__import_visibility(ModuleResolver*
 #line 301 "src/resolver.tr"
     while (((k < self->all_decls->len) && (k < self->all_decl_modules->len))) {
 #line 302 "src/resolver.tr"
-        if (({ TrStr _cmpa_t1952 = (List_TrStr_get(self->all_decl_modules, k)); TrStr _cmpb_t1953 = (mod); _Bool _cmpr_t1954 = _tr_str_eqv(_cmpa_t1952, _cmpb_t1953); _tr_str_release(_cmpa_t1952); _cmpr_t1954; })) {
+        if (({ TrStr _cmpa_t1953 = (List_TrStr_get(self->all_decl_modules, k)); TrStr _cmpb_t1954 = (mod); _Bool _cmpr_t1955 = _tr_str_eqv(_cmpa_t1953, _cmpb_t1954); _tr_str_release(_cmpa_t1953); _cmpr_t1955; })) {
 #line 303 "src/resolver.tr"
             long long hit = (0LL - 1LL);
 #line 304 "src/resolver.tr"
-            __auto_type _t1955 = _TR_PTR_DEREF(((Decl*)List_ptr_get(self->all_decls, k)));
-            if (_t1955.tag == Decl_DFunction) {
-                __auto_type f = _t1955.data.DFunction.func;
+            __auto_type _t1956 = _TR_PTR_DEREF(((Decl*)List_ptr_get(self->all_decls, k)));
+            if (_t1956.tag == Decl_DFunction) {
+                __auto_type f = _t1956.data.DFunction.func;
 #line 306 "src/resolver.tr"
                 if (_tr_str_eqv((f->name), (name))) {
 #line 307 "src/resolver.tr"
@@ -484,8 +484,8 @@ __attribute__((hot)) long long ModuleResolver__import_visibility(ModuleResolver*
                         hit = 1LL;
                     }
                 }
-            } else if (_t1955.tag == Decl_DClass) {
-                __auto_type c = _t1955.data.DClass.cls;
+            } else if (_t1956.tag == Decl_DClass) {
+                __auto_type c = _t1956.data.DClass.cls;
 #line 310 "src/resolver.tr"
                 if (_tr_str_eqv((c->name), (name))) {
 #line 311 "src/resolver.tr"
@@ -496,8 +496,8 @@ __attribute__((hot)) long long ModuleResolver__import_visibility(ModuleResolver*
                         hit = 1LL;
                     }
                 }
-            } else if (_t1955.tag == Decl_DActor) {
-                __auto_type c2 = _t1955.data.DActor.cls;
+            } else if (_t1956.tag == Decl_DActor) {
+                __auto_type c2 = _t1956.data.DActor.cls;
 #line 314 "src/resolver.tr"
                 if (_tr_str_eqv((c2->name), (name))) {
 #line 315 "src/resolver.tr"
@@ -508,8 +508,8 @@ __attribute__((hot)) long long ModuleResolver__import_visibility(ModuleResolver*
                         hit = 1LL;
                     }
                 }
-            } else if (_t1955.tag == Decl_DEnum) {
-                __auto_type e = _t1955.data.DEnum.enm;
+            } else if (_t1956.tag == Decl_DEnum) {
+                __auto_type e = _t1956.data.DEnum.enm;
 #line 318 "src/resolver.tr"
                 if (_tr_str_eqv((e->name), (name))) {
 #line 319 "src/resolver.tr"
@@ -520,8 +520,8 @@ __attribute__((hot)) long long ModuleResolver__import_visibility(ModuleResolver*
                         hit = 1LL;
                     }
                 }
-            } else if (_t1955.tag == Decl_DInterface) {
-                __auto_type it = _t1955.data.DInterface.iface;
+            } else if (_t1956.tag == Decl_DInterface) {
+                __auto_type it = _t1956.data.DInterface.iface;
 #line 322 "src/resolver.tr"
                 if (_tr_str_eqv((it->name), (name))) {
 #line 323 "src/resolver.tr"
@@ -532,8 +532,8 @@ __attribute__((hot)) long long ModuleResolver__import_visibility(ModuleResolver*
                         hit = 1LL;
                     }
                 }
-            } else if (_t1955.tag == Decl_DDecoratorDef) {
-                __auto_type df = _t1955.data.DDecoratorDef.func;
+            } else if (_t1956.tag == Decl_DDecoratorDef) {
+                __auto_type df = _t1956.data.DDecoratorDef.func;
 #line 326 "src/resolver.tr"
                 if (_tr_str_eqv((df->name), (name))) {
 #line 327 "src/resolver.tr"
@@ -544,15 +544,15 @@ __attribute__((hot)) long long ModuleResolver__import_visibility(ModuleResolver*
                         hit = 1LL;
                     }
                 }
-            } else if (_t1955.tag == Decl_DTypeAlias) {
-                __auto_type an = _t1955.data.DTypeAlias.name;
+            } else if (_t1956.tag == Decl_DTypeAlias) {
+                __auto_type an = _t1956.data.DTypeAlias.name;
 #line 330 "src/resolver.tr"
                 if (_tr_str_eqv((an), (name))) {
 #line 330 "src/resolver.tr"
                     hit = 1LL;
                 }
-            } else if (_t1955.tag == Decl_DExtern) {
-                __auto_type efs = _t1955.data.DExtern.functions;
+            } else if (_t1956.tag == Decl_DExtern) {
+                __auto_type efs = _t1956.data.DExtern.functions;
 #line 332 "src/resolver.tr"
                 long long ei = 0LL;
 #line 333 "src/resolver.tr"
@@ -565,28 +565,28 @@ __attribute__((hot)) long long ModuleResolver__import_visibility(ModuleResolver*
 #line 335 "src/resolver.tr"
                     ei = (ei + 1LL);
                 }
-            } else if (_t1955.tag == Decl_DTopLevelStmt) {
-                __auto_type gs = _t1955.data.DTopLevelStmt.stmt;
+            } else if (_t1956.tag == Decl_DTopLevelStmt) {
+                __auto_type gs = _t1956.data.DTopLevelStmt.stmt;
 #line 337 "src/resolver.tr"
-                __auto_type _t1956 = _TR_PTR_DEREF(gs);
-                if (_t1956.tag == Stmt_SLet) {
-                    __auto_type gn = _t1956.data.SLet.name;
+                __auto_type _t1957 = _TR_PTR_DEREF(gs);
+                if (_t1957.tag == Stmt_SLet) {
+                    __auto_type gn = _t1957.data.SLet.name;
 #line 339 "src/resolver.tr"
                     if (_tr_str_eqv((gn), (name))) {
 #line 340 "src/resolver.tr"
                         hit = 0LL;
 #line 341 "src/resolver.tr"
-                        if ((_tr_str_eqv((mfile), (_tr_str_lit_len("", 0LL))) || ({ __auto_type _ord_t1958 = (self->pub_globals); TrStr _at_t1957 = (({ TrStr _tr_cl = (_tr_strx_concatv((mfile), (_tr_str_lit_len("|", 1LL)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (gn)); _tr_str_release(_tr_cl); _tr_cres; })); __auto_type _wr = (ModuleResolver__has_str(self, _ord_t1958, _at_t1957)); _tr_str_release(_at_t1957); _wr; }))) {
+                        if ((_tr_str_eqv((mfile), (_tr_str_lit_len("", 0LL))) || ({ __auto_type _ord_t1959 = (self->pub_globals); TrStr _at_t1958 = (({ TrStr _tr_cl = (_tr_strx_concatv((mfile), (_tr_str_lit_len("|", 1LL)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (gn)); _tr_str_release(_tr_cl); _tr_cres; })); __auto_type _wr = (ModuleResolver__has_str(self, _ord_t1959, _at_t1958)); _tr_str_release(_at_t1958); _wr; }))) {
 #line 341 "src/resolver.tr"
                             hit = 1LL;
                         }
                     }
                 } else if (1) {
-                    __auto_type _ = _t1956;
+                    __auto_type _ = _t1957;
                     /* pass */
                 }
             } else if (1) {
-                __auto_type _ = _t1955;
+                __auto_type _ = _t1956;
                 /* pass */
             }
 #line 344 "src/resolver.tr"
@@ -616,7 +616,7 @@ __attribute__((hot)) bool ModuleResolver__has_str(ModuleResolver* self, List_TrS
 #line 351 "src/resolver.tr"
     while ((i < v->len)) {
 #line 352 "src/resolver.tr"
-        if (({ TrStr _cmpa_t1959 = (List_TrStr_get(v, i)); TrStr _cmpb_t1960 = (s); _Bool _cmpr_t1961 = _tr_str_eqv(_cmpa_t1959, _cmpb_t1960); _tr_str_release(_cmpa_t1959); _cmpr_t1961; })) {
+        if (({ TrStr _cmpa_t1960 = (List_TrStr_get(v, i)); TrStr _cmpb_t1961 = (s); _Bool _cmpr_t1962 = _tr_str_eqv(_cmpa_t1960, _cmpb_t1961); _tr_str_release(_cmpa_t1960); _cmpr_t1962; })) {
 #line 352 "src/resolver.tr"
             return true;
         }
@@ -633,20 +633,20 @@ __attribute__((hot)) void ModuleResolver_check_imported_symbols(ModuleResolver* 
 #line 360 "src/resolver.tr"
     while ((k < self->pending_syms->len)) {
 #line 361 "src/resolver.tr"
-        List_TrStr* parts = ({ TrStr _rt_t1962 = (List_TrStr_get(self->pending_syms, k)); __auto_type _wr = (_tr_str_splitv((_rt_t1962), (_tr_str_lit_len("|", 1LL)))); _tr_str_release(_rt_t1962); _wr; });
+        List_TrStr* parts = ({ TrStr _rt_t1963 = (List_TrStr_get(self->pending_syms, k)); __auto_type _wr = (_tr_str_splitv((_rt_t1963), (_tr_str_lit_len("|", 1LL)))); _tr_str_release(_rt_t1963); _wr; });
 #line 362 "src/resolver.tr"
         if ((parts->len == 4LL)) {
 #line 363 "src/resolver.tr"
             TrStr nm = List_TrStr_get(parts, 3LL);
 #line 364 "src/resolver.tr"
-            if ((((!_tr_str_eqv((nm), (_tr_str_lit_len("*", 1LL)))) && (!_tr_str_eqv((nm), (_tr_str_lit_len("", 0LL))))) && ({ TrStr _at_t1964 = (List_TrStr_get(parts, 2LL)); __auto_type _wr = ((ModuleResolver__import_visibility(self, _at_t1964, nm) == 0LL)); _tr_str_release(_at_t1964); _wr; }))) {
+            if ((((!_tr_str_eqv((nm), (_tr_str_lit_len("*", 1LL)))) && (!_tr_str_eqv((nm), (_tr_str_lit_len("", 0LL))))) && ({ TrStr _at_t1965 = (List_TrStr_get(parts, 2LL)); __auto_type _wr = ((ModuleResolver__import_visibility(self, _at_t1965, nm) == 0LL)); _tr_str_release(_at_t1965); _wr; }))) {
 #line 365 "src/resolver.tr"
-                ({ __auto_type _ord_t1965 = (({ TrStr _tr_cl = (List_TrStr_get(parts, 0LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(":", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); __auto_type _ord_t1966 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t1965); TrStr _tr_cr = (List_TrStr_get(parts, 1LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(": [V-1] '", 9LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (nm)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' is private to module '", 24LL))); _tr_str_release(_tr_cl); _tr_cres; })); __auto_type _ord_t1967 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t1966); TrStr _tr_cr = (List_TrStr_get(parts, 2LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("': it is declared without `pub`, so it cannot be imported.\n      FIX: add `pub` to its declaration if it is part of '", 117LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _ord_t1968 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t1967); TrStr _tr_cr = (List_TrStr_get(parts, 2LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("''s API, or use one of the module's public names instead.", 57LL))); _tr_str_release(_tr_cl); _tr_cres; })); List_TrStr_append(self->import_errors, _ord_t1968); _tr_str_release(_ord_t1968); });
+                ({ __auto_type _ord_t1966 = (({ TrStr _tr_cl = (List_TrStr_get(parts, 0LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(":", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); __auto_type _ord_t1967 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t1966); TrStr _tr_cr = (List_TrStr_get(parts, 1LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(": [V-1] '", 9LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (nm)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' is private to module '", 24LL))); _tr_str_release(_tr_cl); _tr_cres; })); __auto_type _ord_t1968 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t1967); TrStr _tr_cr = (List_TrStr_get(parts, 2LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("': it is declared without `pub`, so it cannot be imported.\n      FIX: add `pub` to its declaration if it is part of '", 117LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _ord_t1969 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t1968); TrStr _tr_cr = (List_TrStr_get(parts, 2LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("''s API, or use one of the module's public names instead.", 57LL))); _tr_str_release(_tr_cl); _tr_cres; })); List_TrStr_append(self->import_errors, _ord_t1969); _tr_str_release(_ord_t1969); });
             }
 #line 366 "src/resolver.tr"
             if (((((!_tr_str_eqv((nm), (_tr_str_lit_len("*", 1LL)))) && (!_tr_str_eqv((nm), (_tr_str_lit_len("", 0LL))))) && (!ModuleResolver__import_builtin_word(self, nm))) && (!ModuleResolver__program_declares(self, nm)))) {
 #line 367 "src/resolver.tr"
-                TrStr sub = ({ TrStr _rt_t1969 = (List_TrStr_get(parts, 2LL)); __auto_type _wr = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_str_replacev((_rt_t1969), (_tr_str_lit_len(".", 1LL)), (_tr_str_lit_len("/", 1LL)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("/", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (nm)); _tr_str_release(_tr_cl); _tr_cres; })); _tr_str_release(_rt_t1969); _wr; });
+                TrStr sub = ({ TrStr _rt_t1970 = (List_TrStr_get(parts, 2LL)); __auto_type _wr = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_str_replacev((_rt_t1970), (_tr_str_lit_len(".", 1LL)), (_tr_str_lit_len("/", 1LL)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("/", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (nm)); _tr_str_release(_tr_cl); _tr_cres; })); _tr_str_release(_rt_t1970); _wr; });
 #line 368 "src/resolver.tr"
                 bool found_sub = false;
 #line 369 "src/resolver.tr"
@@ -654,7 +654,7 @@ __attribute__((hot)) void ModuleResolver_check_imported_symbols(ModuleResolver* 
 #line 370 "src/resolver.tr"
                 while ((si < self->search_paths->len)) {
 #line 371 "src/resolver.tr"
-                    if ((({ TrStr _at_t1970 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (List_TrStr_get(self->search_paths, si)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("/", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (sub)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(".tr", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); __auto_type _wr = (file_exists(_at_t1970)); _tr_str_release(_at_t1970); _wr; }) || ({ TrStr _at_t1971 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (List_TrStr_get(self->search_paths, si)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("/", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (sub)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("/mod.tr", 7LL))); _tr_str_release(_tr_cl); _tr_cres; })); __auto_type _wr = (file_exists(_at_t1971)); _tr_str_release(_at_t1971); _wr; }))) {
+                    if ((({ TrStr _at_t1971 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (List_TrStr_get(self->search_paths, si)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("/", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (sub)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(".tr", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); __auto_type _wr = (file_exists(_at_t1971)); _tr_str_release(_at_t1971); _wr; }) || ({ TrStr _at_t1972 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (List_TrStr_get(self->search_paths, si)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("/", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (sub)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("/mod.tr", 7LL))); _tr_str_release(_tr_cl); _tr_cres; })); __auto_type _wr = (file_exists(_at_t1972)); _tr_str_release(_at_t1972); _wr; }))) {
 #line 371 "src/resolver.tr"
                         found_sub = true;
                     }
@@ -664,7 +664,7 @@ __attribute__((hot)) void ModuleResolver_check_imported_symbols(ModuleResolver* 
 #line 373 "src/resolver.tr"
                 if ((!found_sub)) {
 #line 374 "src/resolver.tr"
-                    ({ __auto_type _ord_t1972 = (({ TrStr _tr_cl = (List_TrStr_get(parts, 0LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(":", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); __auto_type _ord_t1973 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t1972); TrStr _tr_cr = (List_TrStr_get(parts, 1LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(": [N-7] Module '", 16LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _ord_t1974 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t1973); TrStr _tr_cr = (List_TrStr_get(parts, 2LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' has no symbol '", 17LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (nm)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("'.\n      FIX: check the spelling of '", 37LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (nm)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("', or the module it is imported from.", 37LL))); _tr_str_release(_tr_cl); _tr_cres; })); List_TrStr_append(self->import_errors, _ord_t1974); _tr_str_release(_ord_t1974); });
+                    ({ __auto_type _ord_t1973 = (({ TrStr _tr_cl = (List_TrStr_get(parts, 0LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(":", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); __auto_type _ord_t1974 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t1973); TrStr _tr_cr = (List_TrStr_get(parts, 1LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(": [N-7] Module '", 16LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _ord_t1975 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t1974); TrStr _tr_cr = (List_TrStr_get(parts, 2LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' has no symbol '", 17LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (nm)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("'.\n      FIX: check the spelling of '", 37LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (nm)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("', or the module it is imported from.", 37LL))); _tr_str_release(_tr_cl); _tr_cres; })); List_TrStr_append(self->import_errors, _ord_t1975); _tr_str_release(_ord_t1975); });
                 }
                 _tr_str_release(sub);
             }
@@ -717,9 +717,9 @@ __attribute__((hot)) void ModuleResolver_resolve_file(ModuleResolver* self, TrSt
 #line 397 "src/resolver.tr"
         if ((!has_tr)) {
 #line 398 "src/resolver.tr"
-            TrStr _strtmp_t1976 = ({ TrStr _at_t1975 = (_tr_strx_concatv((path), (_tr_str_lit_len(".tr", 3LL)))); __auto_type _wr = (read_file(_at_t1975)); _tr_str_release(_at_t1975); _wr; });
+            TrStr _strtmp_t1977 = ({ TrStr _at_t1976 = (_tr_strx_concatv((path), (_tr_str_lit_len(".tr", 3LL)))); __auto_type _wr = (read_file(_at_t1976)); _tr_str_release(_at_t1976); _wr; });
             _tr_str_release(source);
-            source = _strtmp_t1976;
+            source = _strtmp_t1977;
         }
 #line 399 "src/resolver.tr"
         if (_tr_str_eqv((source), (_tr_str_lit_len("", 0LL)))) {
@@ -775,11 +775,11 @@ __attribute__((hot)) void ModuleResolver_resolve_file(ModuleResolver* self, TrSt
 #line 426 "src/resolver.tr"
     List_TrStr_append(self->loaded_paths, path);
 #line 427 "src/resolver.tr"
-    ({ TrStr _apt_t1977 = _tr_str_retain(self->current_mod); List_TrStr_append(self->loaded_mods, _apt_t1977); _tr_str_release(_apt_t1977); });
+    ({ TrStr _apt_t1978 = _tr_str_retain(self->current_mod); List_TrStr_append(self->loaded_mods, _apt_t1978); _tr_str_release(_apt_t1978); });
 #line 428 "src/resolver.tr"
     List_bool_append(self->loaded_trusted, file_trusted);
 #line 430 "src/resolver.tr"
-    ({ TrStr _aet_t1978 = (_tr_strx_concatv((_tr_str_lit_len("parsing ", 8LL)), (path))); _tr_set_ice_ctx(_aet_t1978.data); _tr_str_release(_aet_t1978); });
+    ({ TrStr _aet_t1979 = (_tr_strx_concatv((_tr_str_lit_len("parsing ", 8LL)), (path))); _tr_set_ice_ctx(_aet_t1979.data); _tr_str_release(_aet_t1979); });
 #line 431 "src/resolver.tr"
     Lexer* lexer = Lexer_init(source);
 #line 432 "src/resolver.tr"
@@ -789,15 +789,15 @@ __attribute__((hot)) void ModuleResolver_resolve_file(ModuleResolver* self, TrSt
 #line 434 "src/resolver.tr"
     Parser* parser = Parser_init(tokens, lexer->token_lines);
 #line 435 "src/resolver.tr"
-    TrStr _sfo_t1979 = parser->current_file;
+    TrStr _sfo_t1980 = parser->current_file;
     parser->current_file = _tr_str_retain(path);
-    _tr_str_release(_sfo_t1979);
+    _tr_str_release(_sfo_t1980);
 #line 436 "src/resolver.tr"
-    { void* _cfn_t1981 = (void*)(((List_i64*)_tr_coll_retain(lexer->token_cols))); void* _cfo_t1981 = (void*)(parser->cols); parser->cols = (List_i64*)_cfn_t1981; _tr_ar_coll(_cfo_t1981, ({ static const _TrDropDesc _tdd_t1980 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t1980; })); }
+    { void* _cfn_t1982 = (void*)(((List_i64*)_tr_coll_retain(lexer->token_cols))); void* _cfo_t1982 = (void*)(parser->cols); parser->cols = (List_i64*)_cfn_t1982; _tr_ar_coll(_cfo_t1982, ({ static const _TrDropDesc _tdd_t1981 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t1981; })); }
 #line 437 "src/resolver.tr"
-    TrStr _sfo_t1982 = parser->src_text;
+    TrStr _sfo_t1983 = parser->src_text;
     parser->src_text = _tr_str_retain(source);
-    _tr_str_release(_sfo_t1982);
+    _tr_str_release(_sfo_t1983);
 #line 438 "src/resolver.tr"
     Program* prog = Parser_parse_program(parser);
 #line 439 "src/resolver.tr"
@@ -807,7 +807,7 @@ __attribute__((hot)) void ModuleResolver_resolve_file(ModuleResolver* self, TrSt
 #line 441 "src/resolver.tr"
     while ((pgi < parser->pub_globals->len)) {
 #line 442 "src/resolver.tr"
-        ({ TrStr _ord_t1983 = (({ TrStr _tr_cl = (_tr_strx_concatv((path), (_tr_str_lit_len("|", 1LL)))); TrStr _tr_cr = (List_TrStr_get(parser->pub_globals, pgi)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); List_TrStr_append(self->pub_globals, _ord_t1983); _tr_str_release(_ord_t1983); });
+        ({ TrStr _ord_t1984 = (({ TrStr _tr_cl = (_tr_strx_concatv((path), (_tr_str_lit_len("|", 1LL)))); TrStr _tr_cr = (List_TrStr_get(parser->pub_globals, pgi)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); List_TrStr_append(self->pub_globals, _ord_t1984); _tr_str_release(_ord_t1984); });
 #line 443 "src/resolver.tr"
         pgi = (pgi + 1LL);
     }
@@ -818,39 +818,39 @@ __attribute__((hot)) void ModuleResolver_resolve_file(ModuleResolver* self, TrSt
 #line 448 "src/resolver.tr"
         Decl* decl_ptr = Program_get(prog, i);
 #line 449 "src/resolver.tr"
-        __auto_type _t1984 = _TR_PTR_DEREF(decl_ptr);
-        if (_t1984.tag == Decl_DImport) {
-            __auto_type mod_path = _t1984.data.DImport.path;
-__auto_type alias = _t1984.data.DImport.alias;
+        __auto_type _t1985 = _TR_PTR_DEREF(decl_ptr);
+        if (_t1985.tag == Decl_DImport) {
+            __auto_type mod_path = _t1985.data.DImport.path;
+__auto_type alias = _t1985.data.DImport.alias;
 #line 451 "src/resolver.tr"
             ModuleResolver_resolve_module_path(self, mod_path);
 #line 452 "src/resolver.tr"
             if ((!self->last_found)) {
 #line 453 "src/resolver.tr"
-                ({ TrStr _ord_t1985 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((path), (_tr_str_lit_len(":", 1LL)))); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(ModuleResolver__import_line(self, source, mod_path))))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(": [N-7] Module '", 16LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (mod_path)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' was not found.\n      FIX: check the module path (dots for directories), or add its directory to TAURARO_PATH.", 111LL))); _tr_str_release(_tr_cl); _tr_cres; })); List_TrStr_append(self->import_errors, _ord_t1985); _tr_str_release(_ord_t1985); });
+                ({ TrStr _ord_t1986 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((path), (_tr_str_lit_len(":", 1LL)))); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(ModuleResolver__import_line(self, source, mod_path))))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(": [N-7] Module '", 16LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (mod_path)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' was not found.\n      FIX: check the module path (dots for directories), or add its directory to TAURARO_PATH.", 111LL))); _tr_str_release(_tr_cl); _tr_cres; })); List_TrStr_append(self->import_errors, _ord_t1986); _tr_str_release(_ord_t1986); });
             }
-        } else if (_t1984.tag == Decl_DFromImport) {
-            __auto_type mod_path = _t1984.data.DFromImport.path;
-__auto_type items = _t1984.data.DFromImport.items;
+        } else if (_t1985.tag == Decl_DFromImport) {
+            __auto_type mod_path = _t1985.data.DFromImport.path;
+__auto_type items = _t1985.data.DFromImport.items;
 #line 455 "src/resolver.tr"
             ModuleResolver_resolve_module_path(self, mod_path);
 #line 456 "src/resolver.tr"
             if ((!self->last_found)) {
 #line 457 "src/resolver.tr"
-                ({ TrStr _ord_t1986 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((path), (_tr_str_lit_len(":", 1LL)))); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(ModuleResolver__import_line(self, source, mod_path))))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(": [N-7] Module '", 16LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (mod_path)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' was not found.\n      FIX: check the module path (dots for directories), or add its directory to TAURARO_PATH.", 111LL))); _tr_str_release(_tr_cl); _tr_cres; })); List_TrStr_append(self->import_errors, _ord_t1986); _tr_str_release(_ord_t1986); });
+                ({ TrStr _ord_t1987 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((path), (_tr_str_lit_len(":", 1LL)))); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(ModuleResolver__import_line(self, source, mod_path))))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(": [N-7] Module '", 16LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (mod_path)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' was not found.\n      FIX: check the module path (dots for directories), or add its directory to TAURARO_PATH.", 111LL))); _tr_str_release(_tr_cl); _tr_cres; })); List_TrStr_append(self->import_errors, _ord_t1987); _tr_str_release(_ord_t1987); });
             } else {
 #line 459 "src/resolver.tr"
                 long long ii = 0LL;
 #line 460 "src/resolver.tr"
                 while ((ii < items->len)) {
 #line 461 "src/resolver.tr"
-                    ({ __auto_type _ord_t1987 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((path), (_tr_str_lit_len("|", 1LL)))); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(ModuleResolver__import_line(self, source, mod_path))))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("|", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (mod_path)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("|", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _ord_t1988 = (({ TrStr _tr_cl = (_ord_t1987); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (((ImportItem*)List_ptr_get(items, ii))->name)); _tr_str_release(_tr_cl); _tr_cres; })); List_TrStr_append(self->pending_syms, _ord_t1988); _tr_str_release(_ord_t1988); });
+                    ({ __auto_type _ord_t1988 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((path), (_tr_str_lit_len("|", 1LL)))); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(ModuleResolver__import_line(self, source, mod_path))))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("|", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (mod_path)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("|", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _ord_t1989 = (({ TrStr _tr_cl = (_ord_t1988); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (((ImportItem*)List_ptr_get(items, ii))->name)); _tr_str_release(_tr_cl); _tr_cres; })); List_TrStr_append(self->pending_syms, _ord_t1989); _tr_str_release(_ord_t1989); });
 #line 462 "src/resolver.tr"
                     ii = (ii + 1LL);
                 }
             }
         } else if (1) {
-            __auto_type _ = _t1984;
+            __auto_type _ = _t1985;
 #line 472 "src/resolver.tr"
             if (file_trusted) {
 #line 473 "src/resolver.tr"
@@ -859,7 +859,7 @@ __auto_type items = _t1984.data.DFromImport.items;
 #line 474 "src/resolver.tr"
             List_ptr_append(self->all_decls, decl_ptr);
 #line 475 "src/resolver.tr"
-            ({ TrStr _apt_t1989 = _tr_str_retain(self->current_mod); List_TrStr_append(self->all_decl_modules, _apt_t1989); _tr_str_release(_apt_t1989); });
+            ({ TrStr _apt_t1990 = _tr_str_retain(self->current_mod); List_TrStr_append(self->all_decl_modules, _apt_t1990); _tr_str_release(_apt_t1990); });
         }
 #line 476 "src/resolver.tr"
         i = (i + 1LL);
@@ -885,12 +885,12 @@ __attribute__((hot)) void ModuleResolver__dedupe_private_fns(ModuleResolver* sel
 #line 490 "src/resolver.tr"
         long long nxt = 0LL;
 #line 491 "src/resolver.tr"
-        __auto_type _t1992 = List_Token_get(tokens, i);
-        if (_t1992.tag == Token_Indent) {
+        __auto_type _t1993 = List_Token_get(tokens, i);
+        if (_t1993.tag == Token_Indent) {
             depth = (depth + 1LL);
-        } else if (_t1992.tag == Token_Dedent) {
+        } else if (_t1993.tag == Token_Dedent) {
             depth = (depth - 1LL);
-        } else if (_t1992.tag == Token_KwDef) {
+        } else if (_t1993.tag == Token_KwDef) {
 #line 495 "src/resolver.tr"
             if (((depth == 0LL) && ((i + 1LL) < tokens->len))) {
 #line 496 "src/resolver.tr"
@@ -898,28 +898,28 @@ __attribute__((hot)) void ModuleResolver__dedupe_private_fns(ModuleResolver* sel
 #line 497 "src/resolver.tr"
                 if ((i > 0LL)) {
 #line 498 "src/resolver.tr"
-                    __auto_type _t1993 = List_Token_get(tokens, (i - 1LL));
-                    if (_t1993.tag == Token_KwPub) {
+                    __auto_type _t1994 = List_Token_get(tokens, (i - 1LL));
+                    if (_t1994.tag == Token_KwPub) {
                         is_pub = true;
                     } else if (1) {
-                        __auto_type _ = _t1993;
+                        __auto_type _ = _t1994;
                         /* pass */
                     }
                 }
 #line 501 "src/resolver.tr"
                 if ((!is_pub)) {
 #line 502 "src/resolver.tr"
-                    __auto_type _t1994 = List_Token_get(tokens, (i + 1LL));
-                    if (_t1994.tag == Token_Ident) {
-                        __auto_type nm = _t1994.data.Ident.name;
+                    __auto_type _t1995 = List_Token_get(tokens, (i + 1LL));
+                    if (_t1995.tag == Token_Ident) {
+                        __auto_type nm = _t1995.data.Ident.name;
 #line 504 "src/resolver.tr"
                         if (((!_tr_str_eqv((nm), (_tr_str_lit_len("main", 4LL)))) && (!_tr_str_starts_withv((nm), (_tr_str_lit_len("_tr", 3LL)))))) {
 #line 505 "src/resolver.tr"
                             if (_tr_dict_containsv(self->fn_owner, nm)) {
 #line 506 "src/resolver.tr"
-                                if ((({ TrStr _cmpa_t1995 = (_tr_str_retain(_tr_str_unbox(_tr_dict_getv(self->fn_owner, nm)))); TrStr _cmpb_t1996 = (path); _Bool _cmpr_t1997 = !_tr_str_eqv(_cmpa_t1995, _cmpb_t1996); _tr_str_release(_cmpa_t1995); _cmpr_t1997; }) && (!exempt))) {
+                                if ((({ TrStr _cmpa_t1996 = (_tr_str_retain(_tr_str_unbox(_tr_dict_getv(self->fn_owner, nm)))); TrStr _cmpb_t1997 = (path); _Bool _cmpr_t1998 = !_tr_str_eqv(_cmpa_t1996, _cmpb_t1997); _tr_str_release(_cmpa_t1996); _cmpr_t1998; }) && (!exempt))) {
 #line 507 "src/resolver.tr"
-                                    ({ TrStr _dvt_t1998 = (({ TrStr _tr_cl = (_tr_strx_concatv((nm), (_tr_str_lit_len("__", 2LL)))); TrStr _tr_cr = (ModuleResolver__path_tag(self, path)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); _tr_dict_set_str(renames, _tr_strz(nm), _tr_str_box(_tr_str_retain(_dvt_t1998))); _tr_str_release(_dvt_t1998); });
+                                    ({ TrStr _dvt_t1999 = (({ TrStr _tr_cl = (_tr_strx_concatv((nm), (_tr_str_lit_len("__", 2LL)))); TrStr _tr_cr = (ModuleResolver__path_tag(self, path)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); _tr_dict_set_str(renames, _tr_strz(nm), _tr_str_box(_tr_str_retain(_dvt_t1999))); _tr_str_release(_dvt_t1999); });
                                 }
                             } else {
 #line 509 "src/resolver.tr"
@@ -927,13 +927,13 @@ __attribute__((hot)) void ModuleResolver__dedupe_private_fns(ModuleResolver* sel
                             }
                         }
                     } else if (1) {
-                        __auto_type _ = _t1994;
+                        __auto_type _ = _t1995;
                         /* pass */
                     }
                 }
             }
         } else if (1) {
-            __auto_type _ = _t1992;
+            __auto_type _ = _t1993;
             /* pass */
         }
 #line 512 "src/resolver.tr"
@@ -942,7 +942,7 @@ __attribute__((hot)) void ModuleResolver__dedupe_private_fns(ModuleResolver* sel
 #line 513 "src/resolver.tr"
     if ((((long long)renames->len) == 0LL)) {
 #line 513 "src/resolver.tr"
-        _tr_drop_val((void*)(renames), ({ static const _TrDropDesc _tdd_t1999 = {_TR_DK_STRBOX, 0, 0}; static const _TrDropDesc _tdd_t2000 = {_TR_DK_DICT, &_tdd_t1999, 0}; &_tdd_t2000; }));
+        _tr_drop_val((void*)(renames), ({ static const _TrDropDesc _tdd_t2000 = {_TR_DK_STRBOX, 0, 0}; static const _TrDropDesc _tdd_t2001 = {_TR_DK_DICT, &_tdd_t2000, 0}; &_tdd_t2001; }));
         return;
     }
 #line 514 "src/resolver.tr"
@@ -954,13 +954,13 @@ __attribute__((hot)) void ModuleResolver__dedupe_private_fns(ModuleResolver* sel
 #line 517 "src/resolver.tr"
         Token tk = List_Token_get(tokens, i);
 #line 518 "src/resolver.tr"
-        __auto_type _t2001 = tk;
-        if (_t2001.tag == Token_Indent) {
+        __auto_type _t2002 = tk;
+        if (_t2002.tag == Token_Indent) {
             depth = (depth + 1LL);
-        } else if (_t2001.tag == Token_Dedent) {
+        } else if (_t2002.tag == Token_Dedent) {
             depth = (depth - 1LL);
-        } else if (_t2001.tag == Token_Ident) {
-            __auto_type nm = _t2001.data.Ident.name;
+        } else if (_t2002.tag == Token_Ident) {
+            __auto_type nm = _t2002.data.Ident.name;
 #line 522 "src/resolver.tr"
             if (_tr_dict_containsv(renames, nm)) {
 #line 523 "src/resolver.tr"
@@ -972,17 +972,17 @@ __attribute__((hot)) void ModuleResolver__dedupe_private_fns(ModuleResolver* sel
 #line 526 "src/resolver.tr"
                 if ((i > 0LL)) {
 #line 527 "src/resolver.tr"
-                    __auto_type _t2002 = List_Token_get(tokens, (i - 1LL));
-                    if (_t2002.tag == Token_Dot) {
+                    __auto_type _t2003 = List_Token_get(tokens, (i - 1LL));
+                    if (_t2003.tag == Token_Dot) {
                         prev_dot = true;
-                    } else if (_t2002.tag == Token_KwDef) {
+                    } else if (_t2003.tag == Token_KwDef) {
                         prev_def = true;
-                    } else if (_t2002.tag == Token_LParen) {
+                    } else if (_t2003.tag == Token_LParen) {
                         prev_open = true;
-                    } else if (_t2002.tag == Token_Comma) {
+                    } else if (_t2003.tag == Token_Comma) {
                         prev_open = true;
                     } else if (1) {
-                        __auto_type _ = _t2002;
+                        __auto_type _ = _t2003;
                         /* pass */
                     }
                 }
@@ -993,15 +993,15 @@ __attribute__((hot)) void ModuleResolver__dedupe_private_fns(ModuleResolver* sel
 #line 535 "src/resolver.tr"
                 if (((i + 1LL) < tokens->len)) {
 #line 536 "src/resolver.tr"
-                    __auto_type _t2003 = List_Token_get(tokens, (i + 1LL));
-                    if (_t2003.tag == Token_LParen) {
+                    __auto_type _t2004 = List_Token_get(tokens, (i + 1LL));
+                    if (_t2004.tag == Token_LParen) {
                         next_call = true;
-                    } else if (_t2003.tag == Token_Comma) {
+                    } else if (_t2004.tag == Token_Comma) {
                         next_arg_end = true;
-                    } else if (_t2003.tag == Token_RParen) {
+                    } else if (_t2004.tag == Token_RParen) {
                         next_arg_end = true;
                     } else if (1) {
-                        __auto_type _ = _t2003;
+                        __auto_type _ = _t2004;
                         /* pass */
                     }
                 }
@@ -1024,17 +1024,17 @@ __attribute__((hot)) void ModuleResolver__dedupe_private_fns(ModuleResolver* sel
 #line 549 "src/resolver.tr"
                 if (hit) {
 #line 549 "src/resolver.tr"
-                    ({ TrStr _at_t2004 = (_tr_str_retain(_tr_str_unbox(_tr_dict_getv(renames, nm)))); List_Token_set_owned(tokens, (long long)(i), Token_ctor_Ident(_at_t2004)); _tr_str_release(_at_t2004); });
+                    ({ TrStr _at_t2005 = (_tr_str_retain(_tr_str_unbox(_tr_dict_getv(renames, nm)))); List_Token_set_owned(tokens, (long long)(i), Token_ctor_Ident(_at_t2005)); _tr_str_release(_at_t2005); });
                 }
             }
         } else if (1) {
-            __auto_type _ = _t2001;
+            __auto_type _ = _t2002;
             /* pass */
         }
 #line 551 "src/resolver.tr"
         i = (i + 1LL);
     }
-    _tr_drop_val((void*)(renames), ({ static const _TrDropDesc _tdd_t2005 = {_TR_DK_STRBOX, 0, 0}; static const _TrDropDesc _tdd_t2006 = {_TR_DK_DICT, &_tdd_t2005, 0}; &_tdd_t2006; }));
+    _tr_drop_val((void*)(renames), ({ static const _TrDropDesc _tdd_t2006 = {_TR_DK_STRBOX, 0, 0}; static const _TrDropDesc _tdd_t2007 = {_TR_DK_DICT, &_tdd_t2006, 0}; &_tdd_t2007; }));
 }
 
 __attribute__((hot)) TrStr ModuleResolver__path_tag(ModuleResolver* self, TrStr path) {
@@ -1086,15 +1086,15 @@ __attribute__((hot)) bool ModuleResolver__under_tauraro_dir(ModuleResolver* self
 #line 583 "src/resolver.tr"
         if (((c == 47LL) || (c == 92LL))) {
 #line 584 "src/resolver.tr"
-            if (((i > start) && ({ TrStr _cmpa_t2007 = (_tr_str_slicev((path), start, i)); TrStr _cmpb_t2008 = (seg); _Bool _cmpr_t2009 = _tr_str_eqv(_cmpa_t2007, _cmpb_t2008); _tr_str_release(_cmpa_t2007); _cmpr_t2009; }))) {
+            if (((i > start) && ({ TrStr _cmpa_t2008 = (_tr_str_slicev((path), start, i)); TrStr _cmpb_t2009 = (seg); _Bool _cmpr_t2010 = _tr_str_eqv(_cmpa_t2008, _cmpb_t2009); _tr_str_release(_cmpa_t2008); _cmpr_t2010; }))) {
 #line 585 "src/resolver.tr"
                 TrStr parent = _tr_str_lit_len(".", 1LL);
 #line 586 "src/resolver.tr"
                 if ((start > 0LL)) {
 #line 586 "src/resolver.tr"
-                    TrStr _strtmp_t2010 = _tr_str_slicev((path), 0LL, (start - 1LL));
+                    TrStr _strtmp_t2011 = _tr_str_slicev((path), 0LL, (start - 1LL));
                     _tr_str_release(parent);
-                    parent = _strtmp_t2010;
+                    parent = _strtmp_t2011;
                 }
 #line 587 "src/resolver.tr"
                 if (ModuleResolver__is_tauraro_root(self, parent)) {
@@ -1121,7 +1121,7 @@ __attribute__((hot)) bool ModuleResolver__is_tauraro_root(ModuleResolver* self, 
         return ((bool)(uintptr_t)_tr_dict_getv(self->root_cache, dir));
     }
 #line 594 "src/resolver.tr"
-    bool ok = ({ TrStr _at_t2011 = (_tr_strx_concatv((dir), (_tr_str_lit_len("/runtime/tauraro_rt.h", 21LL)))); __auto_type _wr = (file_exists(_at_t2011)); _tr_str_release(_at_t2011); _wr; });
+    bool ok = ({ TrStr _at_t2012 = (_tr_strx_concatv((dir), (_tr_str_lit_len("/runtime/tauraro_rt.h", 21LL)))); __auto_type _wr = (file_exists(_at_t2012)); _tr_str_release(_at_t2012); _wr; });
 #line 595 "src/resolver.tr"
     _tr_dict_setv(self->root_cache, dir, ok);
 #line 596 "src/resolver.tr"
@@ -1144,18 +1144,18 @@ __attribute__((hot)) bool ModuleResolver__trust_pragma_honoured(ModuleResolver* 
 #line 606 "src/resolver.tr"
     if (_tr_str_ends_withv((base), (_tr_str_lit_len(".tr", 3LL)))) {
 #line 606 "src/resolver.tr"
-        TrStr _strtmp_t2012 = _tr_str_slicev((base), 0LL, (_tr_str_lenv((base)) - 3LL));
+        TrStr _strtmp_t2013 = _tr_str_slicev((base), 0LL, (_tr_str_lenv((base)) - 3LL));
         _tr_str_release(base);
-        base = _strtmp_t2012;
+        base = _strtmp_t2013;
     }
 #line 607 "src/resolver.tr"
     TrStr noext = _tr_str_retain(path);
 #line 608 "src/resolver.tr"
     if (_tr_str_ends_withv((noext), (_tr_str_lit_len(".tr", 3LL)))) {
 #line 608 "src/resolver.tr"
-        TrStr _strtmp_t2013 = _tr_str_slicev((noext), 0LL, (_tr_str_lenv((noext)) - 3LL));
+        TrStr _strtmp_t2014 = _tr_str_slicev((noext), 0LL, (_tr_str_lenv((noext)) - 3LL));
         _tr_str_release(noext);
-        noext = _strtmp_t2013;
+        noext = _strtmp_t2014;
     }
 #line 609 "src/resolver.tr"
     long long ai = 0LL;
@@ -1168,7 +1168,7 @@ __attribute__((hot)) bool ModuleResolver__trust_pragma_honoured(ModuleResolver* 
 #line 613 "src/resolver.tr"
             List_bool_set(self->allow_used, ai, true);
 #line 614 "src/resolver.tr"
-            ({ TrStr _at_t2014 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("module '", 8LL)), (want))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' (", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (path)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(") is trusted by --allow-trusted: its raw-pointer code is exempt from [P-2] and from the --strict checks.", 104LL))); _tr_str_release(_tr_cl); _tr_cres; })); List_TrStr_append(self->trust_notes, _at_t2014); _tr_str_release(_at_t2014); });
+            ({ TrStr _at_t2015 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("module '", 8LL)), (want))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' (", 3LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (path)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(") is trusted by --allow-trusted: its raw-pointer code is exempt from [P-2] and from the --strict checks.", 104LL))); _tr_str_release(_tr_cl); _tr_cres; })); List_TrStr_append(self->trust_notes, _at_t2015); _tr_str_release(_at_t2015); });
 #line 615 "src/resolver.tr"
             _tr_str_release(base);
             _tr_str_release(noext);
@@ -1182,7 +1182,7 @@ __attribute__((hot)) bool ModuleResolver__trust_pragma_honoured(ModuleResolver* 
 #line 617 "src/resolver.tr"
     long long tl = ModuleResolver__line_of(self, source, _tr_str_lit_len("@trusted", 8LL));
 #line 618 "src/resolver.tr"
-    ({ __auto_type _ord_t2015 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((path), (_tr_str_lit_len(":", 1LL)))); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(tl)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(": [U-2] the `# @trusted` pragma of this module is ignored: only the standard library and the compiler's own modules may declare themselves trusted, so its raw-pointer code is still checked ([P-2], and the --strict checks).\n      FIX: put raw-pointer operations in `unsafe:` blocks, or vouch for the module explicitly with `--allow-trusted=", 339LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _ord_t2016 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t2015); TrStr _tr_cr = (ModuleResolver__mod_label(self, path)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("`.", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); List_TrStr_append(self->trust_warnings, _ord_t2016); _tr_str_release(_ord_t2016); });
+    ({ __auto_type _ord_t2016 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((path), (_tr_str_lit_len(":", 1LL)))); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(tl)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(": [U-2] the `# @trusted` pragma of this module is ignored: only the standard library and the compiler's own modules may declare themselves trusted, so its raw-pointer code is still checked ([P-2], and the --strict checks).\n      FIX: put raw-pointer operations in `unsafe:` blocks, or vouch for the module explicitly with `--allow-trusted=", 339LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _ord_t2017 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t2016); TrStr _tr_cr = (ModuleResolver__mod_label(self, path)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("`.", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); List_TrStr_append(self->trust_warnings, _ord_t2017); _tr_str_release(_ord_t2017); });
 #line 619 "src/resolver.tr"
     _tr_str_release(base);
     _tr_str_release(noext);
@@ -1200,9 +1200,9 @@ __attribute__((hot)) TrStr ModuleResolver__mod_label(ModuleResolver* self, TrStr
 #line 624 "src/resolver.tr"
     if (_tr_str_ends_withv((base), (_tr_str_lit_len(".tr", 3LL)))) {
 #line 624 "src/resolver.tr"
-        TrStr _strtmp_t2017 = _tr_str_slicev((base), 0LL, (_tr_str_lenv((base)) - 3LL));
+        TrStr _strtmp_t2018 = _tr_str_slicev((base), 0LL, (_tr_str_lenv((base)) - 3LL));
         _tr_str_release(base);
-        base = _strtmp_t2017;
+        base = _strtmp_t2018;
     }
 #line 625 "src/resolver.tr"
     TrStr _trret195 = base;
@@ -1252,7 +1252,7 @@ __attribute__((hot)) bool ModuleResolver__source_is_trusted(ModuleResolver* self
         return false;
     }
 #line 644 "src/resolver.tr"
-    return ({ TrStr _at_t2018 = (_tr_str_slicev((source), 0LL, lim)); __auto_type _wr = (ModuleResolver__contains(self, _at_t2018, _tr_str_lit_len("@trusted", 8LL))); _tr_str_release(_at_t2018); _wr; });
+    return ({ TrStr _at_t2019 = (_tr_str_slicev((source), 0LL, lim)); __auto_type _wr = (ModuleResolver__contains(self, _at_t2019, _tr_str_lit_len("@trusted", 8LL))); _tr_str_release(_at_t2019); _wr; });
 }
 
 __attribute__((hot)) bool ModuleResolver__contains(ModuleResolver* self, TrStr hay, TrStr needle) {
@@ -1270,7 +1270,7 @@ __attribute__((hot)) bool ModuleResolver__contains(ModuleResolver* self, TrStr h
 #line 651 "src/resolver.tr"
     while (((i + nl) <= hl)) {
 #line 652 "src/resolver.tr"
-        if (({ TrStr _cmpa_t2019 = (_tr_str_slicev((hay), i, (i + nl))); TrStr _cmpb_t2020 = (needle); _Bool _cmpr_t2021 = _tr_str_eqv(_cmpa_t2019, _cmpb_t2020); _tr_str_release(_cmpa_t2019); _cmpr_t2021; })) {
+        if (({ TrStr _cmpa_t2020 = (_tr_str_slicev((hay), i, (i + nl))); TrStr _cmpb_t2021 = (needle); _Bool _cmpr_t2022 = _tr_str_eqv(_cmpa_t2020, _cmpb_t2021); _tr_str_release(_cmpa_t2020); _cmpr_t2022; })) {
 #line 652 "src/resolver.tr"
             return true;
         }
@@ -1288,18 +1288,18 @@ __attribute__((hot)) void ModuleResolver__mark_decl_lib(ModuleResolver* self, De
         return;
     }
 #line 659 "src/resolver.tr"
-    __auto_type _t2022 = _TR_PTR_DEREF(dp);
-    if (_t2022.tag == Decl_DFunction) {
-        __auto_type f = _t2022.data.DFunction.func;
+    __auto_type _t2023 = _TR_PTR_DEREF(dp);
+    if (_t2023.tag == Decl_DFunction) {
+        __auto_type f = _t2023.data.DFunction.func;
         f->is_lib = true;
-    } else if (_t2022.tag == Decl_DClass) {
-        __auto_type c = _t2022.data.DClass.cls;
+    } else if (_t2023.tag == Decl_DClass) {
+        __auto_type c = _t2023.data.DClass.cls;
         ModuleResolver__mark_methods_lib(self, c);
-    } else if (_t2022.tag == Decl_DActor) {
-        __auto_type c = _t2022.data.DActor.cls;
+    } else if (_t2023.tag == Decl_DActor) {
+        __auto_type c = _t2023.data.DActor.cls;
         ModuleResolver__mark_methods_lib(self, c);
-    } else if (_t2022.tag == Decl_DExtend) {
-        __auto_type ms = _t2022.data.DExtend.methods;
+    } else if (_t2023.tag == Decl_DExtend) {
+        __auto_type ms = _t2023.data.DExtend.methods;
 #line 664 "src/resolver.tr"
         long long i = 0LL;
 #line 665 "src/resolver.tr"
@@ -1310,7 +1310,7 @@ __attribute__((hot)) void ModuleResolver__mark_decl_lib(ModuleResolver* self, De
             i = (i + 1LL);
         }
     } else if (1) {
-        __auto_type _ = _t2022;
+        __auto_type _ = _t2023;
         /* pass */
     }
 }
@@ -1364,9 +1364,9 @@ __attribute__((hot)) void ModuleResolver_resolve_module_path(ModuleResolver* sel
 #line 700 "src/resolver.tr"
     TrStr saved_mod = _tr_str_retain(self->current_mod);
 #line 701 "src/resolver.tr"
-    TrStr _sfo_t2023 = self->current_mod;
+    TrStr _sfo_t2024 = self->current_mod;
     self->current_mod = _tr_str_retain(mod_path);
-    _tr_str_release(_sfo_t2023);
+    _tr_str_release(_sfo_t2024);
 #line 704 "src/resolver.tr"
     long long sidx = 0LL;
 #line 705 "src/resolver.tr"
@@ -1378,9 +1378,9 @@ __attribute__((hot)) void ModuleResolver_resolve_module_path(ModuleResolver* sel
 #line 710 "src/resolver.tr"
         if (file_exists(pkg_path)) {
 #line 717 "src/resolver.tr"
-            ({ TrStr _at_t2024 = (({ TrStr _tr_cl = (_tr_strx_concatv((base), (_tr_str_lit_len("/", 1LL)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (dir_path)); _tr_str_release(_tr_cl); _tr_cres; })); ModuleResolver_add_search_path(self, _at_t2024); _tr_str_release(_at_t2024); });
+            ({ TrStr _at_t2025 = (({ TrStr _tr_cl = (_tr_strx_concatv((base), (_tr_str_lit_len("/", 1LL)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (dir_path)); _tr_str_release(_tr_cl); _tr_cres; })); ModuleResolver_add_search_path(self, _at_t2025); _tr_str_release(_at_t2025); });
 #line 718 "src/resolver.tr"
-            ({ TrStr _at_t2025 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((base), (_tr_str_lit_len("/", 1LL)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (dir_path)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("/src", 4LL))); _tr_str_release(_tr_cl); _tr_cres; })); ModuleResolver_add_search_path(self, _at_t2025); _tr_str_release(_at_t2025); });
+            ({ TrStr _at_t2026 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((base), (_tr_str_lit_len("/", 1LL)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (dir_path)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("/src", 4LL))); _tr_str_release(_tr_cl); _tr_cres; })); ModuleResolver_add_search_path(self, _at_t2026); _tr_str_release(_at_t2026); });
 #line 719 "src/resolver.tr"
             __auto_type already = _tr_dict_containsv(self->visited, pkg_path);
 #line 720 "src/resolver.tr"
@@ -1393,9 +1393,9 @@ __attribute__((hot)) void ModuleResolver_resolve_module_path(ModuleResolver* sel
                 List_TrStr_append(self->mod_file_paths, pkg_path);
             }
 #line 724 "src/resolver.tr"
-            TrStr _sfo_t2026 = self->current_mod;
+            TrStr _sfo_t2027 = self->current_mod;
             self->current_mod = _tr_str_retain(saved_mod);
-            _tr_str_release(_sfo_t2026);
+            _tr_str_release(_sfo_t2027);
 #line 725 "src/resolver.tr"
             self->last_found = true;
 #line 726 "src/resolver.tr"
@@ -1421,9 +1421,9 @@ __attribute__((hot)) void ModuleResolver_resolve_module_path(ModuleResolver* sel
                 List_TrStr_append(self->mod_file_paths, flat_path);
             }
 #line 736 "src/resolver.tr"
-            TrStr _sfo_t2027 = self->current_mod;
+            TrStr _sfo_t2028 = self->current_mod;
             self->current_mod = _tr_str_retain(saved_mod);
-            _tr_str_release(_sfo_t2027);
+            _tr_str_release(_sfo_t2028);
 #line 737 "src/resolver.tr"
             self->last_found = true;
 #line 738 "src/resolver.tr"
@@ -1439,7 +1439,7 @@ __attribute__((hot)) void ModuleResolver_resolve_module_path(ModuleResolver* sel
 #line 747 "src/resolver.tr"
         if (file_exists(pkg_src_path)) {
 #line 753 "src/resolver.tr"
-            ({ TrStr _at_t2028 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((base), (_tr_str_lit_len("/", 1LL)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (dir_path)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("/src", 4LL))); _tr_str_release(_tr_cl); _tr_cres; })); ModuleResolver_add_search_path(self, _at_t2028); _tr_str_release(_at_t2028); });
+            ({ TrStr _at_t2029 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((base), (_tr_str_lit_len("/", 1LL)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (dir_path)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("/src", 4LL))); _tr_str_release(_tr_cl); _tr_cres; })); ModuleResolver_add_search_path(self, _at_t2029); _tr_str_release(_at_t2029); });
 #line 754 "src/resolver.tr"
             __auto_type already3 = _tr_dict_containsv(self->visited, pkg_src_path);
 #line 755 "src/resolver.tr"
@@ -1452,9 +1452,9 @@ __attribute__((hot)) void ModuleResolver_resolve_module_path(ModuleResolver* sel
                 List_TrStr_append(self->mod_file_paths, pkg_src_path);
             }
 #line 759 "src/resolver.tr"
-            TrStr _sfo_t2029 = self->current_mod;
+            TrStr _sfo_t2030 = self->current_mod;
             self->current_mod = _tr_str_retain(saved_mod);
-            _tr_str_release(_sfo_t2029);
+            _tr_str_release(_sfo_t2030);
 #line 760 "src/resolver.tr"
             self->last_found = true;
 #line 761 "src/resolver.tr"
@@ -1474,9 +1474,9 @@ __attribute__((hot)) void ModuleResolver_resolve_module_path(ModuleResolver* sel
         _tr_str_release(pkg_src_path);
     }
 #line 765 "src/resolver.tr"
-    TrStr _sfo_t2030 = self->current_mod;
+    TrStr _sfo_t2031 = self->current_mod;
     self->current_mod = _tr_str_retain(saved_mod);
-    _tr_str_release(_sfo_t2030);
+    _tr_str_release(_sfo_t2031);
 #line 766 "src/resolver.tr"
     self->last_found = false;
     _tr_str_release(dir_path);
@@ -1485,49 +1485,49 @@ __attribute__((hot)) void ModuleResolver_resolve_module_path(ModuleResolver* sel
 
 __attribute__((hot)) bool decl_is_pub(Decl d) {
 #line 38 "src/resolver.tr"
-    __auto_type _t2031 = d;
-    if (_t2031.tag == Decl_DFunction) {
-        __auto_type f = _t2031.data.DFunction.func;
+    __auto_type _t2032 = d;
+    if (_t2032.tag == Decl_DFunction) {
+        __auto_type f = _t2032.data.DFunction.func;
 #line 40 "src/resolver.tr"
         bool _trret186 = f->is_public;
         return _trret186;
-    } else if (_t2031.tag == Decl_DClass) {
-        __auto_type c = _t2031.data.DClass.cls;
+    } else if (_t2032.tag == Decl_DClass) {
+        __auto_type c = _t2032.data.DClass.cls;
 #line 42 "src/resolver.tr"
         bool _trret187 = c->is_public;
         return _trret187;
-    } else if (_t2031.tag == Decl_DEnum) {
-        __auto_type e = _t2031.data.DEnum.enm;
+    } else if (_t2032.tag == Decl_DEnum) {
+        __auto_type e = _t2032.data.DEnum.enm;
 #line 44 "src/resolver.tr"
         bool _trret188 = e->is_public;
         return _trret188;
-    } else if (_t2031.tag == Decl_DInterface) {
-        __auto_type i = _t2031.data.DInterface.iface;
+    } else if (_t2032.tag == Decl_DInterface) {
+        __auto_type i = _t2032.data.DInterface.iface;
 #line 46 "src/resolver.tr"
         bool _trret189 = i->is_public;
         return _trret189;
-    } else if (_t2031.tag == Decl_DActor) {
-        __auto_type c = _t2031.data.DActor.cls;
+    } else if (_t2032.tag == Decl_DActor) {
+        __auto_type c = _t2032.data.DActor.cls;
 #line 48 "src/resolver.tr"
         bool _trret190 = c->is_public;
         return _trret190;
-    } else if (_t2031.tag == Decl_DExtern) {
-        __auto_type abi = _t2031.data.DExtern.abi;
-__auto_type funcs = _t2031.data.DExtern.functions;
+    } else if (_t2032.tag == Decl_DExtern) {
+        __auto_type abi = _t2032.data.DExtern.abi;
+__auto_type funcs = _t2032.data.DExtern.functions;
 #line 50 "src/resolver.tr"
         return true;
-    } else if (_t2031.tag == Decl_DExtend) {
-        __auto_type target = _t2031.data.DExtend.target;
-__auto_type methods = _t2031.data.DExtend.methods;
+    } else if (_t2032.tag == Decl_DExtend) {
+        __auto_type target = _t2032.data.DExtend.target;
+__auto_type methods = _t2032.data.DExtend.methods;
 #line 52 "src/resolver.tr"
         return true;
-    } else if (_t2031.tag == Decl_DDecoratorDef) {
-        __auto_type f = _t2031.data.DDecoratorDef.func;
+    } else if (_t2032.tag == Decl_DDecoratorDef) {
+        __auto_type f = _t2032.data.DDecoratorDef.func;
 #line 54 "src/resolver.tr"
         bool _trret191 = f->is_public;
         return _trret191;
     } else if (1) {
-        __auto_type _ = _t2031;
+        __auto_type _ = _t2032;
 #line 56 "src/resolver.tr"
         return false;
     }
