@@ -1373,11 +1373,11 @@ reference-counted `Shared[T]` can never collect.
 
 ```python
 # WRONG:
-class Node implements Shared:
+class Node:
     pub parent: Shared[Node]    # S-1: reference cycle
 
 # RIGHT: use Weak for back-references
-class Node implements Shared:
+class Node:
     pub parent: Weak[Node]
 ```
 
