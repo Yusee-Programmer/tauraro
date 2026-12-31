@@ -15250,6 +15250,11 @@ extend Sema:
         # program entry point `main` — `main` is the entry point whose return is
         # always optional (C's main implicitly returns 0), so it needs no
         # explicit `return` even when written `-> int`.
+        # Python's `__init__` is never called: `Name()` builds a zeroed value and only a static `init` factory
+        # runs user code, so a `def __init__(self): self.x = 3` was silently ignored (the fields stayed 0).
+        if f.name == "__init__" and self.current_class_name != "" and not f.is_extern:
+            self.current_line = f.line
+            self.error("[E-4] '" + self.current_class_name + ".__init__' is never called: Tauraro does not run `__init__`. `" + self.current_class_name + "()` builds a zeroed value, and a static `init` factory is what `" + self.current_class_name + "(args)` calls.\n      FIX: write `pub def init(...) -> " + self.current_class_name + ":` that creates `mut obj = " + self.current_class_name + "()`, sets its fields and returns it (no `self` parameter).")
         if f.name == "init" and self.current_class_name != "" and f.params.len > 0 and f.params.get(0).name == "self" and not f.is_extern:
             self.current_line = f.line
             self.error("[E-4] '" + self.current_class_name + ".init' must not take 'self': init is a static factory that builds and returns the instance, so `" + self.current_class_name + "(args)` would silently ignore the arguments.\n      FIX: write `pub def init(" + "x: int) -> " + self.current_class_name + ":` that creates `mut obj = " + self.current_class_name + "()`, sets its fields and returns it.")

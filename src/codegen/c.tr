@@ -20544,7 +20544,7 @@ pub class CGenerator:
                             # The walk holds raw bucket/node pointers: a body that inserts into (rehash frees
                             # the bucket array), removes from (frees the current node) or clears/rebinds the
                             # dict would read freed memory. Use the generic path (materialised keys) instead.
-                            if _tr_str_contains(_dk_body, "_dict_set") or _tr_str_contains(_dk_body, "_dict_remove") or _tr_str_contains(_dk_body, "_dict_clear") or _tr_str_contains(_dk_body, "_dict_pop") or _tr_str_contains(_dk_body, "_dict_del") or _tr_str_contains(_dk_body, "_dict_update") or _tr_str_contains(_dk_body, "Dict_remove") or _tr_str_contains(_dk_body, " " + d_s + " =") or _tr_str_contains(_dk_body, d_s + "_free") or _tr_str_contains(_dk_body, "_free(" + d_s + ")"):
+                            if _tr_str_contains(_dk_body, "_dict_set") or _tr_str_contains(_dk_body, "_dict_remove") or _tr_str_contains(_dk_body, "_dict_clear") or _tr_str_contains(_dk_body, "_dict_pop") or _tr_str_contains(_dk_body, "_dict_del") or _tr_str_contains(_dk_body, "_dict_update") or _tr_str_contains(_dk_body, "Dict_remove") or _tr_str_contains(_dk_body, " " + d_s + " =") or _tr_str_contains(_dk_body, d_s + "_free") or _tr_str_contains(_dk_body, "_free(" + d_s + ")") or self._dk_calls_user_code(_dk_body):
                                 self.buf.buf.len = _dk_hdr_len
                                 _dk_fallback = true
                             mut _dk_uses_k = _tr_str_contains(_dk_body, cvar)
@@ -20907,6 +20907,25 @@ pub class CGenerator:
         self.gen_block(body, indent + 2)
         self.w(pad + "  }\n")
         self.w(pad + "}\n")
+
+    # `for k in d.keys()` walks the dict's buckets in place, so the body must not change the dict. A mutation
+    # written in the body is found by name; one hidden in a called function (`drop_key(d, k)`, a method, or drop
+    # glue that runs `__del__`) is not, so the direct walk is kept only when every call in the body is a runtime
+    # helper; anything else iterates a key snapshot instead (fail closed).
+    pub def _dk_calls_user_code(self, body: str) -> bool:
+        mut n = body.len()
+        mut i = 0
+        while i < n:
+            if body.slice(i, i + 1) == "(":
+                mut j = i - 1
+                while j >= 0 and body.slice(j, j + 1) == " ": j = j - 1
+                mut e = j + 1
+                while j >= 0 and _dk_ident_ch(body.slice(j, j + 1)): j = j - 1
+                if e > j + 1:
+                    mut nm = body.slice(j + 1, e)
+                    if not _dk_safe_callee(nm): return true
+            i = i + 1
+        return false
 
     pub def gen_try(self, try_body: HirBlock, catches: Vec[Pointer[HirCatchClause]], finally_b: HirBlock, indent: int):
         pad = _indent_str(indent)
@@ -24040,3 +24059,15 @@ def _hir_ident_name(e: Pointer[HirExpr]) -> str:
     match e.read():
         case HirExpr.EIdent(n, _, _): return n
         case _: return ""
+
+
+pub def _dk_ident_ch(c: str) -> bool:
+    return (c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or (c >= "0" and c <= "9") or c == "_"
+
+# C callees that run no user code (runtime helpers, libc output, control keywords); drop glue (`_trdrop_*`)
+# can run a user `__del__`, so it is not on the list.
+pub def _dk_safe_callee(nm: str) -> bool:
+    if nm.starts_with("_trdrop_"): return false
+    if nm.starts_with("_tr") or nm.starts_with("_Tr") or nm.starts_with("__builtin") or nm.starts_with("List_") or nm.starts_with("TR_"): return true
+    if nm.slice(0, 1) >= "0" and nm.slice(0, 1) <= "9": return true
+    return nm == "if" or nm == "while" or nm == "for" or nm == "switch" or nm == "return" or nm == "sizeof" or nm == "printf" or nm == "fprintf" or nm == "puts" or nm == "putchar" or nm == "fputs" or nm == "fflush" or nm == "fwrite" or nm == "memcpy" or nm == "memmove" or nm == "memset" or nm == "memcmp" or nm == "strlen" or nm == "abort" or nm == "__typeof__" or nm == "typeof" or nm == "__attribute__" or nm == "__auto_type" or nm == "defined" or nm == "_Static_assert" or nm == "__extension__"

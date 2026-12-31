@@ -3575,7 +3575,7 @@ static inline bool _tr_chan_v_try_send(_TrChan* c, long long val) {
     size_t pos = atomic_load_explicit(&c->v_tail, memory_order_relaxed);
     for (;;) {
         _TrChanSlot* s = &c->slots[pos & c->mask];
-        size_t seq = atomic_load_explicit(&s->seq, memory_order_acquire);
+        size_t seq = atomic_load_explicit(&s->seq, memory_order_seq_cst);
         intptr_t diff = (intptr_t)seq - (intptr_t)pos;
         if (diff == 0) {
             if (atomic_compare_exchange_weak_explicit(&c->v_tail, &pos, pos + 1,
@@ -3595,7 +3595,7 @@ static inline bool _tr_chan_v_try_recv(_TrChan* c, long long* out) {
     size_t pos = atomic_load_explicit(&c->v_head, memory_order_relaxed);
     for (;;) {
         _TrChanSlot* s = &c->slots[pos & c->mask];
-        size_t seq = atomic_load_explicit(&s->seq, memory_order_acquire);
+        size_t seq = atomic_load_explicit(&s->seq, memory_order_seq_cst);
         intptr_t diff = (intptr_t)seq - (intptr_t)(pos + 1);
         if (diff == 0) {
             if (atomic_compare_exchange_weak_explicit(&c->v_head, &pos, pos + 1,
@@ -3611,8 +3611,12 @@ static inline bool _tr_chan_v_try_recv(_TrChan* c, long long* out) {
         }
     }
 }
+/* Lost-wakeup freedom (store-buffering pattern): a sender publishes the slot (seq_cst store) and then
+ * checks waiters_*; a receiver registers in waiters_* (seq_cst RMW, under mu) and then re-checks the slot.
+ * With all four accesses seq_cst, at least one side sees the other, so a waiter is never left asleep with an
+ * item in the ring (relaxed/acquire loads permitted both to miss under the C11 model, e.g. on AArch64). */
 static inline void _tr_chan_wake_recv(_TrChan* c) {
-    if (__builtin_expect(atomic_load_explicit(&c->waiters_empty, memory_order_relaxed) > 0, 0)) {
+    if (__builtin_expect(atomic_load_explicit(&c->waiters_empty, memory_order_seq_cst) > 0, 0)) {
         pthread_mutex_lock(&c->mu);
         if (atomic_load_explicit(&c->waiters_empty, memory_order_relaxed) > 0)
             pthread_cond_signal(&c->not_empty);
@@ -3620,7 +3624,7 @@ static inline void _tr_chan_wake_recv(_TrChan* c) {
     }
 }
 static inline void _tr_chan_wake_send(_TrChan* c) {
-    if (__builtin_expect(atomic_load_explicit(&c->waiters_full, memory_order_relaxed) > 0, 0)) {
+    if (__builtin_expect(atomic_load_explicit(&c->waiters_full, memory_order_seq_cst) > 0, 0)) {
         pthread_mutex_lock(&c->mu);
         if (atomic_load_explicit(&c->waiters_full, memory_order_relaxed) > 0)
             pthread_cond_signal(&c->not_full);

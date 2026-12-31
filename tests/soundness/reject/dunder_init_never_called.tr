@@ -1,0 +1,13 @@
+# EXPECT: [E-4]
+# Tauraro never runs `__init__`: `Point()` builds a zeroed value, so this body was silently ignored and
+# p.x + p.y printed 0. Constructors are static `init` factories.
+class Point:
+    pub x: int
+    pub y: int
+    def __init__(self):
+        self.x = 3
+        self.y = 4
+
+def main():
+    p = Point()
+    print(p.x + p.y)

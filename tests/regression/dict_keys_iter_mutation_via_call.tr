@@ -1,0 +1,31 @@
+# `for k in d.keys()` walks the dict in place; a mutation hidden in a called function (not written in the
+# loop body) freed the node being walked (heap-use-after-free). Any call to user code in the body now makes
+# the loop iterate a key snapshot.
+def drop_key(d: Dict[str, int], k: str):
+    d.remove(k)
+
+def grow(d: Dict[str, int], k: str):
+    d.set(k + "_x", 1)
+    d.set(k + "_y", 2)
+
+def main():
+    mut d: Dict[str, int] = {}
+    mut i = 0
+    while i < 64:
+        d.set("k" + str(i), i)
+        i = i + 1
+    mut seen = 0
+    for k in d.keys():
+        drop_key(d, k)
+        seen = seen + 1
+    print(seen)
+    print(d.len())
+    mut e: Dict[str, int] = {}
+    e.set("a", 1)
+    e.set("b", 2)
+    mut n = 0
+    for k in e.keys():
+        grow(e, k)
+        n = n + 1
+    print(n)
+    print(e.len())

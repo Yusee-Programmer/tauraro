@@ -1094,6 +1094,11 @@ area(3)        # E-4: takes 2 arguments but 1 was given
 
 **FIX:** Pass exactly the declared number of arguments.
 
+The same code reports constructor shapes that would lose arguments or code: `init`
+taking `self`, `Name(args)` on a class without an `init`, and a `def __init__(self)`,
+which Tauraro never runs (`Name()` builds a zeroed value; write a static
+`pub def init(...) -> Name` factory instead).
+
 ---
 
 ### [E-5] Type Mismatch

@@ -309,3 +309,4 @@ tests/regression/split_view_unwalked_forms.tr
 tests/regression/fresh_list_obj_index_local.tr
 tests/regression/hoist_list_rebind_in_loop.tr
 tests/regression/dict_keys_iter_mutation.tr
+tests/regression/dict_keys_iter_mutation_via_call.tr
