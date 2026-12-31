@@ -152,7 +152,3 @@ my_module: 1/8 tests FAILED.
 
 Because `TestRunner` is a plain class, you can embed it in larger runners or add domain-specific
 helper methods via `extend TestRunner:` in your own code.
-
----
-
-*See `TAURARO_MASTER_SPECIFICATION.md` for the full language specification.*

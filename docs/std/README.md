@@ -79,5 +79,4 @@ values are not released are listed in
 
 ---
 
-*Generated for Tauraro 0.x — see `TAURARO_MASTER_SPECIFICATION.md` for the full
-language specification.*
+*See the [Language Documentation](../lang/README.md) for the language itself.*

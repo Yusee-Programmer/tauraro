@@ -640,8 +640,8 @@ while r.next_field()?:
 
 ## PDF writer — `std.encoding.pdf`
 
-Writes PDF 1.7 documents with no external libraries: text in the twelve standard Latin fonts or embedded TrueType/OpenType fonts (any Unicode text)
-(Helvetica, Times and Courier families, so nothing is embedded), exact text measurement and
+Writes PDF 1.7 documents with no external libraries: text in the twelve standard Latin fonts
+(Helvetica, Times and Courier families, so nothing is embedded) or embedded TrueType/OpenType fonts (any Unicode text), exact text measurement and
 word-wrapped text boxes, vector graphics, images, links, bookmarks and metadata. Content and image
 streams are Flate-compressed by a built-in deflate encoder (no `-lz` needed).
 
@@ -822,7 +822,7 @@ creator / subject / keywords / description. Rows or cells without `r=` and names
 | `set_row_height(row, h)`, `row_height(row)`, `row_hidden(row)` | Heights in points. |
 | `freeze_panes(ref)?`, `set_auto_filter(range)?`, `add_link(ref, url)?`, `add_internal_link(ref, "Sheet2!A1")?`, `link_at(ref)` | Views, filter, hyperlinks. |
 | `max_row()`, `max_col()`, `min_row()`, `min_col()`, `used_range()`, `cell_count()` | Extent of cells holding a value or formula (styled empty cells do not count). |
-| `all_cells()`, `rows()`, `row_values(row)`, `values()` | Iteration: `rows()` is rows 1..`max_row()` by columns 1..`max_col()` with empty cells filled in. Bind a row to a local (`mut row = rows[i]`) before indexing or iterating it: nested `List[List[T]]` element access currently miscompiles. |
+| `all_cells()`, `rows()`, `row_values(row)`, `values()` | Iteration: `rows()` is rows 1..`max_row()` by columns 1..`max_col()` with empty cells filled in. |
 | `to_csv()`, `to_csv_with_delimiter(d)` | RFC 4180 CSV (CRLF) of the same grid, using `display()`. |
 
 | `Workbook` | Description |
@@ -861,10 +861,6 @@ tables, defined names other than the filter database, cached values for written 
 text on write, `.xls` / `.xlsb`, encrypted workbooks and ZIP64 archives. Theme and indexed
 colours are read as "no colour"; number formats other than dates are kept but not applied by
 `display()`.
-
----
-
-*See `TAURARO_MASTER_SPECIFICATION.md` for the full language specification.*
 
 ## Bech32 — `std.encoding.bech32`
 

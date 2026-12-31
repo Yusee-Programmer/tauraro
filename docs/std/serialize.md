@@ -213,7 +213,3 @@ mut s = MPVal.init_str("hi")
 mut sb, sn = Msgpack.dumps_len(s)
 # sn == 3: 0xa2 (fixstr, length 2) 'h' 'i'
 ```
-
----
-
-*See `TAURARO_MASTER_SPECIFICATION.md` for the full language specification.*
