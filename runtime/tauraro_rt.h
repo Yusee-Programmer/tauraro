@@ -14268,4 +14268,102 @@ _TR_XLINK long long _tr_prof_mem_peak_rss_bytes(void) {
 
 #endif /* !TAURARO_NO_OS && !TAURARO_KERNEL && !__wasi__ */
 
+/* ── Ownership-trace instrumentation (C-step validation, scripts/check_c_validation.sh) ──
+ * Compiled out unless the C compiler is given -DTAURARO_OWN_TRACE: by default this block
+ * contributes no tokens, so default builds are unchanged. It sits at the very end of the
+ * header so no line of the runtime above it moves (__LINE__ users are unaffected).
+ * When enabled it wraps the class-object refcount primitives used by the emitted program
+ * (main.c and the generated drop glue in tauraro_types.h) and records, one line per event:
+ *   A <id> <fn> <line>          _tr_obj_alloc   (object <id> born with rc 1)
+ *   R <id> <rc> <fn> <line>     _tr_obj_retain  (<rc> = count before the retain)
+ *   D <id> <rc> <fn> <line>     _tr_obj_release (<rc> = count before the release)
+ *   F <id>                      the release above freed the object (count reached 0)
+ *   E <fn> / X <fn>             entry / exit of an instrumented function (gcc
+ *                               -finstrument-functions; names via dladdr, -rdynamic)
+ * <fn> is the C function performing the event (__func__), <line> the source line from
+ * the emitted #line directives. Objects get a serial <id> at allocation (addresses may be
+ * reused by malloc). A retain/release of a pointer that was never allocated through this
+ * layer ("?") or whose object was already freed ("-" as <rc>) is recorded and the program
+ * stops with _exit(86) BEFORE touching the memory, so the trace stays free of UB.
+ * The trace is a record only; scripts/cval_check.py judges it. */
+#if defined(TAURARO_OWN_TRACE) && defined(_TR_MAIN)
+#include <dlfcn.h>
+typedef struct { void* p; long long id; int live; } _TrOtEnt;
+static _TrOtEnt* _tr_ot_tab = NULL;
+static size_t _tr_ot_cap = 0, _tr_ot_used = 0;
+static long long _tr_ot_next = 1;
+static FILE* _tr_ot_fp = NULL;
+__attribute__((no_instrument_function)) static FILE* _tr_ot_out(void) {
+    if (!_tr_ot_fp) {
+        const char* fn = getenv("TAURARO_OWN_TRACE_FILE");
+        _tr_ot_fp = (fn && *fn) ? fopen(fn, "w") : NULL;
+        if (!_tr_ot_fp) _tr_ot_fp = stderr;
+    }
+    return _tr_ot_fp;
+}
+__attribute__((no_instrument_function)) static _TrOtEnt* _tr_ot_slot(void* p) {
+    size_t h = (((size_t)p) >> 4) * (size_t)11400714819323198485ull;
+    for (size_t i = 0; i < _tr_ot_cap; i++) {
+        _TrOtEnt* e = &_tr_ot_tab[(h + i) & (_tr_ot_cap - 1)];
+        if (!e->p || e->p == p) return e;
+    }
+    return NULL;
+}
+__attribute__((no_instrument_function)) static void _tr_ot_grow(void) {
+    size_t oc = _tr_ot_cap; _TrOtEnt* ot = _tr_ot_tab;
+    _tr_ot_cap = oc ? oc * 2 : 1024;
+    _tr_ot_tab = (_TrOtEnt*)calloc(_tr_ot_cap, sizeof(_TrOtEnt));
+    if (!_tr_ot_tab) { fputs("own-trace: out of memory\n", stderr); _exit(87); }
+    for (size_t i = 0; i < oc; i++) if (ot[i].p) *_tr_ot_slot(ot[i].p) = ot[i];
+    free(ot);
+}
+__attribute__((no_instrument_function)) static void _tr_ot_stop(void) {
+    fflush(_tr_ot_out()); fflush(stdout); _exit(86);
+}
+__attribute__((no_instrument_function)) static void* _tr_ot_alloc(size_t sz, const char* fn, int line) {
+    void* p = _tr_obj_alloc(sz);
+    if (!p) return p;
+    if ((_tr_ot_used + 1) * 2 > _tr_ot_cap) _tr_ot_grow();
+    _TrOtEnt* e = _tr_ot_slot(p);
+    if (!e->p) _tr_ot_used++;
+    e->p = p; e->id = _tr_ot_next++; e->live = 1;
+    fprintf(_tr_ot_out(), "A %lld %s %d\n", e->id, fn, line);
+    return p;
+}
+__attribute__((no_instrument_function)) static void* _tr_ot_retain(void* p, const char* fn, int line) {
+    if (!p) return p;
+    _TrOtEnt* e = _tr_ot_cap ? _tr_ot_slot(p) : NULL;
+    if (!e || !e->p) { fprintf(_tr_ot_out(), "R ? - %s %d\n", fn, line); _tr_ot_stop(); }
+    if (!e->live) { fprintf(_tr_ot_out(), "R %lld - %s %d\n", e->id, fn, line); _tr_ot_stop(); }
+    fprintf(_tr_ot_out(), "R %lld %zu %s %d\n", e->id, (size_t)_TR_RC_LOAD((size_t*)p), fn, line);
+    return _tr_obj_retain(p);
+}
+__attribute__((no_instrument_function)) static void _tr_ot_release(void* p, void (*drop)(void*), const char* fn, int line) {
+    if (!p) return;
+    _TrOtEnt* e = _tr_ot_cap ? _tr_ot_slot(p) : NULL;
+    if (!e || !e->p) { fprintf(_tr_ot_out(), "D ? - %s %d\n", fn, line); _tr_ot_stop(); }
+    if (!e->live) { fprintf(_tr_ot_out(), "D %lld - %s %d\n", e->id, fn, line); _tr_ot_stop(); }
+    long long id = e->id;
+    size_t rc = (size_t)_TR_RC_LOAD((size_t*)p);
+    fprintf(_tr_ot_out(), "D %lld %zu %s %d\n", id, rc, fn, line);
+    if (rc == 1) e->live = 0;            /* freed below (no __del__ in the validated subset) */
+    _tr_obj_release(p, drop);
+    if (rc == 1) fprintf(_tr_ot_out(), "F %lld\n", id);
+}
+__attribute__((no_instrument_function)) void __cyg_profile_func_enter(void* fnp, void* site) {
+    (void)site; Dl_info di;
+    fprintf(_tr_ot_out(), "E %s\n", (dladdr(fnp, &di) && di.dli_sname) ? di.dli_sname : "?");
+}
+__attribute__((no_instrument_function)) void __cyg_profile_func_exit(void* fnp, void* site) {
+    (void)site; Dl_info di;
+    fprintf(_tr_ot_out(), "X %s\n", (dladdr(fnp, &di) && di.dli_sname) ? di.dli_sname : "?");
+}
+__attribute__((no_instrument_function, destructor)) static void _tr_ot_fini(void) {
+    fprintf(_tr_ot_out(), "END\n"); fflush(_tr_ot_out());
+}
+#define _tr_obj_alloc(sz)       _tr_ot_alloc((sz), __func__, __LINE__)
+#define _tr_obj_retain(p)       _tr_ot_retain((p), __func__, __LINE__)
+#define _tr_obj_release(p, d)   _tr_ot_release((p), (d), __func__, __LINE__)
+#endif /* TAURARO_OWN_TRACE && _TR_MAIN */
+
 #endif /* TAURARO_RT_H */

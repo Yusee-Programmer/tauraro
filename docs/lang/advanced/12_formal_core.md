@@ -25,7 +25,7 @@
 > `Send`/`Shareable`, `Mutex`, `Chan`, detached `spawn`, structured-concurrency scoped task groups (`scopeOpen`/`scopeSpawnBor`/`scopeSpawnMut`/`scopeJoin`), and THM-4 data-race freedom are
 > mechanized in `proof/Tauraro/Threads.lean`; and decidable core + live Perceus OC-MIR
 > translation validators (`§8 A1`) are mechanized in `proof/Tauraro/Validate.lean` and
-> `proof/Tauraro/MirValidate.lean`. Closures with refcounted environment cells and `bor`/`cpy`/`mov` capture modes are mechanized in `proof/Tauraro/Closures.lean` (`clo_no_memory_error`, `clo_rc_invariant`, `clo_elision_sound`). What remains **unmechanized** in G-50: verifying the emitted C/LLVM text and runtime C helpers themselves (compiler-to-binary gap; `MirValidate.lean` validates Perceus OC-MIR IR only); atomic refcounts (`Arc` / cross-thread `dup`/`drop`, since `Threads.lean` stays standalone for nondeterministic interleavings while `Core.lean` is deterministic single-threaded); unifying closures (`Closures.lean`) and multi-level region-indexed reborrowing (`MutRef.lean`) into one combined calculus; user-defined `__del__` destructors, `Weak` references, multi-field structs / enum & tuple payloads, allocator reuse, `unsafe`/`Pointer`/FFI, static `[S-2]` cycle-checker soundness, and liveness (termination / deadlock / OOM). The rest of this page remains a paper argument.
+> `proof/Tauraro/MirValidate.lean`. Closures with refcounted environment cells and `bor`/`cpy`/`mov` capture modes are mechanized in `proof/Tauraro/Closures.lean` (`clo_no_memory_error`, `clo_rc_invariant`, `clo_elision_sound`). What remains **unmechanized** in G-50: proving that the emitted C/LLVM text and runtime C helpers implement the validated model (compiler-to-binary gap; `MirValidate.lean` validates Perceus OC-MIR IR only; the C step has testing-level trace validation for the `tests/proof_validate/` programs, §8 A1); atomic refcounts (`Arc` / cross-thread `dup`/`drop`, since `Threads.lean` stays standalone for nondeterministic interleavings while `Core.lean` is deterministic single-threaded); unifying closures (`Closures.lean`) and multi-level region-indexed reborrowing (`MutRef.lean`) into one combined calculus; user-defined `__del__` destructors, `Weak` references, multi-field structs / enum & tuple payloads, allocator reuse, `unsafe`/`Pointer`/FFI, static `[S-2]` cycle-checker soundness, and liveness (termination / deadlock / OOM). The rest of this page remains a paper argument.
 > The model is a *faithful abstraction* of the compiler, not the compiler: where the
 > implementation is weaker, the divergence is listed in §8 and in
 > [Known Soundness Gaps](10_known_soundness_gaps.md) (G-50). An executable model of
@@ -268,8 +268,33 @@ retain THM-1..THM-4). `UnsafeSendable` likewise discharges `[T-*]` by assertion.
   Programs outside the core subset are rejected with `[PROOF-UNSUPPORTED]`.
   Verified and gated in CI by `scripts/check_translation_validation.sh` (13/13
   positive, 3/3 unsupported rejected, 8/8 core+MIR proof corruptions rejected).
-  Checking the emitted C/LLVM text itself remains backed by corpus, ASan/UBSan,
-  and leak gates.
+  **The step from the exported model to the emitted C is checked at testing
+  level, not proved.** `scripts/check_c_validation.sh` (CI, next to the
+  translation-validation step) compiles the unchanged emitted C of those
+  programs with a recording layer (`-DTAURARO_OWN_TRACE`, end of
+  `runtime/tauraro_rt.h`, compiled out by default; `-finstrument-functions`
+  for activations) and `scripts/cval_check.py` checks each run's class-object
+  refcount events against the object-level consequences of the exported,
+  Lean-validated model: V1 a per-object refcount automaton (no retain/release
+  of a freed object, counts consistent with the event history, free exactly at
+  0), V2 nothing live at exit, V3 no object allocated inside an activation of a
+  function the OC-MIR gives no escape route survives that activation, V4 only
+  exported+validated functions run; plus equal stdout with the default build.
+  12/12 accepted programs, 7/7 corrupted-C variants rejected (missing,
+  duplicated and one-path-only releases, missing and extra retains, a raw count
+  change bypassing the primitives), and one real divergence found and kept as a
+  recorded expected rejection: `tests/proof_validate/13_with_defer.tr` leaks
+  the `with` resource in C although the exported model releases it. This is
+  not an operation-level refinement check: `src/codegen/c.tr` is HIR-driven
+  with its own parameter convention (class parameters borrowed, caller
+  releases) and does not implement the exported OC-MIR operation by operation
+  (e.g. no drop flag in the C of `04_branch_dropflag`). Not covered: paths not
+  executed, strings/collections/payload boxes, use-after-free through plain
+  field reads (ASan/UBSan gates), release timing within the allowed window,
+  and observable behaviour beyond stdout equality (the C of
+  `12_try_except_finally` skips `finally` on an early `return`, which the
+  exported model does not). Emitted C/LLVM in general remains backed by
+  corpus, ASan/UBSan and leak gates.
 * **A2 — Backend compilers and linker.** `cc`/`clang`/LLVM are trusted to compile the
   emitted code without introducing UB-dependent miscompilation. The C output is
   intended to be UB-free for safe programs, but is not machine-checked to be.

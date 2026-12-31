@@ -422,8 +422,13 @@ The theorems are about this calculus only. In particular:
    rejected explicitly with `[PROOF-UNSUPPORTED]`. Run
    `scripts/check_translation_validation.sh` to verify positive programs
    (`tests/proof_validate/`), unsupported rejections, and corrupted-proof
-   rejections. Verifying that emitted C/LLVM faithfully implements the exported
-   core representation remains open.
+   rejections. **The MIR -> C step is checked at testing level only, not proved**
+   (see "C-step trace validation" below): `scripts/check_c_validation.sh` runs
+   the emitted C of the validated programs under a recording build and checks
+   each run's refcount events against the object-level consequences of the
+   exported, Lean-validated model. No proof covers the emitted C/LLVM text,
+   and the C is *not* an operation-by-operation implementation of the exported
+   OC-MIR (the C backend has its own parameter convention; details below).
 2. **Calls are simplified:** first-order calls to a static table; each frame has
    the same fixed number `N` of slots; argument binding is one atomic step; only
    owned values are returned (no returned borrows, so no `[L-1..5]` region
@@ -456,6 +461,88 @@ The theorems are about this calculus only. In particular:
    of an empty field is a defined abort.
 9. `tests/spec/core_model.py` and this development are separate and have not been
    cross-checked against each other or against `tauraroc`.
+
+## C-step trace validation (testing level, not proof)
+
+`scripts/check_c_validation.sh` (CI step next to the translation-validation
+step in `.github/workflows/verify.yml`) checks the step from the exported core
+program / live OC-MIR to the emitted C. What it is, exactly:
+
+* **Recorder.** A block at the very end of `runtime/tauraro_rt.h`, compiled
+  only with `-DTAURARO_OWN_TRACE` (and only in the `_TR_MAIN` unit), wraps the
+  class-object primitives `_tr_obj_alloc` / `_tr_obj_retain` /
+  `_tr_obj_release` as used by the emitted `main.c` and the generated drop glue
+  in `tauraro_types.h`, and writes one line per event: object serial, count
+  before the operation, the C function (`__func__`) and the source line (from
+  the emitted `#line`s), plus `F` when a release frees. gcc's
+  `-finstrument-functions` (runtime headers excluded, names by `dladdr`)
+  records function entries/exits. A retain/release of a freed or never-traced
+  pointer is recorded and the program stops before touching the memory. The
+  emitted C is compiled **unchanged** (`tauraroc --emit c`), at `-O0`.
+  Without the macro the block preprocesses to nothing: the preprocessed
+  program, the emitted C, the executables of all 16 `tests/proof_validate/`
+  programs, and a self-rebuilt `tauraroc` are byte-identical to before.
+* **Checker** (`scripts/cval_check.py`, reads the trace and the Lean file
+  emitted by `--emit-proof`; it does not parse C):
+  * V1, refcount automaton per object: retain/release only on live traced
+    objects; the runtime's count before each operation equals the count
+    rebuilt from that object's events (so no count change bypasses the
+    primitives); free exactly when the count reaches 0. (C-level counterpart
+    of `emitted_no_memory_error` / `emitted_mir_no_error`.)
+  * V2, normal termination and every object freed at exit (`emitted_no_leak_*`,
+    `emitted_leak_only_cycles` for these acyclic programs, `emitted_mir_no_leak`).
+  * V3, frame-exit leak freedom: for every activation of a function to which
+    the exported model gives no escape route (no OC-MIR `tReturn`/`tRaise`
+    consumes an owned RC place, and no core function reachable from it stores
+    into an object derived from its own parameters), every object allocated
+    while the activation is on the stack is freed before it returns (the
+    C-level counterpart of `emitted_mir_no_leak`, `own p = 0` at every exit).
+    The escape analysis only selects where V3 applies: a wrong "escape-free"
+    verdict can only make the checker reject a correct run (fail-closed).
+  * V4, only functions exported and validated as both a core `FnDef` and an
+    OC-MIR `MirFn` run, with properly nested entries/exits.
+  * The gate also requires the recording build's stdout to equal the default
+    build's.
+* **Results** (re-run with `bash scripts/check_c_validation.sh ./tauraroc`):
+  12 of the 13 positive translation-validation programs are accepted (07, 09
+  and 11 allocate no class objects, so only V4 and the stdout comparison say
+  anything for them). Seven corrupted variants of the emitted C are rejected:
+  a missing release (V3), a duplicated release (V1), a missing retain on a
+  field store and on an owned return (V1), an extra retain (V3), a retain done
+  by a raw count increment that bypasses the primitives (V1), and a release
+  missing on one path only (`12`, `flag == 0`, V3).
+* **Divergence found.** `13_with_defer` is rejected (V3): for
+  `with make_res(5) as r:` the exported core program (`drop 0`) and OC-MIR
+  (`mDrop 0`) release the resource at the end of the block, the emitted C
+  never does (`__auto_type r = make_res(5LL);`, no release); LeakSanitizer
+  confirms the leak. The gate keeps it as a recorded expected rejection and
+  fails once it starts passing. The compiler is not changed here.
+
+Why this is not a refinement proof, and not even an operation-level
+refinement test: the C backend (`src/codegen/c.tr`) is not generated from the
+exported OC-MIR. It is HIR-driven (sema's `SAutoDrop` releases) with its own
+parameter convention, and consults Perceus only for early-exit tracking. In
+`01_alloc_move_drop` the core program and the OC-MIR say `take_node`
+consumes `n` and releases it; the C callee releases nothing and the caller
+releases `b` after the call. In `04_branch_dropflag` the model has a drop flag
+and a callee release on one path; the C releases unconditionally in
+`run_branch` after the call. Both plans are safe, but checking the C against
+the OC-MIR operation by operation would reject correct C. The checker
+therefore checks the object-level consequences listed above.
+
+What it does not cover: only the executed paths of these fixed runs; only
+class objects (`_tr_obj_*`; strings, collections and `Result`/`Option`
+payload boxes are not traced); a use-after-free through a plain field read
+(no refcount operation; ASan/UBSan gates cover that), and *when* within its
+allowed window an object is released; observable behaviour beyond stdout
+equality between the two builds. The model's `print`s are not compared with
+the C's, and they disagree on one accepted program: `12_try_except_finally`
+prints `7 1 7 99 0`, i.e. the C skips the `finally` body on the early
+`return`, while the exported core program runs it (`print` of 99) before
+`ret` (and `docs/lang/12_error_handling.md` says `finally` always runs). This
+is a codegen bug outside what an ownership check sees; it is not fixed here. The recorder (macro layer, `-finstrument-functions`, `dladdr`), gcc
+(A2), the runtime (A3) and the default `-O2` build, which is not the traced
+binary, are trusted.
 
 ## How much of G-50 this closes
 

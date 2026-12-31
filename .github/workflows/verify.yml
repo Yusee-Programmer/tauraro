@@ -90,6 +90,8 @@ jobs:
           echo "$RUNNER_TEMP/lean/lean-4.15.0-linux/bin" >> "$GITHUB_PATH"
       - name: End-to-end Lean 4 translation validation (Tauraro.Validate + live OC-MIR Tauraro.MirValidate)
         run: bash scripts/check_translation_validation.sh ./tauraroc
+      - name: C-step ownership-trace validation (emitted C runs vs exported core/OC-MIR; testing level)
+        run: bash scripts/check_c_validation.sh ./tauraroc
       - name: Fuzz (fixed seeds; fails on any [C-1]/[ICE]/raw C error/crash)
         # Blocking since its first green run on master (f7e1eb5). The fixed seeds make a
         # failure reproducible: `python3 tests/fuzz/badprog.py <seed> 1` (or tokfuzz.py / run2.py).
