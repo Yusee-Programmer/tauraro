@@ -7008,6 +7008,8 @@ __attribute__((hot)) TrStr _escape_fmt_for_c(TrStr s, long long blen);
 __attribute__((hot)) TrStr _fstr_star_spec(TrStr spec);
 __attribute__((hot)) bool _loopkey_returns_safe(TrStr body, TrStr cv);
 __attribute__((hot)) TrStr _hir_ident_name(HirExpr* e);
+__attribute__((hot)) bool _dk_ident_ch(TrStr c);
+__attribute__((hot)) bool _dk_safe_callee(TrStr nm);
 __attribute__((hot)) LInst* box_linst(LInst i);
 __attribute__((hot)) bool _ir_bytes_eq(TrStr a, TrStr b, long long n);
 __attribute__((malloc,returns_nonnull,hot)) LBlock* LBlock_init(long long id);
@@ -8093,6 +8095,7 @@ __attribute__((hot)) void CGenerator_gen_stmt_inner(CGenerator* self, HirStmt* s
 __attribute__((hot)) void CGenerator_gen_for_loop(CGenerator* self, TrStr var, HirExpr* iter, HirBlock* body, long long indent);
 __attribute__((hot)) void CGenerator_gen_for_loop_impl(CGenerator* self, TrStr var, HirExpr* iter, HirBlock* body, long long indent);
 __attribute__((hot)) void CGenerator_gen_for_unpack(CGenerator* self, List_TrStr* vars, HirExpr* iter, HirBlock* body, long long indent);
+__attribute__((hot)) bool CGenerator__dk_calls_user_code(CGenerator* self, TrStr body);
 __attribute__((hot)) void CGenerator_gen_try(CGenerator* self, HirBlock* try_body, List_ptr* catches, HirBlock* finally_b, long long indent);
 __attribute__((hot)) void CGenerator_gen_chan_select(CGenerator* self, List_ptr* arms, long long indent);
 __attribute__((hot)) void CGenerator__collect_drops_for_lets(CGenerator* self, HirBlock* b, TrMap* let_names, TrMap* drop_map);

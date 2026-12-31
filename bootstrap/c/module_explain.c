@@ -210,7 +210,7 @@ __attribute__((hot)) TrStr explain_code(TrStr code) {
 #line 47 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("E-4", 3LL)))) {
 #line 47 "src/explain.tr"
-        return _tr_str_lit_len("[E-4] Existence: Wrong number of arguments in a call\n\n[E-4] Wrong Number of Arguments\n\nMessage: `'f()' takes 2 arguments but 1 was given.`\n\nCause: A call to a function, method, static method or built-in method passes\nmore or fewer arguments than the definition declares (variadic parameters excepted).\n\n    def area(w: int, h: int) -> int:\n        return w * h\n    \n    area(3)        # E-4: takes 2 arguments but 1 was given\n\nFIX: Pass exactly the declared number of arguments.\n\nReference: docs/lang/19_compiler_errors.md", 522LL);
+        return _tr_str_lit_len("[E-4] Existence: Wrong number of arguments in a call\n\n[E-4] Wrong Number of Arguments\n\nMessage: `'f()' takes 2 arguments but 1 was given.`\n\nCause: A call to a function, method, static method or built-in method passes\nmore or fewer arguments than the definition declares (variadic parameters excepted).\n\n    def area(w: int, h: int) -> int:\n        return w * h\n    \n    area(3)        # E-4: takes 2 arguments but 1 was given\n\nFIX: Pass exactly the declared number of arguments.\n\nThe same code reports constructor shapes that would lose arguments or code: `init`\ntaking `self`, `Name(args)` on a class without an `init`, and a `def __init__(self)`,\nwhich Tauraro never runs (`Name()` builds a zeroed value; write a static\n`pub def init(...) -> Name` factory instead).\n\nReference: docs/lang/19_compiler_errors.md", 811LL);
     }
 #line 48 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("E-5", 3LL)))) {
