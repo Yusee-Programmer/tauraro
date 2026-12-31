@@ -57,6 +57,9 @@ One-shot operations that open, act, and close automatically.
 | `File.append_text` | `(path: str, data: str) -> bool` | `bool` | Append to a file. Returns `true` on success. |
 | `File.file_exists` | `(path: str) -> bool` | `bool` | `true` if the path names a readable file. |
 | `File.file_size` | `(path: str) -> int` | `int` | File size in bytes. Returns `-1` if not found. |
+| `File.dir_exists` | `(path: str) -> bool` | `bool` | `true` if the path is a directory. |
+
+`std.io.file` also exports the free functions `read_file(path)`, `write_file(path, data)` and `append_file(path, data)`.
 
 ### Example
 
@@ -254,8 +257,8 @@ mut base = Path.init("a/b/c.txt").basename()          # "c.txt"
 |---|---|---|---|
 | `Console.println` | `(s: str)` | `void` | Print `s` followed by a newline to stdout. |
 | `Console.print` | `(s: str)` | `void` | Print `s` with no trailing newline. |
-| `Console.eprint` | `(s: str)` | `void` | Print `s` to stderr (no newline). |
-| `Console.eprintln` | `(s: str)` | `void` | Print `s` to stderr (no newline; same as `eprint`). |
+| `Console.eprint` | `(s: str)` | `void` | Print `s` followed by a newline to stderr. |
+| `Console.eprintln` | `(s: str)` | `void` | Same as `eprint`. |
 
 ### Input
 
@@ -297,24 +300,24 @@ Console.print_colored("Warning!", Console.YELLOW())
 Console.println("")
 ```
 
-> **Tip** — The built-in `print(s)` maps directly to `printf` and is slightly faster for simple debug output. Use `Console.println` when you need a guaranteed newline without appending `"\n"` manually.
+> **Tip** — `Console.println(s)` is the same as the built-in `print(s)`. Use `Console.print` to write without a newline.
 
 ---
 
 ## std.io.poll — IOPoll: async I/O readiness
 
 **When**: You are building an I/O-bound server or client that needs to wait on many sockets/file descriptors without blocking on each one individually.
-**Why**: Wraps the `_TrIOPoll` C runtime abstraction (epoll on Linux, IOCP on Windows, kqueue on macOS/BSD, no-op stub under `TAURARO_KERNEL`) behind a single cross-platform interface.
+**Why**: Wraps the `_TrIOPoll` C runtime abstraction (epoll on Linux, WSAPoll (sockets) on Windows, kqueue on macOS/BSD, no-op stub under `TAURARO_KERNEL`) behind a single cross-platform interface.
 
 ```tauraro
 from std.io.poll import IOPoll, IOEvent
 
-mut poll = IOPoll.new()
-poll.add(fd, IOPoll.POLLIN(), my_ctx_int)
-mut events = poll.wait(100)   # 100 ms timeout
+mut poller = IOPoll.new()
+poller.add(fd, IOPoll.POLLIN(), my_ctx_int)
+mut events = poller.wait(100)   # 100 ms timeout
 for ev in events:
     print("fd ready: events=" + str(ev.events) + " ctx=" + str(ev.userdata))
-poll.destroy()
+poller.destroy()
 ```
 
 ### Event flags
@@ -362,27 +365,27 @@ Combine with `|`:
 from std.io.event_loop import EventLoop
 from std.io.poll import IOPoll
 
-mut loop = EventLoop.new()
-loop.add_fd(fd, IOPoll.POLLIN(), my_handler_id)
-loop.run(100, 50)   # run 100 poll cycles, 50ms timeout each
-loop.stop()
+mut ev = EventLoop.new()
+ev.add_fd(fd, IOPoll.POLLIN(), my_handler_id)
+ev.run(100, 50)     # run 100 poll cycles, 50ms timeout each
+ev.stop()
 ```
 
 Full server pattern (manual loop using `poll_once`):
 
 ```tauraro
 mut server = TcpListener.listen("0.0.0.0", 8080)
-mut loop   = EventLoop.new()
-loop.add_fd(server.fd, IOPoll.POLLIN(), 0)   # 0 = server sentinel
+mut ev     = EventLoop.new()
+ev.add_fd(server.fd, IOPoll.POLLIN(), 0)   # 0 = server sentinel
 
-while loop.is_running():
-    mut evs = loop.poll_once(50)             # wait up to 50ms
-    for ev in evs:
-        if ev.userdata == 0:                  # new connection
+while ev.is_running():
+    mut evs = ev.poll_once(50)               # wait up to 50ms
+    for e in evs:
+        if e.userdata == 0:                  # new connection
             mut client = server.accept_nb()
-            loop.add_fd(client.fd, IOPoll.POLLIN(), client.fd)
+            ev.add_fd(client.fd, IOPoll.POLLIN(), client.fd)
         else:
-            handle_client(ev.fd)              # read/write without blocking
+            handle_client(e.fd)               # read/write without blocking
 ```
 
 ### EventLoop class
@@ -523,7 +526,7 @@ from std.io.tar import TarWriter, TarReader
 mut w = TarWriter.init()
 w.add_entry("readme.txt", "hello archive", 13)
 w.add_entry("empty.txt", "", 0)                          # empty entries are fine
-w.add_entry("nested/dir/file.txt", "content in a nested path", 25)
+w.add_entry("nested/dir/file.txt", "content in a nested path", 24)
 mut tar_bytes = w.finish()
 mut tar_len   = w.total_len()
 
@@ -537,6 +540,13 @@ if i >= 0:
 
 mut miss = r.find_entry("nope.txt")   # -1 — not present
 ```
+
+---
+
+## std.io.watch — File watching
+
+`Watcher.new()`, `watch(path, recursive, debounce_ms) -> bool`, `watch_simple(path, recursive)`, `unwatch(path)`,
+`poll(timeout_ms) -> Vec[FileEvent]`, `destroy()`.
 
 ---
 
