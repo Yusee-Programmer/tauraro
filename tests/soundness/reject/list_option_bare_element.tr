@@ -1,0 +1,9 @@
+# EXPECT: [E-5]
+# Nightly fuzz 208681197: a bare enum value in a List[Option[Tag]] literal (not wrapped in Some) reached C ([C-1]).
+enum Tag:
+    Empty
+    Text(s: str)
+
+def main():
+    mut ens: List[Option[Tag]] = [Some(Tag.Empty), None, (Tag.Text("t"))]
+    print(ens.len())

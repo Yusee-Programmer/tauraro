@@ -1,0 +1,11 @@
+# EXPECT: [N-4]
+# Nightly fuzz 208681088: `caseResult.Err(_):` (missing space; `case` is optional) named an unknown enum and reached C ([C-1]).
+def f(x: int) -> Result[int, str]:
+    return Ok(x)
+
+def main():
+    mut r = f(1)
+    match r:
+        case Result.Ok(v): print(v)
+        caseResult.Err(_):
+            print("e")

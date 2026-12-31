@@ -2940,6 +2940,17 @@ extend Sema:
                         self.error("[E-5] Type mismatch: " + what + " is a List[" + elt.name + "] but this list literal holds " + lty.args.get(0).read().name + " values.\n      FIX: build it with List[" + elt.name + "].init(...) and push(...) the elements, or cast every element: [1 as " + elt.name + ", ...].")
                     if exp_ty.name == "List" and items.len > 0 and lty.name == "List" and lty.args.len == 1 and ((lty.args.get(0).read().name == "bool" and self.is_num_prim(elt.name)) or (elt.name == "bool" and self.is_num_prim(lty.args.get(0).read().name))):
                         self.error("[E-5] Type mismatch: " + what + " is a List[" + elt.name + "] but this list literal holds " + lty.args.get(0).read().name + " values.\n      FIX: make every element a '" + elt.name + "' (convert with int(x) / x != 0 as needed), or declare the list as List[" + lty.args.get(0).read().name + "].")
+                    # `List[Option[Tag]] = [.., Tag.Text("t")]`: a bare T where Option[T] is expected (not wrapped in
+                    # Some) reached C as a struct-vs-Option store (nightly fuzz 208681197)
+                    if elt.name == "Option" and elt.args.len == 1:
+                        mut oi = 0
+                        while oi < items.len:
+                            mut oit = hir_expr_type(items.get(oi)).name
+                            mut oin = elt.args.get(0).read().name
+                            if oit != "" and oit == oin and (self.enums.contains(oin) or self.classes.contains(oin)) and oin != "Option":
+                                self.error("[E-5] Type mismatch: " + what + " is a " + exp_ty.name + "[Option[" + oin + "]] but its element " + (oi + 1).to_str() + " is a bare '" + oin + "'.\n      FIX: wrap it: `Some(...)` (or use `None` for no value).")
+                                oi = items.len
+                            oi = oi + 1
                     mut li = 0
                     while li < items.len:
                         if self.family_mismatch(self.decl_family(elt), self.firm_family(items.get(li))):
@@ -17021,6 +17032,38 @@ extend Sema:
                 if pn_nested: arms = self.pn_desugar_arms(arms0, false)
                 mut hsubj = self.lower_expr(subj)
                 mut ex_ty_name = hir_expr_type(hsubj).name
+                # a variant pattern must name a type that exists: the `case` keyword is optional, so a typo such as
+                # `caseResult.Err(_):` parsed as a pattern on the enum `caseResult` and reached C (fuzz 208681088)
+                mut uv_k = 0
+                while uv_k < arms.len:
+                    mut uv_tn = ""
+                    match arms.get(uv_k).pat:
+                        case Pattern.PVariant(u1, _): uv_tn = u1
+                        case Pattern.PVariantBind(u2, _, _): uv_tn = u2
+                        case Pattern.PVariantBindMany(u3, _, _): uv_tn = u3
+                        case Pattern.PVariantNested(u4, _, _): uv_tn = u4
+                        case _: pass
+                    if uv_tn != "" and uv_tn != "Option" and uv_tn != "Result" and not self.type_name_known(uv_tn) and not self.enums.contains(uv_tn):
+                        self.error("[N-4] Unknown type '" + uv_tn + "' in a match pattern.\n      FIX: check the spelling (`case Result.Err(e):` needs a space after `case`), or import the enum.")
+                        uv_k = arms.len
+                    uv_k = uv_k + 1
+                # a subject that is always None (`mut e = None` then `match e:`) matched against an enum variant
+                # (`case Result.Err(m)`): no variant of any enum can match it; it reached C as a member access on
+                # a non-struct (nightly fuzz 208181259)
+                if ex_ty_name == "None" or self.firm_family(hsubj) == "None":
+                    mut nv_k = 0
+                    while nv_k < arms.len:
+                        mut nv_tn = ""
+                        match arms.get(nv_k).pat:
+                            case Pattern.PVariant(t1, _): nv_tn = t1
+                            case Pattern.PVariantBind(t2, _, _): nv_tn = t2
+                            case Pattern.PVariantBindMany(t3, _, _): nv_tn = t3
+                            case Pattern.PVariantNested(t4, _, _): nv_tn = t4
+                            case _: pass
+                        if nv_tn != "" and nv_tn != "Option":
+                            self.error("[E-5] Type mismatch: this match subject is always None, so the '" + nv_tn + "' pattern can never match it.\n      FIX: give the variable a real '" + nv_tn + "' value (or declare its type, e.g. `mut e: " + nv_tn + "[..] = ...`), or match `case None:` / `case _:`.")
+                            nv_k = arms.len
+                        nv_k = nv_k + 1
                 mut h_arms = Vec[HirMatchArm].init(4)
                 mut ex_has_wild = false
                 mut ex_covered = Vec[str].init(8)
@@ -21417,6 +21460,9 @@ extend Sema:
                             if hobj_ty_n == "void": self.check_not_void_call(hobj, "the receiver of '." + prop + "'")
                         case _: pass
                     mut _pa_ff = self.firm_family(hobj)
+                    # a function value (`g = (make)`, no call) has no fields: `g.hits` reached C (nightly fuzz 208680053)
+                    if hobj_ty_n == "def" or hobj_ty_n == "lambda":
+                        self.error("[E-6] Cannot read '." + prop + "' of a function value: a function has no fields.\n      FIX: call it first (`f().field`), e.g. write `make()` instead of `make` or `(make)`.")
                     if _pa_ff == "int" or _pa_ff == "float" or _pa_ff == "bool":
                         self.error("[E-6] Cannot read '." + prop + "' of " + self.family_word(_pa_ff) + ": a " + _pa_ff + " has no fields.\n      FIX: check that the receiver is the object you meant; numbers and booleans only have methods such as abs() or to_str().")
                     mut _pa_sx = false

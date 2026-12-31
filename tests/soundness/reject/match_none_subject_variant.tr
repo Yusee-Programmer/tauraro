@@ -1,0 +1,8 @@
+# EXPECT: [E-5]
+# Nightly fuzz 208181259: a subject that is always None matched against a Result variant reached C as a
+# member access on a non-struct ([C-1]).
+def main():
+    mut e = None
+    match e:
+        case Result.Err(m): print(m)
+        case _: print("other")

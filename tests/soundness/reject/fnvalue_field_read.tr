@@ -1,0 +1,11 @@
+# EXPECT: [E-6]
+# Nightly fuzz 208680053: a field read on a function value (`g = (make)`, never called) reached C ([C-1]).
+class C:
+    pub n: int
+
+def make() -> C:
+    return C()
+
+def main():
+    mut g = (make)
+    print(g.n)
