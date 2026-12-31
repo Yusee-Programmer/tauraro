@@ -10,7 +10,7 @@ Tauraro provides three mechanisms for parallel and hardware-specific code:
 |---------|---------|
 | `std.gpu.Gpu` | OpenMP-backed parallel dispatch — run work across CPU cores |
 | `@kernel def` | GPU kernels — compiled to PTX (CUDA) / SPIR-V (OpenCL) and launched via `std.gpu` |
-| `asm(...)` | Inline assembly — must be inside `unsafe:` |
+| `asm(...)` | Inline assembly — put it inside `unsafe:` (enforced by `--strict`) |
 
 > **The device API and CPU dispatch live in the standard library** (`std.gpu`);
 > only the `@kernel` decorator is a language-level marker (it selects a function
@@ -49,27 +49,27 @@ print(f"threads: {Gpu.num_threads()}")
 `_tr_gpu_openmp_parallel_i64`, where `fn_ptr` is a `Pointer[void]` to a
 function taking a single `int` (the iteration index). On builds without
 OpenMP, it runs the same `n` iterations sequentially — no code changes
-needed, and no error or warning.
+needed, and no error or warning. A default `tauraroc` build is such a build.
 
 ```python
 from std.gpu import Gpu
 
 def square_at(i: int) -> void:
-    output[i] = input[i] * input[i]   # output/input must be in scope (e.g. globals)
+    dst[i] = src[i] * src[i]   # dst/src must be in scope (e.g. globals)
 
 def main():
     unsafe:
         Gpu.parallel(n, square_at as Pointer[void])
 ```
 
-**Enabling OpenMP at build time:**
+**Enabling OpenMP at build time:** `tauraroc` has no OpenMP switch (`-fopenmp` is ignored), so
+generate C and compile it yourself:
 ```bash
-# Linux / macOS:
-tauraroc program.tr -fopenmp --run
-
-# Windows with MinGW:
-tauraroc program.tr -fopenmp -lgomp --run
+tauraroc program.tr --emit c
+gcc -O2 -fopenmp -fwrapv -fno-strict-aliasing -w -Ibuild build/*.c $(find build/include -name '*.c') -lm -o program
 ```
+Use a fresh `build/` directory so no other program's files are picked up.
+`Gpu.num_threads()` is OpenMP's `omp_get_num_threads()`, so it reads 1 outside a parallel region.
 
 Control thread count at runtime:
 ```bash
@@ -82,32 +82,32 @@ OMP_NUM_THREADS=8 ./program.exe
 ```python
 mut acc = 0
 def add_at(i: int) -> void:
-    acc += input[i]    # RACE — multiple threads write acc concurrently
+    acc += src[i]      # RACE — multiple threads write acc concurrently
 ```
 Use `Atomic[int]` for reductions:
 ```python
 mut acc: Atomic[int] = Atomic.new(0)
 def add_at(i: int) -> void:
-    acc.add(input[i])
+    acc.add(src[i])
 ```
 
 **Mistake: expecting `Gpu.parallel` to help for small `n`.**
 For small workloads the thread dispatch overhead can exceed the benefit.
-Check `Gpu.has_openmp()` and benchmark with and without `-fopenmp`.
+Check `Gpu.has_openmp()` and benchmark with and without OpenMP.
 
 **Mistake: writing to a shared collection from the dispatched function.**
 ```python
 def append_at(i: int) -> void:
     shared_list.append(i)    # RACE — append is not thread-safe
 ```
-Write to pre-allocated indexed positions (`output[i] = ...`) instead.
+Write to pre-allocated indexed positions (`dst[i] = ...`) instead.
 
 ### Best Practices
 
 1. Only dispatch functions where every iteration writes to a different memory location.
 2. Pre-allocate the output array before calling `Gpu.parallel` — do not call `append` from inside it.
 3. Wrap the `Gpu.parallel` call in `unsafe:` (it takes a raw `Pointer[void]`).
-4. Benchmark with and without `-fopenmp` to verify the parallelism is helping.
+4. Benchmark with and without OpenMP to verify the parallelism is helping.
 
 ---
 
@@ -115,9 +115,9 @@ Write to pre-allocated indexed positions (`output[i] = ...`) instead.
 
 A `@kernel`-decorated function is compiled to GPU IR (NVPTX → PTX for CUDA, or
 SPIR-V for OpenCL/Vulkan) by the `--emit gpu` backend, then loaded and launched
-through `std.gpu`. The **same function is also valid host code** — it runs
-serially on the CPU — so it doubles as the correctness reference for its GPU
-form.
+through `std.gpu`. The **same function is also valid host code**. Calling it directly on the
+host runs **one** work-item (`gpu_global_id(d)` returns 0 there), so to use it as a CPU
+reference you must supply the index loop yourself.
 
 ### Writing a kernel
 
@@ -158,9 +158,10 @@ miscompile.
 def transpose(dst: Pointer[f32], src: Pointer[f32], w: i32, h: i32):
     mut x = gpu_global_id(0)
     mut y = gpu_global_id(1)
-    if x < w and y < h:
-        unsafe:
-            dst.offset(y + x * h).write(src.offset(x + y * w).read())
+    if x < w:
+        if y < h:               # `and` / `or` are not supported in kernels
+            unsafe:
+                dst.offset(y + x * h).write(src.offset(x + y * w).read())
 ```
 
 Launch it with a 2-D `Dim3`: `kernel_launch("transpose", Dim3.of(bx, by), Dim3.of(16, 16), dst, src, w, h)`.
@@ -210,7 +211,9 @@ tauraroc kernels.tr --emit gpu --gpu-target nvptx | llc -mtriple=nvptx64-nvidia-
 ```
 
 `--emit gpu` prints LLVM IR for every `@kernel` in the file (targeting
-`--gpu-target spirv` or `nvptx`); `llc` lowers it to a loadable module.
+`--gpu-target spirv` or `nvptx`); `llc` lowers it to a loadable module. Both routes need LLVM's
+`llc` on the `PATH`, with the NVPTX or SPIR-V target built in (many distribution packages of
+LLVM 18 and earlier ship without SPIR-V).
 
 ### Launching a kernel
 
@@ -220,7 +223,7 @@ from std.gpu import Device, Buffer, Module
 mut m = Module.embedded()                        # if built with --gpu-embed
 # mut m = Module.load_file("kernels.spv")        # or a precompiled file
 mut k = m.kernel("saxpy")
-k.arg_buffer(0, y.handle).arg_buffer(1, x.handle).arg_f64(2, 3.0).arg_i32(3, n)
+k.arg_buffer(0, y.handle).arg_buffer(1, x.handle).arg_f32(2, 3.0).arg_i32(3, n)
 k.launch1d(n, 64)                                 # ceil(n/64) blocks × 64 threads
 Device.synchronize()
 mut result = y.download()
@@ -239,11 +242,11 @@ from std.gpu import Dim3
 kernel_launch("saxpy", Dim3.of(blocks), Dim3.of(256), y, x, 2.0, n)
 ```
 
-Passing the wrong number of trailing args is a **compile-time** error naming
-the kernel and the expected/actual counts, not a runtime crash:
+Passing the wrong number of trailing args fails the **build** (at link time), not the run; the
+undefined symbol's name carries the kernel and the expected/actual counts:
 
 ```
-error: implicit declaration of function '_tr_gpu_kernel_launch_ARG_COUNT_MISMATCH_saxpy_wants4_got3'
+error: [LNK-1] link failed: undefined symbol '_tr_gpu_kernel_launch_ARG_COUNT_MISMATCH_saxpy_wants4_got3'.
 ```
 
 ### How it works
@@ -267,7 +270,8 @@ Use `asm()` when you need to:
 - Emit precise memory barriers in lock-free data structures or device drivers
 - Write bare-metal OS code (port I/O, TLB invalidation, interrupt control)
 
-Inline assembly must always be inside `unsafe:`.
+Put inline assembly inside `unsafe:`. `--strict` rejects `asm` outside it (`[B-4]`); a default
+build currently accepts it.
 
 ### How it works
 
@@ -286,12 +290,15 @@ unsafe:
 asm(code, outputs, inputs, clobbers)
 ```
 
+All four are **string literals**, pasted into the matching section of GCC's `__asm__ volatile`,
+so operand lists are written in GCC syntax inside a string with escaped quotes.
+
 | Argument | Description |
 |----------|-------------|
 | `code` | The assembly instruction string |
-| `outputs` | Output operand constraints: `"=constraint"(var)` |
-| `inputs` | Input operand constraints: `"constraint"(expr)` |
-| `clobbers` | Registers/resources clobbered: `"reg"` or `"memory"` |
+| `outputs` | Output operands: `"\"=constraint\"(var)"`, comma-separated inside the one string |
+| `inputs` | Input operands: `"\"constraint\"(expr)"` |
+| `clobbers` | One clobbered register, or `"memory"` |
 
 **GCC constraint notation:**
 
@@ -304,7 +311,7 @@ asm(code, outputs, inputs, clobbers)
 | `"d"` | `rdx`/`edx` register |
 | `"=r"` | Output: write to a register, save to variable |
 | `"=m"` | Output: write to memory |
-| `"=A"` | Output: `rax:rdx` pair (64-bit `rdtsc` result) |
+| `"=A"` | Output: `edx:eax` pair on 32-bit x86 only; on x86-64 use `"=a"` and `"=d"` |
 | `"+r"` | Read-write operand in a register |
 | `"Nd"` | 8-bit constant or `dx` register (for `in`/`out` port instructions) |
 
@@ -329,7 +336,7 @@ def rdtsc() -> int:
     mut lo: u32 = 0
     mut hi: u32 = 0
     unsafe:
-        asm("rdtsc", "=a"(lo), "d"(hi), "")
+        asm("rdtsc", "\"=a\"(lo), \"=d\"(hi)", "", "")
     return (hi as int << 32) | lo as int
 ```
 
@@ -341,7 +348,7 @@ def cpuid(leaf: u32) -> void:
     mut ecx: u32 = 0
     mut edx: u32 = 0
     unsafe:
-        asm("cpuid", "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx))
+        asm("cpuid", "\"=a\"(eax), \"=b\"(ebx), \"=c\"(ecx), \"=d\"(edx)", "\"a\"(leaf)", "")
     print(f"EAX={eax} EBX={ebx} ECX={ecx} EDX={edx}")
 ```
 
@@ -350,26 +357,26 @@ def cpuid(leaf: u32) -> void:
 def inb(port: u16) -> u8:
     mut data: u8 = 0
     unsafe:
-        asm("inb %1, %0", "=a"(data), "Nd"(port), "")
+        asm("inb %1, %0", "\"=a\"(data)", "\"Nd\"(port)", "")
     return data
 
 def outb(port: u16, data: u8) -> void:
     unsafe:
-        asm("outb %0, %1", "", "a"(data), "Nd"(port))
+        asm("outb %0, %1", "", "\"a\"(data), \"Nd\"(port)", "")
 ```
 
 **TLB invalidation (OS paging):**
 ```python
 def invlpg(addr: usize) -> void:
     unsafe:
-        asm("invlpg (%0)", "", "r"(addr), "memory")
+        asm("invlpg (%0)", "", "\"r\"(addr)", "memory")
 ```
 
 ### Common Mistakes
 
 **Mistake: using `asm()` outside `unsafe:`.**
 ```python
-asm("hlt")    # compile error — asm requires unsafe:
+asm("hlt")    # [B-4] under --strict (not rejected by a default build)
 ```
 
 **Mistake: omitting the `"memory"` clobber on a barrier.**
@@ -383,8 +390,8 @@ unsafe:
 ```python
 unsafe:
     mut val: u32 = 0
-    asm("rdtsc", "a"(val), "", "")    # WRONG — "a" is an input constraint
-    asm("rdtsc", "=a"(val), "", "")   # correct — "=a" is output
+    asm("rdtsc", "\"a\"(val)", "", "")    # WRONG — "a" is an input constraint
+    asm("rdtsc", "\"=a\"(val)", "", "")   # correct — "=a" is output
 ```
 
 **Mistake: forgetting to declare all clobbered registers.**
@@ -399,11 +406,12 @@ If the assembly modifies a register you did not declare in the clobber list, the
 
 ---
 
-## True GPU Programming (CUDA / HIP / OpenCL)
+## Calling Hand-Written CUDA / HIP
 
 ### When to use
 
-`std.gpu.Gpu` maps to OpenMP CPU parallelism. For actual GPU kernel programming today, compile CUDA or HIP kernels separately and call them via `extern "C"`.
+`std.gpu.Gpu` is CPU parallelism, and `@kernel` covers a small data-parallel subset. For GPU
+code beyond that subset, compile CUDA or HIP kernels separately and call them via `extern "C"`.
 
 ### How it works
 
@@ -420,6 +428,7 @@ extern "C":
     ) -> void
 
 def main():
+    mut n = 1024
     unsafe:
         mut a:      Pointer[f32] = alloc[f32](n)
         mut b:      Pointer[f32] = alloc[f32](n)
@@ -435,7 +444,7 @@ def main():
 Compile with:
 ```bash
 nvcc -c kernel.cu -o kernel.o
-tauraroc main.tr kernel.o --run
+tauraroc main.tr --link kernel.o -lcudart -lstdc++ --run
 ```
 
 ### Best Practices
@@ -476,16 +485,20 @@ def parallel_square(n: int) -> List[int]:
         i += 1
     return result
 
+def rdtsc() -> int:
+    mut lo: u32 = 0
+    mut hi: u32 = 0
+    unsafe:
+        asm("rdtsc", "\"=a\"(lo), \"=d\"(hi)", "", "")
+    return (hi as int << 32) | lo as int
+
 def cpu_timing_demo() -> void:
     unsafe:
         asm("", "", "", "memory")    # compiler barrier before measurement
-        mut start = 0
-        asm("rdtsc", "=A"(start), "", "")
-        # ... work to time ...
-        asm("", "", "", "memory")    # compiler barrier after measurement
-        mut end = 0
-        asm("rdtsc", "=A"(end), "", "")
-        print(f"cycles elapsed: {end - start}")
+    mut start = rdtsc()
+    # ... work to time ...
+    mut end = rdtsc()
+    print(f"cycles elapsed: {end - start}")
 
 def main():
     print("--- sizeof ---")
