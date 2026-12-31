@@ -189,8 +189,8 @@ casts (this guard and the f-string fix were co-dependent).
 
 ### 12. Non-ASCII bytes in `.tr` source
 
-Non-ASCII bytes in `.tr` comments break the lexer/parser. Keep all `.tr`
-source (including comments) strictly ASCII. This matters most for CI: the
+Non-ASCII text is accepted in comments and string literals; a stray non-ASCII
+byte anywhere else is `[LEX-2]`. A related trap matters for CI: the
 published bootstrap seed in `bootstrap/c/` can be **older** than your local
 `.taupkg` build despite an identical version string — always verify by
 behavior, not by version string, when debugging "it works locally but not in
@@ -198,17 +198,16 @@ CI".
 
 ### 13. Stage-4 inline-block parsing
 
-A `def`/`if` body written as a single inline line with 2+ semicolons,
-immediately followed by `elif`/`else` on the next line, fails to parse at
-stage 4 of self-hosting:
+Older compilers failed to parse an inline `if` body with 2+ semicolons followed by
+`elif`/`else` on the next line:
 
 ```python
-# FAILS at stage 4
 if cond: a = 1; b = 2; c = 3
 elif other: ...
 ```
 
-Use an indented multi-line block instead when `elif`/`else` follows.
+The current compiler accepts it. `src/` must still parse with the compiler built
+from `bootstrap/c/`, which `scripts/fixpoint.sh` checks.
 
 ---
 
@@ -226,8 +225,8 @@ never in `build/*.c`. Generated C is regenerated and overwritten on the next
 `runtime/tauraro_rt.h` is the **single source of truth** for the C runtime.
 After editing it, copy it to wherever the active build reads its runtime
 header from (e.g. `src/build/` if a stale copy is cached there) — a stale
-runtime header produces confusing "works after `cargo bootstrap` but not
-`tauraroc.exe`" symptoms. `main.tr` reads `tauraro/runtime/` first; the
+runtime header produces confusing "works with one binary but not another"
+symptoms. `main.tr` reads `tauraro/runtime/` first; the
 `sync_headers_to_runtime` step (if present) writes there too.
 
 ### 16. `_TrTaskState` and similar refcounted runtime structs
@@ -243,9 +242,9 @@ use-after-free that often only manifests under timing pressure.
 A compiler-enforced auto-free of every heap `str` local (even with
 EBinOp-only scoping + transfer/escape-clearing) caused
 `STATUS_HEAP_CORRUPTION` in the gen-2 self-host. This was reverted. The
-shipped design instead uses **escape analysis** (`str_escaped`/`coll_escaped`,
-see [03](03_memory_model_internals.md)) — locals that escape via return,
-call-argument transfer, or collection storage are exempted from auto-drop.
+shipped design instead refcounts `str` (each alias retains) and uses **escape
+analysis** (`coll_escaped`, see [03](03_memory_model_internals.md)) for
+collection locals.
 If you're tempted to revisit "free every local unconditionally," check
 `feedback_owned_str_autodrop_failed` history first — the escape-analysis
 approach exists *because* the blunter approach failed self-host fixpoint.
@@ -254,17 +253,10 @@ approach exists *because* the blunter approach failed self-host fixpoint.
 
 ## Validation Checklist (applies to all of the above)
 
-Before considering any fix to `src/`, `std/`, or `runtime/tauraro_rt.h` done:
-
-1. Rebuild: `tauraroc.exe src/main.tr -o tauraroc_new.exe`
-2. Self-host fixpoint: `tauraroc_new.exe src/main.tr -o tauraroc_gen2.exe` →
-   compare byte size to `tauraroc_new.exe` (and ideally one more generation).
-3. Run the full example suite (`examples/*.tr`) — no parse errors, no
-   crashes, expected output.
-4. If the change touches memory management, run any relevant leak-check
-   examples and compare before/after heap growth.
-5. Only then copy the new binary over `tauraroc.exe` (and sync to
-   `~/.taupkg/bin/tauraroc-windows-x64/` if that's part of your workflow).
+Before considering any fix to `src/`, `std/`, or `runtime/tauraro_rt.h` done, run
+the checklist in [02 — Building and Contributing](02_contributing.md#validation-checklist-before-blessing-a-new-binary):
+`scripts/fixpoint.sh`, the test, soundness and example suites, the leak checks for
+memory changes, and `scripts/regen-bootstrap.sh` for the seed.
 
 ---
 

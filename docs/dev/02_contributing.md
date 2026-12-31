@@ -6,49 +6,49 @@
 
 - GCC or Clang on `PATH` (the compiler shells out to whichever it detects — see
   `detect_c_compiler` in `src/main.tr`).
-- An existing `tauraroc` / `tauraroc.exe` binary to bootstrap from (the repo always
-  keeps a working "blessed" binary checked in or available via `taupkg`).
+- A `tauraroc` binary to bootstrap from. No binary is checked in: build one from the
+  portable C seed in `bootstrap/c/` (below), or use a release download.
 
-Tauraro has **no separate build system of its own** beyond the compiler itself —
-"building Tauraro" means using `tauraroc.exe` to compile `src/main.tr` (the
-compiler's own source) into a new `tauraroc.exe`.
-
-> Note: this repo is *not* a Cargo/Rust project — despite some historical session
-> notes referring to "cargo bootstrap", the day-to-day workflow described below
-> (compiler compiles itself via `tauraroc.exe src/main.tr -o ...`) is the current
-> and verified process. If you find a `Cargo.toml`-based bootstrap path, treat it as
-> a legacy/CI-seed fallback, not the primary workflow.
+Tauraro has **no separate build system of its own**: "building Tauraro" means using
+a `tauraroc` to compile `src/main.tr` (the compiler's own source) into a new
+`tauraroc`. It is not a Cargo/Rust project.
 
 ---
 
 ## The Bootstrap (Self-Hosting) Build
 
-The compiler is written in Tauraro and compiles itself. A change to `src/*.tr`
-isn't "real" until it survives this cycle:
+The compiler is written in Tauraro and compiles itself. From a fresh clone:
 
 ```bash
-# Stage 1: current tauraroc.exe compiles the modified source -> new binary
-./tauraroc.exe src/main.tr -o tauraroc_new.exe
-
-# Stage 2 (gen1 -> gen2): the NEW binary compiles the SAME source again
-./tauraroc_new.exe src/main.tr -o tauraroc_gen2.exe
-
-# Stage 3 (gen2 -> gen3): repeat once more
-./tauraroc_gen2.exe src/main.tr -o tauraroc_gen3.exe
+bash scripts/stage0.sh ./stage0                       # C compiler over bootstrap/c/
+./stage0 src/main.tr -o tauraroc --link runtime/tauraro_llvm.c
 ```
 
-**Fixpoint check:** `tauraroc_gen2.exe` and `tauraroc_gen3.exe` should be **byte-
-identical in size** (and ideally identical output for `--emit c` on a sample
-program). If gen1→gen2 changes behavior but gen2→gen3 is stable, the new feature
-works but didn't exist in the binary that compiled it yet (expected for the *first*
-build of a new feature). If gen2→gen3 still differs, something is non-deterministic
-or broken — do not bless.
+`scripts/build.sh` (Linux/macOS) and `scripts/build.ps1` (Windows) do the second
+step with the binary named by `BOOTSTRAP_BIN` (default: `tauraroc` on `PATH`).
+`--link runtime/tauraro_llvm.c` supplies the LLVM shim the compiler refers to.
+
+A change to `src/*.tr` isn't "real" until it survives the fixpoint:
 
 ```bash
-# Compare sizes (PowerShell)
-(Get-Item tauraroc_gen2.exe).Length
-(Get-Item tauraroc_gen3.exe).Length
+bash scripts/fixpoint.sh
 ```
+
+It builds stage0 from `bootstrap/c/`, then stage1, stage2 and stage3 from
+`src/main.tr`, and requires (1) **stage2 and stage3 byte-identical** and
+(2) `stage2 --emit c` to equal `bootstrap/c/` (the committed seed is fresh).
+`--no-seed-check` skips the second check.
+
+When `src/` or the generated C changes, regenerate the seed and commit it:
+
+```bash
+bash scripts/regen-bootstrap.sh ./tauraroc            # .ps1 variant for Windows
+```
+
+It runs `--emit c` on `src/main.tr`, replaces `bootstrap/c/` with the result and
+copies `runtime/tauraro_llvm.c` in as `module_tauraro_llvm.c`. Do this with a
+compiler built from your current sources, so that the seed matches what that
+compiler emits.
 
 ---
 
@@ -58,7 +58,7 @@ or broken — do not bless.
 regenerated** by `CGenerator` on every compile. Any hand-edit to a file under
 `build/` is silently overwritten the next time `tauraroc` runs.
 
-**Rule:** every fix goes into the `.tr` source (`src/`, `std/`, `core/`) or the
+**Rule:** every fix goes into the `.tr` source (`src/`, `std/`) or the
 hand-written runtime header (`runtime/tauraro_rt.h`), then you rebuild. If you find
 yourself editing a `.c` file to test a fix, that's a signal to find the codegen
 function in `src/codegen/c.tr` that emits that pattern and fix it there instead.
@@ -77,7 +77,8 @@ of truth.
 
 - `main.tr`'s `read_runtime_header` searches, in order: `tauraro/runtime/tauraro_rt.h`
   (repo-relative), next to the compiler binary, `<bin>/runtime/`, then paths relative
-  to the input source file, finally CWD.
+  to the input source file, then `runtime/` in the CWD, and last a walk up from the
+  compiler binary.
 - After every compile, `sync_headers_to_runtime` writes the *active* runtime header
   back to `tauraro/runtime/tauraro_rt.h` — so editing the copy that ships next to a
   binary and recompiling will propagate back to the canonical copy. **But the
@@ -94,31 +95,38 @@ of truth.
 
 ## Validation Checklist Before "Blessing" a New Binary
 
-"Blessing" = replacing the repo's `tauraroc.exe` with a newly built one and treating
-it as the new baseline for future bootstraps.
+"Blessing" = treating a newly built `tauraroc` as the new baseline, which in the
+repository means committing a regenerated `bootstrap/c/`.
 
-1. **Self-host fixpoint** — gen1→gen2→gen3 as above; gen2 and gen3 must match
-   (identical size at minimum).
-2. **Full example suite** — every file in `examples/*.tr` compiles and runs without
-   error or crash:
-   ```bash
-   for f in examples/*.tr; do
-       ./tauraroc_new.exe "$f" -o /tmp/ex.exe && /tmp/ex.exe || echo "FAIL: $f"
-   done
-   ```
-   (PowerShell equivalent: loop with `Get-ChildItem examples\*.tr`.)
-   All 48 examples should pass with no errors, segfaults, or ASAN/UBSAN traps.
-3. **Targeted regression tests** — if your change touches memory management,
-   re-run any existing leak/stress examples (e.g. the audit examples referenced in
-   recent commits: collection-escape, Dict/Map str-value release, class-field
-   release on auto-drop) and confirm memory growth is at or below the previous
-   baseline.
-4. **Bless** — once 1–3 pass, copy the new binary over the old:
-   ```bash
-   cp tauraroc_gen2.exe tauraroc.exe
-   ```
-   Re-sync `runtime/tauraro_rt.h` if it changed (see above), and update any
-   packaged copies under `~/.taupkg/bin/` if external projects depend on this fix.
+1. **Self-host fixpoint and seed** — `bash scripts/fixpoint.sh`.
+2. **Regression, soundness and example suites** — `bash scripts/run_tests.sh`
+   (`tests/lang`, `tests/regression`), `bash scripts/run_soundness.sh`
+   (`tests/soundness/{reject,accept}`), `bash scripts/run_examples.sh`
+   (`examples/`, with golden output).
+3. **Memory changes** — `bash scripts/leak_check.sh`, `bash scripts/fuzz_check.sh`,
+   and on Linux
+   `LEAKS=1 bash scripts/asan_check.sh $(cat tests/asan_clean.list)`. A test listed
+   in `tests/asan_clean.list` must stay leak-free; `tests/asan_leak_allow.list`
+   currently has no entries.
+4. **Docs** — `bash scripts/check_doc_claims.sh` and
+   `python3 scripts/gen_explain.py --check`.
+5. **Bless** — `bash scripts/regen-bootstrap.sh <new binary>` and commit the seed.
+
+---
+
+## What CI runs
+
+| Workflow | Jobs |
+|---|---|
+| `.github/workflows/build.yml` | `build` (Linux x64/arm64, Windows x64, macOS arm64), `build-termux-android`, `benchmark` (pushes to `master` of the main repository), `release` (`v*` tags) |
+| `.github/workflows/verify.yml` | `docs` (retired claims, `--explain` table, metrics report), `lean-proof` (`proof/check.sh`), `bootstrap-fixpoint`, `fuzz-and-fmt` (`fmt_check.sh`, `audit_check.sh`, `lint_check.sh`, `check_translation_validation.sh`, `check_c_validation.sh`, `tests/fuzz/ci_fuzz.sh ci`), `std-strict` (`std_strict_metric.sh`), `ub-oracle` and `compile-speed` (both non-blocking), `fuzz-nightly` (scheduled) |
+| `.github/workflows/o2-diff.yml` | manual: `-O1` vs `-O2` output comparison on macOS |
+| `.github/workflows/auto-resolve-conflicts.yml` | repository automation |
+
+`scripts/check_translation_validation.sh` needs Lean 4.15.0 and checks the proofs
+exported by `--emit-proof` for `tests/proof_validate/`;
+`scripts/check_c_validation.sh` checks ownership traces of *runs* of the emitted C
+(testing level, not a proof).
 
 ---
 
@@ -145,8 +153,10 @@ Platform and edition rules live in [11 — Platform Support Tiers](11_platform_s
 ## Running a Single Example
 
 ```bash
-./tauraroc.exe examples/05_strings.tr -o /tmp/test.exe && /tmp/test.exe
+./tauraroc examples/05_strings.tr -o /tmp/test && /tmp/test
 ```
+
+(On Windows the binary is `tauraroc.exe`.)
 
 Useful variants while developing:
 
@@ -182,8 +192,8 @@ There is no `CONTRIBUTING.md` in this repo yet; conventions are inferred from
   for substantial multi-part fixes.
 - Multi-step session work is often summarized as a numbered list inside one
   commit message (see e.g. `cd1e52b`), rather than split into many tiny commits.
-- No enforced prefix convention (no `feat:`/`fix:` scopes observed) — plain
-  English description is the norm.
+- No enforced prefix convention; recent history often uses an area prefix
+  (`docs:`, `codegen:`, `proof:`), and plain descriptions are just as common.
 
 Example from recent history:
 ```

@@ -1,5 +1,11 @@
 # MIR-based ownership analysis — design & staging
 
+> **Status: design record, partly implemented.** The parameter-effect summary and
+> the phase split described below exist (`compute_param_ownership` runs after
+> lowering, `apply_borrow_drops` consumes it, both in `src/sema.tr`), and
+> `src/mir.tr` provides a CFG used for borrow analysis. The text below was written
+> before that work, so its line numbers and "today" statements are historical.
+
 ## Why
 
 The compiler's memory management is ARC + a **web of interacting heuristics** that

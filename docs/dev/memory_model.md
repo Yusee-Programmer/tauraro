@@ -12,26 +12,13 @@ pointers, no use-after-move, no data races, no OOB/null/uninit in safe code)
 reduced to the cycle case (memory-safe, breakable with `Weak[T]`); no ownership
 system — Rust included — prevents those 100%.
 
-## ⚠️ Reality check: there is no MIR (discovered 2026-06)
+## Where the MIR stands
 
-`--emit mir` is a **stub** — it prints `"[MIR] N functions lowered"` from
-`hir.functions.len` and stops (`main.tr:867`). There are **no `BasicBlock` /
-`Place` / `Terminator` types, no CFG, no HIR→MIR lowering.** The real pipeline is
-**lex → parse → sema(HIR) → C codegen.** All ownership/auto-drop work today
-happens on the HIR + scope stack.
-
-Implication for this plan:
-- **ARC (the floor, below) is HIR-based and needs no MIR** — it is the tractable
-  route and where work should go.
-- The **"borrow checker on a MIR"** route is far larger than first assumed: it
-  requires **building the entire MIR infrastructure from scratch first** (CFG,
-  basic blocks, places, terminators, HIR→MIR lowering) *before* a single
-  liveness/borrow pass can run. That is a multi-month subsystem on top of the
-  checker itself. Treat it as a separate, much later bet — not the near-term path.
-- A weaker "ownership optimizer" (drop elision) can run on the HIR like today's
-  auto-drop, but the HIR's lack of a real CFG is exactly why the scope-heuristic
-  drop keeps mishandling conditional moves/returns. A proper optimizer wants the
-  MIR; until then, keep ARC as the floor and elide conservatively.
+`src/mir.tr` builds a control-flow graph (basic blocks and terminators) from the
+HIR, and `sema.tr` runs borrow and liveness analysis on it in every compile (the
+source of refcount elision and of `--strict` `[B-1]`/`[B-3]`). `--emit mir` dumps
+it. Its expressions are still opaque HIR nodes, and the C backend is HIR-driven:
+the pipeline is **lex → parse → sema (HIR, with MIR analyses) → C codegen.**
 
 ## The model: ARC is the floor, ownership is the optimizer
 
@@ -75,7 +62,7 @@ Consequences:
 
 | Property | Mechanism | Status |
 |---|---|---|
-| No use-after-free / double-free | ARC floor (always) | invariant-sound |
+| No use-after-free / double-free | ARC floor (always) | by design, tested; see [Known Soundness Gaps](../lang/advanced/10_known_soundness_gaps.md) |
 | No use-after-move | ownership analysis (on elided values) | layer 2 |
 | Data-race freedom | inferred borrow check + Send/Sync (on owned values); atomic rc + Send on shared | layer 2 + concurrency |
 | No null / OOB / uninit | `Option`/`Result`, bounds checks, definite-init (make fatal) | mostly present |
@@ -119,10 +106,8 @@ optimization, never as a correctness prerequisite.
 
 - `str` is already uniform ARC: `b = a` emits `_tr_str_retain(a)`; both released
   at scope exit. The retain half of #53 is effectively done.
-- Residual leak: `str` declared inside `if`-bodies is not released (top-level and
-  `while`-bodies are). Fixing it via scope-heuristic drops corrupts gen2 — must
-  be done as the uniform-ARC change (unconditional release + remove manual frees), not a
-  drop patch.
+- Heap locals declared inside `if`/`elif`/`else` branches are released at the
+  branch end (gap G-07 in Known Soundness Gaps lists what still leaks).
 - Collections (roadmap 1.2, in progress): every `List`/`Dict`/`Set` header —
   runtime `List_<sfx>`/`Set_<sfx>`/`Dict`/`TrIDict`/`_TrPtrSet` and the
   codegen-emitted `List_<T>`/`Dict_<k>_<V>`/`Set_<V>` — ends in `size_t __rc`

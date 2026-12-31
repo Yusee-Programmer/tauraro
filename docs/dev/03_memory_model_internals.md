@@ -13,11 +13,14 @@ working on the compiler itself or on `std/` library code.
 At a high level, three mechanisms cooperate:
 
 1. **`TrStr`** — a small refcounted struct that is the C representation of every
-   Tauraro `str` value. Plain heap allocations (classes, `List`/`Dict`/`Set`/etc.)
-   remain raw, unrefcounted pointers freed exactly once via escape analysis.
+   Tauraro `str` value. Class instances are reference counted too
+   (`_tr_obj_retain`/`_tr_obj_release`), and `List`/`Dict`/`Set` headers carry an
+   owner count (`_tr_coll_retain`); see [memory_model.md](memory_model.md) for which
+   collection positions still rely on escape analysis.
 2. **Auto-drop (RAII-lite)** — `src/sema.tr` decides, per local variable, whether it is
-   safe to insert a release/free at scope exit (`HirStmt.SAutoDrop`), based on escape
-   analysis (`str_escaped` / `coll_escaped`) and per-block visibility (`decl_block_id`).
+   safe to insert a release/free at scope exit (`HirStmt.SAutoDrop`), based on
+   move/borrow state, escape analysis (`coll_escaped`) and per-block visibility
+   (`decl_block_id`).
 3. **Wrap-hoisting** — `src/codegen/c.tr` detects *fresh, temporary* `TrStr` values
    (concat results, `.to_str()`, method-call results) that would otherwise leak or
    dangle if consumed inline, and hoists them into named temporaries with explicit
@@ -38,11 +41,12 @@ Defined in `runtime/tauraro_rt.h`:
 ```c
 typedef struct {
     char* data;   /* NUL-terminated bytes */
+    size_t len;   /* byte length */
     long* rc;     /* heap refcount, or NULL for literals/immortal strings */
 } TrStr;
 ```
 
-Every Tauraro `str` value is a `TrStr` by value (16 bytes on 64-bit: two pointers) —
+Every Tauraro `str` value is a `TrStr` by value (24 bytes on 64-bit) —
 not a `char*`. `data` and `rc` are **two separate heap allocations** (not one combined
 block). This is deliberate: `_tr_strz(t)` returns `t.data` directly, and a lot of
 `std/*.tr` code does `unsafe: _tr_c_free(x as Pointer[char])` on that `.data` pointer —
@@ -56,7 +60,7 @@ past the real block start).
 | `_tr_str_lit(s)` | Wrap a `const char*` **string literal** | `NULL` (immortal — retain/release are no-ops) |
 | `_tr_str_new(len)` | Allocate a fresh `len`-byte buffer, caller fills `.data` | `1` |
 | `_tr_str_wrap(owned_char_ptr)` | Wrap an existing malloc'd `char*` (e.g. the result of a legacy `_tr_str_*` helper) into a refcounted `TrStr` | `1` (separate alloc for `rc`) |
-| `_tr_str_box(s)` / `_tr_str_unbox(p)` | Box/unbox a `TrStr` (16 bytes) into the generic `void* val` slot used by `Option[T]`/`Result[T,E]`/collections | — |
+| `_tr_str_box(s)` / `_tr_str_unbox(p)` | Box/unbox a `TrStr` into the generic `void* val` slot used by `Option[T]`/`Result[T,E]`/collections | — |
 
 `_tr_str_lit` and `_tr_str_wrap` are `_Generic`-dispatched macros: if you pass them an
 expression that is *already* a `TrStr`, they pass it through unchanged instead of
@@ -66,14 +70,15 @@ a helper already returns `TrStr` or a legacy `char*`.
 ### Retain / release
 
 ```c
+/* simplified */
 static inline TrStr _tr_str_retain(TrStr s) {
-    if (s.rc) { (*s.rc)++; }
+    if (s.rc) { _TR_RC_INC(s.rc); }   /* atomic once a second thread exists */
     return s;
 }
 
 static inline void _tr_str_release(TrStr s) {
     if (s.rc) {
-        if (--(*s.rc) == 0) {
+        if (_TR_RC_DEC1_L(s.rc) == 0) {
             _tr_free(s.data);
             _tr_free((void*)s.rc);
         }
@@ -115,7 +120,6 @@ the `SAutoDrop` exclusion for returned locals).
 compiler will emit an `HirStmt.SAutoDrop` for it at scope exit:
 
 - **`str` locals**: get `_tr_str_release` at scope exit, *unless*:
-  - `sym.str_escaped` is set (see below), or
   - the local was moved / maybe-moved / already freed, or
   - it has active borrows, or
   - it's not definitely initialized on every path.
@@ -126,6 +130,8 @@ compiler will emit an `HirStmt.SAutoDrop` for it at scope exit:
   - the element/key/value types aren't "POD-droppable" (`_coll_elem_droppable`) — e.g.
     a `Dict[str, SomeClassWithoutFree]` is not auto-dropped because the runtime's
     `Dict_free` wouldn't know how to release the values.
+- **Class instance locals**: released with `_tr_obj_release`; `__del__` runs when the
+  count reaches zero.
 - **User-defined class locals with a `free()` method**: dropped at scope exit unless
   moved/returned/borrowed-out/manually-freed, with a hardcoded exclusion list
   (`Vec`/`Map`/`List`/`Dict`/`Box`/`Mutex`/`RwLock`/`Atomic`/`Shared`/`Option`/`Result`/
@@ -147,20 +153,16 @@ the point where its declaring block closes — and only if that block is still o
 branch gets its own drop, exactly once, at the end of *that* branch — not duplicated
 into a sibling branch and not hoisted to the function's top-level scope.
 
-### Escape analysis: `str_escaped` and `coll_escaped`
+### Escape analysis: `coll_escaped`
 
 ```python
-pub str_escaped: bool    # a `str` local passed as a call/method-call ARGUMENT — may be
-                          # aliased into a legacy List_str/Dict/Set (#52 not yet
-                          # migrated); excluded from auto-drop to avoid UAF
 pub coll_escaped: bool    # a List/Vec/Dict/Map/Set local that is ever read in a
                           # non-receiver position (call/method arg, assigned to
-                          # another var, returned, stored in a literal) — raw
-                          # unrefcounted pointer, so any alias must disable
-                          # auto-free to avoid UAF
+                          # another var, returned, stored in a literal): an alias
+                          # the compiler cannot follow must disable auto-free
 ```
 
-`mark_str_escaped` / `mark_coll_escaped` walk the HIR and flag any local that is used
+`mark_coll_arg` / `mark_coll_escaped` walk the HIR and flag any local that is used
 in a way the compiler cannot prove is safe to auto-drop:
 
 - Passed as an argument to a call or method call (`mark_escaped_coll_args` recursively
@@ -172,15 +174,13 @@ in a way the compiler cannot prove is safe to auto-drop:
 
 When a local is escaped, the compiler simply **does not** auto-drop it — this trades a
 potential leak for guaranteed safety (no use-after-free). This is a conservative,
-correctness-first design: a leaked `str`/`List` is a known, bounded cost; a
+correctness-first design: a leaked `List` is a known, bounded cost; a
 use-after-free is a heap-corruption crash that can manifest anywhere.
 
-> Note one important asymmetry: `mark_escaped_coll_args` is for `List`/`Vec`/`Dict`/
-> `Map`/`Set` (raw pointers, must avoid double-free via aliasing). `str_escaped` is
-> narrower — only call/method-call arguments — because `TrStr` is refcounted and
-> *can* tolerate multiple aliases via `_tr_str_retain`; the exclusion exists
-> specifically because legacy (`#52`-pre-migration) `List_str`/`Dict`/`Set` code paths
-> may take a shallow, unretained alias of the `.data` pointer.
+> `str` locals are not subject to escape marking: `TrStr` is refcounted, so each
+> alias retains (`_tr_str_retain`) and releases its own reference. Later passes
+> (`compute_param_ownership`, `apply_borrow_drops`) restore drops for collections
+> that a callee only borrows.
 
 ---
 
@@ -300,7 +300,7 @@ resp.set_header("Cache-Control", cache_val)
 ```
 
 Binding to a local gives the value a tracked lifetime (it participates in normal
-auto-drop/`str_escaped` analysis as an `EIdent`) and ensures the callee, if it stores
+auto-drop analysis as an `EIdent`) and ensures the callee, if it stores
 the value, is working with a stable, retainable `TrStr` rather than a transient
 statement-expression temporary.
 
@@ -308,7 +308,7 @@ statement-expression temporary.
 
 ## String-valued collections: `List_TrStr` and `Dict_free_strval`
 
-Plain `List`/`Dict`/`Map`/`Set` are backed by raw, unrefcounted runtime structs
+Plain `List`/`Dict`/`Map`/`Set` are backed by runtime structs with an owner count
 (`Dict`, `TrIDict`, etc. in `runtime/tauraro_rt.h`) whose `*_free` functions free
 nodes/buckets/keys but historically had **no idea** that a stored *value* might itself
 be a refcounted `TrStr` — freeing the container would leak every string value inside
@@ -389,8 +389,8 @@ every value string.
    `is_droppable_sym`'s `_coll_elem_droppable` gate exists specifically to keep
    auto-drop from firing on element/value types the runtime can't fully release.
 
-5. **When debugging a string-related leak or crash, check for escape exclusions
-   first**: a local with `str_escaped`/`coll_escaped` set will *not* be auto-dropped —
+5. **When debugging a collection leak, check for escape exclusions
+   first**: a local with `coll_escaped` set will *not* be auto-dropped —
    that's an intentional leak-over-corruption tradeoff, not a bug, unless the local
    genuinely never escapes (in which case the escape analysis itself may be
    over-conservative and worth tightening, as has happened before with

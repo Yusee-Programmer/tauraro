@@ -15,14 +15,14 @@ See also: [Compiler Pipeline](../lang/README.md#compiler-pipeline),
 
 **Where:** `src/codegen/c.tr`
 
-- `CGenerator.ensure_mono(cls, type_args)` (~line 592) — generates one
+- `CGenerator.ensure_mono(cls, type_args)` — generates one
   concrete C struct + method set per `(class, concrete-type-args)`
   combination, deduplicated via `mono_done: Map[str, bool]` keyed as
   `"<ClassName>_<suffix>"` (e.g. `"Box_int"`).
-- `CGenerator.ensure_mono_func(fname, targ)` (~line 738) — same idea for
+- `CGenerator.ensure_mono_func(fname, targ)` — same idea for
   generic free functions; mono key is `"func_<fname>__MONO_<targ>"` and the
   emitted C function is named `<fname>__MONO_<targ>`.
-- `type_args_suffix` / `type_suffix` / `synth_class_suffix` (~lines 479-588)
+- `type_args_suffix` / `type_suffix` / `synth_class_suffix`
   build the suffix string from concrete C types (`int` -> `i64`,
   `float` -> `f64`, `str` -> `str`, etc.).
 - Output for monomorphized classes/functions is redirected into
@@ -79,14 +79,14 @@ called get emitted — no `Box_str`/`identity_str` unless used elsewhere.
 
 **Where:** `src/codegen/c.tr`
 
-- `gen_enum_struct(e: HirEnum)` (~line 929) — emits a `<Name>_tag` C `enum`
+- `gen_enum_struct(e: HirEnum)` — emits a `<Name>_tag` C `enum`
   for variant tags, a tagged-union `struct <Name>` (`tag` field plus a
   `union data` of per-variant anonymous structs for variants that carry
   fields), and constructor helpers:
   - zero-field variants: `#define <Enum>_make_<Variant>() ((<Enum>){.tag=<Enum>_<Variant>})`
   - data-carrying variants: `static inline <Enum> <Enum>_ctor_<Variant>(...)`
     (str fields are `_tr_str_retain`'d on construction).
-- `gen_match(expr, arms, indent)` (~line 5097) — lowers `match` to either a
+- `gen_match(expr, arms, indent)` — lowers `match` to either a
   chain of `if (subj.tag == <Enum>_<Variant>) { ... }` (no guards) or a
   `do { ... } while(0)` with per-arm `if`/`break` (when any arm has a
   `match ... if <guard>` clause). `Pattern.PVariantBind*` arms bind the
@@ -170,9 +170,10 @@ function plus a heap capture environment of pointers (capture-by-reference).
   directly). This lets a closure and a function name be interchangeable as a
   `def(...)->R` value.
 - The closure value is still `void*` — `type_to_c("lambda")`/`type_to_c("def")`
-  return `"void*"`. `closure_buf`/`flush_closures` handle emission; the env is
-  heap-allocated and **not yet freed** (a small per-creation leak — reclamation
-  via scope-based drop is a follow-up).
+  return `"void*"`. `closure_buf`/`flush_closures` handle emission. A closure that
+  escapes (passed, stored, returned; sema marks it `@heap`) gets a
+  reference-counted heap env (`_tr_closure_alloc`) whose drop function releases
+  the captures; the sample below shows only the general shape.
 
 ### Example
 
@@ -217,19 +218,19 @@ worth flagging if portability work ever targets MSVC.)
 
 **Where:** `src/codegen/c.tr`
 
-- `gen_interface_vtable(iface: HirInterface)` (~line 1003) — for each
+- `gen_interface_vtable(iface: HirInterface)` — for each
   `interface`, emits:
   - `typedef struct _<Iface>_vtable { <ret> (*<method>)(void* self, ...); ... } <Iface>_vtable;`
   - `typedef struct { <Iface>_vtable* vtable; void* data; } <Iface>_obj;`
-- `gen_one_iface_wrap(cls_name, iface)` (~line 1026) — for each class that
+- `gen_one_iface_wrap(cls_name, iface)` — for each class that
   `implements <Iface>`, emits a `static inline <Iface>_obj <Class>_as_<Iface>(<Class>* self)`
   function that builds a `static const <Iface>_vtable` populated with
   function-pointer casts to `<Class>_<method>`, and returns an
   `<Iface>_obj { .vtable = &_vtbl_..., .data = (void*)self }`.
 - For **generic** classes/interfaces, the monomorphized equivalent is
-  generated inline inside `ensure_mono` (~lines 671-728), producing
+  generated inline inside `ensure_mono`, producing
   `<Iface>_<suffix>_vtable` / `<Class>_<suffix>_as_<Iface>_<suffix>`.
-- Dispatch (~line 2321-2323, `gen_method_call`): a call on a value whose
+- Dispatch (`gen_method_call`): a call on a value whose
   static type is an interface compiles to
   `obj.vtable-><method>(obj.data, <extra args>)`.
 
@@ -281,20 +282,20 @@ void print_area(Shape_obj s) {
 
 ### Sema checks (`src/sema.tr`)
 
-- A helper around line 440-460 (thread-safety section) decides whether a
-  type is "Sendable": `Shared`/`Weak` are always Sendable (ref-counted);
-  user classes are Sendable only if they list `implements Sendable`
-  (checked via `cls.iface_names`), otherwise sema raises **[T-1]**
+- Sema decides whether a type is "Sendable" structurally: a user class is
+  Sendable when all its fields are (`implements Sendable` is not required);
+  `Shared[T]` needs a shareable `T`. Otherwise sema raises **[T-1]**
   ("Type '...' is not Sendable and cannot be safely shared across threads.").
-- **[T-2]** (~line 527): a class that declares `implements Sendable` but has
+- **[T-2]**: a class that declares `implements Sendable` but has
   a non-Sendable field (not wrapped in `Mutex[T]`/`RwLock[T]`/`Atomic[T]`)
   is an error.
-- **[T-3]** (~line 529): a `Sendable` class with a bare primitive field
-  (not `Atomic[T]`) is a *warning* about possible data races.
+- **[T-3]**: a `Sendable` class with a bare primitive field (not `Atomic[T]`) is a
+  *warning* about possible data races, and an error under `--strict` when the field
+  is written after construction.
 - `Thread.spawn(...)` / `ThreadPool.spawn(...)` / `await_all` argument lists
-  are checked arg-by-arg for Sendability (~lines 3131-3146, 2900).
+  are checked arg-by-arg for Sendability.
 
-### Codegen type mapping (`src/codegen/c.tr`, ~lines 456-464)
+### Codegen type mapping
 
 | Tauraro type | C type |
 |---|---|
@@ -309,14 +310,13 @@ void print_area(Shape_obj s) {
 ### Runtime helpers (`runtime/tauraro_rt.h`)
 
 - `_TrMutexBox { _TrMutexH* mu; long long data; _Atomic int rc; volatile int _locked; }`
-  with `_tr_mutexbox_new/_lock_get/_set_unlock/_unlock/_clone/_drop` (~line 1330+).
+  with `_tr_mutexbox_new/_lock_get/_set_unlock/_unlock/_clone/_drop`.
   `.get()` in source compiles to `_tr_mutexbox_lock_get`, paired with an
   `__attribute__((cleanup))` auto-unlock guard emitted by codegen for RAII-style
   unlocking at scope exit.
 - `_TrAtomic { _Atomic long long val; }` with `_tr_atomic_new/_load/_store/
-  _add/_sub/_swap/_cas` (~line 1466+) — all lock-free `stdatomic.h` ops.
-- `spawn`/`Thread.spawn(fn, args...)`: `emit_spawn_wrapper_for_expr` (~line
-  3745) generates a `static void* _tr_spawn_wrap_<fn>(void* _vp)` trampoline
+  _add/_sub/_swap/_cas` — all lock-free `stdatomic.h` ops.
+- `spawn`/`Thread.spawn(fn, args...)`: `emit_spawn_wrapper_for_expr` generates a `static void* _tr_spawn_wrap_<fn>(void* _vp)` trampoline
   per spawned function — 0-arg, 1-arg (cast `_vp` directly), and N-arg
   (heap `long long[N+1]` array, `[0]` = return slot) variants — passed to
   `_tr_thread_start(fn_ptr, arg)`.
@@ -372,13 +372,13 @@ callees.)
 **Where:** `src/codegen/c.tr`, `src/sema.tr`, AST: `src/ast.tr`
 
 - `HirExpr.EGeneratorExpr(element, generators, _)` (ast.tr line 181) exists as
-  an AST/HIR node and, in `c.tr` (~line 1159), is dispatched to the same
-  `gen_list_comp(element, generators)` as `EListComp` (~line 3682) — i.e. *if*
+  an AST/HIR node and, in `c.tr`, is dispatched to the same
+  `gen_list_comp(element, generators)` as `EListComp` — i.e. *if*
   this node were ever produced, it would lower eagerly to a fully-materialized
   `List`, exactly like a list comprehension, with no lazy state-machine /
   coroutine codegen.
 - **However**, `(x for x in ...)` syntax is rejected by `src/parser.tr` today
-  ("unexpected ')' in expression") — the parser never actually constructs
+  ("unclosed '(' — this parenthesized expression is never closed") — the parser never actually constructs
   `EGeneratorExpr`, so this is dead codegen reachable only if parser support is
   added later. This matches `docs/lang/advanced/04_generators.md`'s "Status:
   not currently supported" — generator expressions are not a usable feature
@@ -413,8 +413,8 @@ for (size_t _i = 0; _i < squares->len; _i++) {
 
 **Where:** `src/codegen/c.tr`, `runtime/tauraro_rt.h`
 
-- `type_to_c`: `Chan[T]` -> `_TrChan*` (~line 456).
-- Method calls on a `Chan` value (~lines 2462-2481) map directly to runtime
+- `type_to_c`: `Chan[T]` -> `_TrChan*`.
+- Method calls on a `Chan` value map directly to runtime
   functions:
 
 | Tauraro | C |
@@ -427,15 +427,17 @@ for (size_t _i = 0; _i < squares->len; _i++) {
 | `ch.send_timeout(v, ms)` | `_tr_chan_send_timeout(ch, v, ms)` |
 | `ch.recv_timeout(ms)` | `_tr_chan_recv_timeout_val(ch, ms)` |
 | `ch.close()` / `is_closed()` / `len()` / `cap()` / `free()` | `_tr_chan_close/_is_closed/_len/_cap/_free` |
-| `for x in ch:` | `_tr_chan_recv_ok(ch, &ok)` (~line 4751) loop |
+| `for x in ch:` | `_tr_chan_recv_ok(ch, &ok)` loop |
 
-- `_TrChan` struct (`runtime/tauraro_rt.h` ~line 702) is a fixed-capacity
-  ring buffer of `long long` slots guarded by a `CRITICAL_SECTION`/mutex
+- `_TrChan` struct (`runtime/tauraro_rt.h`) is a fixed-capacity
+  ring buffer of `long long` slots: guarded by a `CRITICAL_SECTION` on Windows; on
+  POSIX it uses a lock-free slot ring for power-of-two capacities, with a
+  mutex/condvar for blocking
   (non-int payloads are passed through as bit-cast `long long`s / pointers).
-- `gen_chan_select(arms, indent)` (~line 4965) compiles a `select:` block to
+- `gen_chan_select(arms, indent)` compiles a `select:` block to
   a **polling loop**: each arm's channel is probed with
-  `_tr_chan_try_recv_val` (recv arms, ~line 5032) or `_tr_chan_try_send`
-  (send arms, ~line 5052) inside a retry loop, executing the first arm whose
+  `_tr_chan_try_recv_val` (recv arms) or `_tr_chan_try_send`
+  (send arms) inside a retry loop, executing the first arm whose
   non-blocking op succeeds (with a `default:`/timeout arm breaking out).
 
 ### Example
@@ -483,33 +485,33 @@ for (;;) {
 **Where:** `src/ast.tr`, `src/parser.tr`, `src/sema.tr`, `src/codegen/c.tr`
 
 - AST node: `Expr.ETypeArg(ty: Pointer[AstType])` (`src/ast.tr` line 189).
-- Parser (`src/parser.tr` ~line 1320, in `parse_postfix`'s `[...]` handling):
+- Parser (`src/parser.tr`, in `parse_postfix`'s `[...]` handling):
   when the token after `[` is `KwDef`, the bracket contents cannot be a value
   expression (a `def(...)->R` type can't start an expression), so the parser
   calls `parse_type()` and wraps the result in `Expr.ETypeArg(...)` instead
   of treating `[...]` as an index/subscript.
-- Sema (`src/sema.tr` ~line 3300, inside `EIndex` lowering): when the index
+- Sema (`src/sema.tr`, inside `EIndex` lowering): when the index
   expression is `Expr.ETypeArg(targ_ty)`, sema sets `is_generic = true`,
   `generic_arg_ty = targ_ty` (the `def(...)->R` `AstType`, whose `.name` is
   `"def"`). Since the outer object (`Vec`) is a recognized container type
-  (~line 3333 `obj_is_type` check), this becomes a type application: a
+  (`obj_is_type` check), this becomes a type application: a
   `Vec` `AstType` with `args = [def(...)->R]`, returned as
-  `HirExpr.EIdent("Vec", container_ty, false)` (~line 3350).
+  `HirExpr.EIdent("Vec", container_ty, false)`.
 - Codegen (`src/codegen/c.tr`):
-  - `type_to_c` for `Vec`/`List` (~lines 423-437) reads `ty.args.get(0)`
+  - `type_to_c` for `Vec`/`List` reads `ty.args.get(0)`
     (the `def(...)->R` type) and calls `list_elem_suffix(elem.name)`
-    (~line 501) with `elem.name == "def"`.
+    with `elem.name == "def"`.
   - `list_elem_suffix` has no special case for `"def"`, so it falls through
-    to the default `return "ptr"` (~line 523) -> `type_to_c` returns
+    to the default `return "ptr"` -> `type_to_c` returns
     **`List_ptr*`** — the generic `void**`-backed list
-    (`runtime/tauraro_rt.h` ~line 2975: `typedef struct { void** data;
+    (`runtime/tauraro_rt.h`: `typedef struct { void** data;
     size_t len; size_t capacity; } List_ptr;`).
   - Each `.push(add1)` / `.push(mul2)` pushes the bare function's address
     (`(void*)&add1`) — same `void*`-as-function-pointer representation used
-    for closures/`lambda` (`type_to_c("def") == "void*"`, ~line 316). Calling
+    for closures/`lambda` (`type_to_c("def") == "void*"`). Calling
     `fns.get(0)(10)` casts the retrieved `void*` back to
     `long long(*)(long long)` and invokes it (same call-site cast path as
-    closures, ~line 2109).
+    closures).
 
 ### Example
 

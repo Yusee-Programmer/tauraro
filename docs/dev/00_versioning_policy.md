@@ -46,7 +46,7 @@ since SemVer reserves `0.x` for "anything may change"):
 
 Tauraro reaches 1.0 once:
 1. The ownership/safety model (see `docs/lang/13_memory_and_ownership.md`,
-   `docs/lang/26_safety_model.md`, and the error-code reference in
+   `docs/lang/advanced/09_safety_spec.md`, and the error-code reference in
    `docs/lang/19_compiler_errors.md`) is complete and documented as the
    canonical spec — not discovered bug-by-bug.
 2. The automated regression suite (`tests/`, see
@@ -79,8 +79,10 @@ heading if they're significant — see the `[0.0.5]` entry for the style.
 
 ## Error codes (M-x/T-x/etc.)
 
-The compiler's diagnostic codes (`M-1`..`M-8`, `T-1`..`T-5`, `N-1`, `F-1`..`F-3`,
-`E-1`/`E-2`, `S-1`, `I-1`..`I-3`, `L-1`, `P-1`, `U-1`) are documented in
-`docs/lang/19_compiler_errors.md`. Adding a new code or changing what an
+The compiler's diagnostic codes (the `M-`, `B-`, `D-`, `T-`, `R-`, `N-`, `F-`,
+`E-`, `V-`, `G-`, `S-`, `I-`, `L-`, `P-`, `U-`, `C-`, `H-`, `TIER-`, `LEX-`, `LNK-`
+and `TC-` series, plus `ICE`) are documented in
+`docs/lang/19_compiler_errors.md`; `scripts/gen_explain.py --check` (CI) fails if
+`src/` emits a code that page does not document. Adding a new code or changing what an
 existing code means is a breaking change for tooling that pattern-matches on
 codes (e.g. editor integrations) and must be noted in `CHANGELOG.md`.

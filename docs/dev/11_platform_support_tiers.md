@@ -22,7 +22,7 @@ A red Tier 1 job is a release blocker; the release job publishes its binary.
 | Platform (host = target) | CI job | What runs on it |
 |---|---|---|
 | Linux x86-64 (`linux-x64`) | `build` / `ubuntu-latest` | Everything: regression suite, soundness corpus under ASan/UBSan, TSan and ASan concurrency corpora, leak gates, native-x86-64 and LLVM backends against the C backend (differential oracles), bare-metal runs, bootstrap fixpoint and fuzzers (`verify.yml`) |
-| Linux arm64 (`linux-arm64`) | `build` / `ubuntu-22.04-arm` | Regression suite, soundness corpus, leak gates (the sanitizer-heavy gates are Linux x86-64 only today) |
+| Linux arm64 (`linux-arm64`) | `build` / `ubuntu-22.04-arm` | Regression suite, soundness corpus and concurrency corpora under sanitizers, leak gate, fuzz oracle and the other Linux steps of `build.yml` (some scripts skip on non-x86-64 hosts); the ASan leak sweeps and `--debug` destructor checks run on x86-64 only |
 | macOS arm64 (`macos-arm64`) | `build` / `macos-15` | Regression suite, soundness corpus, strict subset, runtime sanitizer corpus, example harness, leak gate. The compiler's own build is held at `-O1` on this host (tracked in the roadmap) |
 | Windows x86-64 (`windows-x64`, MinGW-w64 gcc) | `build` / `windows-latest` | Regression suite (`run_tests.ps1`), soundness corpus, ownership oracle. MinGW has no `<regex.h>`, and runtime/std code must avoid names that clash with `winnt.h` |
 

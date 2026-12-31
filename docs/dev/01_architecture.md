@@ -32,6 +32,12 @@ source.tr
   GCC / Clang                            build/*.c -> native binary
 ```
 
+The diagram shows the main path. Sema also runs further passes (return-type
+inference in `src/infer.tr`, a control-flow-graph MIR in `src/mir.tr` for borrow
+analysis, `src/movecheck.tr`, `src/racecheck.tr`, `src/ptrflow.tr`), and there are
+alternative backends (`--backend llvm` and a native x86-64 one, both through
+`src/taumir/`, under `src/codegen/llvm` and `src/codegen/native`).
+
 Each stage's output type is the next stage's input type. Understanding those types —
 `Token`, the `Expr`/`Stmt`/`Decl` AST, `HirExpr`/`HirStmt`/`HirProgram`, and the C
 strings emitted by `CGenerator` — is the fastest way to understand the whole compiler.
@@ -136,7 +142,7 @@ imported module, plus bookkeeping vectors
 largest and most intricate stage — it performs:
 
 - **Type checking** — resolves every expression's `AstType`, checks assignment and
-  call compatibility (rules T-1..T-4, documented per-error in
+  call compatibility (mostly `[E-4]`/`[E-5]`, documented per-error in
   `docs/lang/19_compiler_errors.md`).
 - **Name resolution & scoping** — symbol table with block-scoped shadowing.
 - **Lowering AST → HIR** — `Expr`/`Stmt`/`Decl` become `HirExpr`/`HirStmt`/
@@ -150,7 +156,7 @@ largest and most intricate stage — it performs:
 
 ### Where ownership / escape analysis lives
 
-This is where Tauraro's "no manual `free()`" promise is implemented (full rules in
+This is where Tauraro's automatic memory release is implemented (full rules in
 `docs/lang/13_memory_and_ownership.md` and the safety-model spec docs). At a high
 level, `Sema` tracks per-symbol flags as it walks each scope:
 
@@ -159,18 +165,15 @@ level, `Sema` tracks per-symbol flags as it walks each scope:
   block it was declared in, so Sema can decide exactly which C block should emit its
   `free()`/`SAutoDrop` when the local goes out of scope — including across
   divergent `if`/`else` branches.
-- **`str_escaped`** — set when a `str` local is ever passed as a call/method
-  argument. Escaped strings are excluded from auto-drop (the callee or a collection
-  may now hold an alias), trading a potential leak for safety against
-  use-after-free.
-- **`coll_escaped`** — the same idea for `List`/`Vec`/`Dict`/`Map`/`Set` locals:
-  if a collection is read in any non-receiver position (passed as an argument,
-  assigned to another variable, returned, stored in a literal), it's marked escaped
-  and excluded from auto-drop.
+- **Reference counts** — `str`, class instances and collections are reference
+  counted at run time, so sema and codegen decide where to retain and release.
+- **`coll_escaped`** — set on a `List`/`Vec`/`Dict`/`Map`/`Set` local that is read
+  in a non-receiver position and whose ownership the compiler cannot follow; it is
+  then excluded from auto-drop (a leak rather than a use-after-free).
 - **`SAutoDrop(name, class_name)`** — the HIR statement Sema injects at scope exit
   for every owned, unmoved, unborrowed, non-escaped local. `CGenerator` turns this
-  into a `ClassName_free(&name)` call (or the appropriate `_tr_*_release` for `str`
-  and collections).
+  into the matching release call (`_tr_str_release`, `_tr_obj_release`, a
+  collection `*_free`, or a user class's `free()`).
 
 If you're debugging a leak or a use-after-free/double-free, this is the file to
 read — but the deep mechanics (per-type release helpers, `_tr_strz`, etc.) are
@@ -211,7 +214,7 @@ C++ templates.
 **Input:** `HirProgram`
 **Output:** C source strings, written by `main.tr` into `build/`
 
-`CGenerator` is a large class (~6500 lines) built around two core traversal
+`CGenerator` is a large class (`src/codegen/c.tr` is over 20,000 lines) built around two core traversal
 methods plus a family of `generate_*` entry points:
 
 | Method | Role |
@@ -242,11 +245,11 @@ tagged unions; generics are expanded per the monomorphization pass above.
 
 ## Stage 6: Compilation (GCC/Clang)
 
-`main.tr`'s `compile_all_c` invokes the detected C compiler **once** with every
-`.c` file in `build/`, so GCC/Clang can inline across module boundaries at the
-object level. With `-o`, intermediate `.c`/`.h` files are deleted after a
-successful build (`cleanup_build`); with `--emit c`, compilation is skipped
-entirely and the `build/` tree is left in place for inspection.
+`main.tr`'s `compile_all_c_incremental` compiles each generated `.c` file in
+`build/` to an object with the detected C compiler (in parallel, reusing cached
+objects that are up to date) and then links them. Cross-module inlining therefore
+needs LTO. The `build/` tree stays in place after a build; with `--emit c`,
+compilation is skipped entirely.
 
 ---
 
@@ -270,8 +273,8 @@ this order:
 7. **`src/codegen/c.tr`** — in `gen_stmt`'s match, handle `HirStmt.SRepeat` by
    emitting the equivalent C (e.g. a `for` loop with a synthesized counter
    variable).
-8. **Bootstrap & verify** — rebuild `tauraroc.exe` from the modified `src/*.tr` and
-   confirm the self-host fixpoint still holds (see
+8. **Bootstrap & verify** — rebuild `tauraroc` from the modified `src/*.tr`,
+   run `scripts/regen-bootstrap.sh` and `scripts/fixpoint.sh` (see
    [`02_contributing.md`](02_contributing.md)). Add an example under `examples/`
    exercising the new syntax.
 

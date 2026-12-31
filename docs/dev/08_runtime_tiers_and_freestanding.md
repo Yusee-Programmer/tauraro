@@ -3,7 +3,9 @@
 Tauraro has a *gradual runtime* dial that is orthogonal to the *gradual safety* dial
 (`--strict`): the runtime can be turned **down** — to a firmware image with no OS and
 no C library — without turning the safety **off**. The banner:
-**memory-safe, Python-syntax, all the way down to bare metal.**
+**memory-safe by design, Python-syntax, all the way down to bare metal** (the
+safety claims are tested, not proven; see the
+[Safety Specification](../lang/advanced/09_safety_spec.md)).
 
 > **This doc is the internals.** The user-facing guide — how to *write* bare-metal
 > Tauraro (the `@entry`/`@allocator`/`@output` decorators, `--emit-ld`, `std/hal/mmio`,
@@ -20,8 +22,9 @@ no C library — without turning the safety **off**. The banner:
 `--freestanding` emits `#define TAURARO_KERNEL`; `--no-std` emits `#define
 TAURARO_NO_OS`. Both are normalized to the internal `TAURARO_BARE` flag (see below).
 The safety dial (`--strict`) is orthogonal and available at every tier — a
-`--freestanding --strict` firmware passes the full borrow/lifetime/leak analysis and
-emits a byte-identical binary.
+`--freestanding --strict` firmware passes the `--strict` borrow, lifetime, move and
+strong-cycle (`[S-2]`) checks. The output is not identical to a non-strict build:
+`--strict` also implies `--checked-pointers`.
 
 ## How the libc boundary is closed
 

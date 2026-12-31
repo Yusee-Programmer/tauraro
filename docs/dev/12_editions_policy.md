@@ -31,8 +31,8 @@ opt in to the stricter defaults while old packages keep compiling unchanged.
    - turn a warning or opt-in check into an error by default (for example making a `--strict` check the
      default, or an `[M-*]` rule that today only fires under `--strict`);
    - make a currently-accepted ambiguous or unsound construct an error;
-   - change what an *unannotated* construct means when the old meaning was a footgun (for example the
-     float→int implicit coercion roadmap 4.3 removes);
+   - change what an *unannotated* construct means when the old meaning was a footgun (as with the
+     float→int implicit coercion that roadmap 4.3 removed before 1.0);
    - reserve new keywords.
 5. **What an edition may not change:** the meaning of valid, accepted code in a way that silently alters its
    behaviour (the compiler must reject, not reinterpret); the memory model; the C ABI of `extern "C"`
