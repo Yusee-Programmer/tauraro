@@ -1,14 +1,14 @@
 # std.image — Raster image decode/encode (BMP, QOI, PNG, JPEG, GIF, WebP, TIFF) and QR codes
 
 ```tauraro
-from std.image import Image, decode, decode_bmp, encode_bmp,
-                       decode_qoi, encode_qoi, decode_png, encode_png
+from std.image import Image, decode, decode_bmp, encode_bmp
+from std.image import decode_qoi, encode_qoi, decode_png, encode_png
 ```
 
 One shared in-memory representation (`Image`, RGBA8 — 4 bytes/pixel,
 row-major, top row first, no row padding) that every codec decodes INTO
 and encodes FROM, so converting between formats is just
-`decode_bmp(bytes, len).encode_png()`.
+`encode_png(decode_bmp(bytes, len))`.
 
 Every codec treats `str` as a raw byte buffer with an explicit,
 separately-tracked length — never via C `strlen` — since image file bytes
@@ -34,7 +34,8 @@ fields, etc.).
 
 Every decoder returns an `Image` with `width == -1` (and `height == -1`)
 on malformed/unsupported input, rather than raising — check `.width < 0`
-to detect failure.
+to detect failure. (The `throws` variants, such as `decode_jpeg_checked` and
+`decode_gif_animation`, raise instead.)
 
 ---
 
@@ -76,13 +77,8 @@ uses) and the 5 PNG scanline filters (None/Sub/Up/Average/Paeth) are
 implemented directly. Palette images (`color type 3`) and interlaced PNGs
 are not supported — `decode_png` reports failure rather than guessing.
 
-**DEFLATE/zlib is fully self-contained, not opt-in.** `std.compress.zlib`'s
-`_tr_deflate`/`_tr_inflate`/`_tr_zlib_*` runtime primitives are stubs
-unless the whole runtime is rebuilt with `-DTAURARO_COMPRESS_ZLIB -lz` —
-a flag `tauraroc`'s own build pipeline never sets for ordinary compiled
-programs, so depending on them would silently produce an empty/corrupt
-`IDAT` chunk on every normal build. Instead, `std.image.png` implements
-its own:
+**DEFLATE/zlib is fully self-contained.** `std.image.png` needs no `-lz` and
+implements its own:
 
 - **Decode**: a complete RFC 1951 DEFLATE inflater (stored, fixed-Huffman,
   AND dynamic-Huffman blocks) plus the RFC 1950 zlib wrapper (header +
@@ -107,7 +103,8 @@ pub def decode(data: str, len_: int) -> Image
 ```
 
 Inspects the magic bytes of `data` (`"BM"` for BMP, `"qoif"` for QOI, the
-8-byte PNG signature for PNG) and dispatches to the matching decoder.
+8-byte PNG signature for PNG, plus the JPEG, GIF, WebP and TIFF signatures) and
+dispatches to the matching decoder.
 Returns an `Image` with `width == -1` for unrecognized or too-short input.
 
 ---
@@ -231,6 +228,8 @@ other generators in mask only; all decode identically. Tested by `tests/lang/137
 [`std.color.Color`](color.md) values; the PDF writer has `set_fill_color_c(c)` / `set_stroke_color_c(c)`.
 
 ## Operations — `std.image.ops`
+
+All take the image as their first argument (omitted below except where shown).
 
 | Function | Description |
 |---|---|
