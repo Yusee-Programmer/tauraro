@@ -22,7 +22,7 @@ The rule of thumb:
 - **Both at scale** (a web server) → **thread-per-core async** (e.g. watax `listen_async`): one green-thread scheduler per core, each driving thousands of connections via a non-blocking reactor.
 - **Many independent async calls with an unpredictable/uneven amount of work each** (a batch job, a fan-out of API calls) → **`AsyncPool`** (or `await_all`, which is built on it): a small, core-sized pool of workers where an idle one steals queued work from a busy sibling, so load balances automatically instead of pinning each call to a fixed worker or spawning a thread per call.
 
-> Key fact: in Tauraro, `spawn` and `task_group` create **OS threads** (`_tr_thread_start`), while `await`, `Coro.spawn`, and `AsyncPool.spawn` create **green threads** (cooperative coroutines on fibers/`ucontext`). `await_all` and `AsyncPool.spawn` submit those green-thread calls onto a shared, core-sized, work-stealing pool (`AsyncPool`/`_TrDeque`) rather than the plain single-worker scheduler `await` alone uses. Don't confuse any of these.
+> Key fact: in Tauraro, `spawn` and `task_group` (both only allowed inside an `async def`) create **OS threads** (`_tr_thread_start`), while `await`, `Coro.spawn`, and `AsyncPool.spawn` create **green threads** (cooperative coroutines on fibers/`ucontext`). `await_all` and `AsyncPool.spawn` submit those green-thread calls onto a shared, core-sized, work-stealing pool (`AsyncPool`/`_TrDeque`) rather than the plain single-worker scheduler `await` alone uses. Don't confuse any of these.
 
 ---
 
@@ -32,16 +32,19 @@ OS threads are preemptive and run on real cores. Use them when work is CPU-bound
 
 ### Spawning
 
-```tauraro
-# Fire-and-forget detached OS thread:
-spawn worker(42)
+`spawn` and `task_group:` are only allowed inside an `async def`; `Thread` and `ThreadPool` work anywhere.
 
-# Structured: spawn several, block until ALL finish at the end of the block:
-task_group:
-    spawn compute(1)
-    spawn compute(2)
-    spawn compute(3)
-# <- execution only continues here once all three threads have joined
+```tauraro
+async def main():
+    # Fire-and-forget detached OS thread:
+    spawn worker(42)
+
+    # Structured: spawn several, block until ALL finish at the end of the block:
+    task_group:
+        spawn compute(1)
+        spawn compute(2)
+        spawn compute(3)
+    # <- execution only continues here once all three threads have joined
 
 # Explicit joinable handle:
 mut t: Thread = Thread.spawn(worker, 42)
@@ -63,14 +66,14 @@ pool.free()
 
 ### Crossing the thread boundary: `Sendable`
 
-A value handed to another thread (`spawn f(x)`, `Thread.spawn(f, x)`) must be safe to share. Types that are must implement the `Sendable` marker interface, and any mutable field must be a thread-safe primitive (`Atomic[T]`) or wrapped in a `Mutex[T]`/`RwLock[T]`:
+A value handed to another thread (`spawn f(x)`, `Thread.spawn(f, x)`) must be Sendable. A user class is Sendable when all its fields are; `implements Sendable` asks the compiler to check that. Fields that several threads mutate should be `Atomic[T]` or wrapped in a `Mutex[T]`/`RwLock[T]`:
 
 ```tauraro
 class Counter implements Sendable:
     pub value: Atomic[int]          # lock-free, safe to share
 ```
 
-The compiler enforces this and warns (T-3) if a `Sendable` class has a plain mutable primitive field. See [advanced/06_sendable.md](06_sendable.md).
+The compiler rejects non-Sendable values (`[T-1]`, `[T-2]`, `[T-7]`) and warns (`[T-3]`) if a `Sendable` class has a plain mutable primitive field. See [advanced/06_sendable.md](06_sendable.md).
 
 ### Shared-state primitives
 
@@ -89,7 +92,7 @@ a.free()
 mut m: Mutex[int] = Mutex.init(0)
 mut v = m.get()          # acquire + read
 m.set(v + 1)             # write + release
-# (the compiler auto-unlocks a Mutex value at scope exit if you forget)
+# (the lock taken by .get() is released at scope exit if you forget)
 
 # RwLock[T] — many readers OR one writer:
 mut cfg: RwLock[int] = RwLock.init(42)
@@ -140,11 +143,12 @@ async def handle(n: int) -> int:
     mut data = await fetch(n)     # suspends THIS coroutine, runs others
     return len(data)
 
-# Run several async calls concurrently and wait for all of them:
-await_all(handle(1), handle(2), handle(3))
+async def main():
+    # Run several async calls concurrently and wait for all of them:
+    await_all(handle(1), handle(2), handle(3))
 
-# Bounded await:
-mut r = await_timeout(handle(99), 500)   # ms
+    # Bounded await (ms): the result, or zero on timeout
+    mut r = await_timeout(handle(99), 500)
 ```
 
 ### The green-thread API (`std.async.coro`)
@@ -178,26 +182,26 @@ from std.async.structured import StructuredGroup
 
 - `Future` / `Task` — a one-shot result you `resolve`/`reject` and `await_`.
 - `TaskGroup` — a named set of tasks with `wait_all`, `wait_all_timeout`, `cancel_all`.
-- `StructuredGroup` — `go(fn)` several tasks, `wait_all()`, then `ok()` / `rethrow()` to propagate the first panic. Use this when "if any child fails, fail the group."
+- `StructuredGroup` — `go(fn)` several OS threads, `wait_all()`, then `ok()` / `rethrow()` to propagate the first panic. It does not stop the other threads early. Use this when "if any child fails, fail the group."
 
 ---
 
 ## Model 3 — thread-per-core async (the server sweet spot)
 
-Combine both models: **N OS worker threads, each running its own green-thread scheduler + reactor.** OS threads give you the cores; green threads give you cheap per-connection concurrency; the reactor gives you non-blocking I/O. This is how watax's `listen_async` works.
+Combine both models: **N OS worker threads, each running its own green-thread scheduler + reactor.** OS threads give you the cores; green threads give you cheap per-connection concurrency; the reactor gives you non-blocking I/O. This is how the `listen_async` of the watax web framework (not part of this repository) works.
 
 ```tauraro
 app.listen_async("0.0.0.0", 8080, 4)   # 4 workers (≈ cores), thousands of conns each
 ```
 
-watax exposes the whole spectrum so you can match the model to the workload:
+watax (a separate web framework, not part of this repository) exposes the whole spectrum so you can match the model to the workload:
 
 | watax API | Model | Use when |
 |-----------|-------|----------|
 | `listen(host, port)` | single-thread blocking | dev, lowest traffic |
 | `listen_threaded(host, port)` | OS thread **per connection** | handlers block (file I/O, slow upstream) and connection count is modest |
 | `listen_pooled(host, port, n)` | fixed pool of `n` OS threads | bounded blocking concurrency (back-pressure) |
-| `listen_async(host, port, n)` | **thread-per-core green threads** | many concurrent connections, non-blocking handlers — **highest throughput/lowest memory** |
+| `listen_async(host, port, n)` | **thread-per-core green threads** | many concurrent connections, non-blocking handlers |
 | `listen_tls(host, port, cert, key)` | thread-per-conn + OpenSSL | native HTTPS (blocking TLS) |
 
 ---
@@ -255,16 +259,16 @@ Is the work mostly waiting on I/O (sockets, pipes)?
 `Chan[T]` between stages; producers `close()` the channel, consumers `for v in ch`; a `WaitGroup` to know when all consumers drained. → `examples/concurrency/03_producer_consumer.tr`
 
 ### Bounded worker pool / fan-out-fan-in
-A jobs `Channel` + a fixed set of worker threads (or `ThreadPool`) + a results `Channel`. Caps memory and concurrency. → `examples/concurrency/04_worker_pool.tr`
+A jobs `Channel` + a fixed set of worker threads (or `ThreadPool`) + a results `Channel`. Caps memory and concurrency. → `examples/concurrency/07_combined_pipeline.tr`
 
 ### Rate limiting / resource caps
-`Semaphore.acquire()` before the protected section, `release()` after (even on error). → `examples/concurrency/05_sync_primitives.tr`
+`Semaphore.acquire()` before the protected section, `release()` after (even on error). → `examples/concurrency/06_sync_primitives.tr`
 
 ### High-concurrency I/O server
-Thread-per-core async: `listen_async` (watax) or `Coro.spawn` one green thread per accepted connection over a non-blocking listener; `Atomic` for metrics. → `examples/concurrency/06_async_green_threads.tr` and `bench/tau_server.tr`
+Thread-per-core async: `listen_async` (watax) or `Coro.spawn` one green thread per accepted connection over a non-blocking listener; `Atomic` for metrics. → `examples/concurrency/05_green_threads.tr`
 
 ### Fail-fast structured work
-`StructuredGroup.go(...)` several children, `wait_all()`, `rethrow()` — the first panic aborts the group. → `examples/concurrency/07_structured.tr`
+`StructuredGroup.go(...)` several children, `wait_all()`, `rethrow()` — the first panic is re-raised after all children have finished.
 
 ---
 
@@ -285,4 +289,3 @@ Thread-per-core async: `listen_async` (watax) or `Coro.spawn` one green thread p
 - [`examples/concurrency/`](../../../examples/concurrency/) — runnable examples for every pattern above.
 - [chapter 16 — Concurrency](../16_concurrency.md) — per-feature syntax reference.
 - [advanced/03 — Channel `select`](03_channel_select.md), [advanced/06 — `Sendable`](06_sendable.md).
-- `bench/tau_server.tr`, `../tauProject/watax/` — real thread-per-core async servers.

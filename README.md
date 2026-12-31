@@ -27,9 +27,9 @@
 
 ## What Is Tauraro?
 
-Tauraro is a compiled, statically-typed language with Python-style indentation syntax — Python's readability with performance close to hand-written C.
+Tauraro is a compiled, statically-typed language with Python-style indentation syntax — Python's readability, with performance close to hand-written C on the compute benchmarks below.
 
-It ships as a **batteries-included, cross-platform toolchain**: one download compiles for your machine *and* cross-compiles to Linux/Windows/macOS, ARM/RISC-V, **WebAssembly**, and **bare-metal firmware** — with **nothing else to install**. Two code generators back it: the default **C** backend (widest coverage, `gcc`/`clang`) and an optimizing **LLVM** backend (auto-vectorizing, often faster than C). A bundled **zig** provides clang + `lld` + a libc for every target, so `--backend llvm` and `--target <anything>` work straight out of the box. See **[Compiling, Backends & Cross-Compilation](docs/lang/22_compiling_and_cross_compilation.md)**.
+It ships as a **batteries-included, cross-platform toolchain**: one download compiles for your machine *and* cross-compiles to Linux/Windows/macOS, ARM/RISC-V, **WebAssembly**, and **bare-metal firmware** — with **nothing else to install**. The default **C** backend (`gcc`/`clang`) has the widest coverage; an **LLVM** backend (`--backend llvm`) covers a subset of the language and reports programs it cannot lower yet. A bundled **zig** provides clang + `lld` + a libc for every target, so `--backend llvm` and `--target <anything>` work straight out of the box. See **[Compiling, Backends & Cross-Compilation](docs/lang/22_compiling_and_cross_compilation.md)**.
 
 ```python
 def greet(name: str) -> str:
@@ -95,10 +95,10 @@ tauraroc --run hello.tr
 | **Classes** | Method dispatch, inheritance (`extends`), interfaces, operator overloading |
 | **Enums** | Tagged unions with pattern matching |
 | **Generics** | Monomorphized at compile time — no boxing |
-| **F-strings** | `f"result = {value}"` — zero overhead |
-| **Ownership** | Automatic reference counting (ARC) with compile-time elision, no GC; opt-in Rust-style borrow/region/move checks under `--strict` |
+| **F-strings** | `f"result = {value}"` — interpolation parsed at compile time |
+| **Ownership** | Automatic reference counting (ARC) with compile-time elision, no tracing GC (a cycle collector reclaims reference cycles); opt-in Rust-style borrow/region/move checks under `--strict`. Some shapes still leak — see the [known gaps](docs/lang/advanced/10_known_soundness_gaps.md) |
 | **Error handling** | `Result[T,E]`, `throws`, `?` operator |
-| **Concurrency** | `spawn`, `task_group:`, `await_all`, `Thread.spawn`, `AsyncPool` (work-stealing, multi-core), `Chan[T]`, `Mutex[T]`, `Atomic[T]` |
+| **Concurrency** | `spawn` and `task_group:` (inside `async def`), `await_all`, `Thread.spawn`, `AsyncPool` (work-stealing, multi-core), `Chan[T]`, `Mutex[T]`, `Atomic[T]` |
 | **Data race safety** | `Sendable` checked at compile time where values cross threads (`spawn`, `Thread.spawn`, pools, `Chan[T]`), plus a static check for unsynchronised global/shared state — see the [safety spec](docs/lang/advanced/09_safety_spec.md) and its [known gaps](docs/lang/advanced/10_known_soundness_gaps.md) |
 | **Unsafe** | `unsafe:`, `Pointer[T]`, inline `asm()` |
 | **GPU** | `gpu:` blocks → OpenMP parallel loops; `std.gpu` portable compute (CUDA/OpenCL/CPU) + `@kernel` → PTX/SPIR-V |
@@ -120,6 +120,7 @@ tauraroc lint <file.tr>         Check, then run named lints (-A/-W/-D <lint>, ta
 tauraroc audit <file.tr|dir>   Count unsafe code per module, dependencies included (--json, --forbid)
 tauraroc doc <file|dir>... [-o DIR] [--html]   API docs from pub items + comments
 tauraroc cov <file.tr> [--lcov FILE]           Run with line coverage and report it
+tauraroc bindgen <header>       Generate FFI bindings from a C/C++ header
 
   --version              Print compiler version and exit
   --run                  Compile and immediately execute
@@ -133,15 +134,21 @@ tauraroc cov <file.tr> [--lcov FILE]           Run with line coverage and report
   -o <path>              Exact output path (dir honored; overrides -d)
   -d <dir>               Output directory (default: current dir)
   --lib                  Build a shared library (.so/.dll) + a C header
-  --emit c|ast|mir       Emit generated C / AST / MIR and stop
+  --emit c|ast|mir|perceus
+                         Emit generated C (to build/) / AST / MIR / Perceus MIR and stop
+  --emit-proof <out.lean>  Emit a Lean translation-validation file and stop
+  --explain <CODE>       Explain a diagnostic code
+  --dev                  Fast-iteration build (-O1 unless -O is given)
   --emit-ld <path>       Also write a linker script (bare-metal @entry)
   -O0/-O1/-O2/-O3        Optimization level (default: -O2)
   -Os                    Optimize for size
-  --debug                AddressSanitizer + bounds-check assertions
+  --debug                AddressSanitizer + bounds-check assertions; implies --ub-oracle
+  --ub-oracle            Check elided borrows and raw-pointer accesses at run time
+  --checked-pointers     Range-check raw Pointer[T] offsets in release builds
   --coverage             gcov instrumentation mapped to .tr lines (see `cov`)
   --strict               Opt-in proofs: borrows [B-*], regions [L-*], moves
-                         [M-*], no strong cycles [S-2], alloc only in
-                         `unsafe:` [U-1]; implies --checked-pointers
+                         [M-*], no strong cycles [S-2]; adds integer-overflow
+                         traps and implies --checked-pointers
   --no-heap              Reject all heap-allocating constructs [H-1]
   --prof                 Auto-wrap main() with CPU sampling; prints a flat
                          profile to stderr on exit (see std.prof)
@@ -214,27 +221,28 @@ def main():
      Executable / .wasm / bare-metal firmware
 ```
 
-All stages are written in Tauraro itself — the compiler is **fully self-hosted** (the
-LLVM backend compiles the whole compiler and emits byte-identical C to the reference C build).
+All stages are written in Tauraro itself — the compiler is **self-hosted** through the C
+backend (CI checks that stage 2 and stage 3 emit identical C).
 
 ---
 
 ## Performance
 
-Benchmarks run on Linux x86_64 with `gcc -O3` (C), `rustc -C opt-level=3 -C target-cpu=native` (Rust), and `tauraroc -O3` (Tauraro → C → `gcc -O3 -march=native -funroll-loops`). Wall-clock seconds, lower is better.
+Single-machine microbenchmarks (Linux x86_64, gcc 14.2.0, rustc 1.85.1, median of 5, measured 2026-12-27). C is `gcc -O3`, Rust is `rustc -C opt-level=3 -C target-cpu=native`, Tauraro is `tauraroc -O3`. Wall-clock seconds, lower is better.
 
 | Benchmark | C (s) | Rust (s) | Tauraro (s) | Tau/C | Tau/Rust |
 |-----------|------:|---------:|------------:|------:|---------:|
-| Fibonacci 1B | 0.313 | 0.311 | 0.311 | **0.99×** | **1.00×** |
-| Float Multiply 1B | 0.933 | 0.934 | 0.934 | **1.00×** | **1.00×** |
-| XOR Shift PRNG 1B | 1.866 | 1.867 | 1.870 | **1.00×** | **1.00×** |
-| Newton Sqrt 1B | 6.063 | 6.046 | 6.053 | **1.00×** | **1.00×** |
-| Mandelbrot 800×800 | 0.442 | 0.441 | 0.428 | **0.97×** | **0.97×** |
-| N-Body 10M | 0.286 | 0.284 | 0.289 | **1.01×** | **1.02×** |
-| Sieve 50M | 0.172 | 0.182 | 0.265 | 1.54× | 1.46× |
-| Matrix Multiply 400×400 | 0.015 | 0.012 | 0.033 | 2.20× | 2.75× |
+| Fibonacci | 0.319 | 0.313 | 0.314 | 0.98× | 1.00× |
+| Float Multiply | 1.256 | 1.257 | 1.262 | 1.00× | 1.00× |
+| XOR Shift PRNG | 1.882 | 1.882 | 1.884 | 1.00× | 1.00× |
+| Newton Sqrt | 6.843 | 6.717 | 6.719 | 0.98× | 1.00× |
+| Mandelbrot | 0.436 | 0.429 | 0.438 | 1.00× | 1.02× |
+| Sieve 50M | 0.231 | 0.219 | 0.218 | 0.94× | 1.00× |
+| N-Body (3 bodies) | 0.292 | 0.259 | 0.272 | 0.93× | 1.05× |
+| Collatz 10M | 2.846 | 1.863 | 1.845 | 0.65× | 0.99× |
+| Matrix Multiply 400×400 | 0.015 | 0.014 | 0.014 | 0.93× | 1.00× |
 
-Tauraro runs at **C/Rust parity** on the scalar compute kernels (within ~3%), and stays leaner than Rust on memory across the board. Sieve and MatMul are still slower (cache/aliasing-bound). Full results, including peak memory, in [`benchmarks/README.md`](benchmarks/README.md).
+Across all 27 head-to-head benchmarks against Rust the wall-time tally is **14 wins, 9 ties and 4 losses** (the losses: a dictionary-lookup loop, Mandelbrot and two N-Body variants), after the [fairness corrections](benchmarks/results.md#fairness-corrections-2026-12-31) of 2026-12-31. Peak memory was lower than the Rust versions measured at the time in all 27. Full results are in [`benchmarks/results.md`](benchmarks/results.md).
 
 ---
 
@@ -268,6 +276,8 @@ The full language reference lives in [`docs/lang/`](docs/lang/):
 | 22 | [Compiling, Backends & Cross-Compilation](docs/lang/22_compiling_and_cross_compilation.md) |
 | 23 | [Casting with `as`](docs/lang/23_casting_with_as.md) |
 | 24 | [`bindgen` — C/C++ Header Binding](docs/lang/24_bindgen.md) |
+| 25 | [Auditing Unsafe Code](docs/lang/25_audit.md) |
+| 26 | [Lints](docs/lang/26_lints.md) |
 
 Safety: the normative [Safety Specification](docs/lang/advanced/09_safety_spec.md) states what is guaranteed and how it is tested; [Known Soundness Gaps](docs/lang/advanced/10_known_soundness_gaps.md) lists what is not yet delivered.
 

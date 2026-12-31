@@ -6,9 +6,9 @@
 
 ## Overview
 
-Tauraro has a *gradual runtime* dial that is orthogonal to the *gradual safety* dial (`--strict`). You can turn the **runtime** down — all the way to a firmware image with no operating system and no C library — **without turning the safety off**. Bounds checks, the `[P-2]` raw-pointer quarantine, null safety, and `@value_type` safety stay on at every tier.
+Tauraro has a *gradual runtime* dial that is orthogonal to the *gradual safety* dial (`--strict`). You can turn the **runtime** down — all the way to a firmware image with no operating system and no C library — without turning the compile-time checks off. The `[P-2]` raw-pointer quarantine and the null-safety checks apply at every tier.
 
-The banner: **memory-safe, Python-syntax, all the way down to bare metal.** A Tauraro program can be a web server *and* a Cortex-M firmware image, and the firmware is written 100% in Tauraro — the compiler generates the reset vector, the startup trampoline, the allocator wiring, and the linker script.
+The aim: Python syntax and the same ownership checks all the way down to bare metal (see [Known Soundness Gaps](10_known_soundness_gaps.md) for the limits of those checks). A Tauraro program can be a web server *and* a Cortex-M firmware image, and the firmware is written 100% in Tauraro — the compiler generates the reset vector, the startup trampoline, the allocator wiring, and the linker script.
 
 ### The three tiers (mirrors Rust `std` / `alloc` / `core`)
 
@@ -323,15 +323,15 @@ function value hangs or faults when called under `--freestanding`, update.
 
 ## The safety dial is orthogonal — and it works on bare metal
 
-`--strict`, bounds checks, `[P-2]` raw-pointer quarantine, null safety, and `@value_type` safety **stay on** at every tier. The dial reduces the *runtime*, never the *safety* — the differentiator from C/Zig bare-metal.
+`--strict` and the `[P-2]` raw-pointer quarantine work at every tier. The dial reduces the *runtime*; the compile-time checks are unchanged.
 
-This is not aspirational — it is CI-proven. The comprehensive `mcu_app` firmware **compiles under `--freestanding --strict`**:
+This is exercised in CI. The comprehensive `mcu_app` firmware **compiles under `--freestanding --strict`**:
 
 ```bash
 tauraroc main.tr --freestanding --strict --emit c --emit-ld build/app.ld
 ```
 
-It passes the full safety analysis — the borrow-checker (`[B-*]`), lifetimes (`[L-*]`), the `[P-2]` raw-pointer quarantine (the allocator's and UART's raw accesses are correctly confined to `unsafe:`), and `[S-2]` cycle rejection — and the ownership checks are compile-time only, so they add no refcounting or drop code to the firmware. So you get Rust-style compile-time checks on firmware with no OS and no libc (see [Known Soundness Gaps](10_known_soundness_gaps.md) for what `--strict` does not yet prove). The `bare_run.sh` CI gate builds `mcu_app` this way.
+It passes the full safety analysis — the borrow-checker (`[B-*]`), lifetimes (`[L-*]`), the `[P-2]` raw-pointer quarantine (the allocator's and UART's raw accesses are correctly confined to `unsafe:`), and `[S-2]` cycle rejection. The ownership checks are compile-time only, so they add no refcounting or drop code to the firmware (`--strict` does add integer-overflow traps and raw-pointer offset checks). So you get Rust-style compile-time checks on firmware with no OS and no libc (see [Known Soundness Gaps](10_known_soundness_gaps.md) for what `--strict` does not yet prove). The `bare_run.sh` CI gate builds `mcu_app` this way.
 
 For the internals (the tier defines, the libc boundary, how the seams were closed), see [`docs/dev/08_runtime_tiers_and_freestanding.md`](../../dev/08_runtime_tiers_and_freestanding.md).
 

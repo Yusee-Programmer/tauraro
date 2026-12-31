@@ -6,7 +6,7 @@
 
 ## Overview
 
-Basic channel usage (see [chapter 16](../16_concurrency.md)) covers sending and receiving on a single channel. `select:` lets you wait on *multiple* channel operations simultaneously, taking whichever one is ready first.
+Basic channel usage (see [chapter 16](../16_concurrency.md)) covers sending and receiving on a single channel. `chan_select:` lets you wait on *multiple* channel operations simultaneously, taking whichever one is ready first.
 
 ---
 
@@ -22,7 +22,7 @@ Basic channel usage (see [chapter 16](../16_concurrency.md)) covers sending and 
 ## Syntax Reference
 
 ```python
-select:
+chan_select:
     case msg = chan_a.recv():
         # msg received from chan_a
         print(f"got {msg} from a")
@@ -34,18 +34,21 @@ select:
     case timeout(100):
         # no arm was ready within 100 milliseconds
         print("timed out")
-
-    default:
-        # no arm is ready right now (non-blocking)
-        print("nothing ready")
 ```
 
+A non-blocking form replaces the `timeout` arm with `case default:`, which runs
+when no other arm is ready at once.
+
 Rules:
-- Each `case` is a channel operation: `recv()` or `send(value)`
-- At most one `timeout(ms)` arm is allowed per `select:`
-- At most one `default` arm is allowed per `select:`
-- `timeout` and `default` are mutually exclusive — a `select:` has one or the other, not both
-- If multiple cases are ready simultaneously, one is chosen non-deterministically
+- The keyword is `chan_select:`, and every arm starts with `case`
+- Each channel arm is `v = ch.recv()` or `ch.send(value)`; write the channel as a plain variable
+- Use at most one `timeout(ms)` arm and at most one `default` arm
+- Do not combine `timeout` and `default`: the compiler accepts both, but `default` runs
+  immediately, so the timeout never fires
+- If several arms are ready, the search starts at a random arm
+- A `recv` arm is ready only when a value is buffered; a closed, empty channel does not make it ready
+- The statement is a polling loop: while it waits it keeps checking the arms (yielding between
+  rounds), so a long wait uses CPU
 
 ---
 
@@ -54,38 +57,42 @@ Rules:
 ### Fan-in: reading from two producers
 
 ```python
-def merge(chan_a: Chan[str], chan_b: Chan[str], out: Chan[str]) -> void:
+def merge(chan_a: Chan[int], chan_b: Chan[int], out: Chan[int]) -> void:
     while true:
-        select:
+        chan_select:
             case msg = chan_a.recv():
                 out.send(msg)
             case msg = chan_b.recv():
                 out.send(msg)
 ```
 
-This loop non-deterministically reads from whichever channel has a message and forwards it to `out`. Neither producer blocks the other.
+This loop reads from whichever channel has a message and forwards it to `out`.
 
 ### Timeout: give up if nothing arrives
 
 ```python
-def fetch_with_timeout(req_chan: Chan[str], resp_chan: Chan[str]) -> Option[str]:
-    req_chan.send("fetch:data")
-    select:
+def fetch_with_timeout(req_chan: Chan[int], resp_chan: Chan[int]) -> Option[int]:
+    req_chan.send(1)
+    mut out: Option[int] = Option.None
+    chan_select:
         case result = resp_chan.recv():
-            return Option.some(result)
+            out = Option.Some(result)
         case timeout(500):    # 500ms
-            return Option.none()
+            pass
+    return out
 ```
 
 ### Non-blocking check with default
 
 ```python
 def try_recv(ch: Chan[int]) -> Option[int]:
-    select:
+    mut out: Option[int] = Option.None
+    chan_select:
         case val = ch.recv():
-            return Option.some(val)
-        default:
-            return Option.none()    # nothing in channel right now
+            out = Option.Some(val)
+        case default:
+            pass    # nothing in the channel right now
+    return out
 ```
 
 Use `default` for polling — check channels without ever blocking.
@@ -95,38 +102,42 @@ Use `default` for polling — check channels without ever blocking.
 A common pattern for stopping a worker task gracefully:
 
 ```python
-def worker(work: Chan[str], done: Chan[bool]) -> void:
-    while true:
-        select:
-            case task = work.recv():
-                process(task)
-            case _ = done.recv():
+def worker(work: Chan[int], done: Chan[bool]) -> void:
+    mut running = true
+    while running:
+        chan_select:
+            case job = work.recv():
+                print(f"job {job}")
+            case stop = done.recv():
                 print("worker stopping")
-                return
+                running = false
 
-def main():
-    mut work = Chan[str].init(16)
-    mut done = Chan[bool].init(1)
+async def main():
+    mut work: Chan[int] = Chan.init(16)
+    mut done: Chan[bool] = Chan.init(1)
 
     task_group:
         spawn worker(work, done)
-        work.send("task1")
-        work.send("task2")
+        work.send(1)
+        work.send(2)
         # signal shutdown
         done.send(true)
 ```
 
+Jobs still queued when the `done` arm wins are not processed. `task_group:` and `spawn`
+must appear inside an `async def`.
+
 ### Sending to one of multiple channels
 
 ```python
-def broadcast(msg: str, chans: List[Chan[str]]) -> void:
+def send_either(msg: int, first: Chan[int], second: Chan[int]) -> void:
     mut sent = false
     while not sent:
-        select:
-            case chans[0].send(msg):
+        chan_select:
+            case first.send(msg):
                 sent = true
                 print("sent to channel 0")
-            case chans[1].send(msg):
+            case second.send(msg):
                 sent = true
                 print("sent to channel 1")
             case timeout(1000):
@@ -137,35 +148,32 @@ def broadcast(msg: str, chans: List[Chan[str]]) -> void:
 
 ## Common Mistakes
 
-**Forgetting `default` when you don't want to block.** A `select:` with no `default` and no `timeout` blocks until one arm is ready. If all channels are empty and will stay empty, this deadlocks:
+**Forgetting `default` when you don't want to block.** A `chan_select:` with no `default` and no `timeout` waits until one arm is ready. If all channels are empty and will stay empty, it never returns:
 
 ```python
-# DEADLOCK if both channels are empty and no sender exists:
-select:
+# HANGS if both channels are empty and no sender exists:
+chan_select:
     case msg = chan_a.recv():
-        process(msg)
+        print(msg)
     case msg = chan_b.recv():
-        process(msg)
-# hangs forever if no one sends to chan_a or chan_b
+        print(msg)
 ```
 
-Add a `default:` arm or a `timeout(ms):` arm to prevent this.
+Add a `case default:` arm or a `case timeout(ms):` arm to prevent this.
 
-**Using `select:` for a single channel.** If you only have one channel, `select:` adds no value. Just call `.recv()` or `.send()` directly.
+**Using `chan_select:` for a single channel without a timeout or default.** Just call `.recv()` or `.send()` directly; they block on a condition variable instead of polling.
 
-**Expecting deterministic ordering.** When multiple arms are ready at the same time, the runtime picks one arbitrarily. Do not write code that depends on a specific arm being chosen first.
-
-**Mixing `timeout` and `default`.** These are mutually exclusive. `default` fires immediately if nothing is ready; `timeout` waits for N ms first. If you have both, the compiler will reject the `select:` block.
+**Expecting deterministic ordering.** When multiple arms are ready at the same time, any of them may be chosen. Do not write code that depends on a specific arm being chosen first.
 
 ---
 
 ## Best Practices
 
-- **Always have an exit arm.** Every `select:` loop should have either a `timeout` arm or a `default` arm, or a `done` channel that can break the loop. Unbounded blocks make programs hard to shut down cleanly.
-- **Use `timeout` for operations with SLAs.** Network requests, database queries, lock acquisition — anything that should fail rather than wait indefinitely.
-- **Keep `select:` cases short.** The case body should be minimal — receive the value, record it, continue. Heavy work inside a `select:` arm delays the next iteration and may starve other arms.
-- **Use a dedicated `done` channel for structured cancellation** rather than a flag variable. Channel-based cancellation is composable and works across goroutines.
-- **Size channels appropriately.** A zero-capacity (unbuffered) channel in a `select:` arm blocks until a sender is ready. A buffered channel allows the arm to succeed immediately if space is available.
+- **Always have an exit path.** Every `chan_select:` loop should have a `timeout` arm, a `default` arm, or a `done` channel that can end the loop.
+- **Use `timeout` for operations that must not wait forever.**
+- **Keep `case` bodies short.** Heavy work inside an arm delays the next iteration.
+- **Use a dedicated `done` channel for cancellation** rather than a flag variable.
+- **Size channels appropriately.** Capacity is at least 1: `Chan.init(0)` behaves like `Chan.init(1)`, so there is no unbuffered rendezvous channel.
 
 ---
 

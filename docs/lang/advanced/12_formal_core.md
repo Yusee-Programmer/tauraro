@@ -109,11 +109,11 @@ retain/release (`owned = 0`).
 ### 3.1 Default mode — the ARC floor
 
 Judgment `Γ ⊢ s ok` is ordinary typing plus Send/escape rules (§5). There is **no**
-move or borrow judgment: aliasing binds retain, so every program the type checker
+borrow judgment: aliasing binds retain, so every program the type checker
 accepts is *memory-safe by construction of the evaluation rules* in §2 (the burden
 is on codegen being faithful to the table). One default-mode ownership check does
-exist: use of a **moved class/enum value** is rejected (`[M-*]`), because transfer
-makes the source cell non-owning.
+exist: use of a **moved value** is rejected (`[M-*]`) after a binding transfer
+(`mut y = x` for a class, enum, `List`, `Dict` or `Set`; `y = x` for a class or enum).
 
 ### 3.2 `--strict` — move, borrow and region judgments
 
@@ -242,7 +242,7 @@ retain THM-1..THM-4). `UnsafeSendable` likewise discharges `[T-*]` by assertion.
 | INV-2 / INV-2′ no leaks (no cycles) | THM-2 | sketch; weaker in implementation (G-04); leak gate |
 | INV-3 escape safety | the `Inv` bookkeeping row "retain xor transfer" of §2 | sketch; `[E-1]` exhaustiveness is the mechanical check |
 | THM-ELISION | THM-3 | sketch; differential oracle + `--ub-oracle` |
-| data-race freedom (safe code) | THM-4 | sketch, **partial** (G-34..) |
+| data-race freedom (safe code) | THM-4 | sketch, **partial** (gaps page, Concurrency) |
 
 ## 8. Outside the core / assumed
 
@@ -305,8 +305,8 @@ retain THM-1..THM-4). `UnsafeSendable` likewise discharges `[T-*]` by assertion.
 * **A4 — Finalizer timing and cycles.** `__del__` order and run-time of elided vs
   retained values is not specified; reference cycles leak (INV-2′), and `Weak`
   upgrade races are modelled only as "returns null or a fresh count".
-* **A5 — `unsafe`, `UnsafeSendable`, `@trusted` modules, std** (std is trusted, not
-  checked: G-20..G-24), **FFI** (`extern` functions and C shims are opaque, with
+* **A5 — `unsafe`, `UnsafeSendable`, `@trusted` modules, std** (std modules pass the
+  `--strict` checks as user code, G-24, but their `unsafe` cores are trusted), **FFI** (`extern` functions and C shims are opaque, with
   no ownership contract beyond the declared parameter passing), inline `asm`,
   GPU blocks, `--freestanding` allocators.
 * **A6 — Termination and panics.** The theorems are partial-correctness safety
@@ -317,9 +317,10 @@ retain THM-1..THM-4). `UnsafeSendable` likewise discharges `[T-*]` by assertion.
   (fixpoint), so a defect in the checker can be bootstrapped; there is no
   independent second implementation.
 * **Not modelled:** the full type system (generics, interfaces, enums with
-  payloads), closures' capture sets, region polymorphism beyond a single `from`
-  parameter, `Weak`, generators, macros — each reduces in the implementation to the
-  forms above but the reduction is not argued here.
+  payloads), region polymorphism beyond a single `from` parameter, `Weak`, macros —
+  each reduces in the implementation to the forms above but the reduction is not
+  argued here. (Closures' capture modes are mechanized separately, in
+  `proof/Tauraro/Closures.lean`.)
 
 ## 9. Executable model
 
@@ -348,5 +349,5 @@ and a multi-threaded `Send`/`Shareable`/`Mutex`/`Chan`/`spawn`/scoped-task-group
 Live refcount-annotated Perceus OC-MIR export and validation
 (`proof/Tauraro/MirValidate.lean`, `tauraroc --emit-proof`) is now mechanized and
 gated in CI by `scripts/check_translation_validation.sh`. Future work, in order
-of value: collections with recursive drop glue, emitted C/LLVM backend fidelity,
+of value: emitted C/LLVM backend fidelity, combining the separate developments,
 and differential-testing the model against `tauraroc` on the reject/accept corpora.

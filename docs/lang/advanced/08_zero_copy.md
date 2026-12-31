@@ -15,8 +15,9 @@ Zero-copy = avoiding work the ARC floor would otherwise do:
 2. **No refcount traffic.** Reading a refcounted value normally retains it
    (and releases it later); a *proven* borrow elides both.
 
-Under `--strict`, the compiler proves the borrow is safe and removes that work.
-Without `--strict`, the same code runs — just with the ARC retain/release intact.
+The compiler removes that work for borrows it can prove safe, in both modes.
+`--strict` additionally makes an unprovable borrow a compile error; without it the
+ARC retain/release simply stays.
 
 ---
 
@@ -33,12 +34,12 @@ or retain**. There are three such cases, and they're the ones worth annotating:
 
 | Pattern | ARC does | Zero-copy does | Typical win |
 |---|---|---|---|
-| **Substring views** (`StrView`) | `s.slice(a,b)` allocates + copies bytes | borrows `{ptr,len}` | **~35× faster, ~15× less memory** |
-| **Borrowed enum payloads** (`enum E from r`) | `Word(s.slice(...))` allocates | stores a pointer | **~20× faster, far fewer allocations** |
+| **Substring views** (`StrView`) | `s.slice(a,b)` allocates + copies bytes | borrows `{ptr,len}` | **~44× faster, ~30× less peak memory** in the microbenchmark |
+| **Borrowed enum payloads** (`enum E from r`) | `Word(s.slice(...))` allocates | stores a pointer | **~15× faster, ~4.5× less peak memory** in the microbenchmark |
 | **Dict value borrows** (`ref str = d.get(k)`) | retains + releases each access | pure alias | eliminates per-access refcount ops |
 
-Everywhere else — pass-by-ref of pointers, list iteration — the win is **parity**,
-because ARC was already optimal. That is a *strength*: there is nothing to fix.
+Everywhere else — pass-by-ref of pointers, list iteration — expect **parity**,
+because there was no copy to remove.
 
 ---
 
@@ -49,8 +50,10 @@ plus a length. Slicing and comparing copy **nothing**; only `.to_str()`
 materialises an owned `str`. It is a `@value_type` class — a **stack value**
 `(ptr, len)`, exactly like Rust's `&str` fat pointer: no heap allocation per
 view, and a `List[StrView]` stores the views inline. In the
-[Rust-vs-Tauraro benchmark](../../../benchmarks/rust_vs_tauraro/README.md) this
-puts substring views at ~4 ms vs Rust's ~3 ms, at comparable memory.
+[Rust-vs-Tauraro benchmark](../../../benchmarks/rust_vs_tauraro/results.md) the
+substring-view case is within 1 ms of Rust (both near zero), at comparable memory.
+The ratios in the table above are from
+[`benchmarks/zerocopy/results.md`](../../../benchmarks/zerocopy/results.md).
 
 ```python
 from std.string.str import StrView
@@ -117,8 +120,7 @@ def sum_lens(d: ref Dict[str, str]) -> int:
 ```
 
 **The safety net:** if the dict *is* mutated while `v` is live, the compiler
-keeps the safe ARC retain (no use-after-free), and `--strict` rejects it with
-`[B-2]`. So the borrow is either zero-cost or a hard error — never unsound.
+keeps the safe ARC retain, and `--strict` rejects it with `[B-1]`.
 
 ---
 

@@ -23,12 +23,12 @@
 
 Every heap-allocated value has exactly one owner. The compiler tracks ownership through assignments and function calls.
 
-### Rule 1: Assignment transfers ownership
+### Rule 1: A binding transfer moves ownership
 
 ```python
-a = make_data()    # a owns the data
-b = a              # b now owns the data — a is no longer valid
-print(a.len())     # M-1: a was moved into b
+mut a = make_data()    # a owns the data (say, a List)
+mut b = a              # b now owns the data — a is no longer valid
+print(len(a))          # M-1: a was moved into b
 ```
 
 ### Rule 2: Passing to a function is always a borrow
@@ -59,7 +59,9 @@ print(len(items))           # OK
 
 ### How the compiler decides: move vs. borrow
 
-In default mode only a *binding transfer* (`b = a`, `mut b = a`) moves. A callee that keeps its
+In default mode only a *binding transfer* moves: `mut b = a` for a `List`, `Dict`, `Set`, class or enum value,
+and also the plain assignment form `b = a` for class and enum values. `str`, scalars and classes made only of
+copyable fields are never moved. A callee that keeps its
 parameter (stores it in a field/collection, or hands it to another thread) takes
 its own reference, so no annotation is needed at the call site. Use `Shared[T]`
 when several owners must outlive one another across threads.
@@ -73,13 +75,15 @@ the default/strict comparison are in [Memory & Ownership](../13_memory_and_owner
 
 ## Syntax Reference
 
-### Clone for Deep Copy
+### Clone
 
 ```python
-mut copy = clone(original)    # deep copy — original is still valid
+mut copy = original.clone()    # List / Dict: a new container — original is still valid
 ```
 
-`clone` allocates a new independent copy of the value. Both the original and the copy are valid owners. Use when you need to pass the same data to two different consuming functions.
+`.clone()` on a `List` or `Dict` allocates a new container. It is a shallow copy: nested collections and class
+instances are shared with the original. A class has no automatic `clone()`; write one, or generate it with a
+[macro](10_macros.md). Use it under `--strict` when you need to pass the same data to two consuming calls.
 
 ### Borrow annotation
 
@@ -105,34 +109,43 @@ A `ref T` parameter is a *shared* borrow (read-only, checked by `[B-3]` under `-
 ### Creating and using Shared[T]
 
 ```python
-mut shared_list = Shared[List[int]].init([1, 2, 3])
+class Tally:
+    pub items: List[int]
 
-# Both a and b point to the same list
-mut a = shared_list
-mut b = shared_list    # no M-2: Shared[T] is reference-counted
+def main():
+    mut t = Tally()
+    t.items = [1, 2, 3]
 
-print(len(a.get()))    # 3
-print(len(b.get()))    # 3 — same underlying list
+    shared a = t
+    shared b = a           # a second handle to the same object
 
-a.get().append(4)
-print(len(b.get()))    # 4 — b sees the mutation
+    a.items.append(4)
+    print(len(b.items))    # 4 — b sees the mutation
 ```
 
-`.init(value)` moves `value` into the shared container. `.get()` returns a borrow of the inner value.
+Fields are reached through the handle directly. `Shared[T].init(value)` also builds a handle; copy it with
+`shared b = a` or `a.clone()`, because a plain `mut b = a` is treated as a move.
 
 ### Shared[T] and threads
 
-`Shared[T]` is `Sendable` when `T` is — it can cross thread boundaries, and the reference count is updated atomically. A `List` is not thread-safe, so share it behind a lock:
+`Shared[T]` can cross thread boundaries only when `T` is safe to *share*, and its reference count is updated
+atomically. A `List` is not, so `Shared[List[int]]` is rejected (`[T-1]`). To let several threads mutate a list,
+pass them the `Mutex` that guards it:
 
 ```python
-mut shared = Shared[Mutex[List[int]]].init(Mutex.init([1, 2, 3]))
+def process(m: Mutex[List[int]]) -> void:
+    with m.lock() as xs:
+        xs.append(1)
 
-task_group:
-    spawn process_a(shared)    # OK: Shared[Mutex[...]] is Sendable
-    spawn process_b(shared)    # OK: second copy of the Shared reference
+async def main():
+    mut m: Mutex[List[int]] = Mutex.init([1, 2, 3])
+
+    task_group:
+        spawn process(m)
+        spawn process(m)
 ```
 
-`Shared[T]` alone makes only the *reference count* thread-safe, not the inner value. Two threads mutating a `Shared[List[int]]` race. (The compiler does not yet reject `Shared[List[int]]` at a `spawn` — see [Known Soundness Gaps](10_known_soundness_gaps.md), G-14 — so this is on you for now.)
+`Shared[T]` alone makes only the *reference count* thread-safe, not the inner value.
 
 ---
 
@@ -142,26 +155,30 @@ task_group:
 
 ```python
 # Configuration loaded once, read by many threads
-mut config = Shared[Config].init(load_config())
+async def main():
+    mut config = Shared[Config].init(load_config())
 
-task_group:
-    spawn worker_a(config)
-    spawn worker_b(config)
-    spawn worker_c(config)
+    task_group:
+        spawn worker_a(config)
+        spawn worker_b(config)
+        spawn worker_c(config)
 ```
 
 ### Pattern: Shared mutable state with Mutex
 
+A `Mutex` handle can be passed to several threads directly:
+
 ```python
-mut counter = Shared[Mutex[int]].init(Mutex.init(0))
+def increment(c: Mutex[int]) -> void:
+    mut v = c.get()      # locks
+    c.set(v + 1)         # stores and unlocks
 
-def increment(c: Shared[Mutex[int]]) -> void:
-    mut guard = c.get().lock()
-    guard.set(guard.get() + 1)
+async def main():
+    mut counter: Mutex[int] = Mutex.init(0)
 
-task_group:
-    spawn increment(counter)
-    spawn increment(counter)
+    task_group:
+        spawn increment(counter)
+        spawn increment(counter)
 ```
 
 ### Pattern: Passing ownership explicitly
@@ -172,7 +189,7 @@ def process(data: List[int]) -> int:
     return len(data)
 
 mut items = [1, 2, 3]
-raw_data = items            # items is moved into raw_data
+mut raw_data = items        # items is moved into raw_data
 mut n = process(raw_data)
 # items is invalid after the transfer
 ```
@@ -180,8 +197,9 @@ mut n = process(raw_data)
 ### Pattern: Clone before passing to multiple consumers
 
 ```python
+# --strict: by-value parameters consume their argument
 def send_to_both(data: List[int]) -> void:
-    mut copy = clone(data)
+    mut copy = data.clone()
     consumer_a(data)      # data moved here
     consumer_b(copy)      # copy moved here
 ```
@@ -226,8 +244,8 @@ print(len(items))    # M-1 (--strict): moved into argument 1 of 'take'
 - **Prefer ownership over borrowing for class fields.** A class that owns its data is simpler than one that borrows — no lifetime constraints to reason about.
 - **Use `Shared[T]` for shared state; avoid raw shared mutable globals.** Raw global mutable state has no protection and causes data races in concurrent code.
 - **Use `clone()` sparingly.** Each clone is a memory allocation. Measure before adding clones in hot paths.
-- **Use `Mutex[T]` or `RwLock[T]` inside `Shared[T]` for mutable shared state across threads.** `Shared[T]` alone is not a lock.
-- **The compiler's move detection is conservative.** If it emits M-1 and you believe it's a false positive, re-examine the data flow — in practice, the compiler is correct, and the fix is a structural change (reorder calls, use Shared, or clone).
+- **Guard mutable state shared across threads with `Mutex[T]` or `RwLock[T]`.** `Shared[T]` alone is not a lock.
+- **The compiler's move detection is conservative.** If it emits M-1, re-examine the data flow; the usual fix is a structural change (reorder calls, use Shared, or clone).
 
 ---
 

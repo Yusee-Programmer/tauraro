@@ -58,11 +58,13 @@ class MyClass implements Sendable:
 
 ```python
 # Any value passed to spawn must be Sendable
-task_group:
-    spawn my_func(sendable_value)
+# (spawn and task_group are only allowed inside an `async def`)
+async def main():
+    task_group:
+        spawn my_func(sendable_value)
 
 # Any type used as Chan[T] must be Sendable
-mut ch: Chan[MyClass] = Chan[MyClass].init(16)
+mut ch: Chan[MyClass] = Chan.init(16)
 ```
 
 ---
@@ -92,7 +94,7 @@ mut ch: Chan[MyClass] = Chan[MyClass].init(16)
 ### [T-1] Type is not Sendable
 
 ```
-error [T-1]: type 'List[int]' is not Sendable — cannot pass to spawn
+error: [T-1] Type 'List' is not Sendable and cannot be safely shared across threads.
 ```
 
 **Cause:** You attempted to pass a `List[T]`, unprotected class, or other non-Sendable type to a thread boundary.
@@ -100,22 +102,26 @@ error [T-1]: type 'List[int]' is not Sendable — cannot pass to spawn
 **How it works:**
 
 ```python
-mut items = [1, 2, 3]
-
-# WRONG: List[int] is not Sendable
-task_group:
-    spawn process(items)    # T-1
+# WRONG: the list is used again, so it is shared, and List[int] is not shareable
+async def wrong():
+    mut items = [1, 2, 3]
+    task_group:
+        spawn process(items)    # T-1
+    print(len(items))
 
 # RIGHT: share it behind a lock (a List is Send, so Mutex[List[int]] is Sendable)
-mut m = Mutex[List[int]].init(items)
-task_group:
-    spawn process(m)
-    spawn process(m)
+async def locked():
+    mut items = [1, 2, 3]
+    mut m: Mutex[List[int]] = Mutex.init(items)
+    task_group:
+        spawn process_locked(m)
+        spawn process_locked(m)
 
 # ALSO RIGHT: hand a fresh list to ONE scoped thread (its last use)
-mut mine: List[int] = [1, 2, 3]
-task_group:
-    spawn process_owned(mine)
+async def handed_over():
+    mut mine: List[int] = [1, 2, 3]
+    task_group:
+        spawn process(mine)
 ```
 
 `Shared[List[int]]` is *not* a fix: `Shared[T]` makes only the reference count atomic, so two threads appending still race — it is rejected with `[T-1]`.
@@ -183,9 +189,12 @@ class Counter implements Sendable:
 def increment(c: Counter) -> void:
     c.count.fetch_add(1)
 
-task_group:
-    spawn increment(shared_counter)
-    spawn increment(shared_counter)
+async def main():
+    mut counter = Counter()
+    counter.count = Atomic.new(0)
+    task_group:
+        spawn increment(counter)
+        spawn increment(counter)
 ```
 
 ### [T-6] Borrow Crosses a Thread Boundary
@@ -208,10 +217,12 @@ them) could write through it at once.
 ```python
 def total(xs: ref List[int]) -> void: ...
 
-mut r: ref List[int] = items
-task_group:
-    spawn total(r)      # OK: scoped, shared borrow
-    spawn total(r)
+async def main():
+    mut items = [1, 2, 3]
+    mut r: ref List[int] = items
+    task_group:
+        spawn total(r)      # OK: scoped, shared borrow
+        spawn total(r)
 ```
 
 ```python
@@ -333,12 +344,13 @@ silence an error in ordinary code.
 For data loaded once and read by many threads:
 
 ```python
-mut config = Shared[Config].init(load_config())
+async def main():
+    mut config = Shared[Config].init(load_config())
 
-task_group:
-    spawn worker_a(config)
-    spawn worker_b(config)
-    spawn worker_c(config)
+    task_group:
+        spawn worker_a(config)
+        spawn worker_b(config)
+        spawn worker_c(config)
 ```
 
 `Shared[T]` provides shared ownership with atomic reference counting. The config is freed when the last thread drops its reference.
@@ -350,107 +362,101 @@ task_group:
 For a simple counter that many threads increment:
 
 ```python
-mut total = Atomic[int].init(0)
-
-def worker(data: List[int], counter: Atomic[int]) -> void:
-    for item in data:
+def worker(n: int, counter: Atomic[int]) -> void:
+    mut i = 0
+    while i < n:
         counter.fetch_add(1)
+        i = i + 1
 
-task_group:
-    spawn worker(slice_a, total)
-    spawn worker(slice_b, total)
+async def main():
+    mut total: Atomic[int] = Atomic.new(0)
+    task_group:
+        spawn worker(100, total)
+        spawn worker(200, total)
 
-print(total.load())
+    print(total.load())    # 300
 ```
 
-`Atomic[T]` supports: `load()`, `store(val)`, `fetch_add(n)`, `fetch_sub(n)`, `compare_exchange(expected, new)`.
+`Atomic[T]` supports: `load()`, `store(val)`, `fetch_add(n)`, `fetch_sub(n)`, `swap(val)`, `cas(expected, new)` (alias `compare_exchange`).
 
 ---
 
 ### Pattern: Protected mutable state with Mutex
 
-For complex mutable state that needs atomic read-modify-write:
+For complex mutable state that needs atomic read-modify-write, put the data inside the lock and pass the `Mutex` to each thread:
 
 ```python
-class Stats:
-    pub hits:   int
-    pub misses: int
+def record_hit(stats: Mutex[Dict[str, int]]) -> void:
+    with stats.lock() as s:
+        s.set("hits", s.get("hits") + 1)
 
-extend Stats:
-    pub def init() -> Stats:
-        mut s = Stats()
-        s.hits   = 0
-        s.misses = 0
-        return s
+async def main():
+    mut stats: Mutex[Dict[str, int]] = Mutex.init(Dict[str, int].init())
+    with stats.lock() as s:
+        s.set("hits", 0)
 
-mut stats_lock = Shared[Mutex[Stats]].init(Mutex.init(Stats.init()))
+    task_group:
+        spawn record_hit(stats)
+        spawn record_hit(stats)
 
-def record_hit(lock: Shared[Mutex[Stats]]) -> void:
-    mut guard = lock.get().lock()
-    guard.get().hits = guard.get().hits + 1
-
-def record_miss(lock: Shared[Mutex[Stats]]) -> void:
-    mut guard = lock.get().lock()
-    guard.get().misses = guard.get().misses + 1
+    with stats.lock() as s:
+        print(s.get("hits"))    # 2
 ```
 
-The `Mutex[T]` guard is released automatically when `guard` goes out of scope (end of function or block). `Stats` holds only plain fields, so it is Send and `Mutex[Stats]` may cross threads.
+`with m.lock() as g:` releases the lock when the block ends. A `Mutex` around a plain (non-`Sendable`) class instance is rejected for threads (`[T-7]`): use a collection or primitive payload, or `Atomic` fields.
 
 ---
 
-### Pattern: StructuredGroup — collect all errors
+### Pattern: StructuredGroup — catch panics
 
-`StructuredGroup` spawns multiple tasks and collects all errors, not just the first:
+`StructuredGroup` runs zero-argument functions on their own threads and records the first panic instead of ending the process:
 
 ```python
-from std.async import StructuredGroup
+from std.async.structured import StructuredGroup
 
 def main():
-    mut group = StructuredGroup.init()
+    mut group = StructuredGroup.new()
 
-    group.spawn(lambda: fetch_users()?)
-    group.spawn(lambda: fetch_products()?)
-    group.spawn(lambda: fetch_orders()?)
+    group.go(fetch_users as Pointer[char])
+    group.go(fetch_products as Pointer[char])
 
-    mut errors = group.wait()    # waits for all, collects all errors
-    if len(errors) > 0:
-        for e in errors:
-            print(f"error: {e}")
+    group.wait_all()    # waits for every thread
+    if not group.ok():
+        print(f"error: {group.first_panic()}")
 ```
 
-Use `StructuredGroup` when all tasks must complete (or fail) before proceeding and you want to see every error, not just the first one.
+Use `StructuredGroup` when every task should run to completion even if one of them panics. `group.rethrow()` raises the recorded panic in the calling thread.
 
 ---
 
 ### Pattern: Implementing Sendable on a custom class
 
-If you build a class that is genuinely thread-safe (e.g., it wraps an OS primitive or uses internal locking), declare it `Sendable`:
+Put the protected data *inside* the lock. The class is then Sendable structurally, and `implements Sendable` asks the compiler to check it:
 
 ```python
 class ThreadSafeQueue implements Sendable:
-    pub _lock:  Mutex[int]    # internal lock — also Sendable
-    pub _items: List[str]     # protected by _lock
+    pub _items: Mutex[List[str]]
 
 extend ThreadSafeQueue:
     pub def init() -> ThreadSafeQueue:
         mut q = ThreadSafeQueue()
-        q._lock  = Mutex.init(0)
-        q._items = []
+        q._items = Mutex.init(List[str].init())
         return q
 
     pub def push(self, item: str) -> void:
-        mut guard = self._lock.lock()
-        self._items.append(item)
+        with self._items.lock() as items:
+            items.append(item)
 
     pub def pop(self) -> Option[str]:
-        mut guard = self._lock.lock()
-        if len(self._items) == 0: return Option.none()
-        mut val = self._items[0]
-        self._items = self._items[1:]    # remove first
-        return Option.some(val)
+        mut out: Option[str] = Option.None
+        with self._items.lock() as items:
+            if len(items) > 0:
+                out = Option.Some(items[0])
+                items.remove(0)
+        return out
 ```
 
-This class is **rejected** (`[T-2]`): `_items` is a `List[str]`, which is not shareable, and the compiler cannot see that `_lock` guards it. Put the protected data *inside* the lock instead — `pub _items: Mutex[List[str]]` — and the class is Sendable (structurally, even without `implements Sendable`).
+A version with a separate `_lock: Mutex[int]` next to a bare `_items: List[str]` field is **rejected** (`[T-2]`): a `List` is not shareable, and the compiler cannot see that the lock guards it.
 
 ---
 
@@ -471,7 +477,7 @@ This class is **rejected** (`[T-2]`): `_items` is a `List[str]`, which is not sh
 - **Default to owned data per thread, not shared state.** The safest concurrent code is code where each thread owns all its data. Shared state is only needed when threads genuinely need to communicate.
 - **Use `Chan[T]` for communication between threads.** Instead of sharing mutable state, send values through a channel. This naturally serializes access and avoids races.
 - **Use `Atomic[T]` for simple counters and flags.** Lock-free for the common case. Use `Mutex[T]` only when the update involves reading, computing, and writing multiple values atomically.
-- **Use `StructuredGroup` for parallel work that must all complete.** `task_group` fires-and-forgets; `StructuredGroup` collects and surfaces every error.
+- **Use `StructuredGroup` when a panic in one task must not end the process.** `task_group` waits for its threads, and a panic in one ends the process; `StructuredGroup` catches panics and keeps the first message.
 - **Minimize the scope of lock guards.** Lock as late as possible, unlock as early as possible. Don't do I/O, computation, or allocation while holding a lock.
 
 ---

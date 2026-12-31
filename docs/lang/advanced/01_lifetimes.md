@@ -15,30 +15,26 @@ Tauraro has two layers, and understanding their relationship is the whole game:
    freed by the compiler at scope exit (collections are freed when the compiler
    can prove they do not escape). The compiler inserts every retain/release/free.
    In safe code nothing you do — or forget to do — is meant to cause a
-   use-after-free or double free; the remaining known exceptions are listed in
-   [Known Soundness Gaps](10_known_soundness_gaps.md). Leaks are possible: strong
-   reference cycles (rejected by `[S-2]` under `--strict`) and collections whose
-   ownership the compiler cannot track are not reclaimed. This is the *default*,
+   use-after-free or double free; the known exceptions are listed in
+   [Known Soundness Gaps](10_known_soundness_gaps.md). Leaks are possible: a few
+   shapes whose ownership the compiler cannot track (listed there under G-04 and
+   G-07), and strong reference cycles (rejected by `[S-2]` under `--strict`; a
+   default build reclaims them with a cycle collector). This is the *default*,
    and it needs no annotations.
 
-2. **The borrow layer (opt-in, `--strict`).** When you annotate borrows with
-   `ref` / `mut ref`, regions with `from`, and bounds with `where … outlives …`,
-   the compiler does Rust-style borrow checking *and* elides refcount traffic for
-   borrows it can prove safe — giving you zero-copy. Compile **without** `--strict`
-   and these annotations are still parsed but **only the ARC floor applies**: they
-   never change the generated code, so your program behaves identically.
+2. **The borrow layer (opt-in).** When you annotate borrows with `ref` / `mut ref`,
+   regions with `from`, and bounds with `where … outlives …`, the compiler elides
+   refcount traffic for borrows it can prove safe — giving you zero-copy — and with
+   `--strict` it also does Rust-style borrow checking. Compile **without** `--strict`
+   and an unprovable borrow is not an error: it falls back to the ARC floor.
 
-> **The guarantee:** a borrow is either *proven safe and zero-cost*, or a
-> *compile error under `--strict`*. It is never silently unsound. Without
-> `--strict` you simply fall back to ARC — correct, just with refcount traffic.
-> Two current exceptions are tracked in
-> [Known Soundness Gaps](10_known_soundness_gaps.md): a `ref` *class field* skips
-> its retain even in default mode (G-01), and `--strict` skips the borrow check for
-> functions containing a few statement kinds such as `pass` or `defer` (G-20).
+> **The design:** a borrow is either *proven safe and elided*, or a *compile error
+> under `--strict`*. Without `--strict` an unproven borrow falls back to ARC —
+> correct, just with refcount traffic. This is tested, not proven for the whole
+> language; see [Known Soundness Gaps](10_known_soundness_gaps.md).
 
-Everything that is erased for codegen: `ref`, `mut ref`, `from r`, `where a
-outlives b`. They are a **checking concept layered over the ARC floor**, not a
-representation change. A `ref str` is, in the generated C, just a `str`.
+`ref`, `mut ref`, `from r` and `where a outlives b` do not change a value's
+representation. They are a **checking concept layered over the ARC floor**. A `ref str` is, in the generated C, just a `str`.
 This includes class fields: a `ref T` field **owns** its value at runtime like a
 plain field (the store retains, the holder's drop releases), so storing a local
 into it and returning the holder is safe in every mode. A borrow's refcount
@@ -87,7 +83,7 @@ Under `--strict`:
 - A place may have *many* shared borrows **or** *one* exclusive borrow, never
   both overlapping — **`[B-1]`** (aliasing XOR mutability, exactly Rust's rule).
 
-Both forms erase to the plain type. `ref str` is a `str`; the flags only drive
+Both forms have the representation of the plain type. `ref str` is a `str`; the flags only drive
 checking and zero-copy elision.
 
 ---
@@ -203,7 +199,7 @@ NLL-precise (liveness-driven, path-aware), cross-block and cross-function:
 | Code | Rule |
 |---|---|
 | **`[B-1]`** | Aliasing XOR mutability: a place can have many shared `ref` borrows **or** one exclusive `mut` borrow, never both overlapping. |
-| **`[B-2]`** | A borrowed place can't be reassigned/moved/**mutated** while a borrow is live (includes mutating-method calls and reads of an exclusively-borrowed place). Works across blocks and across function calls. |
+| **`[B-1]`** (place half) | A borrowed place can't be reassigned/moved/**mutated** while a borrow is live (includes mutating-method calls and reads of an exclusively-borrowed place). Works across blocks and across function calls. (`[B-2]` is reserved and is reported as `[B-1]`.) |
 | **`[B-3]`** | A shared `ref T` parameter is read-only — mutating it requires `mut ref T`. |
 | **`[L-2]`** | A region named in `from` / `where` / a payload must be a real parameter or region parameter. |
 | **`[L-6]`** | An outer `ref` local that was assigned a local of an inner block / loop iteration is read after that local went out of scope. |
@@ -224,23 +220,24 @@ head(xs)`, with no annotation at the call site.
 # Under --strict:
 mut counter = Counter()
 cb: ref Counter = counter
-counter.bump()        # [B-2] cannot mutate 'counter' while borrowed by 'cb'
+counter.bump()        # [B-1] cannot mutate 'counter' while borrowed by 'cb'
+print(cb.count)       # ... because the borrow is still used here
 ```
 
 ---
 
 ## `--strict` vs default — what actually changes
 
-- **Default build:** annotations are parsed and ignored for codegen. Pure ARC.
-  Your program compiles and runs identically with or without the annotations.
-- **`--strict` build:** the borrow checks above are enforced (a violation is a
-  hard error, no binary), *and* the outlives engine elides refcount traffic for
-  proven borrows (zero-copy). Crucially, **the elision is computed the same way in
-  both modes** — `--strict` adds the *checks*, not the *speed*. The speed comes
-  from the `ref` annotations themselves.
+- **Default build:** borrow violations are not diagnosed; where a borrow cannot be
+  proven safe the compiler keeps the retain/release.
+- **`--strict` build:** the borrow checks above are enforced (a violation is a hard
+  error, no binary). The elision is computed the same way in both modes —
+  `--strict` adds *checks*, not *speed*.
 
-This means: **`--strict` has zero runtime cost.** Ship with it on for the safety
-checks, off for faster compiles — the binary is the same either way.
+`--strict` is not free at run time, though, and the two binaries are not identical:
+it also turns on integer-overflow traps and bounds checks on raw `Pointer[T]`
+offsets (`--checked-pointers`), in addition to the consuming-call move rules (which
+are compile-time only).
 
 ---
 
@@ -250,11 +247,11 @@ checks, off for faster compiles — the binary is the same either way.
   want the compile-time guarantee. ARC's refcount ops are cheap; copying large
   data or churning allocations is what hurts — borrow *those*.
 - **Develop with `--strict` on.** That's where you get the borrow errors that
-  catch real aliasing bugs. Ship either way.
+  catch real aliasing bugs. It can ship too, if you accept the run-time checks it adds.
 - **Keep borrows short-lived.** A borrow that doesn't escape and ends quickly is
   trivially proven safe and gets elided. Long-lived borrows stored in structs
   need explicit regions and are more likely to need `where` bounds.
-- **Don't mutate a collection while borrowing from it.** `[B-2]` will stop you
+- **Don't mutate a collection while borrowing from it.** `[B-1]` will stop you
   under `--strict`; without `--strict` the compiler keeps the safe retain, so it
   still won't corrupt — but it won't be zero-copy either.
 - **Use `mut ref` to signal intent.** Even when ARC would handle it, declaring a

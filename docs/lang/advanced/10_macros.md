@@ -113,8 +113,12 @@ macro def sum_to(args) -> code:
     n = args[0]
     return "do:\n    mut __t = 0\n    mut __i = 1\n    while __i <= " + n + ":\n        __t = __t + __i\n        __i = __i + 1\n    __t"
 
-total = sum_to!(5)          # == 15
+def main():
+    total = sum_to!(5)      # == 15
+    print(total)
 ```
+
+Use `name!(…)` inside a function body: a module-level initializer is not expanded today.
 
 Function-like calls may nest (a macro's expansion can use other `name!` macros);
 expansion runs between parse and sema, so the spliced code is fully type- and
@@ -279,11 +283,11 @@ slips through. And because the macro defs are dropped before sema, their bodies
 
 ## Limitations (by design)
 
-- **Additive only.** Macros emit *new* declarations (`extend`, `def`, `export def`);
+- **Additive only.** `@` macros emit *new* declarations (`extend`, `def`, `export def`);
   they never rewrite the body of the thing they're attached to. This keeps macros
   predictable and greppable.
-- **Declaration-attached only.** There are no function-like, call-site macros
-  (`foo!(...)`). Macros apply to a `class`/`def`/`enum`/`interface` via `@`.
+- **Two attachment points.** `@name` on a `class`/`def`/`enum`/`interface`, or
+  `name!(…)` in expression position inside a function.
 - **No hygiene.** Generated names are literal — prefix them (`__derive_`, `__py_`)
   to avoid clashes.
 - **Interpreted subset.** Macro bodies run in a small evaluator; constructs

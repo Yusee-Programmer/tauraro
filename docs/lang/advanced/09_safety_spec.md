@@ -69,9 +69,10 @@ Collections now carry a reference count (`List`/`Dict`/`Set` headers end in a
 `size_t __rc`): a collection stored in a class field is co-owned by the field and
 released by the owner's drop glue, and a local bound to an alias of a collection
 takes its own reference, so those forms are no longer leaked; nested collections
-are co-owned by their container. `Result`/tuple/enum payloads, closure captures
-and generic class instances are still on the escape-analysis path (roadmap 1.2,
-in progress).
+are co-owned by their container. Generic class instances are refcounted like plain
+classes, and `Result`, tuple and enum payloads co-own their collections in the
+shapes covered by the regression tests; the payload shapes still leaked are listed
+under G-04 (roadmap 1.2–1.3).
 
 > **Draft — target restatement of INV-2 (roadmap 1.6). Not yet in force.** It
 > becomes the normative INV-2 only once collections are refcounted with drop glue
@@ -91,9 +92,8 @@ in progress).
 > reference cycles (a trial deletion over the registered class instances; references
 > through collections or raw pointers count as outside references, so the report can
 > miss a cycle but never names a reachable object). Known gaps that block INV-2′
-> today, besides G-04 (G-07): `Shared[T].init(...)` locals, `Option[Class]` locals and
-> heap locals declared inside an `if`/`else` branch are not released in default mode, and the native/LLVM backends do not release
-> an object returned by a user function.
+> today: the open shapes of G-04, and of G-07 an `Option[Class]` local used in ways
+> the compiler cannot follow.
 
 ---
 
@@ -102,9 +102,10 @@ in progress).
 `--strict` is **check-only for ownership**: it adds checks and changes nothing
 about refcounting or drops in the generated code. The zero-copy elision is computed
 **unconditionally**; `--strict` only decides whether an *unprovable* borrow is a
-hard error or a silent ARC fallback. The one code-generation difference is that
-`--strict` implies `--checked-pointers`, which range-checks raw `Pointer[T]`
-offsets/indexes against their `alloc` block in release builds too.
+hard error or a silent ARC fallback. It does change the generated code in two
+ways: integer overflow traps (also on under `--debug`), and `--checked-pointers`,
+which range-checks raw `Pointer[T]` offsets/indexes against their `alloc` block in
+release builds too.
 
 Under `--strict`, the compiler enforces:
 
@@ -130,18 +131,16 @@ Under `--strict`, the compiler enforces:
   leak (its refcounts never reach zero); `--strict` rejects it (break it with a
   `Weak[T]`/`Pointer[T]` non-owning edge). With `[U-1]` this removes the cycle and
   manual-allocation leak sources. It does **not** yet make a `--strict` program
-  leak-free: a collection whose ownership the analysis cannot track (in a
-  `Result`/tuple/enum payload, a closure capture or a generic class instance) is
-  still leaked (G-04). Collections are refcounted and collection
-  fields own their value, so total leak-freedom under `--strict` is reached as the
-  remaining payload kinds move onto the refcount (roadmap 1.2).
+  leak-free: a value whose ownership the analysis cannot track is still leaked
+  (the open shapes of G-04). Collections are refcounted and collection fields own
+  their value, so total leak-freedom under `--strict` is reached as the remaining
+  shapes move onto the refcount (roadmap 1.2).
 
-These checks are complete only where the analysis runs: the open `--strict`
-completeness gaps (G-20..G-24 — e.g. functions the MIR cannot lower yet, borrows
-taken through un-annotated bindings, and std, which
-is trusted rather than checked) are in
-[Known Soundness Gaps](10_known_soundness_gaps.md#--strict-completeness). Each of
-them weakens only what `--strict` *proves*; the ARC floor still applies.
+These checks are complete only where the analysis runs. The `--strict` completeness
+gaps found so far (G-20..G-24) are recorded as fixed or closed in
+[Known Soundness Gaps](10_known_soundness_gaps.md#--strict-completeness); std's
+`@trusted` raw-pointer cores remain trusted rather than proven. A gap of this kind
+weakens only what `--strict` *proves*; the ARC floor still applies.
 
 Note that the raw-pointer and allocation gates are **not** `--strict`-only — they
 are on by default (see §4): `[P-2]` (raw deref `.read()` / arithmetic `.offset()`),
@@ -277,8 +276,8 @@ listed in [Known Soundness Gaps](10_known_soundness_gaps.md#concurrency).
    requires owned arguments — a class or `str` the frame keeps using is `[T-7]`/
    `[T-12]`, collections are not Send to a detached thread (`[T-1]`), and a moved
    argument is no longer released by the frame. A moved value is owned by the
-   thread but not yet released when it finishes (a leak, not a dangle) until the
-   spawn wrappers gain drop glue.
+   thread; a moved class instance is released after the worker returns
+   (`tests/regression/spawn_moved_release.tr`).
 2. **Framework `UnsafeSendable` cores are trusted, not proven.** Like Rust's
    `unsafe impl Send/Sync`, an `UnsafeSendable` assertion is only as sound as its
    author's audit. The guarantee above is about code that compiles *without* it.
@@ -328,10 +327,10 @@ is supported, add an `accept/` test (it is automatically differential-checked).
 ## 7. Honest gaps (0.x)
 
 - **Partly mechanized.** A paper specification with proof sketches is in [12 — Formal Core](12_formal_core.md) (with an executable model). A Lean 4 development in `proof/` (checked in CI) machine-checks INV-1, the refcount invariant, INV-2 for store-free programs, INV-2′ (survivors only on field cycles) and THM-ELISION for a first-order core with shared borrows, owned-element list collections (`lnew`/`lpush`/`lget`/`lset`/`lpop` + multi-element drop glue), calls (borrow / copy / move parameters), return cleanup chains, drop flags, and the non-local exits `break`, `continue`, `raise` (as an error return) and `?` (theorems `break_exit`, `continue_exit`, `raise_exit`, `qm_exit`). A decidable translation validator for the core calculus (`proof/Tauraro/Validate.lean`) is mechanized and proved sound against `WTL`/`WT`/`FnOK`/`FnsOK`, yielding end-to-end corollaries (`validated_no_memory_error`, `validated_rc_invariant`, `validated_leak_only_cycles`, `validated_no_leak_store_free`, `validated_elision_sound`). Live `tauraroc --emit-proof` Perceus OC-MIR export and validation (`proof/Tauraro/MirValidate.lean`) and `try`/`except`/`finally` (incl. handler local cleanup and re-raise) and `with` resource-scope lowering (`proof/Tauraro/TryFinally.lean`) are mechanized on top of the core calculus, a standalone `mut ref` borrow and region/outlives calculus (`proof/Tauraro/MutRef.lean`: `mut_no_memory_error`, `mut_rc_invariant`, `mut_exclusive`, `mut_region_outlives`) is mechanized, and a standalone multi-threaded `Send`/`Shareable`/`Mutex`/`Chan`/`spawn` calculus (`proof/Tauraro/Threads.lean`: `no_data_race`, `stepN_no_data_race`, `mutex_mutual_exclusion`), and closures with refcounted environment cells, `bor`/`cpy`/`mov` captures, and THM-ELISION (`proof/Tauraro/Closures.lean`: `clo_no_memory_error`, `clo_rc_invariant`, `clo_elision_sound`) are mechanized. For the full language INV-1..INV-3 and THM-ELISION remain *tested* and sketched.
-- **Partial compile-time data-race freedom** (§5): the common shapes are caught
-  (`[T-1]`/`[T-2]`-transitive/`[T-6]`), but detached-thread lifetimes for owned
-  refcounted values, an `Rc`/`Arc` string split, and deeply-nested aliasing remain
-  — the largest open area vs Rust.
+- **Compile-time data-race freedom is analysed, not proven** (§5): the known shapes
+  are caught (`[T-1]`/`[T-2]`-transitive/`[T-6]`/`[T-7]`/`[T-8]`/`[T-12]`), but race
+  checking of plain fields is an analysis rather than a type rule, and
+  `UnsafeSendable` cores are trusted.
 - **Expressiveness < Rust** by design: no lifetime variance, HRTBs, or GATs. The
   ARC floor covers what the borrow checker cannot express, so these are not needed
   for *safety* — only for squeezing out the last refcounts.
@@ -342,8 +341,9 @@ is supported, add an `accept/` test (it is automatically differential-checked).
 
 The roadmap to closing these is: exhaustive escape walkers (**done**), the
 differential oracle (**done**), this spec (**done**), thread-safety (§2), and a
-mechanized core proof (**first-order core done**, `proof/`; extending it to calls, drop
-flags, `mut ref` and regions, and linking it to the compiler, is open).
+mechanized core proof (**first-order core done**, `proof/`, including calls, drop
+flags and single-level `mut ref`; combining the separate developments and linking
+the proof to the emitted C is open).
 
 ---
 

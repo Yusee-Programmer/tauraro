@@ -109,10 +109,8 @@ rather than being refcounted itself:
 - A tuple *local* bound exactly once to a fresh tuple that is never passed, returned, aliased,
   captured or reassigned releases its slots at scope exit.
 
-Not covered (these leak, never double-free): `List`/`Dict`/`Set` slots (collections are raw,
-non-refcounted pointers whose uniqueness the flow-insensitive escape tracking cannot prove for a
-tuple slot), tuples stored in collections, `Result`/`Option` payload tuples, and tuples produced by
-the runtime (`enumerate`, `zip`, `Dict.items()`), which borrow their elements.
+A tuple also co-owns its `List`/`Dict`/`Set` slots. Shapes that are not covered leak rather than
+double-free; the current list is [Known Soundness Gaps](advanced/10_known_soundness_gaps.md), G-04.
 
 Enum values reached through a collection or field are released only by their container.
 
@@ -126,8 +124,10 @@ lets a closure local stay on the stack. A function whose every `return` builds a
 caller an owned env, freed at the caller's scope exit. A method chain on a fresh instance releases each
 intermediate reference. A field of a class with an explicit `free()` (e.g. `StringBuilder`) is freed by the
 owner's drop when the field is only ever assigned fresh constructions and never read into another owner.
-Still leaking (never a double free): generic class instances (`Box[str]()` locals have no drop glue), closures
-stored in collections / fields, collections returned from calls, `Option`/`Result` boxes returned from calls.
+Some shapes still leak (never a double free): for example `Option[Class]` / `Option[str]` payloads of
+calls whose callee may return a borrowed `Option`, indirect function-value calls that return a heap class,
+and std structures that are never torn down. The current list is
+[Known Soundness Gaps](advanced/10_known_soundness_gaps.md), G-04.
 
 ### Common Mistakes
 
@@ -154,8 +154,8 @@ This rule prevents accessing a variable after its ownership has been transferred
 ### How It Works
 
 ```python
-data = load_bytes()
-owner = data            # ownership moves to `owner` (a binding transfer)
+mut data = load_bytes()
+mut owner = data        # ownership moves to `owner` (a binding transfer)
 print(len(data))        # ERROR [M-1]: 'data' was moved and cannot be used again
 ```
 
@@ -164,7 +164,7 @@ print(len(data))        # ERROR [M-1]: 'data' was moved and cannot be used again
 
 **What counts as a move.** There are two modes.
 
-* **Default mode.** A move is a *binding transfer* of a non-`Copy` class/enum value: `b = a`, `mut b = a`, or `a = b` where the right-hand side is a plain variable. Calls do **not** move: passing a value to a function or method, `append`ing it to a collection, storing it in a field, or handing it to `Thread.spawn` *borrows* it for the call; whoever stores it takes its own (reference-counted) reference, so the caller's variable stays valid. (Cross-thread transfers are policed separately by `[T-1]`/`[T-7]`.) A move inside a loop body is checked as well: moving an outer variable on every iteration is `[M-1]` unless the body reassigns it first or ends with `break`/`return`. A `defer` statement reads its variables at function exit, so moving such a variable away is `[M-1]` too.
+* **Default mode.** A move is a *binding transfer*. `mut b = a` moves a `List`, `Dict`, `Set`, or a non-`Copy` class or enum value; the plain assignment form (`b = a`) moves only class and enum values. `str`, scalars and classes made only of copyable fields are never moved. Calls do **not** move: passing a value to a function or method, `append`ing it to a collection, storing it in a field, or handing it to `Thread.spawn` *borrows* it for the call; whoever stores it takes its own (reference-counted) reference, so the caller's variable stays valid. (Cross-thread transfers are policed separately by `[T-1]`/`[T-7]`.) A move inside a loop body is checked as well: moving an outer variable on every iteration is `[M-1]` unless the body reassigns it first or ends with `break`/`return`. A `defer` statement reads its variables at function exit, so moving such a variable away is `[M-1]` too.
 * **`--strict` (Rust-style consuming calls).** Passing a non-`Copy` local **by value consumes it**. The full rules are in [Consuming calls under `--strict`](#consuming-calls-under---strict) below. Default-mode behaviour and generated code are unchanged by `--strict`'s move rules: they are a pure compile-time check.
 
 The compiler traces the control-flow graph: every path after a move is checked to ensure the moved-from variable is not accessed.
@@ -174,11 +174,11 @@ The compiler traces the control-flow graph: every path after a move is checked t
 ```python
 # Option 1: Use the value before moving it
 print(len(data))         # use first
-owner = data             # then move
+mut owner = data         # then move
 
-# Option 2: Deep copy with clone()
-mut copy = clone(data)
-owner = data             # move the original
+# Option 2: Copy the container with .clone() (shallow)
+mut copy = data.clone()
+mut owner = data         # move the original
 print(len(copy))         # use the copy
 
 # Option 3: Pass a borrow - a `ref` parameter does not consume (and in default mode
@@ -241,8 +241,10 @@ print(a)                             # OK
 
 | | default | `--strict` |
 |---|---|---|
-| `b = a` (class/enum) | `[M-1]`/`[M-5]` | same |
-| `b = a` (`str`, `List`, `Dict`, ...) | allowed | `[M-1]`/`[M-5]` |
+| `b = a` / `mut b = a` (class/enum) | `[M-1]`/`[M-5]` | same |
+| `mut b = a` (`List`, `Dict`, `Set`) | `[M-1]`/`[M-5]` | same |
+| `b = a` without `mut` (`List`, `Dict`, `Set`) | allowed | `[M-1]`/`[M-5]` |
+| `b = a` (`str`) | allowed | allowed |
 | `f(a)`, `m.put(a)`, `xs.append(a)`, `Some(a)`, `(a, b)`, `obj.f = a`, `d[k] = a`, `Shared.init(a)`, `Thread.spawn(f, a)`, `chan.send(a)` | borrow, `a` stays valid | consumes `a` |
 | closure captured by a spawned / returned / stored closure | borrow | consumes the captured locals |
 | generated code | - | identical (check only) |
@@ -260,7 +262,7 @@ write(buf)            # ERROR [M-1]
 ### Best Practices
 
 - Use the value fully before passing it to a consuming function.
-- Use `clone(x)` when you need the value both before and after a move.
+- Use `x.clone()` when you need the value both before and after a move (for a class, write a `clone` method or a macro that generates one).
 - Prefer `ref`/`mut ref` parameters for callees that only read or edit the caller's value (default-mode calls borrow, `--strict` calls consume by value) and `ref` bindings in hot loops where cloning would be expensive.
 
 ---
@@ -294,7 +296,7 @@ packed = buf     # ERROR [M-2]: buf is borrowed by 'view'
 ### Best Practices
 
 - Finish all uses of a borrow before moving the value it borrows from.
-- If you need both, `clone()` the value and move the clone, keeping the original (and its borrow) intact.
+- If you need both, `.clone()` the value and move the clone, keeping the original (and its borrow) intact.
 
 ---
 
@@ -342,14 +344,14 @@ This rule prevents mutating a container or object while another binding holds a 
 ### How It Works
 
 ```python
-mut items = [1, 2, 3]
-view = &items
-items.push(4)    # ERROR [M-4]: Cannot mutate 'items' while 'view' holds a
-                 # reference into it
+mut items = [[1], [2]]
+mut view = items[0]    # an element borrowed from `items`
+items.push([3])        # ERROR [M-4]: Cannot mutate 'items' while 'view' holds a
+                       # reference into it
 ```
 
 **Compiler message:** `Cannot mutate 'items' while 'view' holds a reference into it.`
-**FIX:** *Finish using `view` before modifying `items`, or copy it first: `mut copy = view`.*
+**FIX:** *Finish using `view` before modifying `items`, or copy it first.*
 
 This prevents iterator invalidation — a common C++ bug where the container is replaced or resized while an iterator holds a pointer into the old allocation.
 
@@ -380,7 +382,7 @@ This is the flow-sensitive counterpart to [M-1]: it fires when a variable was mo
 ```python
 mut data = load_bytes()
 if flag:
-    owner = data      # move on the true branch only
+    mut owner = data  # move on the true branch only
 print(len(data))      # ERROR [M-5]: 'data' may have been moved on some code
                        # paths, making this use unsafe
 ```
@@ -395,16 +397,16 @@ Under `--strict` a *consuming call* (`if flag: take(data)`) is a move too, so th
 ```python
 # WRONG: using a variable after a conditional move
 if flag:
-    a = data
+    mut a = data
 else:
-    b = data           # 'data' moved on both branches here too, but...
+    mut b = data       # 'data' is moved on both branches...
 print(len(data))        # ERROR [M-1]: moved on every path
 
 # RIGHT: keep the use before the move, or return after moving
 if flag:
-    a = data
+    mut a = data
     return
-b = data                 # single move on the remaining path
+mut b = data             # single move on the remaining path
 ```
 
 ### Best Practices
@@ -536,13 +538,12 @@ for x in items:
 Two guarantees from the original ownership-system design are enforced **structurally** rather than by a single dedicated diagnostic — they're listed here for completeness since they're part of the same spec:
 
 - **No double-free of `Own` variables:** because the compiler emits exactly one `free()` per `Own` variable per execution path (see "Automatic Ownership Inference" above), a normal `Own` local can never be double-freed in safe code. The only way to double-free is to manually `dealloc()` a raw pointer twice inside `unsafe:` — which **is** caught, as [M-6] above.
-- **No dangling pointers from local returns:** returning a `Pointer[T]` that refers to a function-local is caught by **[L-1]** (see [19 — Compiler Errors §L-1](19_compiler_errors.md#l-1-local-pointer-may-not-outlive-its-function)), not by an M-series code. The fix is the same as described here: return owned values, or use a `from <param>` lifetime annotation when the pointer is derived from a parameter (see [Advanced: Lifetimes](../advanced/01_lifetimes.md)).
+- **No dangling pointers from local returns:** returning a `Pointer[T]` that refers to a function-local is caught by **[L-1]** (see [19 — Compiler Errors §L-1](19_compiler_errors.md#l-1-local-pointer-may-not-outlive-its-function)), not by an M-series code. The fix is the same as described here: return owned values, or use a `from <param>` lifetime annotation when the pointer is derived from a parameter (see [Advanced: Lifetimes](advanced/01_lifetimes.md)).
 
 ```python
-def get_local() -> Pointer[Point]:
-    mut p = Point.init(1, 2)
-    return p as Pointer[Point]    # ERROR [L-1]: 'p' is a local Pointer that
-                                    # may not outlive this function call
+def get_local() -> Pointer[int]:
+    mut x = 42
+    return &x    # ERROR [L-1]: returning the address of local 'x'
 ```
 
 ---
@@ -576,11 +577,9 @@ print(s1.get())               # 2 — same underlying object
 
 ### ARC under the hood — atomic vs non-atomic
 
-Every heap class instance (and every `str`) is reference-counted (ARC): the
-compiler inserts retain/release automatically, so you never call `free`.
-`List`/`Dict`/`Set` are the exception today: they carry no refcount, and the
-compiler frees one only when it can prove the local that owns it does not escape —
-otherwise the collection is leaked, never freed early. The difference is *which
+Heap class instances, `str` and `List`/`Dict`/`Set` are reference-counted (ARC):
+the compiler inserts retain/release automatically, so you never call `free`. The
+shapes it cannot track are leaked, never freed early. The difference is *which
 kind* of refcount:
 
 | | Refcount | Cross-thread |
@@ -614,9 +613,8 @@ yourself.)
 
 > `[S-2]` (with `[U-1]`, no unmanaged allocation outside `unsafe:`) removes the
 > cycle leak under `--strict`. It does not yet make a `--strict` program leak-free:
-> `List`/`Dict`/`Set` are not refcounted, so a collection whose ownership the
-> compiler cannot track is leaked rather than risk a use-after-free (see
-> [Known Soundness Gaps](advanced/10_known_soundness_gaps.md), G-04).
+> a value whose ownership the compiler cannot track is leaked rather than risk a
+> use-after-free (see [Known Soundness Gaps](advanced/10_known_soundness_gaps.md), G-04).
 
 ### Common Mistakes
 
@@ -717,13 +715,11 @@ The rules:
 
 Current limitations, all cases where the object is leaked rather than released, so its
 `__del__` does not run ([Known Soundness Gaps](advanced/10_known_soundness_gaps.md),
-G-07): a local declared inside an `if`/`elif`/`else` branch, a `Shared[T].init(...)`
-local (the `shared x = ...` form is fine), an `Option[Class]` local, and on the
-native/LLVM backends an object returned by a user function. Also, a raw `Pointer[T]`-aliased class (one whose instances the
-compiler sees passed around as raw pointers) is not reference-counted, so it never
-runs `__del__`, and a collection whose ownership the compiler cannot track is leaked
-rather than freed (see [Known Soundness Gaps](advanced/10_known_soundness_gaps.md),
-G-04), so objects inside it are not destroyed either. `with obj:` (`__enter__`/
+G-04 and G-07): an `Option[Class]` local used in ways the compiler cannot follow (for
+example stored as a collection element, `unwrap()`ed or `match`ed on after being rebound
+to a borrowed value), and anything reachable only from one of the G-04 leaks. Also, a raw
+`Pointer[T]`-aliased class (one whose instances the compiler sees passed around as raw
+pointers) is not reference-counted, so it never runs `__del__`. `with obj:` (`__enter__`/
 `__exit__`) remains the way to bound a resource to a block explicitly.
 
 ### Cycles and the `--debug` leak report
@@ -776,31 +772,31 @@ def main():
 
 ### When to Use
 
-Use `clone(x)` when you need an independent copy of an owned value — for example, when you want to move the original and also keep a copy.
+Use `x.clone()` when you need a separate container — for example, when you want to move the original and also keep a copy.
 
 ### How It Works
 
 ```python
-mut original = Buffer.init(1024)
-mut copy = clone(original)
-moved = original           # original moved
-process(copy)              # copy is fully independent — safe to use
+mut original = [1, 2, 3]
+mut copy = original.clone()
+mut moved = original       # original moved
+print(len(copy))           # copy is a separate list — safe to use
 ```
 
-`clone()` performs a deep copy: all nested heap allocations are duplicated. It is not free — allocate only when genuinely needed.
+For `List` and `Dict`, `.clone()` is a shallow copy: it allocates a new container, and nested collections and class instances are shared with the original. There is no built-in `clone` for classes; write a method, or generate one with a [macro](advanced/10_macros.md).
 
 ### Common Mistakes
 
 ```python
 # WRONG: Cloning in a hot loop for no reason — allocates every iteration
 for item in big_list:
-    mut c = clone(item)    # allocates every iteration — use a borrow instead
+    mut c = item.clone()   # allocates every iteration — use a borrow instead
     read_only_fn(c)
 ```
 
 ### Best Practices
 
-- Pass borrows (`&x`) to read-only functions instead of cloning.
+- Declare read-only parameters `ref T` instead of cloning at the call site.
 - Clone only at ownership transfer boundaries where you need both the original and the copy to remain valid.
 
 ---
@@ -875,10 +871,10 @@ import std.core.string
 
 mut i = 0
 while i < 1000000:
-    mut sb = StringBuilder.init()
+    mut sb = StringBuilder.init(64)
     sb.append("record ")
     sb.append_int(i)
-    emit(sb.to_string())   # to_string() copies out — safe to use after free
+    emit(sb.to_owned())    # to_owned() copies out a str — safe to use after free
     sb.free()              # release sb's buffer NOW, not at end of `main`
     i += 1
 ```
@@ -897,7 +893,7 @@ one place Tauraro requires a manual free, and it is always inside `unsafe:`.
 ```python
 # WRONG — reusing one builder across iterations without releasing it,
 # expecting per-iteration cleanup that auto-drop does not provide here
-mut sb = StringBuilder.init()    # declared ONCE, before the loop
+mut sb = StringBuilder.init(64)  # declared ONCE, before the loop
 mut i = 0
 while i < 1000000:
     sb.append(f"record {i}\n")
@@ -1000,7 +996,7 @@ spawn_task(cfg)     # another task, another clone of the shared reference
 
 ---
 
-> **Advanced topic:** The `from` lifetime annotation (`-> Pointer[T] from param_name`) is covered in detail in [Advanced: Lifetimes](../advanced/01_lifetimes.md). In most programs you will never need it — the compiler auto-infers lifetimes for the common case.
+> **Advanced topic:** The `from` lifetime annotation (`-> Pointer[T] from param_name`) is covered in detail in [Advanced: Lifetimes](advanced/01_lifetimes.md). In most programs you will never need it — the compiler auto-infers lifetimes for the common case.
 
 ---
 
@@ -1009,7 +1005,7 @@ spawn_task(cfg)     # another task, another clone of the shared reference
 > Tauraro guarantees — the ARC-floor invariants, what `--strict` proves and
 > elides, the zero-copy soundness theorem, and exactly how each guarantee is
 > verified (soundness corpus, differential oracle, sanitizers) — see
-> [Advanced: Safety Specification](../advanced/09_safety_spec.md).
+> [Advanced: Safety Specification](advanced/09_safety_spec.md).
 
 ---
 

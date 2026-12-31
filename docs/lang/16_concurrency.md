@@ -14,7 +14,7 @@ Tauraro provides a layered concurrency model:
 | `spawn f(args)` | Fire-and-forget background task |
 | `task_group:` | Structured concurrency — wait for a fixed set of spawned tasks |
 | `await_all(f1(), f2(), ...)` | Parallel calls with a single wait-for-all |
-| `await_timeout(fn(), ms)` | Async call with a hard millisecond deadline |
+| `await_timeout(fn(), ms)` | Async call with a millisecond deadline (cooperative) |
 | `Chan[T]` | Producer-consumer pipelines between tasks |
 | `Mutex[T]` | Exclusive lock guarding a shared value |
 | `RwLock[T]` | Multiple concurrent readers or one exclusive writer |
@@ -23,8 +23,11 @@ Tauraro provides a layered concurrency model:
 | `Shared[T]` | Reference-counted ownership across threads |
 | `Sendable` | Compile-time marker: type is safe to send across thread boundaries |
 | `StructuredGroup` | Fault-tolerant batch — panicked threads are caught, not fatal |
-| `IOPoll` / `EventLoop` | Non-blocking event-driven I/O (epoll/IOCP/kqueue) |
-| `Pool` | Thread pool for CPU-bound work |
+| `IOPoll` / `EventLoop` | Non-blocking event-driven I/O (epoll/WSAPoll/kqueue) |
+| `ThreadPool` / `AsyncPool` | Worker pools |
+
+`spawn`, `task_group:`, `await` and `await_timeout` are only allowed inside an `async def`
+(`[C-4]`/`[C-5]`/`[C-6]`), including `async def main()`.
 
 **Compile-time safety errors:**
 
@@ -149,7 +152,7 @@ await_all(slow_task(1), slow_task(2))
 ### Best Practices
 
 1. Use `await` for sequential pipelines; use `await_all` or `task_group:` for parallel batches.
-2. Mark a function `async def` only when it itself calls `await` — otherwise it adds no benefit.
+2. Mark a function `async def` when it uses `await`, `await_timeout`, `spawn` or `task_group:` — otherwise it adds no benefit.
 
 ---
 
@@ -167,7 +170,7 @@ Use `spawn f(arg)` when you want to start a background task and do not need to w
 def worker(id: int) -> void:
     print(f"  worker {id} running")
 
-def main():
+async def main():
     spawn worker(1)
     spawn worker(2)
     print("main continues — workers may still be running")
@@ -178,7 +181,7 @@ def main():
 def compute2(a: int, b: int) -> void:
     print(f"  compute2({a}, {b}) = {a * b}")
 
-def main():
+async def main():
     spawn compute2(3, 4)
     spawn compute2(5, 6)
 ```
@@ -195,7 +198,7 @@ class Config:
 def process(cfg: Config) -> void:
     ...
 
-def main():
+async def main():
     mut cfg = Config()
     spawn process(cfg)     # [T-1] compile error — Config is not Sendable
 ```
@@ -227,7 +230,7 @@ All threads spawned inside a `task_group:` block are waited on before the block 
 def compute(n: int) -> void:
     print(f"  compute({n}) = {n * n}")
 
-def main():
+async def main():
     task_group:
         spawn compute(4)
         spawn compute(7)
@@ -265,7 +268,7 @@ Use `await_all(f1(args), f2(args), ...)` when you have a fixed set of async call
 
 ### How it works
 
-`await_all` runs all calls in parallel (via `task_group:` internally) and waits for all to finish.
+`await_all` submits each call to a shared, core-sized, work-stealing `AsyncPool` and waits for all of them to finish. Return values are discarded.
 
 ```python
 def heavy(n: int) -> void:
@@ -306,38 +309,34 @@ Use `await_timeout(fn(args), ms)` when you need to run an async function but mus
 
 ### How it works
 
-`await_timeout` returns `true` if the function completed within the deadline, `false` if it timed out. The underlying `_TrTaskState` uses a refcount-2 design so both the caller and the spawned thread can safely free state regardless of who finishes first.
+`await_timeout` evaluates to the function's **result**, or to the zero value of its return type if the deadline passes first. It is not a success flag, so choose a function whose valid results are never zero if you need to tell the two apart. The call runs as a coroutine: the deadline can only fire while the coroutine is parked (`Coro.sleep_ms`, non-blocking I/O). A blocking call such as `Thread.sleep` holds the scheduler, so the call completes anyway; and when `await_timeout` is itself running inside another coroutine, the deadline is not enforced.
 
 ```python
+from std.async.coro import Coro
+
 async def slow_fetch(n: int) -> int:
-    Thread.sleep(200)
+    Coro.sleep_ms(200)
     return n * 2
 
 async def main():
-    mut ok = await_timeout(slow_fetch(10), 500)    # true — completes in ~200ms
-    if ok:
-        print("done in time")
-    else:
-        print("timed out")
+    mut a = await_timeout(slow_fetch(10), 500)    # 20 — completes in ~200ms
+    print(a)
 
-    mut ok2 = await_timeout(slow_fetch(10), 50)    # false — 200ms > 50ms deadline
-    if not ok2:
+    mut b = await_timeout(slow_fetch(10), 50)     # 0 — 200ms > 50ms deadline
+    if b == 0:
         print("timed out as expected")
 ```
 
 ### Common Mistakes
 
-**Mistake: ignoring the return value.**
-```python
-await_timeout(slow_fetch(10), 50)    # result discarded — you don't know if it timed out
-```
+**Mistake: treating the result as a boolean.** `if await_timeout(...):` is rejected (`[T-5]`): the value has the function's return type.
 
-**Mistake: using `await_timeout` to cancel work.** The spawned thread continues running even after a timeout — the function only stops waiting, it does not terminate the thread.
+**Mistake: using `await_timeout` to cancel work.** A timeout only stops the wait; it does not cancel the coroutine.
 
 ### Best Practices
 
-1. Always check the boolean return value and handle the timed-out case explicitly.
-2. Design the async function to be idempotent or safe to run past a timeout.
+1. Always handle the zero (timed-out) case explicitly.
+2. Design the async function to be idempotent or safe to abandon.
 
 ---
 
@@ -363,7 +362,7 @@ def consumer(ch: Chan[int]) -> void:
         total += v
     print(f"  total = {total}")    # 0+10+20+30+40 = 100
 
-def main():
+async def main():
     mut ch: Chan[int] = Chan.init(10)    # buffer size 10
     task_group:
         spawn producer(ch)
@@ -374,37 +373,35 @@ def main():
 
 | Method | Description |
 |--------|-------------|
-| `Chan.init(n)` | Create buffered channel with capacity `n` |
+| `Chan.init(n)` | Create buffered channel with capacity `n` (at least 1) |
 | `ch.send(v)` | Send value; blocks if buffer full |
-| `ch.recv()` | Receive value; blocks if buffer empty |
+| `ch.recv()` | Receive value; blocks if buffer empty. On a closed, drained channel returns the zero value |
 | `ch.close()` | Signal that no more values will be sent |
 | `for v in ch:` | Iterate until channel is closed and drained |
 
-**Channel select** (advanced): The `select:` block lets you wait on multiple channel operations simultaneously:
+**Channel select** (advanced): The `chan_select:` block lets you wait on multiple channel operations simultaneously:
 ```python
-select:
-    case ch1.recv() as x:
+chan_select:
+    case x = ch1.recv():
         print(f"received from ch1: {x}")
     case ch2.send(val):
         print("sent to ch2")
     case timeout(100):
         print("timed out")
-    default:
-        print("nothing ready")
 ```
-See [advanced/03_channel_select.md](../advanced/03_channel_select.md) for full documentation.
+Use `case default:` instead of `timeout` for a non-blocking check. See [advanced/03_channel_select.md](advanced/03_channel_select.md) for full documentation.
 
 ### Common Mistakes
 
 **Mistake: sending on a closed channel.**
 ```python
 ch.close()
-ch.send(42)    # runtime panic — cannot send on a closed channel
+ch.send(42)    # silently dropped: no error, no panic
 ```
 
 **Mistake: forgetting to close the channel.** If the consumer uses `for v in ch:`, it will block forever if the producer never calls `ch.close()`.
 
-**Mistake: buffer size 0 (unbuffered).** `Chan.init(0)` creates an unbuffered channel — `send` blocks until a receiver is ready, and `recv` blocks until a sender is ready. This is intentional for rendezvous synchronization but easy to deadlock if misused.
+**Mistake: expecting an unbuffered channel.** `Chan.init(0)` is clamped to capacity 1: one `send` completes without a receiver. There is no rendezvous channel.
 
 ### Best Practices
 
@@ -429,7 +426,7 @@ def safe_inc(m: Mutex[int]) -> void:
     mut v = m.get()     # acquires lock, returns current value
     m.set(v + 1)        # stores new value, releases lock
 
-def main():
+async def main():
     mut counter: Mutex[int] = Mutex.init(0)
     task_group:
         spawn safe_inc(counter)
@@ -466,7 +463,7 @@ def safe_read(m: Mutex[int]) -> void:
 ```python
 def bad(m: Mutex[int]) -> void:
     mut a = m.get()
-    mut b = m.get()    # deadlock — lock is already held by this thread
+    mut b = m.get()    # [T-9]: the lock is already held by this thread (would deadlock)
     m.set(a + b)
     m.unlock()
 ```
@@ -500,7 +497,7 @@ def read_config(rw: RwLock[int]) -> void:
     rw.read_unlock()         # release read lock
     print(f"  config: {v}")
 
-def main():
+async def main():
     mut config: RwLock[int] = RwLock.init(42)
     task_group:
         spawn read_config(config)
@@ -547,7 +544,7 @@ def inc_task(counter: Atomic[int]) -> void:
         counter.add(1)
         i += 1
 
-def main():
+async def main():
     mut counter: Atomic[int] = Atomic.new(0)
     task_group:
         spawn inc_task(counter)
@@ -630,8 +627,8 @@ def main():
 
 **Mistake: expecting a `ThreadLocal` set in one thread to be visible in another.**
 ```python
-tl.set(42)       # main thread
-spawn worker(tl) # worker calls tl.get() — gets the initial value (0), NOT 42
+tl.set(42)                              # main thread
+mut t = Thread.spawn(worker, tl)        # tl.get() in the worker gives the initial value, NOT 42
 ```
 `ThreadLocal` slots are per-thread. Changes in one thread are never visible in another.
 
@@ -646,7 +643,7 @@ spawn worker(tl) # worker calls tl.get() — gets the initial value (0), NOT 42
 
 ### When to use
 
-Use `Shared[T]` when multiple threads need to hold a reference to the same object and you need the object to remain alive as long as any thread holds it. The refcount is thread-safe (uses `_Atomic int` internally).
+Use `Shared[T]` when multiple threads need to hold a reference to the same object and you need the object to remain alive as long as any thread holds it. The refcount is updated atomically.
 
 **Warning:** `Shared[T]` makes the refcount thread-safe, but the underlying data fields are **not** protected. If multiple threads write to the same field, use `Mutex[T]` to guard the data.
 
@@ -665,7 +662,7 @@ extend Counter:
 def increment_shared(c: Shared[Counter]) -> void:    # a `shared` handle is received as Shared[T] ([T-10])
     c.value.add(1)
 
-def main():
+async def main():
     mut sc = Counter.init()
     shared s1 = sc
     shared s2 = s1    # same underlying object
@@ -781,7 +778,7 @@ class Bad implements Sendable:
 
 ### When to use
 
-Use `Thread.spawn` when you need to wait for a thread to complete (join) and optionally inspect whether it panicked. Use bare `spawn` for fire-and-forget work.
+Use `Thread.spawn` when you need to wait for a thread to complete (join). Use bare `spawn` for fire-and-forget work.
 
 ### How it works
 
@@ -805,13 +802,11 @@ def main():
 | `Thread.spawn(fn, arg)` | Start a new thread running `fn(arg)`, returns handle |
 | `t.join()` | Wait for thread to finish |
 | `t.detach()` | Detach thread — runs independently, no join needed |
-| `t.panicked()` | Returns `true` if the thread ended with a `panic()` |
-| `t.panic_msg()` | Returns the panic message if `t.panicked()` is true |
 | `t.free()` | Free the thread handle |
 | `Thread.sleep(ms)` | Sleep current thread for `ms` milliseconds |
 | `Thread.id()` | Return current thread's OS ID |
 
-**Thread panic recovery:**
+**Panics in a thread:**
 ```python
 def fragile_work(n: int) -> void:
     if n < 0:
@@ -821,12 +816,11 @@ def fragile_work(n: int) -> void:
 def main():
     mut t = Thread.spawn(fragile_work, -1)
     t.join()
-    if t.panicked():
-        print("thread panicked: " + t.panic_msg())
+    print("main continues")
     t.free()
 ```
 
-A panic inside a thread never terminates the process — it terminates only that thread and records the message. The per-thread `setjmp` boundary installed by the runtime captures the `longjmp` from `panic`.
+A panic inside a thread started with `Thread.spawn` ends only that thread. `Thread` has no method to ask whether it panicked; use `StructuredGroup` when you need the message.
 
 ### Common Mistakes
 
@@ -836,7 +830,7 @@ Freeing the handle before joining leaves the OS thread dangling.
 ### Best Practices
 
 1. Always call `t.join()` before `t.free()` unless you explicitly called `t.detach()`.
-2. Check `t.panicked()` after join when calling functions that may panic.
+2. Use `StructuredGroup` when you need to observe a panic.
 
 ---
 
@@ -846,7 +840,7 @@ Freeing the handle before joining leaves the OS thread dangling.
 
 Use a thread pool when you have many short jobs that arrive dynamically — creating a new OS thread per job is too expensive. The pool reuses worker threads across jobs.
 
-Use `Pool` (from `std.async.task`) for the standard Tauraro async pool. Use `ThreadPool` for direct low-level pool control.
+Use `AsyncPool` for the work-stealing pool that `await_all` runs on. Use `ThreadPool` for direct low-level pool control.
 
 ### How it works
 
@@ -897,41 +891,40 @@ pool.free()    # workers may not have finished — undefined behavior
 
 ### When to use
 
-Use `StructuredGroup` when you need to run a batch of tasks and tolerate individual failures — panicked threads are caught and recorded instead of crashing the process. Use plain `task_group:` when any panic should abort the whole batch.
+Use `StructuredGroup` when you need to run a batch of tasks and tolerate individual failures — a panic in one of its threads is caught and recorded instead of crashing the process. Use plain `task_group:` when any panic should abort the whole batch.
 
 ### How it works
 
 ```python
 from std.async.structured import StructuredGroup
 
-def risky(id: int) -> void:
-    if id == 2:
-        panic("task 2 intentionally failed")
-    print(f"  task {id} OK")
+def first() -> void:
+    print("  task 1 OK")
+
+def risky() -> void:
+    panic("task 2 intentionally failed")
 
 def main():
-    mut sg = StructuredGroup.init()
-    sg.spawn(risky, 1)
-    sg.spawn(risky, 2)    # will panic — caught by group
-    sg.spawn(risky, 3)
-    sg.wait()             # blocks until all threads finish (panicked or not)
+    mut sg = StructuredGroup.new()
+    sg.go(first as Pointer[char])
+    sg.go(risky as Pointer[char])    # will panic — caught by the group
+    sg.wait_all()                    # blocks until all threads finish
 
-    print(f"panics: {sg.panic_count}")
-    if sg.panic_count > 0:
-        print("last panic: " + sg.last_panic_msg)
-    sg.free()
+    if not sg.ok():
+        print("first panic: " + sg.first_panic())
 ```
 
 **`StructuredGroup` API:**
 
 | Method | Description |
 |--------|-------------|
-| `StructuredGroup.init()` | Create an empty group |
-| `sg.spawn(fn, arg)` | Spawn `fn(arg)` in a thread; add to group |
-| `sg.wait()` | Wait for all threads; panics are caught, not re-raised |
-| `sg.free()` | Free group resources |
-
-**Fields:** `panic_count: int`, `last_panic_msg: str`.
+| `StructuredGroup.new()` | Create an empty group |
+| `sg.go(fn)` | Run a zero-argument function in a new thread |
+| `sg.wait_all()` | Join all threads; the first panic message is kept |
+| `sg.ok()` | `true` when no thread panicked |
+| `sg.first_panic()` | Message of the first panic, or `""` |
+| `sg.rethrow()` | Raise the collected panic in the current thread (after `wait_all()`) |
+| `sg.len()` | Threads still tracked (before `wait_all()`) |
 
 ### Common Mistakes
 
@@ -940,69 +933,76 @@ Use `task_group:` for fail-fast semantics.
 
 ### Best Practices
 
-1. After `sg.wait()`, always check `sg.panic_count` and log or handle panicked tasks.
+1. After `sg.wait_all()`, check `sg.ok()`.
 2. Use `task_group:` (fail-fast) by default; switch to `StructuredGroup` only when partial failure is acceptable.
 
 ---
 
 ## Async I/O — `IOPoll` and `EventLoop`
 
-> **Advanced topic.** For full documentation see [advanced/07_event_loop.md](../advanced/07_event_loop.md).
+> **Advanced topic.** See the [Concurrency Guide](advanced/07_concurrency_guide.md) for how these fit with green threads.
 
 ### When to use
 
-Use `IOPoll` / `EventLoop` when you are building an event-driven server or network application that manages many file descriptors simultaneously with non-blocking I/O. It is backed by `epoll` (Linux), `IOCP` (Windows), and `kqueue` (macOS/BSD).
+Use `IOPoll` / `EventLoop` when you are building an event-driven server or network application that manages many file descriptors simultaneously with non-blocking I/O. It is backed by `epoll` (Linux), `WSAPoll` (Windows), and `kqueue` (macOS/BSD).
 
 Use `task_group:` or `ThreadPool` when blocking I/O per thread is acceptable — they are simpler to use correctly.
 
 ### How it works
 
-**IOPoll — raw event loop:**
+**IOPoll — raw readiness polling:**
 ```python
 from std.io.poll import IOPoll, IOEvent
 
-mut poll = IOPoll.init()
-poll.add(fd, POLLIN, 0)       # watch fd for readable events
+def watch(fd: int):
+    mut p = IOPoll.new()
+    p.add(fd, IOPoll.POLLIN(), 0)    # watch fd for readable events
 
-mut events = poll.wait(200)   # wait up to 200 ms
-mut i = 0
-while i < events.len:
-    mut ev = events.get(i)
-    print(f"  fd={ev.fd} events={ev.events} data={ev.userdata}")
-    i += 1
-poll.destroy()
+    mut events = p.wait(200)         # wait up to 200 ms
+    mut i = 0
+    while i < events.len:
+        mut ev = events.get(i)
+        print(f"  fd={ev.fd} events={ev.events} data={ev.userdata}")
+        i += 1
+    p.destroy()
 ```
 
-**EventLoop — reactor style:**
+**EventLoop — a wrapper that counts events:**
 ```python
 from std.io.event_loop import EventLoop
+from std.io.poll import IOPoll
 
-mut el = EventLoop.init()
-el.add_fd(server_fd, POLLIN, 0)
-el.run(5)     # run 5 poll cycles with a 100 ms timeout each
-el.free()
+def watch(server_fd: int):
+    mut el = EventLoop.new()
+    el.add_fd(server_fd, IOPoll.POLLIN(), 0)
+    mut n = el.run(5, 100)     # 5 poll cycles, 100 ms timeout each
+    print(n)
+    el.destroy()
 ```
+
+`run` only counts events; to act on them call `el.poll_once(timeout_ms)` in your own loop.
 
 **Non-blocking TCP:**
 ```python
 from std.net.tcp import TcpStream
 
-mut s = TcpStream.connect("127.0.0.1", 9000)
-s.set_nonblocking()
+def main():
+    mut s = TcpStream.connect("127.0.0.1", 9000)
+    s.set_nonblocking()
 
-mut n = s.recv_nb(256)    # returns immediately; -2 = WOULD_BLOCK
-if n == -2:
-    print("no data yet")
-else:
-    print(f"received {n} bytes")
-s.close()
+    mut data = s.recv_nb(256)    # returns immediately
+    if s.would_block():
+        print("no data yet")
+    else:
+        print(f"received {len(data)} bytes")
+    s.close()
 ```
 
 | Method | Returns | Description |
 |--------|---------|-------------|
 | `set_nonblocking()` | `bool` | Switch socket to non-blocking mode |
-| `recv_nb(cap)` | `int` | Non-blocking receive: byte count, 0=disconnect, -1=error, -2=WOULD_BLOCK |
-| `send_nb(data)` | `int` | Non-blocking send: bytes sent, 0=disconnect, -1=error, -2=buffer full |
+| `recv_nb(cap)` | `str` | Non-blocking receive: the data, or `""` (check `would_block()`) |
+| `send_nb(data)` | `int` | Non-blocking send: bytes sent, or a negative value (`-2` = would block) |
 
 ### Common Mistakes
 
@@ -1011,7 +1011,7 @@ s.close()
 ### Best Practices
 
 1. Combine `IOPoll` with `ThreadPool` for a complete server: poll for I/O events, dispatch CPU work to the pool.
-2. For a full tutorial see [advanced/07_event_loop.md](../advanced/07_event_loop.md).
+2. See the [Concurrency Guide](advanced/07_concurrency_guide.md) for server patterns.
 
 ---
 
@@ -1019,7 +1019,7 @@ s.close()
 
 | Pattern | Thread safe? | Notes |
 |---------|-------------|-------|
-| `spawn f(val)` | Yes | Value is passed by copy |
+| `spawn f(val)` | Checked | Scalars are copied; other values are passed by reference and must pass the `Sendable` checks |
 | `Shared[T]` refcount | Yes | Refcount is `_Atomic int` |
 | `Chan[T]` send/recv | Yes | Fully synchronized |
 | `Mutex[T]` get/set | Yes | Exclusive lock per access |
@@ -1032,7 +1032,7 @@ s.close()
 | `Shared[T].field` concurrent writes | **No** | Data race — use `Mutex[T]` |
 | `List[T]` shared across threads | **No** | No synchronization |
 | `StructuredGroup` spawns | Yes | Panics caught at thread boundary |
-| `IOPoll` (epoll/IOCP/kqueue) | Yes | Platform-native event poll |
+| `IOPoll` (epoll/WSAPoll/kqueue) | One thread | Use each poll object from a single thread |
 | `TcpStream` non-blocking | Yes | Returns WOULD_BLOCK instead of blocking |
 
 ---

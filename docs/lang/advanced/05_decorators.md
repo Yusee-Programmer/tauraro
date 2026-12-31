@@ -6,7 +6,7 @@
 
 ## Overview
 
-Decorators are compile-time annotations applied to functions or methods with the `@name` syntax. Built-in decorators instruct the compiler (and the C backend) to treat the function in a specific way. Custom decorators are functions that receive and transform a function at compile time.
+Decorators are compile-time annotations applied with the `@name` syntax. Built-in decorators instruct the compiler (and the C backend) to treat a declaration in a specific way. Custom decorators (`decorator def`) name a C attribute to put on a function. An unknown `@name` is an error (`[N-9]`).
 
 All decorators are resolved and applied during the compilation phase — they have zero runtime overhead.
 
@@ -15,8 +15,8 @@ All decorators are resolved and applied during the compilation phase — they ha
 ## When You Need This
 
 - You want to give the compiler hints about inlining or hot path treatment for performance-critical code
-- You are writing class methods and want to mark them as static methods or property getters
-- You are building a library and want to apply cross-cutting behavior (logging, validation, timing) to multiple functions uniformly
+- You are writing class methods and want to mark them as static methods
+- You want a named shorthand for a C function attribute
 
 ---
 
@@ -32,15 +32,8 @@ def function_name(...) -> ReturnType:
     ...
 ```
 
-Multiple decorators stack from bottom to top (the decorator closest to the `def` is applied first):
-
-```python
-@outer
-@inner
-def my_func():
-    ...
-# equivalent to: outer(inner(my_func))
-```
+Several decorators may be listed, one per line. They are annotations, not function calls, so
+`@outer` / `@inner` does not wrap one function in another.
 
 ---
 
@@ -48,7 +41,7 @@ def my_func():
 
 ### @inline
 
-Hints to the C compiler to inline this function at every call site.
+Asks the C compiler to inline this function at every call site (C `always_inline`).
 
 ```python
 @inline
@@ -87,7 +80,7 @@ def debug_dump(x: int) -> void:
 
 ### @hot
 
-Marks a function as performance-critical. The compiler uses this to guide code layout and branch prediction hints.
+Marks a function as performance-critical (emits the C `hot` attribute).
 
 ```python
 @hot
@@ -100,7 +93,7 @@ def process_packet(buf: Pointer[char], n: int) -> int:
     return i
 ```
 
-**When to use:** Functions that appear in measured hot paths — functions your profiler shows consuming >5% of total execution time. `@hot` lowers the inlining threshold for functions called from this one and biases branch prediction toward the "work done" path.
+**When to use:** Functions that appear in measured hot paths. The effect is whatever your C compiler does with `hot` (typically more aggressive optimization of that function).
 
 ---
 
@@ -115,11 +108,13 @@ class MathUtils:
 extend MathUtils:
     @staticmethod
     pub def gcd(a: int, b: int) -> int:
-        while b != 0:
-            mut t = b
-            b = a % b
-            a = t
-        return a
+        mut x = a
+        mut y = b
+        while y != 0:
+            mut t = y
+            y = x % y
+            x = t
+        return x
 
 mut g = MathUtils.gcd(48, 18)    # called on class, not instance
 ```
@@ -130,34 +125,22 @@ Note: A method without a `self` parameter is automatically treated as a static m
 
 ### @property
 
-Marks a method as a property getter. The method is accessed as a field (`obj.name`) rather than a call (`obj.name()`).
+`@property` is accepted by the parser but **has no effect today**: the method must still be called
+with `()`, and reading it as a field is `[E-7]`.
 
 ```python
 class Circle:
     pub radius: float
 
 extend Circle:
-    pub def init(r: float) -> Circle:
-        mut c = Circle()
-        c.radius = r
-        return c
-
-    @property
     pub def area(self) -> float:
         return 3.14159265 * self.radius * self.radius
 
-    @property
-    pub def diameter(self) -> float:
-        return self.radius * 2.0
-
-mut c = Circle.init(5.0)
-print(c.area)       # no () — accessed as a field
-print(c.diameter)   # no ()
+def main():
+    mut c = Circle()
+    c.radius = 5.0
+    print(c.area())
 ```
-
-**When to use:** Computed properties where the computation is cheap and the value is logically a property of the object (not a method). Makes the API cleaner — callers don't need to know whether it is stored or computed.
-
-**Common Mistakes:** Using `@property` on expensive computations. If the computation is slow, make it a regular method so callers see the `()` and know it is not free.
 
 ---
 
@@ -172,7 +155,7 @@ pointer), a `@value_type` class is:
 - **passed and returned by value** — a struct copy, no refcount traffic;
 - **stored inline in collections** — `List[Point]` packs the structs in one
   buffer (like Rust's `Vec<Point>`), not an array of pointers;
-- **not dropped** — it owns no heap and has no destructor.
+- **has no destructor** — `__del__` on a value type is `[D-1]`.
 
 ```python
 @value_type
@@ -188,16 +171,15 @@ pub class StrView:          # the stdlib zero-copy string view
 
 **When to use it.** A small, immutable, *value-semantics* type that is
 constructed or copied frequently — points, colors, dates/times, ranges, borrowed
-views. This is the lever that lets such types **match Rust's performance**:
-`StrView` substring views went from ~19 ms to ~4 ms (Rust: ~3 ms) once marked
-`@value_type`, because each view stopped heap-allocating a struct.
+views:
+each `StrView` substring view avoids heap-allocating a struct.
 
-**Hard rules (the compiler does not yet check these — follow them):**
+**Rules to follow (the compiler does not check the first):**
 
-- **POD fields only.** Every field must be a primitive (`int`/`float`/`bool`/
-  `char`), a `Pointer[T]`, or another `@value_type`. **No owned heap fields** —
-  a `str`, `List`, `Dict`, `Set`, or reference-class field would **leak**, because
-  a value type is never dropped (its fields are never released).
+- **Prefer POD fields.** Use primitives (`int`/`float`/`bool`/`char`), `Pointer[T]`
+  or other `@value_type`s. The compiler releases owned `str`/class fields of value
+  types in some shapes, but not all: copies and collections of value types with
+  `str` or `List` fields can still **leak**, and the compiler does not reject them.
 - **Treat it as immutable.** Methods receive `self` **by value**, so mutating
   `self.field` inside a method does **not** persist to the caller's copy. Model
   changes as methods that *return a new value* (`def with_x(self, x) -> Point`),
@@ -279,7 +261,7 @@ These are covered in full — with a complete firmware example — in **[11 — 
 
 ## Custom Decorators
 
-Custom decorators are compile-time macros that inject C attributes into the generated code. They are declared with `decorator def` and must return a `str` naming a C compiler attribute:
+Custom decorators name a C attribute for the generated function. They are declared with `decorator def` and must return a `str` naming a C compiler attribute:
 
 ```python
 decorator def hot_fn() -> str:
@@ -319,7 +301,7 @@ def inner_loop(data: Pointer[int], n: int) -> void:
 
 ### Limitation
 
-Custom decorators in Tauraro are C attribute injectors — they do not wrap function bodies or intercept calls at runtime. For runtime wrapping behavior (logging, retry, timing), write a higher-order function and call it explicitly rather than using a decorator.
+Custom decorators in Tauraro are C attribute injectors — they do not wrap function bodies or intercept calls at runtime. For runtime wrapping behavior (logging, retry, timing), write a higher-order function and call it explicitly rather than using a decorator. To generate code from a declaration, use a [macro](10_macros.md).
 
 ---
 
@@ -338,13 +320,12 @@ extend Vec3:
     pub def dot(self, other: Vec3) -> float:
         return self.x * other.x + self.y * other.y + self.z * other.z
 
-    @property
     pub def length_sq(self) -> float:
         return self.dot(self)
 
     @hot
     pub def normalize(self) -> Vec3:
-        mut len_sq = self.length_sq
+        mut len_sq = self.length_sq()
         if len_sq == 0.0: return self
         mut inv = 1.0 / (len_sq ** 0.5 as float)
         mut v = Vec3()
@@ -360,20 +341,16 @@ extend Vec3:
 
 **Applying `@inline` to everything.** Over-inlining bloats code and hurts I-cache performance. Use `@inline` only on small, hot functions identified by profiling.
 
-**Using `@property` on slow computations.** Properties look like field accesses to callers, who assume they are cheap. If the computation is non-trivial, make it a regular method.
+**Reading a `@property` method as a field.** It has no effect yet; call the method.
 
-**Stacking decorators in the wrong order.** Decorators apply from innermost (closest to `def`) outward. `@outer @inner def f()` means `outer(inner(f))`. If order matters, be explicit.
-
-**Expecting custom decorators to run at runtime.** Custom decorators transform the function at compile time. They cannot depend on runtime values, global state, or conditional logic that depends on program input.
+**Expecting custom decorators to run at runtime.** A custom decorator only adds a C attribute. It cannot run code, depend on runtime values, or wrap the call.
 
 ---
 
 ## Best Practices
 
 - **Use built-in decorators by measurement, not intuition.** Profile first, then apply `@inline` or `@hot` to the proven hot path.
-- **Use `@property` for zero-argument computed values that are logically attributes.** `circle.area` reads as a property; `circle.compute_area()` reads as work. Match the syntax to the cost.
-- **Keep custom decorators simple.** A decorator that adds logging, timing, or retry logic is reasonable. A decorator that rewrites the function's control flow is complex and hard to debug.
-- **Document custom decorators.** Since they transform invisible behavior, a doc comment on the `decorator` declaration explaining what it adds is essential.
+- **Document custom decorators.** A doc comment on the `decorator` declaration saying which attribute it adds, and why, helps readers.
 
 ---
 
