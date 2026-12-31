@@ -66,8 +66,8 @@ from std.io.file import File
 # One-shot write and read
 File.write_text("out.txt", "hello\nworld\n")
 mut text  = File.read_text("out.txt")      # "hello\nworld\n"
-mut lines = File.lines("out.txt")          # ["hello", "world", ""]
-print(str(lines.len()))                    # 3
+mut lines = File.lines("out.txt")          # ["hello", "world"]
+print(str(lines.len()))                    # 2
 
 # Instance API with seek
 mut f = File.init("out.txt", "rb")

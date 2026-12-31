@@ -184,7 +184,7 @@ def main():
         i = i + 1
 
     env.set_var("TAURARO_PATH", path_str)
-    OS.run("tauraroc --run child.tr")
+    OS.system("tauraroc --run child.tr")
 ```
 
 ---

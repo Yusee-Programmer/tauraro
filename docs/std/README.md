@@ -15,13 +15,9 @@ building libraries with `taupkg`)
 | [`std.collections`](collections.md) | Data structures: Stack, Queue, Deque, Set, Counter, MinHeap/MaxHeap, LinkedList, Graph, LruCache, BTreeMap, Trie, BloomFilter, UnionFind, BitSet, RingBuffer, SkipList, IntervalTree, Rope, SlotMap, Arena/Slab allocators |
 | [`std.compress`](compress.md) | Compression: zlib compress/decompress, raw deflate/inflate (`-lz` required), gzip container format, zip; pure-Tauraro **LZ4** (block+frame), **Zstandard** (decoder + encoder), xxHash32/64; vendored **bzip2** (decode + encode), **xz / LZMA** and **Brotli** decoders with streaming and max-size limits; and a unified `Compress` by-name API |
 | [`std.config`](config.md) | Layered configuration: defaults < TOML/YAML/JSON/INI/.env files < environment (`APP_DB__HOST` → `db.host`) < command line (argparse `Namespace` or `--key=value`) < overrides; typed dotted-path getters (bool words, durations, byte sizes, lists), `require_*` errors naming the source layer, `${VAR}`/`${other.key}` interpolation with cycle detection, declared specs, unknown-key detection, `std.validate.schema` integration, masked `dump()`, reload + file watching |
-| [`std.crypto`](crypto.md) | Cryptography: SHA-1/2/3, SHAKE, BLAKE2/3, HMAC, HKDF, PBKDF2, Argon2, bcrypt, AES (CBC, GCM), ChaCha20-Poly1305, X25519, RSA/ECDSA (P-256/P-384) and ECDH, X.509 parsing + chain verification, DER / PKCS#10 CSRs / certificate building (`std.crypto.der`, `std.crypto.csr`), CSPRNG, HOTP/TOTP, UUID/ULID, JWT (HS256) |
-| [`std.crypto`](crypto.md) | Cryptography: SHA-1/2/3, SHAKE, BLAKE2/3, HMAC, HKDF, PBKDF2, Argon2, bcrypt, AES (CBC, GCM), ChaCha20-Poly1305, X25519, RSA/ECDSA (P-256/P-384) and ECDH, X.509 parsing + chain verification, CSPRNG, HOTP/TOTP, UUID/ULID, JWT (HS/RS/PS/ES/EdDSA), JWK / JWKS + thumbprints |
-| [`std.encoding`](encoding.md) | Data encoding: JSON, CSV, TOML, INI, YAML, XML, Base64, Base32, Hex, CBOR, Protocol Buffers wire format, PDF writer, Excel workbooks (.xlsx) |
-| [`std.crypto`](crypto.md) | Cryptography: SHA-1/2/3, SHAKE, BLAKE2/3, HMAC, HKDF, PBKDF2, Argon2, bcrypt, AES (CBC, GCM), ChaCha20-Poly1305, X25519, RSA/ECDSA (P-256/P-384) and ECDH, X.509 parsing + chain verification, scrypt, age file encryption, OpenSSH keys / fingerprints / authorized_keys / SSHSIG signatures, CSPRNG, HOTP/TOTP, UUID/ULID, JWT (HS256) |
+| [`std.crypto`](crypto.md) | Cryptography: SHA-1/2/3, SHAKE, BLAKE2/3, HMAC, HKDF, PBKDF2, Argon2, bcrypt, scrypt, AES (CBC, GCM), ChaCha20-Poly1305, X25519, RSA/ECDSA (P-256/P-384) and ECDH, X.509 parsing + chain verification, DER / PKCS#10 CSRs / certificate building (`std.crypto.der`, `std.crypto.csr`), age file encryption, OpenSSH keys / fingerprints / authorized_keys / SSHSIG signatures, CSPRNG, HOTP/TOTP, UUID/ULID, JWT (HS/RS/PS/ES/EdDSA), JWK / JWKS + thumbprints |
 | [`std.encoding`](encoding.md) | Data encoding: JSON, CSV, TOML, INI, YAML, XML, Base64, Base32, Hex, CBOR, Protocol Buffers wire format, Bech32/Bech32m, PDF writer, Excel workbooks (.xlsx) |
-| [`std.crypto`](crypto.md) | Cryptography: SHA-1/2/3, SHAKE, BLAKE2/3, HMAC, HKDF, PBKDF2, Argon2, bcrypt, AES (CBC, GCM), ChaCha20-Poly1305, X25519, RSA/ECDSA (P-256/P-384) and ECDH, X.509 parsing + chain verification, CSPRNG, HOTP/TOTP, UUID/ULID, JWT (HS256) |
-| [`std.encoding`](encoding.md) | Data encoding: JSON, CSV, TOML, INI, YAML, XML, Base64, Base32, Hex, CBOR, Protocol Buffers wire format, PDF writer |
+| [`std.sys.env`](env.md) | Command-line arguments, environment variables and the module search path (`Env`) |
 | [`std.html`](html.md) | HTML5: forgiving WHATWG tokenizer and tree builder (html5lib-compatible trees), DOM (`HtmlDocument`/`HtmlNode`), CSS selectors, escaping with the full entity table, readable text extraction, link resolution and an allow-list sanitizer |
 | [`std.font`](font.md) | TrueType / OpenType fonts: TTF, OTF (CFF/CFF2), TTC, WOFF parsing; cmap, metrics, kerning (kern, GPOS), `liga` ligatures, simple shaping, UAX #29 line breaking, anti-aliased glyph/text rendering into `Image`, subsetting, system font lookup |
 | [`std.geo`](geo.md) | Geodesy and geometry: haversine and Karney/Vincenty ellipsoid distances, bearings, destination, bounding boxes, geodesic area, geohash, Open Location Code, UTM/MGRS, Web Mercator, tiles/quadkeys, ECEF/ENU, point-in-polygon, Douglas-Peucker, WKT and GeoJSON |
@@ -34,8 +30,7 @@ building libraries with `taupkg`)
 | [`std.kv`](kv.md) | Embedded crash-safe key-value store: append-only CRC log, hash + sorted index, hint file, TTL, atomic batches, compaction, fsync policies, prefix iteration, lock file |
 | [`std.log`](log.md) | Leveled structured logging: text/JSON formats, stdout/file sinks, per-target filtering (`Logger`/`Fields`) |
 | [`std.math`](math.md) | Integer/float math, bit ops, statistics, random, `BigInt`, linear algebra, exact `Decimal`/`Rational`, `BigFloat`, n-dimensional `Tensor` with broadcasting, any-length FFT (`std.math.fft`), DSP: windows, STFT, filters, FIR/IIR design, Welch (`std.math.dsp`) |
-| [`std.net`](net.md) | TCP, UDP, DNS, URL, HTTP client, `HttpSession`, verified TLS 1.3 client and server (`std.net.tls`), ACME / Let's Encrypt certificates (`std.net.acme`), HTTPS client, HTTP/2 client + server + HPACK (`std.net.http2`, `std.net.http2_server`), gRPC client + server (`std.net.grpc`), HTTP server + router, WebSocket, SMTP (STARTTLS), MIME email messages (`std.net.email`), media types + content sniffing (`std.net.mime`), IMAP and POP3 clients, DNS wire protocol (any record type), mDNS / DNS-SD browsing, NTP client, MQTT 3.1.1 / 5.0 client + embeddable broker (`std.net.mqtt`) |
-| [`std.net`](net.md) | TCP, UDP, DNS, URL, HTTP client, `HttpSession`, verified TLS 1.3 client (`std.net.tls`), HTTPS client, HTTP/2 client + HPACK, HTTP server + router, WebSocket, SMTP (STARTTLS), MIME email messages (`std.net.email`), media types + content sniffing (`std.net.mime`), IMAP and POP3 clients, DNS wire protocol (any record type), mDNS / DNS-SD browsing, NTP client, MQTT 3.1.1 / 5.0 client + embeddable broker (`std.net.mqtt`), OAuth 2.0 / OpenID Connect client (`std.net.oauth`), SOCKS5 / HTTP CONNECT proxies + NO_PROXY (`std.net.proxy`) |
+| [`std.net`](net.md) | TCP, UDP, DNS, URL, HTTP client, `HttpSession`, verified TLS 1.3 client and server (`std.net.tls`), ACME / Let's Encrypt certificates (`std.net.acme`), HTTPS client, HTTP/2 client + server + HPACK (`std.net.http2`, `std.net.http2_server`), gRPC client + server (`std.net.grpc`), HTTP server + router, WebSocket, SMTP (STARTTLS), MIME email messages (`std.net.email`), media types + content sniffing (`std.net.mime`), IMAP and POP3 clients, DNS wire protocol (any record type), mDNS / DNS-SD browsing, NTP client, MQTT 3.1.1 / 5.0 client + embeddable broker (`std.net.mqtt`), OAuth 2.0 / OpenID Connect client (`std.net.oauth`), SOCKS5 / HTTP CONNECT proxies + NO_PROXY (`std.net.proxy`) |
 | [`std.otel`](otel.md) | OpenTelemetry: traces, metrics, logs, W3C trace-context / baggage propagation, samplers, OTLP/HTTP JSON export with batching, `OTEL_*` env config, HTTP client/server instrumentation |
 | [`std.prof`](prof.md) | Profiling: statistical CPU sampling (`CpuProfiler`), process memory stats (`MemProf`), metrics (`Counter`/`Gauge`/`Histogram`/`Registry`); also `tauraroc --prof` |
 | [`std.regex`](regex.md) | POSIX extended regex: match, find, replace, split, count, capture groups (numbered + named), `Match`/`Captures`, backreference replace |
@@ -55,9 +50,9 @@ building libraries with `taupkg`)
 from std.async.channel import Channel
 from std.collections.stack import Stack
 from std.io.file import read_file, write_file
-from std.math.int import abs_int, gcd, is_prime
+from std.math.int import Math        # Math.abs, Math.gcd, Math.is_prime
 
-# Import a whole sub-module via its mod.tr
+# Import several items via a package's mod.tr
 from std.async import Channel, Task, Mutex
 ```
 
@@ -75,10 +70,12 @@ The compiler enforces all three at compile time.
 
 ## Memory model
 
-All stdlib classes use the *opaque handle* pattern — a `handle: Pointer[char]` field
-pointing to a heap-allocated C struct.  Call `.free()` when you are done with an
-instance, or rely on the compiler's automatic ownership inference (heap-allocated
-variables are freed at scope exit when not returned or moved).
+Some stdlib classes wrap a C resource with the *opaque handle* pattern (a
+`handle: Pointer[char]` field); many others are written entirely in Tauraro.  Where a
+class has `.free()` / `.close()`, call it when you are done, or rely on the compiler's
+automatic reference counting for ordinary Tauraro objects.  The known cases where
+values are not released are listed in
+[Known Soundness Gaps](../lang/advanced/10_known_soundness_gaps.md) (G-04, G-07).
 
 ---
 

@@ -8,7 +8,6 @@ from std.collections.queue   import Queue
 from std.collections.deque   import Deque
 from std.collections.set     import StrSet
 from std.collections.counter import Counter
-from std.collections.tuple   import Pair, StrPair, Triple
 from std.collections.heap    import MinHeap, MaxHeap
 from std.collections.list    import LinkedList, ListNode
 from std.collections.graph   import Graph, GraphEdge
@@ -115,20 +114,18 @@ print(str(st.len()))    # 1
 ## Queue
 
 **When**: You need first-in, first-out (FIFO) ordering — task scheduling, BFS, producer-consumer.
-**Why**: Ring-buffer internals give O(1) enqueue and dequeue without shifting elements.
+**Why**: `Vec[int]` with a head index: amortised O(1) enqueue and O(1) dequeue without shifting elements. The queue grows as needed; slots of dequeued values are not reused.
 
 ### Methods
 
 | Method | Signature | Returns | Description |
 |---|---|---|---|
-| `init` | `(cap: int) -> Queue` | `Queue` | Create a queue with given ring-buffer capacity. |
+| `init` | `(cap: int) -> Queue` | `Queue` | Create a queue with the given initial capacity (minimum 8). |
 | `enqueue` | `(v: int)` | `void` | Add a value at the back. |
 | `dequeue` | `() -> int` | `int` | Remove and return the front value. Returns `0` if empty. |
 | `peek` | `() -> int` | `int` | Return the front value without removing. |
 | `is_empty` | `() -> bool` | `bool` | |
-| `is_full` | `() -> bool` | `bool` | `true` when the ring buffer is at capacity. |
 | `len` | `() -> int` | `int` | |
-| `drain` | `()` | `void` | Remove all items. |
 
 ### Example
 
@@ -154,9 +151,9 @@ print(str(q.len()))      # 2
 
 | Method | Signature | Returns | Description |
 |---|---|---|---|
-| `init` | `(cap: int) -> Deque` | `Deque` | Create a deque with given capacity. |
-| `push_back` | `(v: int)` | `void` | Add to the back. |
-| `push_front` | `(v: int)` | `void` | Add to the front. |
+| `init` | `(cap: int) -> Deque` | `Deque` | Create a fixed-capacity deque (minimum 8). |
+| `push_back` | `(v: int)` | `void` | Add to the back. Silently ignored if the deque is full. |
+| `push_front` | `(v: int)` | `void` | Add to the front. Silently ignored if the deque is full. |
 | `pop_back` | `() -> int` | `int` | Remove and return the back element. Returns `0` if empty. |
 | `pop_front` | `() -> int` | `int` | Remove and return the front element. Returns `0` if empty. |
 | `get` | `(i: int) -> int` | `int` | Element at index `i` (0 = front). |
@@ -300,59 +297,6 @@ print(str(cnt.total()))         # 3
 
 ---
 
-## Pair / StrPair / Triple
-
-**When**: You need a lightweight, fixed-size group of two or three values — coordinate points, key-value pairs, RGB triples.
-**Why**: No heap overhead for a `Vec`; expressive field names (`first`, `second`, `third`).
-
-### Pair — two integers
-
-| Method / Field | Signature | Returns | Description |
-|---|---|---|---|
-| `first` | `int` field | `int` | First element. |
-| `second` | `int` field | `int` | Second element. |
-| `init` | `(a: int, b: int) -> Pair` | `Pair` | |
-| `swap` | `() -> Pair` | `Pair` | New `Pair` with elements swapped. |
-| `eq` | `(other: Pair) -> bool` | `bool` | `true` if both elements are equal. |
-| `free` | `(self)` | `void` | Free the heap allocation backing this `Pair`. |
-
-### StrPair — two strings
-
-| Method / Field | Signature | Returns | Description |
-|---|---|---|---|
-| `first` | `str` field | `str` | |
-| `second` | `str` field | `str` | |
-| `init` | `(a: str, b: str) -> StrPair` | `StrPair` | |
-| `eq` | `(other: StrPair) -> bool` | `bool` | `true` if both elements are equal. |
-| `free` | `(self)` | `void` | Free the heap allocation backing this `StrPair`. |
-
-### Triple — three integers
-
-| Method / Field | Signature | Returns | Description |
-|---|---|---|---|
-| `first`, `second`, `third` | `int` fields | `int` | Elements. |
-| `init` | `(a: int, b: int, c: int) -> Triple` | `Triple` | |
-| `free` | `(self)` | `void` | Free the heap allocation backing this `Triple`. |
-
-### Example
-
-```tauraro
-from std.collections.tuple import Pair, StrPair, Triple
-
-mut p = Pair.init(3, 7)
-mut sw = p.swap()
-print(str(sw.first))     # 7
-print(str(p.eq(sw)))     # false
-
-mut kv = StrPair.init("name", "Alice")
-print(kv.first + kv.second)  # "nameAlice"
-
-mut t = Triple.init(1, 5, 3)
-print(str(t.first + t.second + t.third))  # 9
-```
-
----
-
 ## MinHeap
 
 **When**: You need to efficiently get the **smallest** element repeatedly — Dijkstra's algorithm, merge K sorted lists, job scheduling by priority.
@@ -368,7 +312,7 @@ print(str(t.first + t.second + t.third))  # 9
 | `peek` | `() -> int` | `int` | Return the minimum without removing. Returns `0` if empty. |
 | `is_empty` | `() -> bool` | `bool` | |
 | `len` | `() -> int` | `int` | Number of elements currently in the heap. |
-| `to_sorted` | `() -> Vec[int]` | `Vec[int]` | Drain into a new sorted ascending `Vec[int]` (non-destructive copy). |
+| `to_sorted` | `() -> Vec[int]` | `Vec[int]` | New ascending `Vec[int]` of the elements; the heap is unchanged. |
 
 ### Example
 
@@ -407,7 +351,7 @@ print(str(sorted.get(0)))     # 2
 | `peek` | `() -> int` | `int` | Return the maximum without removing. Returns `0` if empty. |
 | `is_empty` | `() -> bool` | `bool` | |
 | `len` | `() -> int` | `int` | Number of elements. |
-| `to_sorted_desc` | `() -> Vec[int]` | `Vec[int]` | Drain into a new descending `Vec[int]` (non-destructive copy). |
+| `to_sorted_desc` | `() -> Vec[int]` | `Vec[int]` | New descending `Vec[int]` of the elements; the heap is unchanged. |
 
 ### Example
 
@@ -431,7 +375,7 @@ print(str(sorted_desc.get(0)))         # 1
 ## Graph / GraphEdge
 
 **When**: You need to model relationships between nodes — routing, dependency resolution, network topology, social graphs.
-**Why**: Adjacency-list storage scales well to sparse graphs; includes BFS, DFS, path detection, and degree queries out of the box.
+**Why**: Includes BFS, DFS, path detection, and degree queries. Edges are stored as a flat edge list: neighbor and degree lookups scan all E edges, and BFS/DFS cost O(V*E), so it suits small graphs.
 
 ### GraphEdge
 
@@ -450,7 +394,7 @@ Represents a directed weighted edge.
 
 | Method | Signature | Returns | Description |
 |---|---|---|---|
-| `init` | `(max_nodes: int, directed: bool) -> Graph` | `Graph` | Create a graph for up to `max_nodes` nodes. Pass `directed=false` for undirected (edges added both ways). |
+| `init` | `(max_nodes: int, directed: bool) -> Graph` | `Graph` | Create a graph; `max_nodes` sizes the initial storage. Pass `directed=false` for undirected (edges added both ways). |
 | `add_edge` | `(src: int, to: int, weight: int)` | `void` | Add a weighted edge `src → to`. Undirected graphs also add `to → src`. |
 | `bfs` | `(start: int) -> Vec[int]` | `Vec[int]` | Node IDs reachable from `start` in level order. |
 | `dfs` | `(start: int) -> Vec[int]` | `Vec[int]` | Node IDs reachable from `start` in DFS pre-order. |
@@ -563,7 +507,7 @@ print(str(ll.is_empty()))   # true
 **Why**: O(1) average `put`/`fetch`/`remove` — a hash table for key→slot lookup plus an intrusive doubly-linked list for O(1) recency tracking and eviction. Not a `List`-backed linear scan.
 **Backed by**: a builtin `List[LruNode[K, V]]` slab (recycled via a free-list) and a builtin `List[LruIndexEntry[K]]` open-addressing hash index.
 
-> **Naming note**: lookups are `fetch`/`fetch_or`, not `get`/`get_or`. A compiler bug mis-infers the return type of a method literally named `get`/`get_or`/`pop` on a generic class with 2+ type parameters (it returns the class's *first* type argument — here `K`, the key type — instead of the method's actual declared return type). Renaming the accessors sidesteps it; see the implementation comments in `std/collections/lru.tr` for the full analysis.
+> **Naming note**: lookups are `fetch`/`fetch_or`, not `get`/`get_or`.
 
 ### Methods
 
@@ -641,7 +585,7 @@ m.insert(1, "one")
 m.insert(8, "eight")
 m.insert(3, "three")
 
-mut v: str = m.get(5)        # explicit type annotation -- see note below
+mut v: str = m.get(5)
 print(v)                     # "five"
 print(str(m.has(99)))        # false
 
@@ -669,15 +613,6 @@ sm.insert("cherry", 3)
 mut sk = sm.keys()
 print(sk.get(0))              # "apple"  -- lexicographic order
 ```
-
-> **Known compiler gotcha with `get()`.** Calling `.get()` on a `BTreeMap[K, V]`
-> where the call's result type is inferred (no explicit type annotation on the
-> receiving `mut` binding, or passed directly as a call argument) can resolve
-> to the wrong monomorphized type when `K` and `V` differ (a pre-existing
-> compiler inference gap around generic classes with two type parameters,
-> not specific to this module — see `bug2.txt`). Always give the `mut`
-> binding an explicit type, as in `mut v: str = m.get(5)` above, when working
-> with a `BTreeMap[K, V]` whose `K` and `V` are different types.
 
 ---
 
@@ -754,7 +689,7 @@ Internally it uses double hashing (Kirsch-Mitzenmacher): two independent base ha
 | `add` | `(item: str)` | `void` | Add an item. |
 | `might_contain` | `(item: str) -> bool` | `bool` | `true` = "possibly present" (may be a false positive). `false` = "definitely absent" — **never** a false negative for anything actually `add`ed. |
 | `len` | `() -> int` | `int` | Number of `add()` calls made so far (not distinct items — a Bloom filter can't tell a repeat add from a new one). |
-| `bit_size` | `() -> int` | `int` | The computed bit-array size `m`. |
+| `bit_size` | `() -> int` | `int` | The computed bit-array size `m` (stored as one byte per bit). |
 | `hash_count` | `() -> int` | `int` | The computed number of hash probes `k` performed per `add`/`might_contain`. |
 
 ### Example
@@ -815,6 +750,11 @@ print(str(uf.component_count()))   # 6
 ```
 
 ---
+
+## Cache / StaleCache
+
+`std.collections.cache`: `Cache[K, V]`, an LRU cache with per-entry TTL (`put(k, v, ttl_ms)`, `get(k) -> Option[V]`,
+`get_or_compute`), and `StaleCache[K, V]` (`get_or_compute_swr`, stale-while-revalidate).
 
 ## BitSet
 

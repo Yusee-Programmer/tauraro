@@ -239,9 +239,9 @@ def increment(m: Mutex[int]) -> void:
     mut v = m.get()
     m.set(v + 1)    # releases lock
 
-def main():
+async def main():
     mut counter: Mutex[int] = Mutex.init(0)
-    task_group:
+    taskgroup:
         spawn increment(counter)
         spawn increment(counter)
         spawn increment(counter)
@@ -283,9 +283,9 @@ def reader(rw: RwLock[int]) -> void:
     rw.read_unlock()
     print(f"  read: {v}")
 
-def main():
+async def main():
     mut rw: RwLock[int] = RwLock.init(100)
-    task_group:
+    taskgroup:
         spawn reader(rw)
         spawn reader(rw)    # concurrent reads OK
     mut old = rw.write()
