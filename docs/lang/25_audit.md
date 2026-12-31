@@ -93,8 +93,8 @@ to look during review, not a measure of risk.
 ## The standard library
 
 `scripts/audit_check.sh` prints the standard library's totals in CI. At the time
-this page was written (`tauraroc audit std/`): 296 modules, 91,033 lines —
-1,398 `unsafe:` blocks, 31 `unsafe def`, 26 `UnsafeSendable` mentions,
-1,176 extern functions in 143 `extern "C":` blocks, 2,302 pointer sites, 0 `asm`,
+this page was last updated (`tauraroc audit std/`): 296 modules, 91,275 lines —
+1,307 `unsafe:` blocks, 48 `unsafe def`, 26 `UnsafeSendable` mentions,
+1,178 extern functions in 143 `extern "C":` blocks, 2,199 pointer sites, 0 `asm`,
 35 C shims. See also the std strict-clean metric (`scripts/std_strict_metric.sh`),
 which checks std modules as user code under `--strict`.
