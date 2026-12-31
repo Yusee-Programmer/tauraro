@@ -51,6 +51,8 @@ pub enum LogLevel:
 | `.set_stdout` | `(self, on: bool)` | Enable/disable the stdout sink (on by default). |
 | `.add_file_sink` | `(self, path: str) -> bool` | Also append every log line to a file; returns `false` if the file couldn't be opened. |
 | `.remove_file_sink` | `(self)` | Stop writing to the file sink. |
+| `.set_hook` | `(self, hook: def(LogLevel, str, str, Fields))` | Call `hook(level, target, msg, fields)` for each record that passes the level filter, before the sinks run. One hook per logger. |
+| `.clear_hook` / `.has_hook` | `(self)` / `(self) -> bool` | Remove the hook / whether one is set. |
 | `.enabled` | `(self, level: LogLevel) -> bool` | Whether a call at `level` would actually be emitted. |
 | `.close` | `(self)` | Flush and close all sinks. |
 

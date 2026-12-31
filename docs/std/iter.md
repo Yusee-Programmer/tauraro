@@ -107,8 +107,8 @@ Produce new vectors from multiple inputs.
 | Method | Signature | Returns | Description |
 |---|---|---|---|
 | `Transform.zip_sum` | `(a: Vec[int], b: Vec[int]) -> Vec[int]` | `Vec[int]` | Element-wise sum of two equal-length vectors. |
-| `Transform.zip` | `(a: Vec[int], b: Vec[int]) -> Vec[Pair]` | `Vec[Pair]` | Pair up elements: `[(a[0],b[0]), …]`. Uses shortest length. |
-| `Transform.enumerate` | `(v: Vec[int]) -> Vec[Pair]` | `Vec[Pair]` | Pair each element with its index: `[(0,v[0]), (1,v[1]), …]`. |
+| `Transform.zip` | `(a: Vec[int], b: Vec[int]) -> Vec[Tuple]` | `Vec[Tuple]` | Pair up elements: `[(a[0],b[0]), …]`. Uses shortest length. |
+| `Transform.enumerate` | `(v: Vec[int]) -> Vec[Tuple]` | `Vec[Tuple]` | Pair each element with its index: `[(0,v[0]), (1,v[1]), …]`. |
 | `Transform.chain` | `(a: Vec[int], b: Vec[int]) -> Vec[int]` | `Vec[int]` | Concatenate two vectors. |
 
 ### Ordering
@@ -181,7 +181,7 @@ mut scaled = Transform.map_mul(big, 2)   # [12,14,16,18]
 mut total  = Transform.sum(scaled)       # 60
 mut sorted = Transform.sort_desc(v)      # [9,8,7,6,5,4,3,2,1,0]
 mut pairs  = Transform.enumerate(Transform.take(v, 3))
-# pairs[0] = Pair(0, 0), pairs[1] = Pair(1, 1), pairs[2] = Pair(2, 2)
+# pairs[0] = (0, 0), pairs[1] = (1, 1), pairs[2] = (2, 2)
 
 print(str(total))                        # 60
 print(str(Transform.mean(v)))            # 4  (truncated)

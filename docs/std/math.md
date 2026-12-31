@@ -346,8 +346,8 @@ print(str(Stats.percentile(data, 75)))  # 7.0 (nearest-rank)
 | Method | Signature | Returns | Description |
 |---|---|---|---|
 | `.to_str` | `(self) -> str` | `str` | Decimal string, correct sign, no leading zeros (`0` itself is `"0"`). |
-| `.to_int` | `(self) -> int` | `int` | Convert back to a native `int`. When the value doesn't fit in 64 bits this is a **documented lossy truncation** (only the low-order limbs are combined, then re-signed) — not a saturating clamp. Use `.to_str()`, or check the magnitude yourself, whenever you must detect overflow. **Known issue:** a pre-existing compiler bug (see `bug2.txt` at the repo root) intercepts any call site literally named `.to_int()` before user-class dispatch, for every class, not just `BigInt`. Until that's fixed, call `.to_int_checked()` — identical behavior, unaffected call-site name. |
-| `.to_int_checked` | `(self) -> int` | `int` | Same conversion as `.to_int`, exposed under a name the compiler bug above doesn't intercept. Prefer this today; switch back to `.to_int` once the compiler fix lands. |
+| `.to_int` | `(self) -> int` | `int` | Convert back to a native `int`. When the value doesn't fit in 64 bits this is a **documented lossy truncation** (only the low-order limbs are combined, then re-signed) — not a saturating clamp. Use `.to_str()`, or check the magnitude yourself, whenever you must detect overflow. |
+| `.to_int_checked` | `(self) -> int` | `int` | Same conversion as `.to_int` (which calls it). |
 
 ### Arithmetic
 
