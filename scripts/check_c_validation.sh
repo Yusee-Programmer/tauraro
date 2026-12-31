@@ -152,6 +152,6 @@ mutate 06_calls_modes "extra retain (a retained, never released)" V3 \
 mutate 02_field_store_load "retain done by a raw count increment (bypasses the traced primitives)" V1 \
   't = s.replace("Item* _cltmp_t1 = _tr_obj_retain(x);", "Item* _cltmp_t1 = ({ (*(size_t*)x)++; x; });", 1)'
 mutate 12_try_except_finally "missing release on the early-return path only (flag == 0)" V3 \
-  't = s.replace("            _tr_obj_release(h, _trdrop_Handle);\n            return 1LL;", "            return 1LL;", 1)'
+  'import re; t = re.sub(r"\n[ ]*_tr_obj_release\(h, _trdrop_Handle\);(\n[ ]*return _trret[0-9]+;)", r"\1", s, count=1)'
 
 echo "==> C-step trace validation gate PASSED: $pos_ok/${#POSITIVE[@]} positive programs accepted, $neg_ok/$NEG_TOTAL corrupted-C runs rejected, $xf_ok/${#XFAIL[@]} known divergence(s) still rejected"

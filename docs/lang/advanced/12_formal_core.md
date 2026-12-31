@@ -280,7 +280,7 @@ retain THM-1..THM-4). `UnsafeSendable` likewise discharges `[T-*]` by assertion.
   0), V2 nothing live at exit, V3 no object allocated inside an activation of a
   function the OC-MIR gives no escape route survives that activation, V4 only
   exported+validated functions run; plus equal stdout with the default build.
-  12/12 accepted programs, 7/7 corrupted-C variants rejected (missing,
+  13/13 accepted programs, 7/7 corrupted-C variants rejected (missing,
   duplicated and one-path-only releases, missing and extra retains, a raw count
   change bypassing the primitives). It found one real divergence, since fixed:
   `tests/proof_validate/13_with_defer.tr` leaked the `with` resource in C although
