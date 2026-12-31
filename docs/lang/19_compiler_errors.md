@@ -1166,7 +1166,7 @@ expression is not known for certain, so it never rejects a valid program.
 
 **Cause:** A method name that the receiver's type does not provide. `[E-6]` covers
 `List`, `Dict`, `int`, `bool` and tuple receivers. A missing method on `str`, a
-user class or a `Chan` / `Mutex` / `RwLock` / `ThreadLocal` value is reported as
+user class or a `Chan` / `Mutex` / `RwLock` / `Atomic` / `ThreadLocal` value is reported as
 `[E-1] No method 'x' found on type 'T'.` An `Atomic[Pointer[T]]` has no
 `add` / `sub` / `increment` / `decrement` (`[E-6]`): pointer arithmetic is not atomic.
 
