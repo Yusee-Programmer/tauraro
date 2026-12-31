@@ -3,6 +3,8 @@
 #   tests/debug/cycle_report.tr       exit report lists the objects kept alive only by cycles
 #   tests/debug/resurrect_runtime.tr  a resurrection hidden behind a call aborts with [D-2]
 #   tests/debug/del_raise_runtime.tr  an exception escaping __del__ through a call is fatal
+#   tests/debug/hoist_index_*_runtime.tr  hoisted List accesses keep their bounds-check panic
+#   tests/debug/branchless_if_overflow_runtime.tr  a branchless if/else keeps the overflow panic
 # Usage: [TAURAROC=./tauraroc] bash scripts/debug_runtime_check.sh
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
@@ -43,6 +45,22 @@ if build tests/debug/del_raise_runtime.tr dr; then
     [ "$rc" != 0 ] || { echo "FAIL dr: expected an abort"; fail=1; }
     want dr "fatal: exception escaped __del__ of class Conn: flush failed"
     dont dr "caught"
+fi
+for t in hoist_index_step hoist_index_backedge; do
+    if build tests/debug/${t}_runtime.tr $t; then
+        rc=$(run $t)
+        [ "$rc" != 0 ] || { echo "FAIL $t: expected an abort"; fail=1; }
+        want $t "out of bounds"
+        dont $t "AddressSanitizer"
+        dont $t "unreachable"
+    fi
+done
+if build tests/debug/branchless_if_overflow_runtime.tr bov; then
+    rc=$(run bov)
+    [ "$rc" != 0 ] || { echo "FAIL bov: expected an abort"; fail=1; }
+    want bov "-20"
+    want bov "integer overflow"
+    dont bov "unreachable"
 fi
 [ "$fail" = 0 ] && echo "debug runtime checks: OK"
 exit $fail

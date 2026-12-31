@@ -1,0 +1,24 @@
+# Zero-copy split(): the returned tokens point into the source string, so every use must be
+# length-aware and must not outlive the source. Forms the escape scan did not walk (a `defer`,
+# a dict literal storing a token) were treated as harmless: the deferred print read past the
+# token's end, and the dict kept a dangling view after the source string was released.
+def deferred(n: int) -> int:
+    mut csv = "alpha,beta,gamma" + str(n)
+    mut parts = csv.split(",")
+    defer print(parts[0])
+    return len(parts)
+
+def stored(n: int) -> Dict[str, str]:
+    mut csv = "alpha,beta,gamma" + str(n)
+    mut parts = csv.split(",")
+    mut d = {"a": parts[0], "b": parts[1]}
+    return d
+
+def main():
+    assert deferred(7) == 3
+    mut d = stored(7)
+    mut junk = "QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ" + str(3)
+    assert d.get("a") == "alpha"
+    assert d.get("b") == "beta"
+    assert len(junk) == 42
+    print("split_view_unwalked_forms: ok")

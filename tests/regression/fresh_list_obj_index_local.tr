@@ -1,0 +1,37 @@
+# `mut a = make_list()[i]` on a List of refcounted class instances: the fresh list is released right
+# after the statement, but a local the borrow checker proved to be a mere alias kept pointing at the
+# element without its own reference (use-after-free once the list's drop freed the element).
+pub class Item:
+    pub v: int
+    pub name: str
+
+def mk(v: int) -> Item:
+    mut it = Item()
+    it.v = v
+    it.name = "item" + str(v)
+    return it
+
+def items() -> List[Item]:
+    mut xs: List[Item] = []
+    xs.append(mk(1))
+    xs.append(mk(2))
+    return xs
+
+def read_local() -> int:
+    mut a = items()[1]
+    mut junk = mk(50)
+    return a.v + junk.v * 0
+
+def print_local():
+    mut a = items()[0]
+    print(a.name)
+
+def ret_local() -> Item:
+    mut a = items()[1]
+    return a
+
+def main():
+    assert read_local() == 2
+    print_local()
+    assert ret_local().name == "item2"
+    print("fresh_list_obj_index_local: ok")

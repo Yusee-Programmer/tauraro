@@ -1,0 +1,32 @@
+# Loop-invariant List data-pointer hoisting kept using the pointer captured before the loop even when
+# the list variable was rebound inside the loop (`a = b`, `a = make()`): reads went to the old buffer,
+# which the rebind had already freed (use-after-free).
+def mkl(v: float) -> List[float]:
+    mut r: List[float] = [v, v, v, v, v, v, v, v]
+    return r
+
+def rebind_fresh(n: int) -> float:
+    mut a: List[float] = mkl(1.0)
+    mut s = 0.0
+    mut i = 0
+    while i < n:
+        s = s + a[i]
+        a = mkl(2.0)
+        i = i + 1
+    return s
+
+def rebind_alias(n: int) -> float:
+    mut a: List[float] = mkl(1.0)
+    mut b: List[float] = mkl(5.0)
+    mut s = 0.0
+    mut i = 0
+    while i < n:
+        s = s + a[i]
+        a = b
+        i = i + 1
+    return s
+
+def main():
+    assert rebind_fresh(4) == 7.0
+    assert rebind_alias(4) == 16.0
+    print("hoist_list_rebind_in_loop: ok")

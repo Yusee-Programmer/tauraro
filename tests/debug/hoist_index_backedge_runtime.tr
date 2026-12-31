@@ -1,0 +1,21 @@
+# Loop-invariant List hoisting: an inner loop's index declared in an OUTER block was trusted as
+# non-negative, but an assignment after the inner loop (`j = j - 40`) flows back into it through the
+# middle loop's back edge, so the unchecked hoisted access wrote at a negative index.
+# The correct behaviour is the bounds-check panic. Checked by scripts/debug_runtime_check.sh.
+def neg_back_edge(a: List[float], n: int, m: int, q: int):
+    mut k = 0
+    while k < m:
+        mut j = 0
+        mut p = 0
+        while p < q:
+            while j < n:
+                a[j] = 7.0
+                j = j + 1
+            j = j - 40
+            p = p + 1
+        k = k + 1
+
+def main():
+    mut a: List[float] = [1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0]
+    neg_back_edge(a, 16, 1, 2)
+    print("unreachable")

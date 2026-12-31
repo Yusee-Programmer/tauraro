@@ -1,0 +1,14 @@
+# Loop-invariant List data-pointer hoisting drops per-access bounds checks when the index is proven
+# below the loop bound. It also accepted an index advanced BEFORE the access (`j = j + 1; a[j]`),
+# which indexed one past the end with no check (heap-buffer-overflow write).
+# The correct behaviour is the bounds-check panic. Checked by scripts/debug_runtime_check.sh.
+def step_first(a: List[float], n: int):
+    mut j = 0
+    while j < n:
+        j = j + 1
+        a[j] = 7.0
+
+def main():
+    mut a: List[float] = [1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0, 1.0, 2.0, 3.0, 4.0]
+    step_first(a, len(a))
+    print("unreachable")

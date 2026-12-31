@@ -1232,7 +1232,19 @@ pub class CGenerator:
                 while ci < caps.len:
                     bad.insert(self._sv_key(env, caps.get(ci).name), true)
                     ci = ci + 1
-            case _: return
+            case HirExpr.ELitInt(_, _): return
+            case HirExpr.ELitFloat(_, _): return
+            case HirExpr.ELitStr(_, _, _): return
+            case HirExpr.ELitBytes(_, _, _): return
+            case HirExpr.ERawStr(_, _, _): return
+            case HirExpr.ELitChar(_, _): return
+            case HirExpr.ELitBool(_, _): return
+            case HirExpr.ELitNone(_): return
+            case _:
+                # Any other expression form (dict/set literals, slices, comprehensions, match/try
+                # expressions, ...) is not walked: it could store a borrowed view somewhere that
+                # outlives the source string, so disable zero-copy split for the whole function.
+                bad.insert("@sv_all", true)
 
 
     pub def _hl_is_prim_scalar_ty(self, ty: AstType) -> bool:
@@ -1340,6 +1352,69 @@ pub class CGenerator:
                     if (not _is_invalid_ptr(ie as usize)) and self._hl_var_assigned_in_block(ie, nm): return true
                 case _: pass
             i = i + 1
+        return false
+
+    pub def _hl_stmt_assigns(self, sp: Pointer[HirStmt], nm: str) -> bool:
+        if _is_invalid_ptr(sp as usize): return false
+        match sp.read():
+            case HirStmt.SLet(ln, _, _, _, _, _, _):
+                return ln == nm
+            case HirStmt.SAssign(tgt, _):
+                match tgt.read():
+                    case HirExpr.EIdent(tn, _, _):
+                        return tn == nm
+                    case _: return false
+            case HirStmt.SWhile(_, wb):
+                return self._hl_var_assigned_in_block(wb, nm)
+            case HirStmt.SIf(_, it, ie):
+                if self._hl_var_assigned_in_block(it, nm): return true
+                return (not _is_invalid_ptr(ie as usize)) and self._hl_var_assigned_in_block(ie, nm)
+            case _: return false
+        return false
+
+    # The index variable `nm` of a hoisted loop must advance only as the LAST statement of the loop
+    # body (and nowhere else in it, nested loops/ifs included): every list access in the body then
+    # sees `nm < ub` from the loop header, so dropping its bounds check is sound.
+    pub def _hl_step_last_only(self, b: HirBlock, nm: str) -> bool:
+        if _is_invalid_ptr(b.stmts as usize): return false
+        mut li = b.stmts.len - 1
+        while li >= 0:
+            mut skip = false
+            match b.stmts.get(li).read():
+                case HirStmt.SLineMarker(_): skip = true
+                case HirStmt.SAutoDrop(_, _): skip = true
+                case HirStmt.SPass: skip = true
+                case _: pass
+            if not skip: break
+            li = li - 1
+        if li < 0: return false
+        mut last_ok = false
+        match b.stmts.get(li).read():
+            case HirStmt.SAssign(tgt, _):
+                match tgt.read():
+                    case HirExpr.EIdent(tn, _, _): last_ok = (tn == nm)
+                    case _: pass
+            case _: pass
+        if not last_ok: return false
+        mut k = 0
+        while k < li:
+            if self._hl_stmt_assigns(b.stmts.get(k), nm): return false
+            k = k + 1
+        return true
+
+    # An inner loop's index variable must be declared earlier in the SAME block, with no assignment
+    # in between: the declaration (with its non-negative initializer) then re-runs before every
+    # entry to the loop, so no assignment elsewhere can flow back into the loop via an outer back edge.
+    pub def _hl_fresh_before(self, b: HirBlock, at: int, nm: str) -> bool:
+        if _is_invalid_ptr(b.stmts as usize): return false
+        mut k = at - 1
+        while k >= 0:
+            match b.stmts.get(k).read():
+                case HirStmt.SLet(ln, _, _, _, _, _, _):
+                    if ln == nm: return true
+                case _:
+                    if self._hl_stmt_assigns(b.stmts.get(k), nm): return false
+            k = k - 1
         return false
 
     pub def _hl_record_ub(self, ln: str, cty: str, ub_tok: str, list_cty: Map[str, str], list_ubs: Map[str, str]):
@@ -1538,7 +1613,7 @@ pub class CGenerator:
                                         if nonneg.contains(ln) and nonneg.get(ln):
                                             match wr.read():
                                                 case HirExpr.EIdent(rn, rty, _):
-                                                    if self._hl_is_prim_scalar_ty(rty):
+                                                    if self._hl_is_prim_scalar_ty(rty) and self._hl_fresh_before(b, i, ln) and self._hl_step_last_only(wb, ln):
                                                         matched_hdr = true
                                                         wvar = ln
                                                         if op == "<=":
@@ -1563,7 +1638,7 @@ pub class CGenerator:
                                             if mla != "" and mla == mra and nonneg.contains(mla) and nonneg.get(mla):
                                                 match wr.read():
                                                     case HirExpr.EIdent(rn, rty, _):
-                                                        if self._hl_is_prim_scalar_ty(rty):
+                                                        if self._hl_is_prim_scalar_ty(rty) and self._hl_fresh_before(b, i, mla) and self._hl_step_last_only(wb, mla):
                                                             matched_hdr = true
                                                             wvar = mla
                                                             wub = "le:" + rn
@@ -1658,6 +1733,16 @@ pub class CGenerator:
                                         case _: pass
                         case _: pass
             case _: pass
+        if outer_matched:
+            mut ov = ""
+            mut oks = idx_ub.keys()
+            if oks.len() > 0: ov = oks[0]
+            if ov == "" or not self._hl_step_last_only(b, ov):
+                # index advanced mid-body (or not at all): do not drop bounds checks on it
+                idx_ub = Map[str, str].init(8)
+                sq_vars = Map[str, str].init(4)
+                outer_guard = ""
+                outer_matched = false
         if not outer_matched:
             self._hl_scan_expr(c, ok, idx_ub, mutated, list_cty, list_ubs, bad)
         self._hl_scan_block(b, ok, nonneg, idx_ub, sq_vars, step_of, init_sq, mutated, list_cty, list_ubs, bad)
@@ -1669,7 +1754,9 @@ pub class CGenerator:
         mut ki = 0
         while ki < ks.len():
             mut ln = ks[ki]
-            if not bad.contains(ln):
+            # a list variable rebound inside the loop (`a = b`) would leave the hoisted data pointer
+            # aimed at the old (possibly freed) buffer
+            if not bad.contains(ln) and not mutated.contains(ln):
                 mut ub_s = list_ubs.get(ln).trim()
                 mut parts = ub_s.split(" ")
                 mut valid = parts.len() > 0
@@ -2279,6 +2366,10 @@ pub class CGenerator:
 
     pub def _try_emit_branchless_int_if(self, c: Pointer[HirExpr], t: HirBlock, e: HirBlock, pad: str) -> bool:
         if self.closure_env_var != "" or self.in_gpu_block > 0: return false
+        # Both arms are evaluated with raw C operators: under --debug/--strict (overflow_trap) that
+        # would drop the taken arm's overflow panic (and could spuriously compute the untaken arm),
+        # so keep the checked branchy form there.
+        if self.overflow_trap: return false
         if _is_invalid_ptr(t.stmts as usize) or _is_invalid_ptr(e as usize) or _is_invalid_ptr(e.stmts as usize): return false
         mut t_idx = -1
         mut ti = 0
@@ -3034,8 +3125,15 @@ pub class CGenerator:
                     while si < cases.len:
                         self._sv_collect_block(cases.get(si).read().body, cur_env, next_id, key_name, cand, elem_of, bad, mutated)
                         si = si + 1
+                case HirStmt.SBreak(bv):
+                    self._sv_mark_bad(bv, cur_env, bad, elem_of, false)
+                case HirStmt.SContinue: pass
+                case HirStmt.SPass: pass
+                case HirStmt.SLineMarker(_): pass
+                case HirStmt.SAutoDrop(_, _): pass
                 case _:
-                    mut _sv_nop = 0
+                    # Unwalked statement (defer, asm, gpu block, ...): be conservative.
+                    bad.insert("@sv_all", true)
             i = i + 1
 
     pub def _compute_split_views(self, body: HirBlock) -> Map[str, bool]:
@@ -3049,6 +3147,7 @@ pub class CGenerator:
         mut mutated: Map[str, bool] = Map[str, bool].init(0)
         self._sv_collect_block(body, env, next_id, key_name, cand, elem_of, bad, mutated)
         mut out: Map[str, bool] = Map[str, bool].init(0)
+        if bad.contains("@sv_all"): return out
         mut raw_bad: Map[str, bool] = Map[str, bool].init(0)
         mut ckeys = cand.keys()
         mut changed = true
@@ -5963,6 +6062,8 @@ pub class CGenerator:
         mut c = self.classes.get(cn)
         if c.generics.len > 0 or c.base_classes.len > 0: return false
         if self.has_method(cn, "__del__") or self.has_method(cn, "free"): return false
+        # an initializer could hand `self` to longer-lived storage; the escape scan never sees its body
+        if self.has_method(cn, "__init__"): return false
         mut i = 0
         while i < c.fields.len:
             mut tn = self.resolve_generic_prim(c.fields.get(i).ty.name)
@@ -6291,6 +6392,22 @@ pub class CGenerator:
         if self._sa_block_escape(self.sa_cur_body, n): self.sa_why = "escape"
         if self._sa_block_escape(self.sa_cur_body, n): return ""
         return callee
+
+    # `make_list()[i]` / `make_dict()[k]` over refcounted class elements: gen_index releases the fresh
+    # collection right after the statement (fresh_list_obj_index), so the element is not borrowable.
+    pub def _is_fresh_obj_coll_index(self, v: Pointer[HirExpr]) -> bool:
+        if _is_invalid_ptr(v as usize): return false
+        match v.read():
+            case HirExpr.ECast(x, _): return self._is_fresh_obj_coll_index(x)
+            case HirExpr.EIndex(o, _, _):
+                mut o_ty0 = hir_expr_type(o)
+                mut ty_n = o_ty0.name
+                if (ty_n == "List" or ty_n == "Vec" or ty_n == "Dict" or ty_n == "Map") and o_ty0.args.len > 0 and self._coll_expr_fresh(o) and self.coll_desc(o_ty0) != "":
+                    mut _ie_cls = self.resolve_generic_tyname(o_ty0.args.get(o_ty0.args.len - 1).read().name)
+                    return self.is_heap_class_tn(_ie_cls) and not self.has_method(_ie_cls, "free") and not self.interfaces.contains(_ie_cls)
+                return false
+            case _: return false
+        return false
 
     pub def gen_func_sig(self, f: HirFunction, class_name: str) -> str:
         mut old_f = self.cur_func
@@ -18738,11 +18855,18 @@ pub class CGenerator:
                             # init_s is already the fat-pointer cast `Dog_as_Animal(dog)`, so an
                             # `_tr_obj_retain(<struct>)` around it is a C type error. The interface
                             # local borrows the underlying object (never drop-tracked), so no retain.
-                            if self.cur_proven_borrows.contains(n):
+                            # An element read out of a FRESH collection temporary (`mut a = make()[i]`) is
+                            # never a borrow: the temporary is released right after this statement, so the
+                            # local must take (and own) its own reference.
+                            mut _fidx = self._is_fresh_obj_coll_index(v)
+                            if self.cur_proven_borrows.contains(n) and not _fidx:
                                 _ubo_k = "o"
                             else:
                                 init_s = self.obj_retain_wrap(v, init_s, false)
                                 mut _owns = self._obj_expr_owns_ref(v)
+                                if _fidx:
+                                    if not init_s.starts_with("_tr_obj_retain("): init_s = "_tr_obj_retain(" + init_s + ")"
+                                    _owns = true
                                 if self._expr_is_borrow_call(v):
                                     init_s = "_tr_obj_retain(" + init_s + ")"
                                     _owns = true
@@ -20382,6 +20506,8 @@ pub class CGenerator:
                         if not d_int_key:
                             mut d_s = self.gen_expr(d_obj)
                             mut bw = self.next_temp()
+                            mut _dk_hdr_len = self.buf.buf.len
+                            mut _dk_fallback = false
                             self.w(pad + "{ TrMap* " + bw + "d = " + d_s + ";\n")
                             self.w(pad + "  if (" + bw + "d) for (size_t " + bw + "b = 0; " + bw + "b < " + bw + "d->cap; " + bw + "b++)\n")
                             self.w(pad + "  for (_DictNode* " + bw + "n = " + bw + "d->buckets[" + bw + "b]; " + bw + "n; " + bw + "n = " + bw + "n->next) {\n")
@@ -20415,9 +20541,17 @@ pub class CGenerator:
                                 self.gen_block(body, indent + 2)
                                 _dk_body = self.buf.to_string().as_str()
                                 self.buf = _dk_saved
+                            # The walk holds raw bucket/node pointers: a body that inserts into (rehash frees
+                            # the bucket array), removes from (frees the current node) or clears/rebinds the
+                            # dict would read freed memory. Use the generic path (materialised keys) instead.
+                            if _tr_str_contains(_dk_body, "_dict_set") or _tr_str_contains(_dk_body, "_dict_remove") or _tr_str_contains(_dk_body, "_dict_clear") or _tr_str_contains(_dk_body, "_dict_pop") or _tr_str_contains(_dk_body, "_dict_del") or _tr_str_contains(_dk_body, "_dict_update") or _tr_str_contains(_dk_body, "Dict_remove") or _tr_str_contains(_dk_body, " " + d_s + " =") or _tr_str_contains(_dk_body, d_s + "_free") or _tr_str_contains(_dk_body, "_free(" + d_s + ")"):
+                                self.buf.buf.len = _dk_hdr_len
+                                _dk_fallback = true
                             mut _dk_uses_k = _tr_str_contains(_dk_body, cvar)
                             mut _dk_store = _dk_uses_k and (_tr_str_contains(_dk_body, "_append") or _tr_str_contains(_dk_body, "_insert") or _tr_str_contains(_dk_body, "_push") or _tr_str_contains(_dk_body, "_set(") or _tr_str_contains(_dk_body, "_add(") or _tr_str_contains(_dk_body, "_send(") or _tr_str_contains(_dk_body, "return") or _tr_str_contains(_dk_body, "= " + cvar + ";") or _tr_str_contains(_dk_body, "_tr_str_retain(" + cvar + ")"))
-                            if not _dk_uses_k:
+                            if _dk_fallback:
+                                pass
+                            elif not _dk_uses_k:
                                 self.w(_dk_body)
                             elif not _dk_store:
                                 self.w(pad + "    TrStr " + cvar + " = _tr_str_lit(" + bw + "n->key);\n")
@@ -20429,9 +20563,10 @@ pub class CGenerator:
                             else:
                                 self.w(pad + "    TrStr " + cvar + " __attribute__((cleanup(_tr_str_cleanup))) = _tr_str_wrap(_tr_str_dup_owned(" + bw + "n->key));\n")
                                 self.w(_dk_body)
-                            self.w(pad + "  }\n")
-                            self.w(pad + "}\n")
-                            return
+                            if not _dk_fallback:
+                                self.w(pad + "  }\n")
+                                self.w(pad + "}\n")
+                                return
             case _: pass
 
         # Generic iteration over a collection
@@ -21231,7 +21366,10 @@ pub class CGenerator:
         mut _ed_drop = Vec[int].init(2)
         mut _ed_name = Vec[str].init(2)
         mut _ed_skip = Map[int, bool].init(2)
-        if not self.in_unwind_cleanup and b.stmts.len >= 3:
+        # Not when this block tracks exception-unwind pads (track_uw): the list's unwind label stays
+        # reachable after the eager drop unless it is the innermost live pad, so a raise later in the
+        # block would free it a second time (double free).
+        if not self.in_unwind_cleanup and not track_uw and b.stmts.len >= 3:
             mut _edi = 0
             while _edi < b.stmts.len:
                 mut _edn = ""

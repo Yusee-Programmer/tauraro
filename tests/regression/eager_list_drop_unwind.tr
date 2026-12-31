@@ -1,0 +1,37 @@
+# An owned local List whose last use is `x = parts.join(...)` / `.len()` / `.count()` is dropped
+# eagerly right after that statement. When the block also tracks exception-unwind pads, a raise
+# later in the block jumped to the list's still-armed pad and freed it a second time (double free).
+def thrower(k: int) -> int:
+    if k > 2:
+        raise("boom" + str(k))
+    return k
+
+def work(n: int) -> int:
+    mut parts: List[str] = List[str].init()
+    parts.push("a" + str(n))
+    parts.push("b")
+    mut s = parts.join(",")
+    mut k = s.len()
+    mut z = thrower(k)
+    return z + len(s)
+
+def work_len(n: int) -> int:
+    mut parts: List[str] = List[str].init()
+    parts.push("x" + str(n))
+    mut m = parts.len()
+    mut z = thrower(m + n)
+    return z
+
+def main():
+    mut caught = 0
+    try:
+        print(work(5))
+    except e:
+        caught = caught + 1
+    try:
+        print(work_len(7))
+    except e:
+        caught = caught + 1
+    assert caught == 2
+    assert work_len(0) == 1
+    print("eager_list_drop_unwind: ok")

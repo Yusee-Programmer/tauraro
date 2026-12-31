@@ -1,0 +1,23 @@
+# `for k in d.keys()` over a str-keyed dict walks the hash buckets directly (no key list). A body that
+# removed the current key or inserted (rehash frees the bucket array) kept walking freed nodes
+# (use-after-free). Such bodies now iterate a materialised snapshot of the keys.
+def main():
+    mut d: Dict[str, int] = {}
+    mut i = 0
+    while i < 12:
+        d["k" + str(i)] = i
+        i = i + 1
+    mut total = 0
+    for k in d.keys():
+        total = total + d.get(k)
+        d.remove(k)
+    assert total == 66
+    assert len(d) == 0
+    mut e: Dict[str, int] = {"a": 1, "b": 2, "c": 3, "d": 4, "e": 5, "f": 6, "g": 7, "h": 8, "i": 9, "j": 10, "k": 11}
+    mut n = 0
+    for k in e.keys():
+        n = n + e.get(k)
+        e["x" + k] = 1
+    assert n == 66
+    assert len(e) == 22
+    print("dict_keys_iter_mutation: ok")
