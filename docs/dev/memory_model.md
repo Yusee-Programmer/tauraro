@@ -12,6 +12,10 @@ pointers, no use-after-move, no data races, no OOB/null/uninit in safe code)
 reduced to the cycle case (memory-safe, breakable with `Weak[T]`); no ownership
 system — Rust included — prevents those 100%.
 
+This is the goal, not a proven property: what holds today is stated in the
+[Safety Specification](../lang/advanced/09_safety_spec.md) and
+[Known Soundness Gaps](../lang/advanced/10_known_soundness_gaps.md).
+
 ## Where the MIR stands
 
 `src/mir.tr` builds a control-flow graph (basic blocks and terminators) from the
