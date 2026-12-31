@@ -224,7 +224,7 @@ def transpose(dst: Pointer[f32], src: Pointer[f32], w: i32, h: i32):
             dst.offset(y + x * h).write(src.offset(x + y * w).read())
 ```
 
-Launch with a 2-D grid via `Dim3.of(bx, by)` for both the grid and block dims.
+Launch with a 2-D grid via `Dim3.xy(bx, by)` for both the grid and block dims.
 
 ### `@device` helper functions
 
@@ -339,29 +339,34 @@ mut result = y.download()
 ## `Gpu` — CPU parallel dispatch (OpenMP)
 
 The CPU compute path. `Gpu.parallel(n, fn_ptr)` runs `n` iterations across all
-cores via OpenMP (when the host C compiler was built with `-fopenmp`), else
+cores via OpenMP (when the generated C is compiled with `-fopenmp`), else
 sequentially — no code change needed.
 
 ```tauraro
 from std.gpu import Gpu
 
+mut xs: List[int] = [1, 2, 3, 4]
+mut squares: List[int] = [0, 0, 0, 0]
+
 def square_at(i: int) -> void:
-    output[i] = input[i] * input[i]      # output/input in scope (e.g. globals)
+    squares[i] = xs[i] * xs[i]
 
 def main():
-    print(f"openmp: {Gpu.has_openmp()}  threads: {Gpu.num_threads()}")
+    print(f"openmp: {Gpu.has_openmp()}")
     unsafe:
-        Gpu.parallel(n, square_at as Pointer[void])
+        Gpu.parallel(4, square_at as Pointer[void])
+    print(squares[3])                    # 16
 ```
 
 | Method | Description |
 |---|---|
 | `Gpu.parallel(n, fn_ptr)` / `Gpu.parallel_for(n, fn_ptr)` | Run `[0, n)` in parallel; `fn_ptr` is a `Pointer[void]` to a `def f(i: int)` |
 | `Gpu.has_openmp()` | True when OpenMP is available |
-| `Gpu.thread_id()` / `Gpu.num_threads()` | Current thread index / thread count |
+| `Gpu.thread_id()` / `Gpu.num_threads()` | Current thread index / thread count (0 / 1 outside a parallel region) |
 
-Enable OpenMP by building with `-fopenmp` (pass it through your C compiler
-flags). Do **not** use `Gpu.parallel` for loops with loop-carried dependencies.
+`tauraroc` does not pass `-fopenmp` itself, so a normal build runs the loop
+sequentially. To get OpenMP, emit the C (`--emit c`) and compile the generated
+files with `-fopenmp` yourself. Do **not** use `Gpu.parallel` for loops with loop-carried dependencies.
 
 ---
 
@@ -410,8 +415,8 @@ from std.gpu.device   import Device, Backend
 from std.gpu.buffer   import Buffer
 from std.gpu.kernel   import Module, Kernel, Dim3
 from std.gpu.parallel import Gpu
-from std.gpu.kernel_builtins import gpu_global_id, gpu_local_id, gpu_group_id, \
-                                    gpu_local_size, gpu_global_size, gpu_num_groups, gpu_barrier
+from std.gpu.kernel_builtins import gpu_global_id, gpu_local_id, gpu_group_id
+from std.gpu.kernel_builtins import gpu_local_size, gpu_global_size, gpu_num_groups, gpu_barrier
 ```
 
 See also:
