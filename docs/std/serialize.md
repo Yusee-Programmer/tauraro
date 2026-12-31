@@ -102,15 +102,6 @@ Mirrors `std.encoding.toml`'s `TomlValue` shape.
 | `Pickle.dump_dict_str_str(d: Dict[str,str]) -> (str, int)` / `dump_dict_str_int(d: Dict[str,int]) -> (str, int)` | one-shot dict convenience wrappers |
 | `Pickle.load_list_int(data, len_) -> List[int]` / `load_list_str(data, len_) -> List[str]` | mirror-image load helpers |
 
-> **Note on call shape.** Always bind a freshly-constructed `PVal` to a
-> local before passing it into `dumps_len`/`dumps`/a convenience helper
-> when the call site is a tuple-destructuring `let`
-> (`mut bytes_, blen = ...`). `mut v = PVal.init_int(3); mut bytes_, blen =
-> Pickle.dumps_len(v)` — not `Pickle.dumps_len(PVal.init_int(3))` used
-> directly inside a `mut a, b = ...` statement. This works around a
-> pre-existing compiler codegen-ordering bug unrelated to this module (see
-> `bug2.txt` in the compiler repo, "BUG 2"); it's also just clear style.
-
 ### Class-pickling convention
 
 Write a `to_pval(self) -> PVal` method and a matching static

@@ -170,10 +170,7 @@ those variables aren't set, `Size.get()` returns the documented 80x24
 fallback rather than a stale or garbage value.
 
 > **Known gap:** a true `ioctl(TIOCGWINSZ)` / `GetConsoleScreenBufferInfo`
-> pixel-exact size query is not implemented — see `bug2.txt` for the
-> underlying compiler/FFI limitation (Tauraro has no conditional-compilation
-> directive, and re-declaring a Win32 API that `<windows.h>` already
-> prototypes conflicts at compile time). The `COLUMNS`/`LINES` fallback
+> size query is not implemented. The `COLUMNS`/`LINES` fallback
 > covers the common case (most terminals and all CI runners set them); a
 > resized terminal whose shell doesn't re-export them won't be reflected
 > until that's addressed at the runtime level.
