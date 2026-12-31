@@ -10,7 +10,9 @@ from std.test import TestRunner
 
 ## Overview
 
-`std.test` provides a single `TestRunner` class.  Create one instance per test suite, call
+`std.test` provides the `TestRunner` class for assertions.  It also re-exports `Bench`
+(micro-benchmarks), `Mock` (call-recording stubs) and `Fuzzer` / `StrFuzzer` / `ListFuzzer`
+(property-based testing).  Create one `TestRunner` per test suite, call
 assertion methods, then call `summary()` at the end to print a result line and check whether
 all tests passed.
 
