@@ -17,6 +17,7 @@ there is no deprecation period.
 - Two imported modules declaring the same `pub def` are rejected (`[N-13]`); `mod.fn()` reports `[N-3]` naming `from mod import fn`.
 
 ### Fixed
+- Leaks: binding the result of `Set.union`/`intersection`/`difference`/`clone` took a second reference to the new set (retained to 2, released once). The backend now treats those results as fresh.
 - Scalar type aliases (including `c_*`) work as extern returns, parameters and fields; extern variadic calls accept extra arguments; constants and globals may reuse C macro / libc names.
 - `-L dir` no longer crashes the driver; `-L` and `-fopenmp` reach the C compiler and linker.
 - `--export-cpp`: `str`, `Dict` and tuple values cross correctly (the header's `TrStr` layout was wrong) and strings are copied both ways.

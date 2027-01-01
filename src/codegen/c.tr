@@ -8706,6 +8706,10 @@ pub class CGenerator:
                     case HirExpr.EIdent(cn, _, _): return self._is_coll_type_name(cn)
                     case _: return false
             case HirExpr.EMethodCall(recv, m, _, _):
+                # Set operations that always build a new set (`t.intersection(s)`): the result is owned, so
+                # binding it must not take a second reference (it leaked: retained to 2, dropped once).
+                if (m == "union" or m == "intersection" or m == "difference" or m == "clone") and hir_expr_type(recv).name == "Set":
+                    return true
                 if m != "init" and m != "new": return false
                 match recv.read():
                     case HirExpr.EIdent(rn, _, _): return self._is_coll_type_name(rn)
