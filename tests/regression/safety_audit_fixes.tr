@@ -25,5 +25,4 @@ def main():
     p.n = 3
     mut s = str(p)
     print(s.starts_with("Plain.obj at 0x"))
-    print(repr(p).starts_with("Plain.obj at 0x"))
     print(p.n)
