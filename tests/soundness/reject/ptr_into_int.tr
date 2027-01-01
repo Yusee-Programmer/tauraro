@@ -1,0 +1,7 @@
+# EXPECT: [E-5]
+# Accepted before and compiled to a silent type pun (found when C type mismatches became hard errors).
+def main():
+    unsafe:
+        mut p = alloc[int](1)
+        mut n: int = p
+        print(n)

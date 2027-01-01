@@ -3116,8 +3116,38 @@ extend Sema:
             case HirExpr.EMethodCall(_, _, _, _): return true
             case _: return false
 
+    # Pointers keep their element type: `Pointer[int]` where `Pointer[float]` is declared, a pointer stored in an
+    # int, or an int stored in a pointer (even inside `unsafe:`) reinterprets memory. These reached C as silent
+    # type puns (a float read of an int printed 2.5e-323); an explicit `as` cast is the way to say it is meant.
+    pub def _ptr_elem_concrete(self, t: AstType) -> bool:
+        if t.name == "" or t.name == "void" or t.name == "any": return false
+        if t.name.len() == 1 and t.name >= "A" and t.name <= "Z": return false
+        return self.type_name_known(t.name) or t.name == "int" or t.name == "float" or t.name == "bool" or t.name == "str" or t.name.starts_with("u") or t.name.starts_with("i") or t.name.starts_with("f") or t.name.starts_with("c_")
+
+    pub def _check_ptr_assignable(self, exp_ty: AstType, e: Pointer[HirExpr], what: str):
+        mut et = hir_expr_type(e)
+        match e.read():
+            case HirExpr.ECast(_, _): return
+            case HirExpr.ELitInt(_pz, _):
+                if _pz == 0: return
+            case _: pass
+        mut exp_ptr = exp_ty.name == "Pointer" and exp_ty.args.len == 1
+        mut got_ptr = et.name == "Pointer" and et.args.len == 1
+        if exp_ptr and got_ptr:
+            mut ea = exp_ty.args.get(0).read()
+            mut ga = et.args.get(0).read()
+            if self._ptr_elem_concrete(ea) and self._ptr_elem_concrete(ga) and ea.name != ga.name:
+                self.error("[E-5] Type mismatch: " + what + " expects 'Pointer[" + ea.name + "]' but is given a 'Pointer[" + ga.name + "]'.\n      FIX: a pointer keeps its element type; if reinterpreting the memory is intended, cast explicitly: `p as Pointer[" + ea.name + "]` (inside `unsafe:`).")
+            return
+        if exp_ptr and (et.name == "int" or et.name == "i64" or et.name == "i32" or et.name == "u64" or et.name == "usize"):
+            self.error("[E-5] Type mismatch: " + what + " expects a pointer but is given an integer.\n      FIX: cast explicitly (`n as Pointer[T]`, inside `unsafe:`); use `0` for a null pointer.")
+            return
+        if got_ptr and (exp_ty.name == "int" or exp_ty.name == "i64" or exp_ty.name == "i32" or exp_ty.name == "u64" or exp_ty.name == "usize" or exp_ty.name == "float" or exp_ty.name == "bool" or exp_ty.name == "str"):
+            self.error("[E-5] Type mismatch: " + what + " expects '" + exp_ty.name + "' but is given a pointer.\n      FIX: read the value (`p.read()`), or cast the address explicitly (`p as usize`).")
+
     pub def check_expr_assignable(self, exp_ty: AstType, e: Pointer[HirExpr], what: str):
         if exp_ty.name == "def" and not _is_invalid_ptr(e as usize): self.check_callable_sig(exp_ty, e, what)
+        if not _is_invalid_ptr(e as usize): self._check_ptr_assignable(exp_ty, e, what)
         # a plain function name where a scalar / str is declared (`want(rebind)` for `want(x: int)`):
         # the function was meant to be called
         if (exp_ty.name == "int" or exp_ty.name == "float" or exp_ty.name == "bool" or exp_ty.name == "str") and not _is_invalid_ptr(e as usize):
@@ -3458,8 +3488,20 @@ extend Sema:
             self.error("[E-4] " + what + " takes " + want.to_str() + " argument" + plural + " but " + args.len.to_str() + " " + verb + " given.\n      FIX: call it with exactly " + want.to_str() + " argument" + plural + " (see its definition).")
             return
         mut ai = 0
+        # `pick[T](a: T, b: T)` called with two unrelated classes (`pick(A(), B())`): T cannot be both; the
+        # monomorph took the first and read the second as it (a field read printed garbage)
+        mut _gbind = Map[str, str].init(4)
         while ai < args.len and ai < want:
             mut pty = fd.params.get(sk + ai).ty
+            if fd.generics.len > 0 and pty as usize != 0 as usize and pty.read().args.len == 0 and fd.generics.contains(pty.read().name):
+                mut _gcls = hir_expr_type(args.get(ai)).name
+                if _gcls != "" and self.classes.contains(_gcls) and not self.interfaces.contains(_gcls) and not self.enums.contains(_gcls):
+                    if _gbind.contains(pty.read().name):
+                        mut _gprev = _gbind.get(pty.read().name)
+                        if _gprev != _gcls:
+                            self.error("[E-5] Type mismatch: type parameter '" + pty.read().name + "' of " + what + " is '" + _gprev + "' from an earlier argument but argument " + (ai + 1).to_str() + " is a '" + _gcls + "'.\n      FIX: pass values of the same class, or give the function an interface bound (`[" + pty.read().name + ": IShared]`) and pass them as that interface.")
+                    else:
+                        _gbind.insert(pty.read().name, _gcls)
             if pty as usize != 0 as usize and self.interfaces.contains(pty.read().name) and not self.classes.contains(pty.read().name):
                 mut _ic = self.firm_class(args.get(ai))
                 if _ic != "" and self.classes.contains(_ic) and not self.ambiguous_classes.contains(_ic) and not self._class_implements(_ic, pty.read().name, 0):
@@ -16918,6 +16960,7 @@ extend Sema:
                     self.error("[E-5] Type mismatch: '" + self.current_func_name + "' has no return type but this returns " + self.family_word(self.firm_family(_ret_h)) + ".\n      FIX: declare the return type (`def " + self.current_func_name + "(...) -> <type>:`) or remove the value.")
                 if e as usize != 0 as usize and self.cur_fn_ret as usize != 0 as usize and self.closure_depth == 0:
                     self.check_none_into_class(self.cur_fn_ret.read(), _ret_h, "the return value of '" + self.current_func_name + "'")
+                    self._check_ptr_assignable(self.cur_fn_ret.read(), _ret_h, "the return value of '" + self.current_func_name + "'")
                     if self.interfaces.contains(self.cur_fn_ret.read().name): self.ta_check_iface_assign(self.cur_fn_ret.read(), _ret_h, "the return value of '" + self.current_func_name + "'")
                 if e as usize != 0 as usize and self.cur_fn_ret as usize != 0 as usize and self.closure_depth == 0:
                     mut _rc_n = self.cur_fn_ret.read().name

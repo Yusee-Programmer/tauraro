@@ -1,0 +1,8 @@
+# EXPECT: [E-5]
+# Accepted before and compiled to a silent type pun (found when C type mismatches became hard errors).
+def g() -> Pointer[float]:
+    unsafe:
+        return alloc[int](1)
+def main():
+    mut q = g()
+    print("x")

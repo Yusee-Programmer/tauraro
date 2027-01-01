@@ -1,0 +1,6 @@
+# EXPECT: [E-5]
+# Accepted before and compiled to a silent type pun (found when C type mismatches became hard errors).
+def main():
+    unsafe:
+        mut p: Pointer[int] = 5
+        print("x")

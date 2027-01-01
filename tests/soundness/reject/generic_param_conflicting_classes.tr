@@ -1,0 +1,11 @@
+# EXPECT: [E-5]
+# Accepted before and compiled to a silent type pun (found when C type mismatches became hard errors).
+def pick[T](a: T, b: T) -> T:
+    return b
+class A:
+    pub x: int
+class B:
+    pub y: str
+def main():
+    mut r = pick(A(), B())
+    print(r.x)
