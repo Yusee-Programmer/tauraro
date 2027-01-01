@@ -1,0 +1,6 @@
+# EXPECT: [E-7]
+def f() -> Result[int, str]:
+    return Ok(1)
+def main():
+    r = f()
+    print(r.value)

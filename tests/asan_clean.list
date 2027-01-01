@@ -312,3 +312,7 @@ tests/regression/dict_keys_iter_mutation.tr
 tests/regression/dict_keys_iter_mutation_via_call.tr
 tests/regression/lru_remove_probe_chain.tr
 tests/regression/safety_audit_fixes.tr
+tests/regression/fstring_binary_grouped.tr
+tests/regression/operator_dunder_types.tr
+tests/regression/property_and_repr.tr
+tests/regression/set_ctor_iter_clone.tr

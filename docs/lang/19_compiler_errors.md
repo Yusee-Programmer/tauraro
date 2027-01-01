@@ -107,6 +107,7 @@ category, with its cause, a triggering example, and the fix.
 | [LEX-1] | Lexer | A source file contains a NUL byte |
 | [LEX-2] | Lexer | A character that cannot start any token |
 | [LEX-3] | Syntax | A stray token in an `extern` block |
+| [LEX-4] | Lexer | A quoted string literal that spans lines |
 | [LNK-1] | Link | Undefined symbol at link time |
 | [LNK-2] | Link | Symbol defined more than once |
 | [LNK-3] | Link | Library not found |
@@ -326,6 +327,9 @@ x = 20    # OK
 ```
 
 **FIX:** Declare it as `mut count = ...` if it needs to change.
+
+A function that updates an immutable module-level variable from its own value (`X += 4`) is also
+`[M-8]`; a plain `X = 5` declares a local that shadows the global.
 
 ---
 
@@ -692,10 +696,11 @@ _ = parse_int(s)          # explicitly discard
 
 ### [T-5] Numeric Value Used as a Condition
 
-**Message:** `'x' is a number (int) and cannot be used as an 'if' condition.`
+**Message:** `'x' is a number (int) and cannot be used as an 'if' condition.` / `an 'if' condition is a number (int) and numbers are not conditions.`
 
 **Cause:** Tauraro does not treat `0`/non-zero as truthy/falsy implicitly —
-`if`/`while` conditions must be `bool`.
+`if`/`while` conditions (and the operands of `and` / `or`) must be `bool`. This also covers a
+computed number: `if s.find("b"):`, `if len(xs):`, `if a.count - 1:`.
 
 ```python
 mut x: int = 0
@@ -745,7 +750,7 @@ before any `append`/insert or annotation shows the element type.
 
 ### [R-4] Bad Tuple Unpacking
 
-**Message:** `cannot unpack int into 2 names: it is not a tuple of 2 values.` / `cannot unpack into a mix of new and existing variables.`
+**Message:** `cannot unpack int into 2 names: it is not a tuple of 2 values.` / `cannot unpack a List into 2 names: only a tuple has a known number of values.` / `cannot unpack into a mix of new and existing variables.`
 
 **Cause:** unpacking a value that is not a tuple of that size, or unpacking into a
 mix of new and already-declared names.
@@ -1158,6 +1163,12 @@ literals; `~` and shifts on non-integers; `case 3:` against a str, and so on.
 The check is deliberately conservative: it stays silent whenever the type of an
 expression is not known for certain, so it never rejects a valid program.
 
+Also `[E-5]`: a number given to a `bool` (`a: bool = 1`, `f(1)` for `f(b: bool)`, `flag = 0`);
+assigning a `List[float]` to a `List[int]` variable; `items.remove("a")` on a `List` (`remove` takes
+an index); `a as B` between unrelated classes (outside `unsafe:`); an `if` used as a value without
+`else`; an unsupported f-string format spec; `/` on a class that defines `__div__` but not
+`__truediv__`.
+
 ---
 
 ### [E-6] No Such Method
@@ -1182,6 +1193,9 @@ user class or a `Chan` / `Mutex` / `RwLock` / `Atomic` / `ThreadLocal` value is 
 that the type does not declare.
 
 **FIX:** Check the spelling, or declare `pub z: int` in the class.
+
+Also `[E-7]`: reading a variant's payload as a field (`s.code` on an enum value: use `match`),
+and `.value` on a `Result`.
 
 ---
 
@@ -1281,6 +1295,8 @@ Related early checks: `Type.init(...)` on a class that defines no `init` is **[E
 **Message:** `'A' is a type, not a value.` / `'f' is a function, not a number.`
 
 **FIX:** Construct a value with `A(...)`, or call the function: `f(...)`.
+
+Also `[E-9]`: assigning to a `@property`.
 
 ### [N-3] Name Not Defined
 
@@ -2008,6 +2024,15 @@ an extra `)` (`def getpid()) -> int`). The rest of the line used to be dropped, 
 silently returned `void`.
 
 **FIX:** write each C function as one `def` signature.
+
+### [LEX-4] String Literal Spans Lines
+
+**Message:** `[LEX-4] a string literal cannot span lines (the closing quote is missing on this line)`
+
+**Cause:** a `"..."`, `'...'`, `f"..."`, `r"..."` or `b"..."` literal is not closed on the line it
+starts on (a trailing backslash does not continue it).
+
+**FIX:** close the quote and use `\n` for a newline, or use a triple-quoted string.
 
 ### [LNK-1] Undefined Symbol
 

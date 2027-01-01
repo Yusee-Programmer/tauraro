@@ -1,0 +1,4 @@
+# EXPECT: parse-error
+# EXPECT-TEXT: empty '{}' placeholder
+def main():
+    print(f"value = {}")

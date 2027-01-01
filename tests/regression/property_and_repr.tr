@@ -1,0 +1,29 @@
+# @property is called on attribute access; repr() is a str
+class R:
+    pub w: int
+    pub name: str
+extend R:
+    pub def init(w: int) -> R:
+        mut o = R()
+        o.w = w
+        o.name = "r" + str(w)
+        return o
+    @property
+    pub def area(self) -> int:
+        return self.w * self.w
+    @property
+    pub def label(self) -> str:
+        return "<" + self.name + ">"
+    pub def show(self):
+        print(self.area)
+
+def main():
+    a = R.init(3)
+    print(a.area)
+    print(a.label)
+    print(f"{a.area} {a.label}")
+    a.show()
+    print(repr(5).starts_with("5"))
+    s = repr(2.5)
+    print(s)
+    print(repr("hi"))

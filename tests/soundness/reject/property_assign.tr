@@ -1,0 +1,15 @@
+# EXPECT: [E-9]
+class V:
+    pub x: int
+extend V:
+    pub def init(x: int) -> V:
+        mut o = V()
+        o.x = x
+        return o
+    @property
+    pub def dbl(self) -> int:
+        return self.x * 2
+
+def main():
+    mut a = V.init(1)
+    a.dbl = 5

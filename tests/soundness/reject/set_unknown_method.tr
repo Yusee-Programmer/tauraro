@@ -1,0 +1,4 @@
+# EXPECT: [E-6]
+def main():
+    mut s = {1, 2}
+    s.sum()

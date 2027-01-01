@@ -1,0 +1,7 @@
+# EXPECT: [M-8]
+X = 10
+def f():
+    X += 4
+    print(X)
+def main():
+    f()

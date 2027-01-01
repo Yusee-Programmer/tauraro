@@ -1,0 +1,5 @@
+# EXPECT: [E-5]
+def f(b: bool):
+    print(b)
+def main():
+    f(1)

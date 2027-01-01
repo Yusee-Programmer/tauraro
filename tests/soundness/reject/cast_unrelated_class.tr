@@ -1,0 +1,15 @@
+# EXPECT: [E-5]
+class V:
+    pub x: int
+extend V:
+    pub def init(x: int) -> V:
+        mut o = V()
+        o.x = x
+        return o
+class W:
+    pub y: str
+
+def main():
+    a = V.init(1)
+    b = a as W
+    print(b.y)

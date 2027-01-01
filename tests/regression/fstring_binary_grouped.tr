@@ -1,0 +1,14 @@
+# f-string `:b`, `:,` and widths on bool / char
+def main():
+    n = 1234567
+    print(f"{255:b}")
+    print(f"[{5:08b}]")
+    print(f"[{-5:6b}]")
+    print(f"[{5:<6b}]")
+    print(f"{n:,}")
+    print(f"{n:,d}")
+    b = True
+    print(f"[{b:>6}]")
+    print(f"[{b:<6}]")
+    c = 'x'
+    print(f"[{c:>3}]")

@@ -1556,10 +1556,8 @@ pub def run_bindgen(header: str, out: str, cc: str, extra: str, pkglibs: str, wa
     mut sb = StringBuilder.init(4096)
     sb.append("# Auto-generated FFI bindings for " + header + " (tauraro-bindgen).\n")
     if macro_shim != "":
-        sb.append("# tauraro-cpp-shim: " + macro_shim + "
-")
-        sb.append("# tauraro-cpp-cflags: -fpermissive " + extra + "
-")
+        sb.append("# tauraro-cpp-shim: " + macro_shim + "\n")
+        sb.append("# tauraro-cpp-cflags: -fpermissive " + extra + "\n")
     # --pkg: record the library's link flags so `tauraroc` auto-links them (no manual --link/-l).
     if pkglibs != "": sb.append("# tauraro-cpp-linkflags:" + pkglibs + "\n")
     sb.append("\n")

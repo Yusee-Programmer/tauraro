@@ -1,0 +1,7 @@
+# EXPECT: [E-7]
+enum S:
+    Code(code: int)
+    Empty
+def main():
+    s = S.Code(3)
+    print(s.code)

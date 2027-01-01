@@ -1,0 +1,5 @@
+# EXPECT: [E-5]
+def main():
+    mut items = ["a", "b"]
+    items.remove("a")
+    print(len(items))

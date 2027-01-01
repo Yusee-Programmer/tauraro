@@ -109,7 +109,7 @@ Fix: `mut path = "C:\\Users\\name"` or use a raw string: `r"C:\Users\name"`
 **Embedding a literal newline in a string literal:**
 ```python
 mut s = "line one
-line two"    # ERROR: string literals must not span physical lines
+line two"    # ERROR [LEX-4]: a string literal cannot span lines
 ```
 Fix: Use `\n`: `mut s = "line one\nline two"`
 
@@ -333,7 +333,7 @@ mut outer = f"outer {inner}"
 
 **Using `{}` with no expression:**
 ```python
-f"value = {}"    # ERROR: empty expression in f-string
+f"value = {}"    # parse error: empty '{}' placeholder (write {{}} for literal braces)
 ```
 
 **Assuming every Python format specifier works:**
@@ -341,7 +341,9 @@ Format specifiers map to C `printf` formats. These work: precision and type for 
 (`{score:.2f}`, `{score:e}`), width, sign and zero padding (`{n:5}`, `{n:+d}`, `{n:04d}`),
 hex and octal (`{n:x}`, `{n:X}`, `{n:o}`), alignment (`{name:<10}`, `{n:>5}`; `^` aligns
 right, it does not center), and nested fields (`{x:.{p}f}`). Python-only forms such as
-binary `:b` or a lone thousands separator `:,` are not supported.
+integers also take binary (`{n:b}`, `{n:08b}`) and a thousands separator (`{n:,}` or `{n:,d}`);
+bools and chars take width and alignment (`{done:>6}`). Anything else (a fill character, `%`,
+`,.2f`, a spec on a list or an object) is `[E-5]`.
 
 ### Best Practices
 
@@ -448,7 +450,7 @@ Fix: Check `len(parts) > 1` before accessing `parts[1]`.
 
 ### When to use
 
-Use `str()` to convert any value to its string representation. Use `int()` and `float()` to parse numeric strings.
+Use `str()` to convert any value to its string representation (`repr(x)` is a `str` too: a class's `__repr__` if it has one, else the same text as `str(x)`). Use `int()` and `float()` to parse numeric strings.
 
 ### How it works
 

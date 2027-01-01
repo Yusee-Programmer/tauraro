@@ -347,10 +347,13 @@ pub class Lexer:
     pub def read_string(self, quote: int) -> Token:
         self.advance()
         mut sb = StringBuilder.init(64)
+        mut spans = false
         while not self.at_end() and self.peek() != quote:
             mut c = self.advance()
+            if c == 10: spans = true
             if c == 92:
                 mut esc = self.advance()
+                if esc == 10 or esc == 13: spans = true
                 if esc == 110:      sb.append_char(10)
                 elif esc == 116:    sb.append_char(9)
                 elif esc == 114:    sb.append_char(13)
@@ -382,7 +385,9 @@ pub class Lexer:
                     sb.append_char(esc)
             else:
                 sb.append_char(c)
-        if not self.at_end(): self.advance()
+        if self.at_end(): spans = true
+        else: self.advance()
+        if spans: return Token.Error("[LEX-4] a string literal cannot span lines (the closing quote is missing on this line)")
         return Token.StrLit(sb.to_owned(), sb.len())
 
     # True when the escape letter `esc` (x / u / U) just consumed is followed by
@@ -430,8 +435,10 @@ pub class Lexer:
         self.advance(); mut quote = self.advance()
         mut sb = StringBuilder.init(64)
         mut depth = 0
+        mut spans = false
         while not self.at_end():
             mut c = self.peek()
+            if c == 10: spans = true
             if depth == 0 and c == quote: break
             if c == 92:
                 sb.append_char(self.advance())
@@ -455,7 +462,9 @@ pub class Lexer:
                 if not self.at_end(): sb.append_char(self.advance())
                 continue
             sb.append_char(self.advance())
-        if not self.at_end(): self.advance()
+        if self.at_end(): spans = true
+        else: self.advance()
+        if spans: return Token.Error("[LEX-4] a string literal cannot span lines (the closing quote is missing on this line)")
         return Token.FStrLit(sb.to_owned(), sb.len())
 
     # Triple-quoted f-string `f"""..."""`: a multi-line f-string. Called after the
@@ -474,18 +483,25 @@ pub class Lexer:
     pub def read_raw_string(self) -> Token:
         self.advance(); mut quote = self.advance()
         mut sb = StringBuilder.init(64)
+        mut spans = false
         while not self.at_end() and self.peek() != quote:
+            if self.peek() == 10: spans = true
             sb.append_char(self.advance())
-        if not self.at_end(): self.advance()
+        if self.at_end(): spans = true
+        else: self.advance()
+        if spans: return Token.Error("[LEX-4] a string literal cannot span lines (the closing quote is missing on this line)")
         return Token.RawStrLit(sb.to_owned(), sb.len())
 
     pub def read_byte_string(self) -> Token:
         self.advance(); mut quote = self.advance()
         mut sb = StringBuilder.init(64)
+        mut spans = false
         while not self.at_end() and self.peek() != quote:
             mut c = self.advance()
+            if c == 10: spans = true
             if c == 92:
                 mut esc = self.advance()
+                if esc == 10 or esc == 13: spans = true
                 if esc == 110:      sb.append_char(10)
                 elif esc == 116:    sb.append_char(9)
                 elif esc == 114:    sb.append_char(13)
@@ -517,7 +533,9 @@ pub class Lexer:
                     sb.append_char(esc)
             else:
                 sb.append_char(c)
-        if not self.at_end(): self.advance()
+        if self.at_end(): spans = true
+        else: self.advance()
+        if spans: return Token.Error("[LEX-4] a string literal cannot span lines (the closing quote is missing on this line)")
         return Token.ByteStrLit(sb.to_owned(), sb.len())
 
     pub def read_ident(self) -> Token:

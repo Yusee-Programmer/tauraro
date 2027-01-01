@@ -200,6 +200,23 @@ Fix: `q = Point.origin()`
 
 ---
 
+### Properties (`@property`)
+
+A method that takes only `self` and is marked `@property` is called when the attribute is read:
+
+```python
+extend Rect:
+    @property
+    pub def area(self) -> int:
+        return self.w * self.h
+
+print(r.area)      # calls r.area()
+```
+
+A property is read-only (`r.area = 5` is `[E-9]`).
+
+---
+
 ## 4. Static Methods
 
 ### When to use
@@ -578,7 +595,7 @@ def main():
 
 | Dunder | Triggered by |
 |--------|-------------|
-| `__add__`, `__sub__`, `__mul__`, `__div__`, `__mod__` | `+`, `-`, `*`, `/`, `%` |
+| `__add__`, `__sub__`, `__mul__`, `__truediv__`, `__mod__` | `+`, `-`, `*`, `/`, `%` |
 | `__neg__` | unary `-` |
 | `__eq__`, `__ne__`, `__lt__`, `__le__`, `__gt__`, `__ge__` | `==`, `!=`, `<`, `<=`, `>`, `>=` |
 | `__bool__` | `if obj:`, `not obj`, `while obj:` |

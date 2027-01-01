@@ -2786,6 +2786,8 @@ extend Parser:
                     fmt_spec = _fs.trim()
                     mut _es = expr_str.slice(0, colon_pos)
                     expr_str = _es.trim()
+                if expr_str.trim().len() == 0:
+                    self.emit_diag("empty '{}' placeholder in an f-string", "put an expression between the braces, or write '{{}}' for literal braces.")
                 mut lexer = Lexer.init(expr_str)
                 mut _fstr_tokens = lexer.tokenize()
                 if _fstr_tokens.len > 0:
@@ -2904,6 +2906,10 @@ extend Parser:
         while ue < self.tokens.len:
             match self.tokens.get(ue):
                 case Token.Error(uem):
+                    if uem.starts_with("[LEX-4]"):
+                        self.pos = ue
+                        self.emit_diag(uem, "close the quote on the same line and write '\\n' for a newline, or use a triple-quoted string (\"\"\"...\"\"\") for text over several lines.")
+                        self.tokens.set(ue, Token.StrLit("", 0))
                     if uem == "?":
                         self.pos = ue
                         self.emit_diag("[LEX-2] unexpected character in the source", "remove it, or check the encoding (a stray byte from a bad copy/paste is the usual cause); only identifiers, operators and punctuation may appear outside strings and comments.")

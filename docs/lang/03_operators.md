@@ -178,6 +178,9 @@ a or b     # logical OR  — true iff at least one is true
 not a      # logical NOT — true iff a is false
 ```
 
+The operands must be truth values: a number is `[T-5]` (`a and s.find("b")`). `not obj` on a class
+instance is `not obj.__bool__()`, or `false` when the class defines no `__bool__`.
+
 **Short-Circuit Evaluation**
 
 `and` and `or` short-circuit. The right operand is not evaluated if the left already determines
@@ -311,7 +314,8 @@ x /= 4     # x = x / 4  → 6  (integer division if x is int)
 x %= 5     # x = x % 5  → 1
 ```
 
-Augmented assignment operators compile to their expanded forms in C.
+Augmented assignment operators compile to their expanded forms in C. Inside a function, updating
+an immutable module-level variable (`X += 4`) is `[M-8]`.
 
 ### Common Mistakes
 
@@ -436,6 +440,9 @@ i: int   = 3.99 as int         # float → int (truncates toward 0 → 3)
 b: i8    = 300 as i8           # int → i8 (wraps: 300 % 256 = 44)
 u: u64   = -1 as u64           # signed → unsigned (all bits set → 2^64 - 1)
 ```
+
+**Classes:** a class instance casts only to its base or derived class. A cast between unrelated
+classes is `[E-5]` outside `unsafe:`.
 
 **Pointer Casts:**
 

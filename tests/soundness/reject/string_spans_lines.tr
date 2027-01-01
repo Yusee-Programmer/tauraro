@@ -1,0 +1,5 @@
+# EXPECT: [LEX-4]
+def main():
+    s = "abc
+def"
+    print(s)

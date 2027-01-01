@@ -8264,7 +8264,21 @@ static char* _tr_i64_grouped(long long v) {
     do { t[n++]=(char)('0'+(u%10)); u/=10; } while (u);
     char* b=(char*)TAURARO_ALLOC(40); int w=0;
     if (neg) b[w++]='-';
-    for (int i=n-1,c=0;i>=0;i--,c++) { if (c&&c%3==0) b[w++]=','; b[w++]=t[i]; }
+    for (int i=n-1;i>=0;i--) { if (i<n-1 && (i+1)%3==0) b[w++]=','; b[w++]=t[i]; }
+    b[w]=0; return b;
+}
+/* f"{n:b}" / f"{n:08b}": binary digits with a sign, padded to `width` (fresh heap C string). */
+static char* _tr_i64_binfmt(long long v, int width, int zero, int left) {
+    char t[65]; int n=0, neg=v<0;
+    unsigned long long u = neg ? 0ull-(unsigned long long)v : (unsigned long long)v;
+    do { t[n++]=(char)('0'+(u&1u)); u>>=1; } while (u);
+    int len=n+neg, total=width>len?width:len, pad=total-len, w=0;
+    char* b=(char*)TAURARO_ALLOC((size_t)total+1);
+    if (!left && !zero) for (int i=0;i<pad;i++) b[w++]=' ';
+    if (neg) b[w++]='-';
+    if (!left && zero) for (int i=0;i<pad;i++) b[w++]='0';
+    while (n) b[w++]=t[--n];
+    if (left) for (int i=0;i<pad;i++) b[w++]=' ';
     b[w]=0; return b;
 }
 /* ── Float -> text: shortest representation that parses back to the same value ──────────────
@@ -13015,27 +13029,29 @@ static void     _tr_iset_clear(_TrISet* s)               { if(s){ for(size_t i=0
 static List_i64* _tr_iset_to_list(_TrISet* s)            { return _tr_idict_keys(s); }
 static _TrISet* _tr_iset_union(_TrISet* a, _TrISet* b) {
     _TrISet* r=_tr_iset_new(16);
-    List_i64* ka=_tr_idict_keys(a); if(ka) for(int64_t i=0;i<(int64_t)ka->len;i++) _tr_iset_add(r,ka->data[i]);
-    List_i64* kb=_tr_idict_keys(b); if(kb) for(int64_t i=0;i<(int64_t)kb->len;i++) _tr_iset_add(r,kb->data[i]);
+    List_i64* ka=_tr_idict_keys(a); if(ka) { for(int64_t i=0;i<(int64_t)ka->len;i++) _tr_iset_add(r,ka->data[i]); List_i64_free(ka); }
+    List_i64* kb=_tr_idict_keys(b); if(kb) { for(int64_t i=0;i<(int64_t)kb->len;i++) _tr_iset_add(r,kb->data[i]); List_i64_free(kb); }
     return r;
 }
 static _TrISet* _tr_iset_intersection(_TrISet* a, _TrISet* b) {
     _TrISet* r=_tr_iset_new(16);
     List_i64* ka=_tr_idict_keys(a);
-    if(ka) for(int64_t i=0;i<(int64_t)ka->len;i++) if(_tr_iset_contains(b,ka->data[i])) _tr_iset_add(r,ka->data[i]);
+    if(ka){ for(int64_t i=0;i<(int64_t)ka->len;i++) if(_tr_iset_contains(b,ka->data[i])) _tr_iset_add(r,ka->data[i]); List_i64_free(ka); }
     return r;
 }
 static _TrISet* _tr_iset_difference(_TrISet* a, _TrISet* b) {
     _TrISet* r=_tr_iset_new(16);
     List_i64* ka=_tr_idict_keys(a);
-    if(ka) for(int64_t i=0;i<(int64_t)ka->len;i++) if(!_tr_iset_contains(b,ka->data[i])) _tr_iset_add(r,ka->data[i]);
+    if(ka){ for(int64_t i=0;i<(int64_t)ka->len;i++) if(!_tr_iset_contains(b,ka->data[i])) _tr_iset_add(r,ka->data[i]); List_i64_free(ka); }
     return r;
 }
 static int64_t _tr_iset_is_subset(_TrISet* a, _TrISet* b) {
     List_i64* ka=_tr_idict_keys(a);
     if(!ka) return 1LL;
-    for(int64_t i=0;i<(int64_t)ka->len;i++) if(!_tr_iset_contains(b,ka->data[i])) return 0LL;
-    return 1LL;
+    int64_t result = 1LL;
+    for(int64_t i=0;i<(int64_t)ka->len;i++) if(!_tr_iset_contains(b,ka->data[i])) { result = 0LL; break; }
+    List_i64_free(ka);
+    return result;
 }
 
 /* ── Generic collection-to-string for print()/f-strings (List/Set/Dict repr) ──

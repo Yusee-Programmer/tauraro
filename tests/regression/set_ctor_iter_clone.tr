@@ -1,0 +1,31 @@
+# builtin collection constructor calls, iterating a Set, Set.clone
+def main():
+    mut s = Set[int]()
+    s.add(1)
+    s.add(2)
+    mut total = 0
+    for v in s:
+        total = total + v
+    print(total)
+    mut t = s.clone()
+    t.add(3)
+    print(s.len())
+    print(t.len())
+    u = t.intersection(s)
+    print(u.len())
+    print(s.is_subset(t))
+    mut w = Set[str]()
+    w.add("x" + "y")
+    for v in w:
+        print(v)
+    w2 = w.clone()
+    w.add("z")
+    print(w2.len())
+    doubled = [v * 2 for v in s]
+    print(len(doubled))
+    mut d = Dict[str, int]()
+    d["a"] = 2
+    print(d["a"])
+    mut l = List[str]()
+    l.append("q")
+    print(len(l))

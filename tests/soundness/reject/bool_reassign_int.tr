@@ -1,0 +1,5 @@
+# EXPECT: [E-5]
+def main():
+    mut c = True
+    c = 0
+    print(c)

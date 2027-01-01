@@ -48,9 +48,6 @@ output instead of giving a Tauraro diagnostic. None is a silent memory error unl
   `throws` function `?` and `raise` skip `finally` and a local `except` does not catch the `raise`; a
   `throws str` function may `raise(ClassInstance)`; `?` inside `def main() throws str` is [C-1].
 - `with`: `__exit__` is not called when the body returns, raises or breaks (only on normal completion).
-- Operators: `__add__ -> int` (also `__truediv__`, `__neg__`, `__call__`) types the result as the class;
-  `__div__` is not used for `/` (use `__truediv__`); `mut d = a * 2.0` with `__mul__(self, k: float)` is
-  [C-1] while `d = a * 2.0` works; `not obj` prints `X.obj at 0x..`.
 - Ownership checks: [M-2] is not reported for a `ref` view followed by a move of the owner; [M-4] misses
   `append` and reassignment through a `get(0)` view; [L-3] is not reported for
   `def f(s: ref str) -> ref str from s: return s.upper()`; `view = &items` is [C-1]; default-mode move tracking
@@ -58,18 +55,9 @@ output instead of giving a Tauraro diagnostic. None is a silent memory error unl
 - Concurrency: `Shared[Mutex[T]]` use is [C-1] ('Mutex' undeclared); `Mutex[List[int]].init([1, 2])` and
   `Atomic[int].init(0)` are C errors; `case chans[0].send(3):` in `chan_select` is [C-1]; a `chan_select`
   recv on a closed empty channel with no timeout arm hangs.
-- Misc: `a, b = [1, 2]` passes `--check` then fails in C ([R-4]); `Set[int]()` is [LNK-1] and
-  `Dict[str, int]()` is [C-1]; `s.clone()` on a `Set` is [LNK-1]; `for v in set` is [C-1]; `items.remove("a")`
-  on `List[str]` is a late [C-1]; `ints = floats` (List[float] to List[int]) is accepted; `a: bool = 1` and
-  passing 1 to a bool parameter are accepted; `a as B` between unrelated classes is accepted; `if s.find("b"):`
-  is accepted ([T-5] not applied to call results); `X += 4` on an immutable global inside a function creates a
-  local silently; variant field access `s.code` / `.value` on a Result / `mut x = if c: 1` give late [C-1];
-  `@property` is accepted but not implemented ([E-7] on use); `import mod` then `mod.fn()` is [N-3] (qualified
-  module access does not exist); circular imports are not diagnosed; the same `pub` function name in two
-  modules silently resolves to the first; a const named `O_RDONLY`/`RTLD_LAZY` or a global named `input` gives
-  [ICE]/[C-1]; a string literal spanning lines is accepted.
-- f-strings: `{255:b}` and `{n:,}` print junk; `{b:>6}` on a bool crashes; `f"value = {}"` prints
-  `value = None`.
+- Misc: `import mod` then `mod.fn()` is [N-3] (qualified module access does not exist); circular imports are
+  not diagnosed; the same `pub` function name in two modules silently resolves to the first; a const named
+  `O_RDONLY`/`RTLD_LAZY` or a global named `input` gives [ICE]/[C-1].
 - FFI: an extern variadic call with extra arguments is [E-4]; `-L dir` before the input file crashes the
   driver, otherwise `-L` and `-fopenmp` are ignored; the C backend's `-w` hides `Pointer[A]` to `Pointer[B]`
   mismatches.
@@ -80,7 +68,6 @@ output instead of giving a Tauraro diagnostic. None is a silent memory error unl
   destructuring from a static method leaves the names undefined; `--no-heap` rejects a fixed-array
   initialiser `[int; 4] = [1, 2, 3, 4]` as a list literal; `Shared[T]` copy then field read is [M-1]/C error.
 - Driver: `--prof` exists but is missing from `--help`.
-- `repr(x)` is typed as returning nothing by the checker (`repr(p).starts_with(..)` is [E-5]); `str(x)` works.
 
 ## How this list was produced
 

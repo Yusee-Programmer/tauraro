@@ -408,10 +408,13 @@ seen.remove(1)
 mut n = seen.len()
 mut empty = seen.is_empty()
 
-# To iterate, convert to a List first (Sets are not directly iterable):
-mut as_list = seen.to_list()
-for x in as_list:
+# Iterate (a snapshot of the elements, in no particular order):
+for x in seen:
     print(x)
+
+# to_list() gives the elements as a List; clone() an independent copy (int and str sets):
+mut as_list = seen.to_list()
+mut copy = seen.clone()
 ```
 
 **Removing duplicates from a list:**
@@ -436,7 +439,9 @@ def build_valid_codes() -> Set[int]:
 ```
 
 **Set operations:** `union`, `intersection`, `difference`, and `is_subset`
-return/test against another set; `to_list()` materializes the elements.
+return/test against another set; `to_list()` materializes the elements. A `Set` of class
+instances has no `union` / `intersection` / `difference` / `is_subset` / `clone`, and any other
+method name on a `Set` (`sum`, `sorted`, `pop`, ...) is `[E-6]`: convert with `to_list()` first.
 
 ### Common Mistakes
 

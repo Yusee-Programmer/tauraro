@@ -1,0 +1,15 @@
+# EXPECT: [E-5]
+# EXPECT-TEXT: __truediv__
+class V:
+    pub x: int
+extend V:
+    pub def init(x: int) -> V:
+        mut o = V()
+        o.x = x
+        return o
+    pub def __div__(self, o: V) -> V:
+        return V.init(self.x // o.x)
+
+def main():
+    c = V.init(6) / V.init(2)
+    print(c.x)

@@ -1,0 +1,5 @@
+# EXPECT: [T-5]
+def main():
+    s = "abc"
+    if s.find("b"):
+        print("found")

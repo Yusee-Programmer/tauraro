@@ -60,9 +60,9 @@ mut d: Vec2 = a * 2.0   # calls Vec2___mul__(a, 2.0)
 mut n = -a          # calls Vec2___neg__(a)
 ```
 
-**Current limitation:** when the right operand is a `float`, or the dunder is `__call__`, the
-result type of an unannotated binding is inferred wrongly (`mut d = a * 2.0` is `[C-1]`). Annotate
-it, as above.
+An operator expression has the dunder's declared return type, which need not be the class
+(`__sub__(self, o: V) -> float` makes `a - b` a `float`; the same holds for `__neg__` and
+`__call__`). `/` calls `__truediv__`; using `/` on a class that only defines `__div__` is `[E-5]`.
 
 **Common Mistakes:** Returning a new value from `__add__` but accidentally mutating `self`. Arithmetic dunders should always return a new instance.
 
@@ -114,7 +114,8 @@ mut ne = a != b    # calls Vec2___ne__(a, b)
 | `bool(obj)` | `__bool__` | `(self) -> bool` |
 | `len(obj)`  | `__len__`  | `(self) -> int`  |
 
-`__bool__` is also called implicitly by `if`, `while`, `and`, `or`, and `not` when the operand is a class instance.
+`__bool__` is also called implicitly by `if`, `while`, `and`, `or`, and `not` when the operand is a
+class instance. `not obj` is always a `bool`.
 
 **How it works:**
 
@@ -131,9 +132,9 @@ if a:              # calls Vec2___bool__(a)
 mut l = len(a)     # calls Vec2___len__(a) → 2
 ```
 
-**When to use `__bool__`:** When your class has a natural "empty" or "zero" state — an empty collection, a zero vector, an unset option. Without `__bool__`, `if obj:` is currently accepted and is
-true for any instance (`__len__` is not consulted). `not obj` is safe in a condition, but its value
-is currently mistyped when stored or printed.
+**When to use `__bool__`:** When your class has a natural "empty" or "zero" state — an empty collection, a zero vector, an unset option. Without `__bool__`, `if obj:` is true
+for any instance and `not obj` is `false` (`__len__` is not consulted). A `@value_type` without
+`__bool__` is a struct, so `not p` on it is `[E-5]`.
 
 ---
 
@@ -330,7 +331,7 @@ extend Multiplier:
         return x * self.factor
 
 mut triple = Multiplier.init(3)
-mut r: int = triple(7)    # calls Multiplier___call__(triple, 7) → 21 (annotate: see above)
+mut r = triple(7)         # calls Multiplier___call__(triple, 7) → 21
 print(r)             # 21
 ```
 

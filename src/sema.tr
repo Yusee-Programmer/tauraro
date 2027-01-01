@@ -1075,6 +1075,7 @@ extend Sema:
         s.globals.insert("range",    Symbol.init("range",    SymbolKind.SFunction, box_asttype(_range_ty)))
         s.globals.insert("type",     Symbol.init("type",     SymbolKind.SFunction, box_asttype(AstType.init("str"))))
         s.globals.insert("str",      Symbol.init("str",      SymbolKind.SFunction, box_asttype(AstType.init("str"))))
+        s.globals.insert("repr",     Symbol.init("repr",     SymbolKind.SFunction, box_asttype(AstType.init("str"))))
         s.globals.insert("hex",      Symbol.init("hex",      SymbolKind.SFunction, box_asttype(AstType.init("str"))))
         s.globals.insert("oct",      Symbol.init("oct",      SymbolKind.SFunction, box_asttype(AstType.init("str"))))
         s.globals.insert("bin",      Symbol.init("bin",      SymbolKind.SFunction, box_asttype(AstType.init("str"))))
@@ -1932,6 +1933,27 @@ extend Sema:
             bi = bi + 1
         return Pointer[FunctionDef](0)
 
+    # The result type of an operator dunder `cls.m`: its declared return type when that is a
+    # concrete type other than the class itself, else `dflt` (the class, as before).
+    pub def _dunder_ret(self, lhs: AstType, m: str, dflt: AstType) -> AstType:
+        mut cn = lhs.name
+        if m == "" or cn == "" or not self.classes.contains(cn) or self.enums.contains(cn) or self.ambiguous_classes.contains(cn) or self.is_rt_builtin_class(cn): return dflt
+        mut fp = self._class_method_def(cn, m, 0)
+        if fp as usize == 0 as usize: return dflt
+        mut fd = fp.read()
+        if fd.throws_ty as usize != 0 as usize and fd.throws_ty.read().name != "": return dflt
+        # the dunder gives the class itself (or nothing certain): `lhs`, not the promoted
+        # operand type (`v * 2.0` is a V, not a float)
+        if fd.ret_ty as usize == 0 as usize or fd.generics.len > 0: return lhs
+        mut rt = fd.ret_ty.read()
+        if rt.name == "" or rt.name == "void" or rt.name == "Self" or rt.name == cn: return lhs
+        mut cd = self.classes.get(cn)
+        mut gi = 0
+        while gi < cd.generics.len:
+            if type_mentions(rt, cd.generics.get(gi)): return lhs
+            gi = gi + 1
+        return rt
+
     # [F-8] (roadmap 4.4): a discarded call result that must be used — a `@must_use`
     # function/method, a value of a `@must_use` class (guards, builders), or a
     # Result from a method call ([T-4] covers plain function calls). A warning in
@@ -2347,8 +2369,7 @@ extend Sema:
         mut got = self.callable_sig(e)
         if got.name != "def" or got.args.len == 0: return
         if self.sig_conflict(exp_ty, got, 0):
-            self.error("[E-5] Type mismatch: " + what + " expects a " + self.sig_text(exp_ty) + " but is given a " + self.sig_text(got) + ".
-      FIX: pass a function with the declared parameter and return types, or change the declared function type.")
+            self.error("[E-5] Type mismatch: " + what + " expects a " + self.sig_text(exp_ty) + " but is given a " + self.sig_text(got) + ".\n      FIX: pass a function with the declared parameter and return types, or change the declared function type.")
 
     pub def sig_text(self, t: AstType) -> str:
         if t.name != "def": return t.name
@@ -2679,7 +2700,7 @@ extend Sema:
                             if _cv_r.args.len == 0 and (_cv_r.name == "int" or _cv_r.name == "float" or _cv_r.name == "bool" or _cv_r.name == "str"): return _cv_r.name
                         if fn_sym.name == "" or (fn_sym.kind == SymbolKind.SFunction and not self.classes.contains(fn)):
                             if (fn == "map" or fn == "filter") and fcargs.len == 2 and fn_sym.name != "" and not self.classes.contains(fn): return "List"
-                            if fn == "str": return "str"
+                            if fn == "str" or fn == "repr": return "str"
                             if fn == "int" or fn == "len": return "int"
                             if fn == "float": return "float"
                         return ""
@@ -2730,6 +2751,16 @@ extend Sema:
     pub def check_bool_ctx(self, h: Pointer[HirExpr], what: str):
         self.check_not_void_call(h, what)
         mut bf = self.firm_family(h)
+        if (bf == "int" or bf == "float") and not _is_invalid_ptr(h as usize):
+            # a number is not a condition, whatever computes it (`if s.find("b"):`). A bare `if n:` is
+            # reported by the statement's own [T-5] rule; a literal (`while 1:`) is left alone.
+            mut _t5_skip = false
+            match h.read():
+                case HirExpr.ELitInt(_, _): _t5_skip = true
+                case HirExpr.EIdent(_, _, _): _t5_skip = what == "an 'if' condition"
+                case _: pass
+            if not _t5_skip:
+                self.error("[T-5] " + what + " is a number (" + bf + ") and numbers are not conditions.\n      FIX: compare it explicitly, e.g. `x != 0` (or `s.find(c) >= 0`).")
         mut _bc_tn = ""
         if not _is_invalid_ptr(h as usize):
             match h.read():
@@ -2741,6 +2772,56 @@ extend Sema:
             self.error("[E-5] Type mismatch: " + what + " must be a bool, but it is " + _bc_w + ".\n      FIX: test it explicitly, e.g. `len(x) > 0` or `x.is_empty()`.")
         if bf == "str" or bf == "Tuple" or bf == "Option" or bf == "Result":
             self.error("[E-5] Type mismatch: " + what + " must be a bool, but it is " + self.family_word(bf) + ".\n      FIX: write an explicit comparison, e.g. `s != \"\"` / `len(t) > 0` / `o.is_some()`.")
+
+    # True when `cls.prop` is a `@property` method (called on attribute access).
+    pub def _is_property(self, cn: str, prop: str) -> bool:
+        if not self.classes.contains(cn) or self.ambiguous_classes.contains(cn) or self.class_has_field(cn, prop): return false
+        mut fp = self._class_method_def(cn, prop, 0)
+        if fp as usize == 0 as usize: return false
+        mut fd = fp.read()
+        mut i = 0
+        while i < fd.decorators.len:
+            if fd.decorators.get(i).name == "property":
+                if fd.params.len != 1 or fd.params.get(0).name != "self":
+                    self.error("[E-4] the `@property` method '" + cn + "." + prop + "' must take only `self`.\n      FIX: remove the extra parameters, or drop `@property` and call it as a method.")
+                return true
+            i = i + 1
+        return false
+
+    # A user class (not an enum, interface or built-in), for the unrelated-cast check.
+    pub def _is_plain_class(self, n: str) -> bool:
+        return n != "" and self.classes.contains(n) and not self.enums.contains(n) and not self.interfaces.contains(n) and not self.ambiguous_classes.contains(n) and not self.is_rt_builtin_class(n) and not self.is_builtin_dispatch_class(n)
+
+    # `a` is `b` or derives from it.
+    pub def _class_is_a(self, a: str, b: str, depth: int) -> bool:
+        if a == b: return true
+        if depth > 40 or not self.classes.contains(a): return false
+        mut cd = self.classes.get(a)
+        mut i = 0
+        while i < cd.base_classes.len:
+            if self._class_is_a(cd.base_classes.get(i), b, depth + 1): return true
+            i = i + 1
+        return false
+
+    # The scalar family of an f-string placeholder's value ("" when unknown).
+    pub def _fmt_family(self, h: Pointer[HirExpr]) -> str:
+        if _is_invalid_ptr(h as usize): return ""
+        mut t = hir_expr_type(h).name
+        if t == "char": return "char"
+        mut f = self.firm_family(h)
+        if f != "": return f
+        if t == "int" or t == "i8" or t == "i16" or t == "i32" or t == "i64" or t == "u8" or t == "u16" or t == "u32" or t == "u64" or t == "usize": return "int"
+        if t == "float" or t == "f32" or t == "f64": return "float"
+        if t == "str" or t == "bool" or t == "List" or t == "Dict" or t == "Set": return t
+        return ""
+
+    # `set.to_list()` as HIR, for iterating a Set.
+    pub def _set_as_list(self, h: Pointer[HirExpr]) -> Pointer[HirExpr]:
+        mut st = hir_expr_type(h)
+        mut lt = AstType.init("List")
+        if st.args.len > 0: lt.args.push(st.args.get(0))
+        else: lt.args.push(box_asttype(AstType.init("str")))
+        return box_hirexpr(HirExpr.EMethodCall(h, "to_list", Vec[Pointer[HirExpr]].init(0), lt))
 
     # `for x in <iter>` / comprehension source: numbers and None cannot be iterated; range() takes ints.
     pub def check_iterable(self, h: Pointer[HirExpr]):
@@ -3061,7 +3142,7 @@ extend Sema:
                             mut want_f = self.decl_family(exp_ty.args.get(cai).read())
                             mut got_f = self.decl_family(cft.args.get(cai).read())
                             mut scal = (want_f == "int" or want_f == "float" or want_f == "bool" or want_f == "str") and (got_f == "int" or got_f == "float" or got_f == "bool" or got_f == "str")
-                            if scal and self.family_mismatch(want_f, got_f):
+                            if scal and want_f != got_f:
                                 self.error("[E-5] Type mismatch: " + what + " expects '" + self.io_ty_str(exp_ty) + "' but is given a '" + self.io_ty_str(cft) + "'.\n      FIX: pass a collection whose element type matches, or convert the elements first.")
                                 return
                             cai = cai + 1
@@ -3070,6 +3151,8 @@ extend Sema:
         mut af = self.firm_family(e)
         if ef == "int" and af == "float":
             self.error("[E-5] Type mismatch: " + what + " expects '" + exp_ty.name + "' but is given a float; a float is never truncated to an int implicitly.\n      FIX: convert it explicitly: int(x) truncates toward zero (or round(x) first), or declare it 'float'.")
+        elif ef == "bool" and (af == "int" or af == "float"):
+            self.error("[E-5] Type mismatch: " + what + " expects 'bool' but is given " + self.family_word(af) + "; numbers do not convert to bool implicitly.\n      FIX: write `true` / `false`, or compare explicitly (`x != 0`).")
         elif self.family_mismatch(ef, af):
             self.error("[E-5] Type mismatch: " + what + " expects '" + exp_ty.name + "' but is given " + self.family_word(af) + ".\n      FIX: pass a value of type '" + exp_ty.name + "' (convert it explicitly, e.g. str(x) / int(x) / float(x), if that is what you mean).")
 
@@ -16484,6 +16567,14 @@ extend Sema:
                 mut htgt = self.lower_expr(target)
                 self.in_assign_target = false
                 self.in_assign_target_plain = false
+                if target as usize != 0 as usize:
+                    match target.read():
+                        case Expr.EPropAccess(_, pr_n):
+                            match htgt.read():
+                                case HirExpr.EMethodCall(_, _, _, _):
+                                    self.error("[E-9] cannot assign to the property '" + pr_n + "': a `@property` is read-only.\n      FIX: assign the field it is computed from, or add a setter method (`def set_" + pr_n + "(self, v)`).")
+                                case _: pass
+                        case _: pass
                 if hir_expr_type(htgt).name == "def" and self._closure_untyped(val):
                     mut _as_ht = hir_expr_type(htgt)
                     self.closure_hint = box_asttype(_as_ht)
@@ -16568,6 +16659,11 @@ extend Sema:
                             if _as_sym.name != "" and _as_sym.kind == SymbolKind.SVariable and _as_sym.firm == "" and self.global_firm.contains(_as_n) and self.is_global_symbol(_as_n): _as_sym.firm = self.global_firm.get(_as_n)
                             if _as_sym.name != "" and _as_sym.kind == SymbolKind.SVariable and _as_sym.firm != "":
                                 mut _as_af = self.firm_family(hv)
+                                if _as_sym.firm == "bool" and (_as_af == "int" or _as_af == "float"):
+                                    self.error("[E-5] Type mismatch: '" + _as_n + "' holds a bool but is assigned " + self.family_word(_as_af) + ".\n      FIX: assign `true` / `false`, or compare explicitly (`x != 0`).")
+                                elif (_as_sym.firm == "List" or _as_sym.firm == "Dict") and _as_af == _as_sym.firm and hir_expr_type(htgt).args.len > 0:
+                                    # same kind of collection: the element types must agree too
+                                    self.check_expr_assignable(hir_expr_type(htgt), hv, "'" + _as_n + "'")
                                 if self.family_mismatch(_as_sym.firm, _as_af):
                                     self.error("[E-5] Type mismatch: '" + _as_n + "' holds " + self.family_word(_as_sym.firm) + " but is assigned " + self.family_word(_as_af) + ".\n      FIX: assign a value of the same type, or declare a new variable.")
                         case _: pass
@@ -16664,6 +16760,14 @@ extend Sema:
                                 # falls through to the normal-assignment path.)
                                 # Emitted as SLet so codegen declares a new C local;
                                 # C scoping makes earlier reads see the global.
+                                match val.read():
+                                    case Expr.EBinOp(_, gl_l, _):
+                                        match gl_l.read():
+                                            case Expr.EIdent(gl_n):
+                                                if gl_n == sa_decl_name:
+                                                    self.error("[M-8] Cannot update '" + sa_decl_name + "': it is an immutable module-level variable.\n      FIX: declare it 'mut " + sa_decl_name + " = ...' to change it from a function, or compute into a local with another name.")
+                                            case _: pass
+                                    case _: pass
                                 self.declare(sa_decl_name, SymbolKind.SVariable, box_asttype(hir_expr_type(hv)), true)
                                 self.mark_init(sa_decl_name)
                                 return box_hirstmt(HirStmt.SLet(sa_decl_name, Ownership.Own, true, false, false, hir_expr_type(hv), hv))
@@ -16934,6 +17038,10 @@ extend Sema:
                                 self.error("[M-4] Cannot mutate '" + m4_coll + "' while iterating over it (`for " + var + " in " + m4_coll + "`): adding/removing/clearing elements invalidates the iteration.\n      FIX: collect the changes in a separate list and apply them after the loop, iterate over a copy (`for " + var + " in " + m4_coll + ".clone()`), or `break`/`return` right after the mutation.")
                         case _: pass
                 mut iter_hal = hir_expr_type(h_iter_for).args.len
+                if iter_hn == "Set" and not self.classes.contains("Set"):
+                    # a Set is iterated through a snapshot List of its elements
+                    h_iter_for = self._set_as_list(h_iter_for)
+                    iter_hn = "List"
                 if (iter_hn == "List" or iter_hn == "Vec") and iter_hal > 0:
                     var_ty_for = hir_expr_type(h_iter_for).args.get(0).read()
                 elif iter_hn == "Chan" and iter_hal > 0:
@@ -17518,6 +17626,9 @@ extend Sema:
                 mut val_ty = hir_expr_type(hval)
                 if val_ty.args.len < names.len and (val_ty.name == "int" or val_ty.name == "float" or val_ty.name == "str" or val_ty.name == "bool" or val_ty.name == "char"):
                     self.error("[R-4] cannot unpack " + self.io_ty_str(val_ty) + " into " + names.len.to_str() + " names: it is not a tuple of " + names.len.to_str() + " values.\n      FIX: unpack a tuple, e.g. `a, b = (1, 2)`.")
+                mut _ml_cn = val_ty.name
+                if (_ml_cn == "List" or _ml_cn == "Vec" or _ml_cn == "Set" or _ml_cn == "Dict" or _ml_cn == "Map" or _ml_cn == "Option" or _ml_cn == "Result") and not self.classes.contains(_ml_cn):
+                    self.error("[R-4] cannot unpack a " + _ml_cn + " into " + names.len.to_str() + " names: only a tuple has a known number of values.\n      FIX: index the elements (`a = xs[0]` then `b = xs[1]`), or build a tuple: `a, b = (x, y)`.")
                 mut i = 0
                 while i < names.len:
                     mut nty = AstType.init("int")
@@ -17913,7 +18024,7 @@ extend Sema:
             elif name == ">=": d = "__ge__"
             if is_cls:
                 if self.class_method_exists(cn, d): return ""
-                if name == "/" and self.class_method_exists(cn, "__div__"): return ""
+                if name == "/" and self.class_method_exists(cn, "__div__"): return "defines '__div__', but '/' calls '__truediv__' (rename the method)"
                 return "does not support '" + name + "' (it defines no '" + d + "' method)"
             if cn == "str" and (name == "-" or name == "/" or name == "%" or name == "**" or name == "//"): return "is a str, which does not support '" + name + "'"
             return ""
@@ -19573,6 +19684,9 @@ extend Sema:
                     bin_ty = AstType.init("float")   # int ** -n is a float, as in Python (2 ** -1 == 0.5)
                 elif (op == "+" or op == "-" or op == "*" or op == "/" or op == "**" or op == "%" or op == "//") and (_binop_is_float_name(hir_expr_type(hleft).name) or _binop_is_float_name(hir_expr_type(hright).name)):
                     bin_ty = AstType.init("float")   # int+float etc. promotes to float
+                # an operator dispatched to a class dunder has the dunder's declared return type
+                if op != "==" and op != "!=" and op != "<" and op != ">" and op != "<=" and op != ">=":
+                    bin_ty = self._dunder_ret(hir_expr_type(hleft), _op_dunder_name(op), bin_ty)
                 return box_hirexpr(HirExpr.EBinOp(op, hleft, hright, bin_ty))
             case Expr.EUnaryOp(op, expr):
                 mut hexpr_inner = self.lower_expr(expr)
@@ -19611,6 +19725,13 @@ extend Sema:
                         self.error("[E-5] Type mismatch: unary '" + op + "' cannot be applied to " + self.family_word(_uf) + ".\n      FIX: check that the variable holds the number you meant.")
                 mut inner_ty = hir_expr_type(hexpr_inner)
                 mut un_ty = inner_ty
+                if op == "-": un_ty = self._dunder_ret(inner_ty, "__neg__", un_ty)
+                if op == "not" or op == "!":
+                    # `not x` is a bool; a value type is a struct, not a truth value, without `__bool__`
+                    un_ty = AstType.init("bool")
+                    mut _nt = inner_ty.name
+                    if _nt != "" and self.classes.contains(_nt) and not self.enums.contains(_nt) and not self.classes.get(_nt).is_class and self.classes.get(_nt).generics.len == 0 and not self.ambiguous_classes.contains(_nt) and not self.class_method_exists(_nt, "__bool__"):
+                        self.error("[E-5] Type mismatch: 'not' needs a truth value, but this operand is the value type '" + _nt + "'.\n      FIX: define `def __bool__(self) -> bool` in an `extend " + _nt + ":` block, or compare a field (`x.value == 0`).")
                 if op == "&":
                     if not self.cur_fn_is_lib: self.pf_trigger = true
                     mut addr_ty = AstType.init("Pointer")
@@ -19632,6 +19753,17 @@ extend Sema:
                                     return box_hirexpr(HirExpr.ELitInt(0, AstType.init("int")))
                                 if self.strict_mode and not self.cur_fn_is_lib: self._check_unique_source(args.get(0), "Box(...)")
                                 return self.lower_expr(args.get(0))
+                        case _: pass
+                # `List[int]()` / `Set[str]()` / `Dict[str, int]()` are `.init()`
+                if callee as usize != 0 as usize:
+                    match callee.read():
+                        case Expr.EIndex(ci_b, _):
+                            match ci_b.read():
+                                case Expr.EIdent(ci_n):
+                                    if (ci_n == "List" or ci_n == "Set" or ci_n == "Dict") and not self.classes.contains(ci_n) and not self.is_local_var(ci_n):
+                                        if args.len == 0: return self.lower_expr(box_astexpr(Expr.EMethodCall(callee, "init", args)))
+                                        self.error("[E-4] '" + ci_n + "[..](...)' takes no arguments but " + args.len.to_str() + " were given.\n      FIX: write `" + ci_n + "[..]()` and add the elements, or use a literal (`[1, 2]`, `{1, 2}`).")
+                                case _: pass
                         case _: pass
                 # `C(args)` IS `C.init(args)` (check_static_call already checks it that way): lower it
                 # as that call, so the arguments reach `init` instead of being dropped by the
@@ -19671,6 +19803,12 @@ extend Sema:
                 if callee as usize != 0 as usize:
                     match callee.read():
                         case Expr.EIdent(ato_n):
+                            # `repr(x)` is `str(x)` unless x is a str or a class with `__repr__` / `__str__`
+                            if ato_n == "repr" and args.len == 1 and not self.fn_defs.contains(ato_n) and not self.extern_names.contains(ato_n) and not self.classes.contains(ato_n) and not self.is_local_var(ato_n):
+                                mut rp_ty = hir_expr_type(self.lower_expr(args.get(0))).name
+                                mut rp_own = self.classes.contains(rp_ty) and (self.class_method_exists(rp_ty, "__repr__") or self.class_method_exists(rp_ty, "__str__"))
+                                if not rp_own and rp_ty != "str" and rp_ty != "String" and rp_ty != "":
+                                    return self.lower_expr(box_astexpr(Expr.ECall(box_astexpr(Expr.EIdent("str")), args)))
                             # Python builtins `pow(a, b)` and `divmod(a, b)`, unless the program defines those names itself.
                             if (ato_n == "pow" or ato_n == "divmod") and args.len == 2 and not self.fn_defs.contains(ato_n) and not self.fn_sigs.contains(ato_n) and not self.extern_names.contains(ato_n) and not self.extern_defs.contains(ato_n) and not self.classes.contains(ato_n) and not self.is_local_var(ato_n) and self.resolve(ato_n).name == "":
                                 if ato_n == "pow":
@@ -20393,6 +20531,22 @@ extend Sema:
                                     if cf_nm != "":
                                         self.c_freed_strs.insert(cf_nm, true)
                         case _: pass
+                # `obj(..)` on a variable holding an instance dispatches to `__call__`
+                match callee.read():
+                    case Expr.EIdent(cl_nm):
+                        mut cl_sym = self.resolve(cl_nm)
+                        if cl_sym.name != "" and cl_sym.kind == SymbolKind.SVariable:
+                            mut cl_ty = cl_sym.ty.read()
+                            if self.classes.contains(cl_ty.name) and not self.ambiguous_classes.contains(cl_ty.name):
+                                mut cl_fp = self._class_method_def(cl_ty.name, "__call__", 0)
+                                if cl_fp as usize != 0 as usize:
+                                    ret_ty = self._dunder_ret(cl_ty, "__call__", cl_ty)
+                                    mut cl_fd = cl_fp.read()
+                                    mut cl_sk = 0
+                                    if cl_fd.params.len > 0 and cl_fd.params.get(0).name == "self": cl_sk = 1
+                                    if self.classes.get(cl_ty.name).generics.len == 0:
+                                        self.check_call_args(cl_fd, hl, cl_sk, "'" + cl_ty.name + ".__call__()'")
+                    case _: pass
                 return box_hirexpr(HirExpr.ECall(hcallee, hl, ret_ty))
             case Expr.EMethodCall(obj, method, args):
                 if method == "init" and obj as usize != 0 as usize:
@@ -20555,8 +20709,17 @@ extend Sema:
                     if _ba_fam == "str" and not self.classes.contains("str"): self.check_str_method_arg_kinds(method, hl)
                     self.check_builtin_class_method(hir_expr_type(hobj).name, method, hl)
                     self.check_collection_arg_types(hir_expr_type(hobj), method, hl)
-                    if hir_expr_type(hobj).name == "Set" and not self.classes.contains("Set") and not self.is_universal_method(method) and not self.known_collection_method("List", method):
-                        self.error("[E-6] a Set has no method '" + method + "()'.\n      FIX: check the spelling, or that the receiver is the collection you meant.")
+                    if method == "remove" and hl.len == 1 and (hir_expr_type(hobj).name == "List" or hir_expr_type(hobj).name == "Vec") and not self.classes.contains("List"):
+                        mut _rm_f = self.firm_family(hl.get(0))
+                        if _rm_f != "" and _rm_f != "int":
+                            self.error("[E-5] Type mismatch: '" + hir_expr_type(hobj).name + ".remove()' takes the index of the element, not " + self.family_word(_rm_f) + ".\n      FIX: find the index first: `i = items.index_of(x)` then `if i >= 0: items.remove(i)`.")
+                    if hir_expr_type(hobj).name == "Set" and not self.classes.contains("Set") and not self.is_universal_method(method):
+                        if not _set_method_known(method):
+                            self.error("[E-6] a Set has no method '" + method + "()'.\n      FIX: a Set has add, contains, remove, len, is_empty, clear, clone, to_list, union, intersection, difference and is_subset; use `s.to_list()` for list methods.")
+                        elif method == "clone" or method == "union" or method == "intersection" or method == "difference" or method == "is_subset":
+                            mut _sa = hir_expr_type(hobj).args
+                            if _sa.len > 0 and self.classes.contains(_sa.get(0).read().name):
+                                self.error("[E-6] a Set of '" + _sa.get(0).read().name + "' values has no method '" + method + "()': only sets of numbers and strings do.\n      FIX: build the new set element by element: `for v in s.to_list(): t.add(v)`.")
                     if self.firm_family(hobj) == "Tuple" and not self.class_method_exists("Tuple", method):
                         mut _tw = -1
                         if method == "get": _tw = 1
@@ -21029,7 +21192,7 @@ extend Sema:
                         if hobj_ty.args.len > 0:
                             _set_elem_ty = hobj_ty.args.get(0).read()
                         ret_ty = AstType.init_generic("List", box_asttype(_set_elem_ty))
-                    elif method == "union" or method == "intersection" or method == "difference": ret_ty = hobj_ty
+                    elif method == "union" or method == "intersection" or method == "difference" or method == "clone": ret_ty = hobj_ty
                 # Map[K,V]/Dict[K,V] built-in method return types
                 elif hobj_ty.name == "Map" or hobj_ty.name == "Dict":
                     if method == "keys":
@@ -21515,6 +21678,18 @@ extend Sema:
                 # a shared handle forwards field reads to the class it wraps (`flags: Shared[Flags]` -> `flags.port`)
                 if (_pa_cn == "Shared" or _pa_cn == "Arc" or _pa_cn == "Rc") and hobj_ty_full.args.len == 1: _pa_cn = hobj_ty_full.args.get(0).read().name
                 if self.priv_on: self.priv_use_field(_pa_cn, prop)
+                # `obj.name` on a zero-argument `@property` method calls it
+                if self._is_property(_pa_cn, prop):
+                    return self.lower_expr(box_astexpr(Expr.EMethodCall(obj, prop, Vec[Pointer[Expr]].init(0))))
+                if self.enums.contains(_pa_cn) and not self.classes.contains(_pa_cn) and not self.ambiguous_classes.contains(_pa_cn) and _pa_cn != "Result" and _pa_cn != "Option" and self.type_ref_name(obj) == "" and not self.is_universal_method(prop):
+                    mut _ev_def = self.enums.get(_pa_cn)
+                    mut _ev_ok = self.enum_has_method(_ev_def, prop)
+                    mut _ev_i = 0
+                    while _ev_i < _ev_def.variants.len:
+                        if _ev_def.variants.get(_ev_i).name == prop: _ev_ok = true
+                        _ev_i = _ev_i + 1
+                    if not _ev_ok:
+                        self.error("[E-7] A value of enum '" + _pa_cn + "' has no field '" + prop + "': a variant's payload is not readable as a field.\n      FIX: bind it with `match`: `case " + _pa_cn + ".<Variant>(x): ...`.")
                 self.gen_req_add(hobj_ty_n, "f", prop)
                 if self._iface_lacks(hobj_ty_n, prop) and not self.is_universal_method(prop) and prop != "len":
                     self.error("[G-1] Field '" + prop + "' is read on a value of interface type '" + hobj_ty_n + "', but an interface declares only methods.\n      FIX: expose it through an interface method (`def " + prop + "(self) -> ...`) and call that.")
@@ -21535,6 +21710,8 @@ extend Sema:
                     self.error("[E-7] A fixed-size array has no field '" + prop + "'.\n      FIX: a fixed-size array exposes only .len (its compile-time size); read elements with a[i].")
                 if hobj_ty_n == "Set" and not self.classes.contains("Set") and not (prop == "len" or prop == "length" or prop == "capacity" or prop == "data"):
                     self.error("[E-7] A Set has no field '" + prop + "'.\n      FIX: a Set exposes .len and methods such as .add(x) / .contains(x); call the method with parentheses or check the spelling.")
+                if hobj_ty_n == "Result" and not self.classes.contains("Result") and (prop == "val" or prop == "value" or prop == "some" or prop == "none"):
+                    self.error("[E-7] 'Result' has no field '" + prop + "'.\n      FIX: use `match` (`case Result.Ok(v):`), `.unwrap()` / `.unwrap_or(d)`, or the `.ok` / `.err` fields.")
                 if (hobj_ty_n == "Result" or hobj_ty_n == "Option"):
                     if not (prop == "err" or prop == "ok" or prop == "is_err" or prop == "is_ok" or prop == "is_some" or prop == "is_none" or prop == "val" or prop == "value" or prop == "some" or prop == "none" or prop == "tag" or prop == "data" or (prop.len() > 0 and prop.slice(0, 1) >= "A" and prop.slice(0, 1) <= "Z")):
                         self.error("[E-7] '" + hobj_ty_n + "' has no field '" + prop + "'.\n      FIX: use .is_ok / .is_err / .ok / .err (Result) or .is_some / .is_none / .value (Option), or the unwrap() family of methods.")
@@ -21788,6 +21965,9 @@ extend Sema:
                     self.error("[E-5] Type mismatch: " + self.family_word(cast_from) + " cannot be cast to " + cast_to + " with 'as'.\n      FIX: 'as' converts between numbers and pointers; extract a value first (indexing, len(x), x.unwrap()).")
                 if cast_to == "Pointer" and (cast_from == "float" or cast_from == "bool" or cast_from == "Tuple"):
                     self.error("[E-5] Type mismatch: " + self.family_word(cast_from) + " cannot be cast to a Pointer with 'as'.\n      FIX: only integers (addresses), strings and other pointers convert to a Pointer; cast to int first if an address is what you mean.")
+                mut cast_src = hir_expr_type(cast_in).name
+                if not self.in_unsafe and cast_src != cast_to and self._is_plain_class(cast_src) and self._is_plain_class(cast_to) and not self._class_is_a(cast_src, cast_to, 0) and not self._class_is_a(cast_to, cast_src, 0):
+                    self.error("[E-5] Type mismatch: '" + cast_src + "' cannot be cast to the unrelated class '" + cast_to + "' with 'as'.\n      FIX: 'as' converts numbers, pointers and a class to its base or derived class; build a '" + cast_to + "' from the fields you need.")
                 return box_hirexpr(HirExpr.ECast(cast_in, ty.read()))
             case Expr.EFString(parts):
                 self.check_no_heap("an f-string", "build output in a fixed byte buffer, or print the parts separately; plain string literals are fine (they live in rodata)")
@@ -21801,6 +21981,10 @@ extend Sema:
                     hp.text_len = p_ast.text_len
                     hp.fmt_spec = p_ast.fmt_spec
                     hp.expr     = self.lower_expr(p_ast.expr)
+                    if hp.is_expr and p_ast.fmt_spec != "" and p_ast.fmt_spec.len() > 0:
+                        mut fs_bad = _fmt_spec_problem(p_ast.fmt_spec, self._fmt_family(hp.expr))
+                        if fs_bad != "":
+                            self.error("[E-5] Type mismatch: f-string format spec ':" + p_ast.fmt_spec + "' " + fs_bad + ".\n      FIX: see the supported format specifiers in docs/lang/06_strings.md, or format the value first (str(x), bin(x)).")
                     mut sai = 0
                     while sai < p_ast.spec_args.len:
                         hp.spec_args.push(self.lower_expr(p_ast.spec_args.get(sai)))
@@ -22006,6 +22190,18 @@ extend Sema:
                 return box_hirexpr(hexpr)
             case Expr.EIfElse(cond, then_e, else_e):
                 mut hcond = self.lower_expr(cond)
+                match else_e.read():
+                    case Expr.EDo(ie_b):
+                        mut ie_real = false
+                        mut ie_i = 0
+                        while ie_i < ie_b.stmts.len:
+                            match ie_b.stmts.get(ie_i).read():
+                                case Stmt.SLine(_): pass
+                                case _: ie_real = true
+                            ie_i = ie_i + 1
+                        if not ie_real:
+                            self.error("[E-5] Type mismatch: an `if` used as a value needs an `else` branch: without one it has no value when the condition is false.\n      FIX: add `else: <value>`, or assign inside an ordinary `if` statement.")
+                    case _: pass
                 mut hthen = self.lower_expr(then_e)
                 mut helse = self.lower_expr(else_e)
                 self.check_bool_ctx(hcond, "the condition of this conditional expression")
@@ -22154,6 +22350,7 @@ extend Sema:
                     hgen_val.target = gen_ast.target
                     mut h_iter_lc = self.lower_expr(gen_ast.iter)
                     self.check_iterable(h_iter_lc)
+                    if hir_expr_type(h_iter_lc).name == "Set" and not self.classes.contains("Set"): h_iter_lc = self._set_as_list(h_iter_lc)
                     hgen_val.iter = h_iter_lc
                     mut lc_itn = hir_expr_type(h_iter_lc).name
                     mut lc_ial = hir_expr_type(h_iter_lc).args.len
@@ -22192,6 +22389,7 @@ extend Sema:
                     hgen_val2.target = gen_ast2.target
                     mut h_iter_ge = self.lower_expr(gen_ast2.iter)
                     self.check_iterable(h_iter_ge)
+                    if hir_expr_type(h_iter_ge).name == "Set" and not self.classes.contains("Set"): h_iter_ge = self._set_as_list(h_iter_ge)
                     hgen_val2.iter = h_iter_ge
                     mut ge_itn = hir_expr_type(h_iter_ge).name
                     mut ge_ial = hir_expr_type(h_iter_ge).args.len
@@ -22481,6 +22679,53 @@ pub def box_symbol(s: Symbol) -> Pointer[Symbol]:
 # dispatch in codegen/c.tr gen_method_call).
 pub def _str_method_known(m: str) -> bool:
     return " as_ptr as_str capitalize ceil center char_at chars contains contains_char count ends_with eq find floor format free get_index index_of is_alnum is_alpha is_digit is_empty is_lower is_space is_upper join last_index_of rfind __len__ len length lines lower lpad offset pad_left pad_right parse_bool parse_float parse_int pow read remove_char repeat replace replace_first reverse rpad slice split split_exact split_once split_to_vec starts_with strip strip_prefix strip_suffix title to_float to_int to_lower to_str to_string to_upper trim trim_left trim_right upper words write zfill clone hash bytes ".contains(" " + m + " ")
+
+# "" when the C backend can format a value of family `fam` with `spec`
+# ([<>^][+- #0][width][,][.precision][type]), else what is wrong with it.
+pub def _fmt_spec_problem(spec: str, fam: str) -> str:
+    mut sp = ""
+    mut i = 0
+    mut n = spec.len()
+    mut depth = 0
+    while i < n:
+        # a nested `{w}` field stands for a number
+        mut one = spec.slice(i, i + 1)
+        if one == "{":
+            if depth == 0: sp = sp + "1"
+            depth = depth + 1
+        elif one == "}": depth = depth - 1
+        elif depth == 0: sp = sp + one
+        i = i + 1
+    n = sp.len()
+    i = 0
+    if i < n and "<>^".contains(sp.slice(i, i + 1)): i = i + 1
+    mut sign = false
+    while i < n and "+- #0".contains(sp.slice(i, i + 1)):
+        if sp.slice(i, i + 1) != "0": sign = true
+        i = i + 1
+    while i < n and "0123456789".contains(sp.slice(i, i + 1)): i = i + 1
+    mut grouped = false
+    if i < n and sp.slice(i, i + 1) == ",":
+        grouped = true
+        i = i + 1
+    mut prec = false
+    if i < n and sp.slice(i, i + 1) == ".":
+        prec = true
+        i = i + 1
+        while i < n and "0123456789".contains(sp.slice(i, i + 1)): i = i + 1
+    mut ty = sp.slice(i, n)
+    if ty.len() > 1 or (ty != "" and not "feEgGdiuoxXsb".contains(ty)): return "is not supported"
+    if fam != "" and fam != "int" and fam != "float" and fam != "bool" and fam != "char" and fam != "str": return "applies only to numbers, bools, chars and strings"
+    if grouped and (fam == "float" or fam == "str" or fam == "bool" or (ty != "" and ty != "d") or prec or sign): return "is not supported: ',' groups the digits of an integer (`:,` or `:,d`)"
+    if ty == "b" and (sign or prec or (fam != "" and fam != "int")): return "is not supported: 'b' formats an integer in binary, with an optional width"
+    if ty != "" and "diuoxX".contains(ty) and (fam == "float" or fam == "str" or prec): return "needs an integer value and no precision"
+    if ty != "" and "feEgG".contains(ty) and fam != "" and fam != "int" and fam != "float": return "needs a number"
+    if ty == "" and prec and fam == "int": return "gives a precision to an integer (use `:.2f`)"
+    return ""
+
+# Methods the C backend implements on a builtin `Set` (codegen/c.tr Set dispatch).
+pub def _set_method_known(m: str) -> bool:
+    return " init new add contains has remove len length __len__ is_empty clear clone to_list free union intersection difference is_subset ".contains(" " + m + " ")
 
 # The dunder method an arithmetic/comparison operator dispatches to ("" for others).
 pub def _op_dunder_name(op: str) -> str:

@@ -1,0 +1,8 @@
+# EXPECT: [E-5]
+@value_type
+class P:
+    pub x: int
+
+def main():
+    p = P()
+    print(not p)

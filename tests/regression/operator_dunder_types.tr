@@ -1,0 +1,52 @@
+# operator dunders take their declared return type; `not obj` is a bool
+class V:
+    pub x: int
+extend V:
+    pub def init(x: int) -> V:
+        mut o = V()
+        o.x = x
+        return o
+    pub def __add__(self, o: V) -> int:
+        return self.x + o.x
+    pub def __truediv__(self, o: V) -> int:
+        return self.x // o.x
+    pub def __neg__(self) -> int:
+        return -self.x
+    pub def __call__(self, k: int) -> int:
+        return self.x * k
+    pub def __sub__(self, o: V) -> str:
+        return "d=" + str(self.x - o.x)
+
+class F:
+    pub x: float
+extend F:
+    pub def init(x: float) -> F:
+        mut o = F()
+        o.x = x
+        return o
+    pub def __mul__(self, k: float) -> F:
+        return F.init(self.x * k)
+
+class B:
+    pub n: int
+extend B:
+    pub def __bool__(self) -> bool:
+        return self.n > 0
+
+def main():
+    a = V.init(6)
+    b = V.init(2)
+    print(a + b)
+    print(a / b)
+    print(-a)
+    print(a(3))
+    print(a - b)
+    mut s = a - b
+    s = s + "!"
+    print(s)
+    mut d = F.init(3.0) * 2.0
+    d = d * 2.0
+    print(d.x)
+    print(not a)
+    mut n = not B()
+    print(n)
