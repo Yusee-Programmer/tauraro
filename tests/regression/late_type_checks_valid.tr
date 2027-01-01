@@ -1,0 +1,111 @@
+# The valid shapes next to the checks of the fuzz findings (interface / bound method arguments, results
+# of generic instances, module-level objects used before their declaration, C scalar types, user
+# iterators, unimported Str.join, fixed arrays, `?`, printable collections): they must keep working.
+# LSan-clean under `--debug`.
+from std.test import TestRunner
+
+interface Adder:
+    def add(self, a: int) -> int
+
+class C implements Adder:
+    n: int
+
+extend C:
+    def add(self, a: int) -> int:
+        return a + self.n
+
+class Slot[T]:
+    v: T
+    n: int
+
+extend Slot[T]:
+    def init(v: T, n: int) -> Slot[T]:
+        mut c = Slot[T]()
+        c.v = v
+        c.n = n
+        return c
+    def get(self) -> T:
+        return self.v
+    def val(self) -> int:
+        return self.n
+
+class Holder:
+    v: int
+
+class Counter:
+    cur: int
+
+extend Counter:
+    def __iter__(self) -> Counter:
+        return self
+    def __next__(self) -> Option[int]:
+        if self.cur < 3:
+            self.cur = self.cur + 1
+            return Option.Some(self.cur)
+        return Option.None
+
+def use_iface(r: Adder) -> int:
+    return r.add(1)
+
+def use_bound[T: Adder](r: T) -> int:
+    return r.add(2)
+
+def bump_late() -> str:
+    late_holder.v = late_holder.v + late_n
+    return str(late_holder.v) + "/" + str(late_list)
+
+def make_n() -> int:
+    return 5
+
+mut late_holder = Holder()
+mut late_n = make_n()
+mut late_list = [1, 2]
+
+def half(v: int) throws str -> int:
+    if v % 2 != 0:
+        raise "odd"
+    return v // 2
+
+def quarter(op: def(int) throws str -> int, v: int) throws str -> int:
+    a = op(v)?
+    b = (half(a))?
+    return b
+
+def main():
+    mut t = TestRunner.init("late_type_checks_valid")
+    mut c = C()
+    c.n = 10
+    t.assert_eq_int(use_iface(c), 11, "interface method argument")
+    t.assert_eq_int(use_bound(c), 12, "bounded method argument")
+    mut s = Slot[Slot[int]].init(Slot[int].init(1, 10), 20)
+    mut a = s.get().val()
+    mut b = s.get().get() + s.val()
+    t.assert_eq_int(a + b + s.val(), 51, "methods chained on a generic instance")
+    mut w = Slot[str].init("x", 2)
+    t.assert_eq_str(w.get() + "y", "xy", "generic method returning str")
+    t.assert_eq_str(bump_late(), "5/[1, 2]", "module-level values used before their declaration")
+    mut k: c_int = 3
+    mut sz: c_size_t = 4
+    mut d: c_double = 1
+    t.assert_eq_int(k + 1, 4, "c_int")
+    t.assert_eq_int(sz as int, 4, "c_size_t")
+    t.assert_true(d > 0.5, "c_double")
+    mut it = Counter()
+    mut sum = 0
+    for x in it:
+        if x > 1:
+            sum = sum + x
+    t.assert_eq_int(sum, 5, "user iterator elements are ints")
+    parts = "a,b".split(",")
+    joined = Str.join(parts, "-")
+    t.assert_eq_str(joined, "a-b", "Str.join without an import")
+    mut arr: [int; 4]
+    mut i = 1
+    arr[i + 1] = 7
+    t.assert_eq_int(arr[2], 7, "fixed array integer index")
+    r = quarter(half, 8)
+    t.assert_true(not r.is_err, "`?` on a call through a value and on a parenthesised call")
+    xs: List[str] = ["a"]
+    d2: Dict[str, float] = {"k": 1.5}
+    t.assert_eq_str(f"{xs} {d2}", "['a'] {'k': 1.5}", "printable collections")
+    t.summary()

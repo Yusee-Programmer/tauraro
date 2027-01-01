@@ -122,6 +122,7 @@ pub class Parser:
     # to share a name with some OTHER file's alias is never rewritten.
     pub import_aliases: Map[str, str]
     pub user_box: bool          # this file declares its own `class/enum/type Box` (then Box[T] is not the builtin unique owner)
+    pub in_extern_block: bool   # the `def` being parsed is a declaration in an `extern` block
     pub pending_unsafe: bool    # an `unsafe` modifier was consumed before the next `def` (see take_unsafe_def)
     pub pub_globals: Vec[str]   # module-level `pub mut x = ...` / `pub x = ...` names (visible to other modules)
     pub type_refs: Vec[AstType]  # every type written in this file (the resolver expands scalar aliases in them)
@@ -141,6 +142,7 @@ extend Parser:
         p.pub_globals = Vec[str].init(0)
         p.type_refs = Vec[AstType].init(64)
         p.pending_unsafe = false
+        p.in_extern_block = false
         p.user_box = false
         mut ubi = 0
         while ubi + 1 < tokens.len:
@@ -3419,6 +3421,25 @@ extend Parser:
         else:
             if self.peek() == Token.Newline and self.pos + 1 < self.tokens.len and self.tokens.get(self.pos + 1) == Token.Indent:
                 self.emit_diag_prev("missing ':' at the end of this function header", "add ':' after the parameter list / return type, e.g. `def " + f.name + "(...) -> int:`.")
+            else:
+                # anything else after the header (`def f(a: int)) -> int:`) was silently skipped in a
+                # class body, leaving a bodyless method with no return type
+                match self.peek():
+                    case Token.Newline | Token.Eof | Token.Dedent | Token.Indent | Token.Semicolon | Token.RBrace: pass
+                    case Token.Error(_): pass
+                    case _:
+                        mut hdr_end = false
+                        if self.pos > 0:
+                            match self.tokens.get(self.pos - 1):
+                                case Token.Newline | Token.Dedent | Token.Semicolon: hdr_end = true
+                                case _: pass
+                        # (an `extern` block reports its own [LEX-3] for the stray token)
+                        if not hdr_end and not self.in_extern_block:
+                            self.emit_diag("unexpected token in the header of function '" + f.name + "'", "a header is written 'def name(params) -> Type:' - check for an extra or missing ')' or ':'.")
+                            while True:
+                                match self.peek():
+                                    case Token.Newline | Token.Eof | Token.Dedent: break
+                                    case _: self.pos = self.pos + 1
             self.expect_newline()
             f.body = Block.init()
         return f
@@ -4035,7 +4056,9 @@ extend Parser:
                 case Token.Dedent | Token.Eof:
                     going = False
                 case Token.KwDef:
+                    self.in_extern_block = True
                     mut m = self.parse_function_def(False)
+                    self.in_extern_block = False
                     m.is_public = is_p
                     # Trailing `args...` in an extern block matches C's `...`
                     # variadic signature (e.g. `extern "C": def printf(fmt: str, args...)`

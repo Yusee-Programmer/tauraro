@@ -1,0 +1,19 @@
+# EXPECT: [E-5]
+# the loop variable of a user iterator has the type __next__ yields (fuzz 208490236)
+class Counter:
+    cur: int
+
+extend Counter:
+    def __iter__(self) -> Counter:
+        return self
+    def __next__(self) -> Option[int]:
+        if self.cur < 3:
+            self.cur = self.cur + 1
+            return Option.Some(self.cur)
+        return Option.None
+
+def main():
+    mut c = Counter()
+    for x in c:
+        if x > "str":
+            print(x)

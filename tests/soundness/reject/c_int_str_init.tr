@@ -1,0 +1,5 @@
+# EXPECT: [E-5]
+# the C scalar types have a family too: a str initialising a c_int was a late [C-1] (fuzz 208490107)
+def main():
+    mut a: c_int = "s"
+    print(a)

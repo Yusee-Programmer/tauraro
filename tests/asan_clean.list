@@ -325,3 +325,4 @@ tests/regression/enum_unnamed_payload_and_methods.tr
 tests/regression/scalar_alias.tr
 tests/regression/global_c_name_clash.tr
 tests/regression/extern_varargs.tr
+tests/regression/late_type_checks_valid.tr

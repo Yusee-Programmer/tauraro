@@ -699,6 +699,7 @@ pub class Sema:
     pub with_fin_ids: Map[str, int]  # `with` statements inside a try-with-finally: index into with_fins (exits rewritten when lowered)
     pub with_fins: Vec[Pointer[WithFins]]
     pub global_firm: Map[str, str]   # module-level variables whose kind is certain (annotation / literal initialiser)
+    pub global_cls: Map[str, str]    # module-level variables certainly holding an instance of a class
     pub extern_defs: Map[str, FunctionDef]   # extern "C" declarations (name -> signature) for call checks
     pub ambiguous_classes: Map[str, bool]   # class names declared more than once (different modules); member checks skip them
     pub current_scope_depth: int
@@ -1013,6 +1014,7 @@ extend Sema:
         s.with_fin_ids = Map[str, int].init(8)
         s.with_fins = Vec[Pointer[WithFins]].init(2)
         s.global_firm = Map[str, str].init(16)
+        s.global_cls = Map[str, str].init(8)
         s.none_globals = Map[str, bool].init(8)
         s.assigned_names = Map[str, bool].init(64)
         s.none_read_names = Vec[str].init(1)
@@ -2207,6 +2209,9 @@ extend Sema:
         mut n = ty.name
         if n == "int" or n == "i8" or n == "i16" or n == "i32" or n == "i64" or n == "u8" or n == "u16" or n == "u32" or n == "u64" or n == "usize" or n == "isize": return "int"
         if n == "float" or n == "f32" or n == "f64": return "float"
+        if n.starts_with("c_") and not self.classes.contains(n):
+            if n == "c_float" or n == "c_double" or n == "c_ldouble": return "float"
+            if n == "c_int" or n == "c_uint" or n == "c_short" or n == "c_ushort" or n == "c_long" or n == "c_ulong" or n == "c_longlong" or n == "c_ulonglong" or n == "c_size_t" or n == "c_ssize_t" or n == "c_ptrdiff_t" or n == "c_int8_t" or n == "c_int16_t" or n == "c_int32_t" or n == "c_int64_t" or n == "c_uint8_t" or n == "c_uint16_t" or n == "c_uint32_t" or n == "c_uint64_t": return "int"
         if n == "bool": return "bool"
         if n == "str": return "str"
         if n == "List" or n == "Vec": return "List"
@@ -2316,13 +2321,62 @@ extend Sema:
             bi = bi + 1
         return nothing
 
+    # A generic class declared in source (not one of the built-in containers / handles).
+    pub def _is_user_generic_class(self, n: str) -> bool:
+        if not self.classes.contains(n) or self.ambiguous_classes.contains(n) or self.is_rt_builtin_class(n): return false
+        if n == "Vec" or n == "Map" or n == "Set" or n == "List" or n == "Dict": return false
+        return self.classes.get(n).generics.len > 0
+
+    # The method whose declared result types the call `cls.m(..)`: as find_unique_method, and also a
+    # method of a generic class (its result goes through _method_result_ty).
+    pub def _result_method(self, cls: str, m: str) -> FunctionDef:
+        if not self._is_user_generic_class(cls): return self.find_unique_method(cls, m)
+        mut cd = self.classes.get(cls)
+        mut found = FunctionDef.init("")
+        mut cnt = 0
+        mut i = 0
+        while i < cd.methods.len:
+            if cd.methods.get(i).name == m:
+                found = cd.methods.get(i)
+                cnt = cnt + 1
+            i = i + 1
+        if cnt == 1 and found.generics.len == 0: return found
+        return FunctionDef.init("")
+
+    # No type parameter (of `gens` or of the enclosing declaration) is left anywhere in `t`.
+    pub def _ty_concrete(self, t: AstType, gens: Vec[str]) -> bool:
+        if t.name == "" or t.name == "void" or t.name == "__unk" or self._is_declared_type_param(t.name): return false
+        mut i = 0
+        while i < gens.len:
+            if t.name == gens.get(i): return false
+            i = i + 1
+        mut ai = 0
+        while ai < t.args.len:
+            if not self._ty_concrete(t.args.get(ai).read(), gens): return false
+            ai = ai + 1
+        return true
+
+    # The result type of the call `e` of method `md` of class `cls`. In a generic class a result that
+    # mentions a type parameter (`def get(self) -> T`) is only certain as the instantiation recorded on
+    # the call (`c.get()` on a `Slot[int]` is an int).
+    pub def _method_result_ty(self, cls: str, md: FunctionDef, e: Pointer[HirExpr]) -> AstType:
+        mut rt = md.ret_ty.read()
+        if not self.classes.contains(cls): return rt
+        mut cd = self.classes.get(cls)
+        if cd.generics.len == 0 or not self._ty_mentions_any(rt, cd.generics): return rt
+        mut ht = hir_expr_type(e)
+        if self._ty_concrete(ht, cd.generics): return ht
+        return AstType.init("")
+
     # The user class `e` is CERTAIN to be an instance of ("" when unsure).
     pub def firm_class(self, e: Pointer[HirExpr]) -> str:
         if _is_invalid_ptr(e as usize): return ""
         match e.read():
             case HirExpr.EIdent(nm, _, _):
                 mut sy = self.resolve(nm)
-                if sy.name != "" and sy.kind == SymbolKind.SVariable: return sy.firm_cls
+                if sy.name != "" and sy.kind == SymbolKind.SVariable:
+                    if sy.firm_cls == "" and self.global_cls.contains(nm) and self.is_global_symbol(nm): return self.global_cls.get(nm)
+                    return sy.firm_cls
                 return ""
             case HirExpr.ECall(callee, _, _):
                 match callee.read():
@@ -2339,11 +2393,13 @@ extend Sema:
             case HirExpr.EMethodCall(mo, mm, margs, _):
                 mut rc = self.method_receiver_class(mo)
                 if rc == "": return ""
-                mut md = self.find_unique_method(rc, mm)
+                mut md = self._result_method(rc, mm)
                 if md.name == "" or md.ret_ty as usize == 0 as usize: return ""
                 if md.throws_ty as usize != 0 as usize and md.throws_ty.read().name != "": return ""
-                mut rt = md.ret_ty.read()
+                mut rt = self._method_result_ty(rc, md, e)
                 if self.decl_family(rt) == "class" and self.classes.contains(rt.name): return rt.name
+                # a generic class returning an instance of one (`c.get()` on a `Slot[Slot[int]]`)
+                if rt.args.len > 0 and self._is_user_generic_class(rt.name): return rt.name
                 return ""
             case _: return ""
         return ""
@@ -2354,9 +2410,16 @@ extend Sema:
         match mo.read():
             case HirExpr.EIdent(rn, _, _):
                 mut sy = self.resolve(rn)
-                if sy.name != "" and sy.kind == SymbolKind.SVariable: return sy.firm_cls
+                if sy.name != "" and sy.kind == SymbolKind.SVariable: return self.firm_class(mo)
                 if self.classes.contains(rn) and self.decl_family(AstType.init(rn)) == "class": return rn
                 return ""
+            case HirExpr.EIndex(cb, _, _):
+                # a static call on an instantiation: `Slot[int].init(..)`
+                match cb.read():
+                    case HirExpr.EIdent(gn, _, _):
+                        if self.resolve(gn).kind != SymbolKind.SVariable and self._is_user_generic_class(gn): return gn
+                    case _: pass
+                return self.firm_class(mo)
             case _: return self.firm_class(mo)
         return ""
 
@@ -2580,9 +2643,9 @@ extend Sema:
                     return nothing
                 mut rc = self.method_receiver_class(mo)
                 if rc != "":
-                    mut md = self.find_unique_method(rc, mm)
+                    mut md = self._result_method(rc, mm)
                     if md.name != "" and md.ret_ty as usize != 0 as usize and not (md.throws_ty as usize != 0 as usize and md.throws_ty.read().name != ""):
-                        return md.ret_ty.read()
+                        return self._method_result_ty(rc, md, e)
                 return nothing
             case HirExpr.EList(_fl_items, _fl_ty):
                 # `[1, 2]`: the literal's inferred element type, so `xs[0]` / `xs.get(0)` of an
@@ -2695,9 +2758,9 @@ extend Sema:
                         case _: pass
                 mut mrc = self.method_receiver_class(mo)
                 if mrc != "":
-                    mut mmd = self.find_unique_method(mrc, mm)
+                    mut mmd = self._result_method(mrc, mm)
                     if mmd.name != "" and mmd.ret_ty as usize != 0 as usize and not (mmd.throws_ty as usize != 0 as usize and mmd.throws_ty.read().name != ""):
-                        return self.decl_family(mmd.ret_ty.read())
+                        return self.decl_family(self._method_result_ty(mrc, mmd, e))
                 # `tup.get(i)` on a tuple whose elements' types are known: element i for a constant
                 # index, else the common element type when every element has the same family.
                 if mm == "get" and margs.len == 1 and self.firm_family(mo) == "Tuple":
@@ -3759,6 +3822,23 @@ extend Sema:
         elif inner_name == "Result" and not can_err and rn == "Option":
             self.error("[F-6] `?` on a Result propagates an error, but '" + self.current_func_name + "' returns an Option, which has no error value.\n      FIX: test `r.is_err()` and return None, or declare the function `throws E`.")
 
+    # `?` needs a Result, an Option or a call of a `throws` function: on a plain value (`(v)?`,
+    # `len(xs)?`) it reached the C compiler. Only operands whose kind is certain are judged.
+    pub def check_try_operand(self, inner: Pointer[Expr], h: Pointer[HirExpr]):
+        if inner as usize == 0 as usize: return
+        match inner.read():
+            case Expr.ECall(cf, _):
+                match cf.read():
+                    case Expr.EIdent(cn):
+                        if not self.fn_defs.contains(cn) or self.resolve(cn).kind == SymbolKind.SVariable: return
+                    case _: return
+            case Expr.EMethodCall(_, _, _): return
+            case Expr.EIndex(_, _): return
+            case _: pass
+        mut f = self.firm_family(h)
+        if f == "int" or f == "float" or f == "bool" or f == "str" or f == "List" or f == "Dict" or f == "Tuple" or f == "None":
+            self.error("[F-6] `?` is applied to " + self.family_word(f) + ", which cannot fail: `?` takes a Result, an Option or a call of a `throws` function.\n      FIX: remove the `?`.")
+
     # [E-8] an enum variant or @value_type field that holds its own type by value has no finite size.
     pub def check_byvalue_recursion(self):
         mut eks = self.enums.keys()
@@ -4322,6 +4402,10 @@ extend Sema:
                 self.error("[E-5] Type mismatch: a " + bf + " is indexed with a float, but the index must be an int.\n      FIX: convert it: int(x).")
             if (bf == "List" or bf == "str") and (xf == "str" or xf == "List" or xf == "Dict"):
                 self.error("[E-5] Type mismatch: a " + bf + " is indexed with " + self.family_word(xf) + ", but the index must be an int.\n      FIX: use an integer index (for a dict, declare it as a Dict).")
+            elif (bty.name == "Array" and bty.array_size > 0 or bty.name == "Pointer") and (xf == "str" or xf == "float" or xf == "List" or xf == "Dict"):
+                mut _lio_w = "a fixed-size array"
+                if bty.name == "Pointer": _lio_w = "a Pointer"
+                self.error("[E-5] Type mismatch: " + _lio_w + " is indexed with " + self.family_word(xf) + ", but the index must be an int.\n      FIX: use an integer index.")
             elif bf == "" and bty.name == "List" and not self.classes.contains("List") and (xf == "str" or xf == "float" or xf == "List" or xf == "Dict"):
                 # a list whose family is not recorded (e.g. a comprehension result) but whose type is a List
                 self.error("[E-5] Type mismatch: a List is indexed with " + self.family_word(xf) + ", but the index must be an int.\n      FIX: use an integer index (for a dict, declare it as a Dict).")
@@ -4473,6 +4557,110 @@ extend Sema:
                 if one.params.get(sk + ti).ty as usize != 0 as usize:
                     self.check_expr_assignable(one.params.get(sk + ti).ty.read(), hl.get(ti), "argument " + (ti + 1).to_str() + " of '" + cls + "." + method + "()'")
                 ti = ti + 1
+
+    # Arguments of a method call through an interface value (or a type parameter bounded by it): the
+    # count, and the kinds of parameters whose declared type is not generic.
+    pub def check_iface_method_args(self, iname: str, method: str, hl: Vec[Pointer[HirExpr]]):
+        if not self.interfaces.contains(iname): return
+        mut idef = self.interfaces.get(iname)
+        mut mi = 0
+        while mi < idef.methods.len:
+            mut m = idef.methods.get(mi)
+            if m.name == method:
+                mut want = 0
+                mut sk = 0
+                mut pj = 0
+                while pj < m.params.len:
+                    if m.params.get(pj).is_variadic: return
+                    if m.params.get(pj).name != "self": want = want + 1
+                    else: sk = 1
+                    pj = pj + 1
+                if want != hl.len:
+                    mut pl = "s"
+                    if want == 1: pl = ""
+                    mut vb = "were"
+                    if hl.len == 1: vb = "was"
+                    self.error("[E-4] '" + iname + "." + method + "()' takes " + want.to_str() + " argument" + pl + " but " + hl.len.to_str() + " " + vb + " given.\n      FIX: call it with exactly " + want.to_str() + " argument" + pl + " (see the interface declaration).")
+                    return
+                if idef.generics.len > 0 or m.generics.len > 0: return
+                mut ti = 0
+                while ti < hl.len and sk + ti < m.params.len:
+                    mut pty = m.params.get(sk + ti).ty
+                    if pty as usize != 0 as usize and pty.read().name != "Self":
+                        self.check_expr_assignable(pty.read(), hl.get(ti), "argument " + (ti + 1).to_str() + " of '" + iname + "." + method + "()'")
+                    ti = ti + 1
+                return
+            mi = mi + 1
+
+    # The same for a receiver whose type is a type parameter: the first bound declaring the method.
+    pub def check_bound_method_args(self, pname: str, method: str, hl: Vec[Pointer[HirExpr]]):
+        mut cons = self._tp_cons(pname)
+        mut ci = 0
+        while ci < cons.len:
+            mut gc = cons.get(ci)
+            if gc.target == pname:
+                mut bi = 0
+                while bi < gc.bounds.len:
+                    mut bn = gc.bounds.get(bi).read().name
+                    if self.interfaces.contains(bn) and not self._iface_lacks(bn, method):
+                        self.check_iface_method_args(bn, method, hl)
+                        return
+                    bi = bi + 1
+            ci = ci + 1
+
+    # `Str.join(parts, sep)` works without `from std.string.str import Str`: no declaration checks it.
+    pub def check_unimported_str_join(self, obj: Pointer[Expr], hl: Vec[Pointer[HirExpr]]):
+        match obj.read():
+            case Expr.EIdent(n):
+                if n != "Str" or self.classes.contains("Str") or self.resolve("Str").name != "": return
+            case _: return
+        if hl.len < 1 or hl.len > 2:
+            self.error("[E-4] 'Str.join()' takes 2 arguments but " + hl.len.to_str() + " were given.\n      FIX: Str.join(parts, separator).")
+            return
+        mut pf = self.firm_family(hl.get(0))
+        if pf != "" and pf != "List":
+            self.error("[E-5] Type mismatch: argument 1 of 'Str.join()' expects a List but is given " + self.family_word(pf) + ".\n      FIX: Str.join(parts, separator).")
+        if hl.len == 2:
+            mut sf = self.firm_family(hl.get(1))
+            if sf != "" and sf != "str":
+                self.error("[E-5] Type mismatch: argument 2 of 'Str.join()' expects a str but is given " + self.family_word(sf) + ".\n      FIX: Str.join(parts, separator).")
+
+    # print / str / repr / f-string of a value with no text form (it reached the C compiler): an
+    # interface value, an Option / Result, or a List / Dict holding Option, Result, tuple or interface
+    # values.
+    pub def check_printable(self, h: Pointer[HirExpr]):
+        if _is_invalid_ptr(h as usize): return
+        mut t = AstType.init("")
+        match h.read():
+            case HirExpr.EIdent(nm, _, _):
+                if self.resolve(nm).kind != SymbolKind.SVariable: return
+                t = hir_expr_type(h)
+            case _: t = self.firm_type(h)
+        if t.name == "" or t.name == "void": return
+        if self.interfaces.contains(t.name) and not self.classes.contains(t.name):
+            self.error("[E-5] Type mismatch: a value of interface type '" + t.name + "' cannot be printed directly.\n      FIX: print the result of one of its methods (e.g. declare `def name(self) -> str` in the interface).")
+            return
+        if (t.name == "Option" or t.name == "Result") and t.args.len > 0 and not self.classes.contains(t.name):
+            self.error("[E-5] Type mismatch: a " + t.name + " cannot be printed directly.\n      FIX: print its payload instead (e.g. `.unwrap()` after checking `.is_ok` / `.is_some`), or print a message for each case.")
+            return
+        mut bad = self._unprintable_elem(t, 0)
+        if bad != "":
+            self.error("[E-5] Type mismatch: a " + t.name + " with " + bad + " elements cannot be printed directly.\n      FIX: print the elements one by one (e.g. in a `for` loop, handling each value).")
+
+    pub def _unprintable_elem(self, t: AstType, depth: int) -> str:
+        mut cn = t.name
+        if depth > 4 or not (cn == "List" or cn == "Vec" or cn == "Dict" or cn == "Map" or cn == "Set") or t.args.len == 0: return ""
+        mut i = 0
+        if cn == "Dict" or cn == "Map":
+            # an int-keyed dict prints as an object (`Dict.obj at 0x..`) whatever it holds
+            if self.decl_family(t.args.get(0).read()) == "int" or t.args.len < 2: return ""
+            i = 1
+        mut a = t.args.get(i).read()
+        mut n = a.name
+        if (n == "Option" or n == "Result") and not self.classes.contains(n): return n
+        if self.interfaces.contains(n) and not self.classes.contains(n): return n
+        if (n == "Tuple" or n == "tuple") and cn != "Set": return "tuple"
+        return self._unprintable_elem(a, depth + 1)
 
     # Every method the code generator implements on int / float receivers (codegen/c.tr numeric block).
     pub def known_number_method(self, m: str) -> bool:
@@ -15868,6 +16056,7 @@ extend Sema:
                         pb_sym.firm = self.decl_family(p_ty)
                         if pb_sym.firm != "": pb_sym.firm_ty = p_ty
                         if pb_sym.firm == "class" and self.classes.contains(p_ty.name): pb_sym.firm_cls = p_ty.name
+                        if pb_sym.firm == "" and self._is_user_generic_class(p_ty.name): pb_sym.firm_cls = p_ty.name
                     elif p.ty as usize != 0 as usize and not p.is_variadic and (p_ty.name == "List" or p_ty.name == "Dict") and not self.classes.contains(p_ty.name):
                         # `d: Dict[str, T]` is certainly a Dict whatever T is: its method names are checked
                         # (the element type stays open, so no firm_ty)
@@ -16883,6 +17072,21 @@ extend Sema:
                         _cst_sym.is_const = true
                         _cst_scope.variables.insert(name, _cst_sym)
                 if ty_ptr as usize == 0 as usize and val_ptr as usize != 0 as usize: self._mark_open_if_empty(name, hval)
+                # a module-level variable (`mut h = Holder()`, `mut n = make()`): its kind is as certain as a
+                # local's, also for a function declared textually before it
+                if _let_firm != "" and self.scopes.len == 0:
+                    if _let_firm == "int" or _let_firm == "float" or _let_firm == "bool" or _let_firm == "str" or _let_firm == "List" or _let_firm == "Dict": self.global_firm.insert(name, _let_firm)
+                    elif _let_firm == "class" and _let_cls != "":
+                        self.global_firm.insert(name, _let_firm)
+                        self.global_cls.insert(name, _let_cls)
+                # an instance of a generic class has no certain family, but its class is certain: its
+                # methods' scalar results are (`c.get().val()`)
+                if _let_firm == "" and not is_shared and self._is_user_generic_class(ty.name) and self.scopes.len > 0:
+                    mut _gc_scope = self.scopes.get(self.scopes.len - 1)
+                    if _gc_scope.variables.contains(name):
+                        mut _gc_sym = _gc_scope.variables.get(name)
+                        _gc_sym.firm_cls = ty.name
+                        _gc_scope.variables.insert(name, _gc_sym)
                 if _let_firm != "" and self.scopes.len > 0:
                     mut _fm_scope = self.scopes.get(self.scopes.len - 1)
                     if _fm_scope.variables.contains(name):
@@ -17647,6 +17851,19 @@ extend Sema:
                         mut _fv_cls = ""
                         if _fv_fam == "class" and self.classes.contains(_fv_el.name): _fv_cls = _fv_el.name
                         self.set_symbol_firm_ty(var, _fv_fam, _fv_cls, _fv_el)
+                # a user iterator: `__next__() -> Option[E]` (on the class or on what `__iter__` returns)
+                # makes the loop variable certainly an E
+                mut _it_cls = self.method_receiver_class(h_iter_for)
+                if _it_cls != "" and self.class_method_exists(_it_cls, "__iter__"):
+                    mut _it_m = self.find_unique_method(_it_cls, "__iter__")
+                    _it_cls = ""
+                    if _it_m.name != "" and _it_m.ret_ty as usize != 0 as usize: _it_cls = _it_m.ret_ty.read().name
+                if _it_cls != "" and self.classes.contains(_it_cls) and self.classes.get(_it_cls).generics.len == 0:
+                    mut _nx = self.find_unique_method(_it_cls, "__next__")
+                    if _nx.name != "" and _nx.ret_ty as usize != 0 as usize and _nx.ret_ty.read().name == "Option" and _nx.ret_ty.read().args.len == 1:
+                        mut _nx_el = _nx.ret_ty.read().args.get(0).read()
+                        mut _nx_fam = self.decl_family(_nx_el)
+                        if _nx_fam == "int" or _nx_fam == "float" or _nx_fam == "bool" or _nx_fam == "str": self.set_symbol_firm_ty(var, _nx_fam, "", _nx_el)
                 # The loop variable of `for row in grid` ALIASES the container's element: it must never be
                 # auto-dropped. Collections are not reference counted, so freeing `row` at the end of an
                 # iteration freed the element out of `grid` (a use-after-free on the next read). Mark it
@@ -20673,6 +20890,7 @@ extend Sema:
                             mut _nc_f = self.firm_family(hcallee)
                             if _nc_f == "int" or _nc_f == "float" or _nc_f == "bool" or _nc_f == "str" or _nc_f == "List" or _nc_f == "Dict" or _nc_f == "Tuple" or _nc_f == "None":
                                 self.error("[E-5] Type mismatch: '" + n + "' is " + self.family_word(_nc_f) + ", which is not callable.\n      FIX: call a function by name, or store a function/lambda in '" + n + "' if you meant to call it.")
+                        if (n == "str" or n == "repr") and hl.len == 1 and not self.is_local_var(n) and not self.fn_defs.contains(n): self.check_printable(hl.get(0))
                         if (n == "print" or n == "println") and not self.is_local_var(n):
                             mut pr_i = 0
                             while pr_i < hl.len:
@@ -20699,8 +20917,7 @@ extend Sema:
                                         _pe_i = _pe_i + 1
                                 if pr_var and pr_t.name == "Array" and pr_t.array_size > 0:
                                     self.error("[E-5] Type mismatch: a fixed-size array cannot be printed directly.\n      FIX: print its elements (e.g. `print(arr[0])`), or copy it into a List first.")
-                                if pr_var and (pr_t.name == "Result" or pr_t.name == "Option") and pr_t.args.len > 0:
-                                    self.error("[E-5] Type mismatch: a " + pr_t.name + " cannot be printed directly.\n      FIX: print its payload instead (e.g. `.unwrap()` after checking `.is_ok` / `.is_some`), or print a message for each case.")
+                                self.check_printable(hl.get(pr_i))
                                 pr_i = pr_i + 1
                         if n.len() > 4 and n.slice(0, 4) == "_tr_" and not self.fn_sigs.contains(n) and not self.extern_names.contains(n) and not self.is_local_var(n) and self.current_line > 0:
                             self.tr_calls.push(n)
@@ -21331,6 +21548,7 @@ extend Sema:
                     if method == "get" and hl.len == 1 and self.firm_family(hobj) == "Tuple": self.check_tuple_const_index(hobj, hl.get(0))
                     if _ba_fam == "str" and not self.classes.contains("str"): self.check_str_method_arg_kinds(method, hl)
                     self.check_builtin_class_method(hir_expr_type(hobj).name, method, hl)
+                    if method == "join": self.check_unimported_str_join(obj, hl)
                     self.check_collection_arg_types(hir_expr_type(hobj), method, hl)
                     if method == "remove" and hl.len == 1 and (hir_expr_type(hobj).name == "List" or hir_expr_type(hobj).name == "Vec") and not self.classes.contains("List"):
                         mut _rm_f = self.firm_family(hl.get(0))
@@ -21507,6 +21725,8 @@ extend Sema:
                 # [G-1] the same check for a type parameter of the enclosing generic CLASS.
                 if not self.current_func_generics.contains(hobj_ty.name) and self.current_class_name != "" and self.classes.contains(self.current_class_name) and self.classes.get(self.current_class_name).generics.contains(hobj_ty.name) and not self.is_universal_method(method) and self._bound_declares_method(hobj_ty.name, method) == 0:
                     self.error("[G-1] '" + method + "()' is not a method of the bounds of type parameter '" + hobj_ty.name + "' (" + self._bounds_text(hobj_ty.name) + ") of class '" + self.current_class_name + "', so a generic body cannot call it.\n      FIX: add the method to a bound interface, add another bound that declares it (`" + hobj_ty.name + ": A + B`), or check the spelling.")
+                if self._is_declared_type_param(hobj_ty.name) or (self.current_class_name != "" and self.classes.contains(self.current_class_name) and self.classes.get(self.current_class_name).generics.contains(hobj_ty.name)):
+                    self.check_bound_method_args(hobj_ty.name, method, hl)
                 # Built-in module static type inference: OS, Process, Env, Hash, File
                 if _gpb_ret as usize != 0 as usize:
                     ret_ty = _gpb_ret.read()
@@ -22036,6 +22256,7 @@ extend Sema:
                         ret_ty = _wk_ty
                 elif self.interfaces as usize != 0 as usize and self.interfaces.contains(hobj_ty.name):
                     mut _iface_def = self.interfaces.get(hobj_ty.name)
+                    if not self.classes.contains(hobj_ty.name): self.check_iface_method_args(hobj_ty.name, method, hl)
                     mut _imi = 0
                     while _imi < _iface_def.methods.len:
                         mut _imdef = _iface_def.methods.get(_imi)
@@ -22183,6 +22404,12 @@ extend Sema:
                     if _cls.generics.len > 0 and hobj_ty.args.len > 0:
                         ret_ty = self._subst_ret_generics(ret_ty, _cls.generics, hobj_ty.args)
                         if not _m_recv_is_type: self.check_generic_method_args(hobj_ty, method, hl)
+                # unimported `Str.join` is untyped otherwise, and its fresh result was never released
+                if method == "join" and not self.classes.contains("Str") and self.resolve("Str").name == "":
+                    match obj.read():
+                        case Expr.EIdent(_sj_n):
+                            if _sj_n == "Str": ret_ty = AstType.init("str")
+                        case _: pass
                 return box_hirexpr(HirExpr.EMethodCall(hobj, method, hl, ret_ty))
             case Expr.EPropAccess(obj, prop):
                 if obj as usize != 0 as usize and self.unset_fields.len > 0:
@@ -22618,6 +22845,7 @@ extend Sema:
                     hp.text_len = p_ast.text_len
                     hp.fmt_spec = p_ast.fmt_spec
                     hp.expr     = self.lower_expr(p_ast.expr)
+                    if hp.is_expr: self.check_printable(hp.expr)
                     if hp.is_expr and p_ast.fmt_spec != "" and p_ast.fmt_spec.len() > 0:
                         mut fs_bad = _fmt_spec_problem(p_ast.fmt_spec, self._fmt_family(hp.expr))
                         if fs_bad != "":
@@ -22938,6 +23166,7 @@ extend Sema:
                 mut hinner = self.lower_expr(inner)
                 mut inner_ty = hir_expr_type(hinner)
                 if inner_ty.name == "Option" or inner_ty.name == "Result": self._try_kind_check(inner_ty.name)
+                else: self.check_try_operand(inner, hinner)
                 if inner_ty.name == "Option" and inner_ty.args.len > 0 and not self.classes.contains("Option"):
                     # `?` on an Option: None takes the early return, Some(v) is the value
                     mut oq_ok = inner_ty.args.get(0).read()

@@ -1,0 +1,9 @@
+# EXPECT: [F-6]
+# `?` on a value that cannot fail reached the C compiler (fuzz 208691446)
+def chain(v: int) throws str -> int:
+    a = (v)?
+    return a
+
+def main():
+    r = chain(1)
+    print(r.is_err)

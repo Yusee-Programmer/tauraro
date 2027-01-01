@@ -17,6 +17,7 @@ there is no deprecation period.
 - Two imported modules declaring the same `pub def` are rejected (`[N-13]`); `mod.fn()` reports `[N-3]` naming `from mod import fn`.
 
 ### Fixed
+- Invalid programs that reached the C compiler now get a diagnostic (fuzzer findings): printing a `List`/`Dict` of `Option`, `Result`, tuple or interface values, or an interface value (`[E-5]`); wrong arguments to interface and bounded type-parameter methods (`[E-4]`/`[E-5]`); type errors through results of generic instances, module-level objects, user iterator variables and C scalar types (`[E-5]`); a fixed array or pointer indexed with a str; unchecked unimported `Str.join` (its result also leaked); `?` on a plain value (`[F-6]`); a stray token in a method header was silently skipped (parse error).
 - Leaks: binding the result of `Set.union`/`intersection`/`difference`/`clone` took a second reference to the new set (retained to 2, released once). The backend now treats those results as fresh.
 - Scalar type aliases (including `c_*`) work as extern returns, parameters and fields; extern variadic calls accept extra arguments; constants and globals may reuse C macro / libc names.
 - `-L dir` no longer crashes the driver; `-L` and `-fopenmp` reach the C compiler and linker.

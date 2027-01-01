@@ -89,6 +89,7 @@ output instead of giving a Tauraro diagnostic. None is a silent memory error unl
   destructuring from a static method leaves the names undefined; `--no-heap` rejects a fixed-array
   initialiser `[int; 4] = [1, 2, 3, 4]` as a list literal; `Shared[T]` copy then field read is [M-1]/C error.
 - Driver: `--prof` exists but is missing from `--help`.
+- reported: a tuple holding a collection prints a raw address for it (`print(([1], 2))`).
 
 ## How this list was produced
 

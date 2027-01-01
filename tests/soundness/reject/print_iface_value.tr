@@ -1,0 +1,15 @@
+# EXPECT: [E-5]
+# printing an interface value (was a late [C-1])
+interface IA:
+    def speak(self) -> str
+
+class Dog implements IA:
+    n: int
+
+extend Dog:
+    def speak(self) -> str:
+        return "w"
+
+def main():
+    x: IA = Dog()
+    print(x)

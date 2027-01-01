@@ -1,0 +1,5 @@
+# EXPECT: [E-5]
+# `Str.join` without an import was not checked at all (fuzz 208490361)
+def main():
+    mut joined = Str.join(" | ")
+    print(joined)

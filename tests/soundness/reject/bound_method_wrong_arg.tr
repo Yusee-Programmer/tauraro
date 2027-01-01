@@ -1,0 +1,17 @@
+# EXPECT: [E-5]
+# arguments of a method call on a bounded type parameter were not checked (was an [ICE])
+interface Adder:
+    def add(self, a: int) -> int
+
+class C implements Adder:
+    n: int
+
+extend C:
+    def add(self, a: int) -> int:
+        return a
+
+def use[T: Adder](r: T) -> int:
+    return r.add("s")
+
+def main():
+    print(use(C()))

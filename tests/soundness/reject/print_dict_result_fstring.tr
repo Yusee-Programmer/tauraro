@@ -1,0 +1,5 @@
+# EXPECT: [E-5]
+# a Dict of Result values in an f-string has no text form (was a late [C-1])
+def main():
+    d: Dict[str, Result[int, str]] = {"a": Result.Ok(1)}
+    print(f"{d}")

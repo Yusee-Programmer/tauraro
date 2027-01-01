@@ -1,0 +1,13 @@
+# EXPECT: [E-5]
+# a field of a module-level object declared after the function: int + str was a late [C-1] (fuzz 208190172)
+class Holder:
+    v: int
+
+def bump() -> int:
+    late_holder.v = late_holder.v + "str"
+    return late_holder.v
+
+mut late_holder = Holder()
+
+def main():
+    print(bump())

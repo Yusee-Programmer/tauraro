@@ -1,0 +1,13 @@
+# EXPECT: parse-error
+# EXPECT-TEXT: header of function 'pair'
+# a stray ')' in a method header was skipped in silence, leaving a bodyless method (fuzz 208790525)
+class Util:
+    n: int
+
+extend Util:
+    def pair(b: int)) -> (str, int):
+        return ("a", b)
+
+def main():
+    a, b = Util.pair(1)
+    print(b)

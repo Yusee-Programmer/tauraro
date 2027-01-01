@@ -1,0 +1,6 @@
+# EXPECT: [E-5]
+# a fixed-size array indexed with a str (fuzz 208490362)
+def main():
+    mut arr: [int; 4]
+    arr["str"] = 10
+    print(arr[0])

@@ -1,0 +1,5 @@
+# EXPECT: [E-5]
+# printing a List of Option values has no formatter: it reached the C compiler (fuzz 208191060)
+def main():
+    fs: List[Option[float]] = [Option.Some(1.5), Option.None]
+    print(fs)

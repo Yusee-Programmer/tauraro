@@ -905,6 +905,9 @@ def load(s: str) throws AppErr -> int:
     return parse(s)?    # F-6: a str error cannot leave a function that throws AppErr
 ```
 
+Also `[F-6]`: `?` on a value that cannot fail (`(v)?` with `v: int`). It takes a `Result`, an
+`Option` or a call of a `throws` function.
+
 `?` returns the callee's error from the current function, so the two error types must agree.
 Before this check the payload was passed through unchanged and read as the wrong type.
 
@@ -1189,6 +1192,12 @@ assigning a `List[float]` to a `List[int]` variable; `items.remove("a")` on a `L
 an index); `a as B` between unrelated classes (outside `unsafe:`); an `if` used as a value without
 `else`; an unsupported f-string format spec; `/` on a class that defines `__div__` but not
 `__truediv__`.
+
+Also `[E-5]`: `print` / `str` / `repr` / f-string of a value that has no text form (an interface
+value, or a `List` / `Dict` holding `Option`, `Result`, tuple or interface values); a fixed-size
+array or `Pointer` indexed with a str or float; a str given to a C scalar type (`c_int`); a wrong
+argument to an interface method or to a method of a bounded type parameter (a wrong count is
+`[E-4]`).
 
 ---
 

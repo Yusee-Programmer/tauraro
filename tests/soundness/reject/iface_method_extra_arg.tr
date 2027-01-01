@@ -1,0 +1,17 @@
+# EXPECT: [E-4]
+# an extra argument to an interface method call was not arity-checked (fuzz 208191293)
+interface IReader:
+    def read(self) -> int
+
+class F implements IReader:
+    n: int
+
+extend F:
+    def read(self) -> int:
+        return self.n
+
+def use(r: IReader) -> int:
+    return r.read(1)
+
+def main():
+    print(use(F()))

@@ -1,0 +1,25 @@
+# EXPECT: [E-5]
+# the result of a method chained on a generic instance is certain: str + int was a late [C-1] (fuzz 208190008)
+class Slot[T]:
+    v: T
+    n: int
+
+extend Slot[T]:
+    def init(v: T, n: int) -> Slot[T]:
+        mut c = Slot[T]()
+        c.v = v
+        c.n = n
+        return c
+    def get(self) -> T:
+        return self.v
+    def val(self) -> int:
+        return self.n
+
+def f() -> int:
+    mut c = Slot[Slot[int]].init(Slot[int].init(1, 10), 20)
+    mut a = c.get().val()
+    mut b = "s"
+    return a + b + c.val()
+
+def main():
+    print(f())

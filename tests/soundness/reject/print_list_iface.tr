@@ -1,0 +1,15 @@
+# EXPECT: [E-5]
+# printing a List of interface values has no formatter: it reached the C compiler (fuzz 208190726)
+interface IA:
+    def speak(self) -> str
+
+class Dog implements IA:
+    n: int
+
+extend Dog:
+    def speak(self) -> str:
+        return "w"
+
+def main():
+    xs: List[IA] = [Dog()]
+    print(xs)
