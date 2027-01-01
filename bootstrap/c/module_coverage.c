@@ -13,7 +13,7 @@ __attribute__((hot)) TrStr _cov_obj_base(TrStr c_path) {
 #line 19 "src/coverage.tr"
     long long n = _tr_str_lenv((c_path));
 #line 20 "src/coverage.tr"
-    if (((n > 2LL) && ({ TrStr _cmpa_t10466 = (_tr_str_slicev((c_path), (n - 2LL), n)); TrStr _cmpb_t10467 = (_tr_str_lit_len(".c", 2LL)); _Bool _cmpr_t10468 = _tr_str_eqv(_cmpa_t10466, _cmpb_t10467); _tr_str_release(_cmpa_t10466); _cmpr_t10468; }))) {
+    if (((n > 2LL) && ({ TrStr _cmpa_t10534 = (_tr_str_slicev((c_path), (n - 2LL), n)); TrStr _cmpb_t10535 = (_tr_str_lit_len(".c", 2LL)); _Bool _cmpr_t10536 = _tr_str_eqv(_cmpa_t10534, _cmpb_t10535); _tr_str_release(_cmpa_t10534); _cmpr_t10536; }))) {
 #line 20 "src/coverage.tr"
         return _tr_str_slicev((c_path), 0LL, (n - 2LL));
     }
@@ -25,10 +25,10 @@ __attribute__((hot)) void _cov_rm(TrStr path) {
 #line 24 "src/coverage.tr"
     if (_tr_is_windows()) {
 #line 24 "src/coverage.tr"
-        ({ TrStr _aet_t10469 = (({ TrStr _tr_cl = (({ TrStr _tr_cr = (_tr_str_replacev((path), (_tr_str_lit_len("/", 1LL)), (_tr_str_lit_len("\\", 1LL)))); TrStr _tr_cres = _tr_strx_concatv((_tr_str_lit_len("del /Q \"", 8LL)), _tr_cr); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("\" 2>nul >nul", 12LL))); _tr_str_release(_tr_cl); _tr_cres; })); _tr_system(_aet_t10469.data); _tr_str_release(_aet_t10469); });
+        ({ TrStr _aet_t10537 = (({ TrStr _tr_cl = (({ TrStr _tr_cr = (_tr_str_replacev((path), (_tr_str_lit_len("/", 1LL)), (_tr_str_lit_len("\\", 1LL)))); TrStr _tr_cres = _tr_strx_concatv((_tr_str_lit_len("del /Q \"", 8LL)), _tr_cr); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("\" 2>nul >nul", 12LL))); _tr_str_release(_tr_cl); _tr_cres; })); _tr_system(_aet_t10537.data); _tr_str_release(_aet_t10537); });
     } else {
 #line 25 "src/coverage.tr"
-        ({ TrStr _aet_t10470 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("rm -f \"", 7LL)), (path))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("\"", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); _tr_system(_aet_t10470.data); _tr_str_release(_aet_t10470); });
+        ({ TrStr _aet_t10538 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("rm -f \"", 7LL)), (path))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("\"", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); _tr_system(_aet_t10538.data); _tr_str_release(_aet_t10538); });
     }
 }
 
@@ -38,7 +38,7 @@ __attribute__((hot)) void coverage_reset(List_TrStr* c_files) {
 #line 30 "src/coverage.tr"
     while ((i < c_files->len)) {
 #line 31 "src/coverage.tr"
-        TrStr g = ({ TrStr _at_t10471 = (List_TrStr_get(c_files, i)); __auto_type _wr = (({ TrStr _tr_cl = (_cov_obj_base(_at_t10471)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(".gcda", 5LL))); _tr_str_release(_tr_cl); _tr_cres; })); _tr_str_release(_at_t10471); _wr; });
+        TrStr g = ({ TrStr _at_t10539 = (List_TrStr_get(c_files, i)); __auto_type _wr = (({ TrStr _tr_cl = (_cov_obj_base(_at_t10539)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(".gcda", 5LL))); _tr_str_release(_tr_cl); _tr_cres; })); _tr_str_release(_at_t10539); _wr; });
 #line 32 "src/coverage.tr"
         if (file_exists(g)) {
 #line 32 "src/coverage.tr"
@@ -56,14 +56,14 @@ __attribute__((hot)) TrStr _cov_tool(TrStr cc) {
 #line 39 "src/coverage.tr"
     if (_tr_is_windows()) {
 #line 39 "src/coverage.tr"
-        TrStr _strtmp_t10472 = _tr_str_lit_len("nul", 3LL);
+        TrStr _strtmp_t10540 = _tr_str_lit_len("nul", 3LL);
         _tr_str_release(null_dev);
-        null_dev = _strtmp_t10472;
+        null_dev = _strtmp_t10540;
     }
 #line 40 "src/coverage.tr"
     if ((_tr_str_index_ofv((cc), (_tr_str_lit_len("clang", 5LL))) >= 0LL)) {
 #line 41 "src/coverage.tr"
-        if (({ TrStr _aet_t10473 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("llvm-cov --version >", 20LL)), (null_dev))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(" 2>&1", 5LL))); _tr_str_release(_tr_cl); _tr_cres; })); __auto_type _wr = ((_tr_system(_aet_t10473.data) == 0LL)); _tr_str_release(_aet_t10473); _wr; })) {
+        if (({ TrStr _aet_t10541 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("llvm-cov --version >", 20LL)), (null_dev))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(" 2>&1", 5LL))); _tr_str_release(_tr_cl); _tr_cres; })); __auto_type _wr = ((_tr_system(_aet_t10541.data) == 0LL)); _tr_str_release(_aet_t10541); _wr; })) {
 #line 41 "src/coverage.tr"
             _tr_str_release(null_dev);
             return _tr_str_lit_len("llvm-cov gcov", 13LL);
@@ -112,9 +112,9 @@ __attribute__((hot)) long long _cov_int(TrStr s) {
         return (-1LL);
     }
 #line 60 "src/coverage.tr"
-    long long _trret1407 = v;
+    long long _trret1425 = v;
     _tr_str_release(t);
-    return _trret1407;
+    return _trret1425;
 }
 
 __attribute__((hot)) bool _cov_is_std(TrStr path) {
@@ -148,16 +148,16 @@ __attribute__((hot)) TrStr _cov_ranges(List_i64* lines) {
 #line 75 "src/coverage.tr"
         if ((a == b)) {
 #line 75 "src/coverage.tr"
-            ({ TrStr _sbt_t10474 = (_tr_str_wrap(_tr_int_to_str((long long)(a)))); StringBuilder_append(sb, _sbt_t10474); _tr_str_release(_sbt_t10474); });
+            ({ TrStr _sbt_t10542 = (_tr_str_wrap(_tr_int_to_str((long long)(a)))); StringBuilder_append(sb, _sbt_t10542); _tr_str_release(_sbt_t10542); });
         } else {
 #line 76 "src/coverage.tr"
-            ({ __auto_type _ord_t10475 = (({ TrStr _tr_cl = (_tr_str_wrap(_tr_int_to_str((long long)(a)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("-", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _sbt_t10476 = (({ TrStr _tr_cl = (_ord_t10475); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(b)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); StringBuilder_append(sb, _sbt_t10476); _tr_str_release(_sbt_t10476); });
+            ({ __auto_type _ord_t10543 = (({ TrStr _tr_cl = (_tr_str_wrap(_tr_int_to_str((long long)(a)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("-", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _sbt_t10544 = (({ TrStr _tr_cl = (_ord_t10543); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(b)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); StringBuilder_append(sb, _sbt_t10544); _tr_str_release(_sbt_t10544); });
         }
 #line 77 "src/coverage.tr"
         i = (i + 1LL);
     }
 #line 78 "src/coverage.tr"
-    return ({ StringObj* _uf_t10477 = (StringBuilder_to_string(sb)); __auto_type _wr = (StringObj_as_str(_uf_t10477)); { if (_uf_t10477) { if (_uf_t10477->data) _tr_free(_uf_t10477->data); _tr_free(_uf_t10477); } } _wr; });
+    return ({ StringObj* _uf_t10545 = (StringBuilder_to_string(sb)); __auto_type _wr = (StringObj_as_str(_uf_t10545)); { if (_uf_t10545) { if (_uf_t10545->data) _tr_free(_uf_t10545->data); _tr_free(_uf_t10545); } } _wr; });
 }
 
 __attribute__((hot)) TrStr _cov_pad(TrStr s, long long w) {
@@ -166,12 +166,12 @@ __attribute__((hot)) TrStr _cov_pad(TrStr s, long long w) {
 #line 82 "src/coverage.tr"
     while ((_tr_str_lenv((out)) < w)) {
 #line 82 "src/coverage.tr"
-        ({ TrStr _ap_t10478 = (_tr_str_lit_len(" ", 1LL)); _tr_str_append(&out, _ap_t10478); });
+        ({ TrStr _ap_t10546 = (_tr_str_lit_len(" ", 1LL)); _tr_str_append(&out, _ap_t10546); });
     }
 #line 83 "src/coverage.tr"
-    TrStr _trret1408 = out;
+    TrStr _trret1426 = out;
     /* pass */
-    return _trret1408;
+    return _trret1426;
 }
 
 __attribute__((hot)) TrStr _cov_lpad(TrStr s, long long w) {
@@ -180,14 +180,14 @@ __attribute__((hot)) TrStr _cov_lpad(TrStr s, long long w) {
 #line 87 "src/coverage.tr"
     while ((_tr_str_lenv((out)) < w)) {
 #line 87 "src/coverage.tr"
-        TrStr _strtmp_t10479 = _tr_strx_concatv((_tr_str_lit_len(" ", 1LL)), (out));
+        TrStr _strtmp_t10547 = _tr_strx_concatv((_tr_str_lit_len(" ", 1LL)), (out));
         _tr_str_release(out);
-        out = _strtmp_t10479;
+        out = _strtmp_t10547;
     }
 #line 88 "src/coverage.tr"
-    TrStr _trret1409 = out;
+    TrStr _trret1427 = out;
     /* pass */
-    return _trret1409;
+    return _trret1427;
 }
 
 __attribute__((hot)) long long coverage_report(List_TrStr* c_files, TrStr cc, TrStr lcov_path, bool include_std) {
@@ -210,7 +210,7 @@ __attribute__((hot)) long long coverage_report(List_TrStr* c_files, TrStr cc, Tr
 #line 101 "src/coverage.tr"
         TrStr base = _cov_obj_base(cpath);
 #line 102 "src/coverage.tr"
-        if (({ TrStr _at_t10483 = (_tr_strx_concatv((base), (_tr_str_lit_len(".gcda", 5LL)))); __auto_type _wr = (file_exists(_at_t10483)); _tr_str_release(_at_t10483); _wr; })) {
+        if (({ TrStr _at_t10551 = (_tr_strx_concatv((base), (_tr_str_lit_len(".gcda", 5LL)))); __auto_type _wr = (file_exists(_at_t10551)); _tr_str_release(_at_t10551); _wr; })) {
 #line 103 "src/coverage.tr"
             TrStr cmd = ({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((tool), (_tr_str_lit_len(" -t -o \"", 8LL)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (base)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(".o\" \"", 5LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (cpath)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("\" > \"", 5LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (tmp)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("\" 2>&1", 6LL))); _tr_str_release(_tr_cl); _tr_cres; });
 #line 104 "src/coverage.tr"
@@ -220,9 +220,9 @@ __attribute__((hot)) long long coverage_report(List_TrStr* c_files, TrStr cc, Tr
 #line 106 "src/coverage.tr"
             if (file_exists(tmp)) {
 #line 106 "src/coverage.tr"
-                TrStr _strtmp_t10484 = read_file(tmp);
+                TrStr _strtmp_t10552 = read_file(tmp);
                 _tr_str_release(text);
-                text = _strtmp_t10484;
+                text = _strtmp_t10552;
             }
 #line 107 "src/coverage.tr"
             TrStr src = _tr_str_lit_len("", 0LL);
@@ -231,22 +231,22 @@ __attribute__((hot)) long long coverage_report(List_TrStr* c_files, TrStr cc, Tr
 #line 109 "src/coverage.tr"
             while ((pos < _tr_str_lenv((text)))) {
 #line 110 "src/coverage.tr"
-                long long nl = ({ TrStr _rt_t10485 = (_tr_str_slicev((text), pos, _tr_str_lenv((text)))); __auto_type _wr = (_tr_str_index_ofv((_rt_t10485), (_tr_str_lit_len("\n", 1LL)))); _tr_str_release(_rt_t10485); _wr; });
+                long long nl = ({ TrStr _rt_t10553 = (_tr_str_slicev((text), pos, _tr_str_lenv((text)))); __auto_type _wr = (_tr_str_index_ofv((_rt_t10553), (_tr_str_lit_len("\n", 1LL)))); _tr_str_release(_rt_t10553); _wr; });
 #line 111 "src/coverage.tr"
                 TrStr line = _tr_str_lit_len("", 0LL);
 #line 112 "src/coverage.tr"
                 if ((nl < 0LL)) {
 #line 113 "src/coverage.tr"
-                    TrStr _strtmp_t10486 = _tr_str_slicev((text), pos, _tr_str_lenv((text)));
+                    TrStr _strtmp_t10554 = _tr_str_slicev((text), pos, _tr_str_lenv((text)));
                     _tr_str_release(line);
-                    line = _strtmp_t10486;
+                    line = _strtmp_t10554;
 #line 114 "src/coverage.tr"
                     pos = _tr_str_lenv((text));
                 } else {
 #line 116 "src/coverage.tr"
-                    TrStr _strtmp_t10487 = _tr_str_slicev((text), pos, (pos + nl));
+                    TrStr _strtmp_t10555 = _tr_str_slicev((text), pos, (pos + nl));
                     _tr_str_release(line);
-                    line = _strtmp_t10487;
+                    line = _strtmp_t10555;
 #line 117 "src/coverage.tr"
                     pos = ((pos + nl) + 1LL);
                 }
@@ -270,9 +270,9 @@ __attribute__((hot)) long long coverage_report(List_TrStr* c_files, TrStr cc, Tr
                     continue;
                 }
 #line 123 "src/coverage.tr"
-                long long lno = ({ TrStr _at_t10488 = (_tr_str_slicev((rest), 0LL, c2)); __auto_type _wr = (_cov_int(_at_t10488)); _tr_str_release(_at_t10488); _wr; });
+                long long lno = ({ TrStr _at_t10556 = (_tr_str_slicev((rest), 0LL, c2)); __auto_type _wr = (_cov_int(_at_t10556)); _tr_str_release(_at_t10556); _wr; });
 #line 124 "src/coverage.tr"
-                TrStr cnt_s = ({ TrStr _rt_t10489 = (_tr_str_slicev((line), 0LL, c1)); __auto_type _wr = (_tr_str_stripv((_rt_t10489))); _tr_str_release(_rt_t10489); _wr; });
+                TrStr cnt_s = ({ TrStr _rt_t10557 = (_tr_str_slicev((line), 0LL, c1)); __auto_type _wr = (_tr_str_stripv((_rt_t10557))); _tr_str_release(_rt_t10557); _wr; });
 #line 125 "src/coverage.tr"
                 if ((lno == 0LL)) {
 #line 126 "src/coverage.tr"
@@ -280,9 +280,9 @@ __attribute__((hot)) long long coverage_report(List_TrStr* c_files, TrStr cc, Tr
 #line 127 "src/coverage.tr"
                     if (_tr_str_starts_withv((tail), (_tr_str_lit_len("Source:", 7LL)))) {
 #line 127 "src/coverage.tr"
-                        TrStr _strtmp_t10491 = ({ TrStr _rt_t10490 = (_tr_str_slicev((tail), 7LL, _tr_str_lenv((tail)))); __auto_type _wr = (_tr_str_stripv((_rt_t10490))); _tr_str_release(_rt_t10490); _wr; });
+                        TrStr _strtmp_t10559 = ({ TrStr _rt_t10558 = (_tr_str_slicev((tail), 7LL, _tr_str_lenv((tail)))); __auto_type _wr = (_tr_str_stripv((_rt_t10558))); _tr_str_release(_rt_t10558); _wr; });
                         _tr_str_release(src);
-                        src = _strtmp_t10491;
+                        src = _strtmp_t10559;
                     }
 #line 128 "src/coverage.tr"
                     _tr_str_release(line);
@@ -377,9 +377,9 @@ __attribute__((hot)) long long coverage_report(List_TrStr* c_files, TrStr cc, Tr
         ({ printf("%s", _tr_strz(_tr_str_lit_len("coverage: no line data found (did the program run to completion?)", 65LL))); printf("\n"); });
 #line 149 "src/coverage.tr"
         _tr_str_release(tool);
-        _tr_drop_val((void*)(counts), ({ static const _TrDropDesc _tdd_t10492 = {_TR_DK_DICT, 0, 0}; &_tdd_t10492; }));
+        _tr_drop_val((void*)(counts), ({ static const _TrDropDesc _tdd_t10560 = {_TR_DK_DICT, 0, 0}; &_tdd_t10560; }));
         List_TrStr_free(files);
-        _tr_drop_val((void*)(max_line), ({ static const _TrDropDesc _tdd_t10493 = {_TR_DK_DICT, 0, 0}; &_tdd_t10493; }));
+        _tr_drop_val((void*)(max_line), ({ static const _TrDropDesc _tdd_t10561 = {_TR_DK_DICT, 0, 0}; &_tdd_t10561; }));
         _tr_str_release(tmp);
         return 1LL;
     }
@@ -394,7 +394,7 @@ __attribute__((hot)) long long coverage_report(List_TrStr* c_files, TrStr cc, Tr
 #line 156 "src/coverage.tr"
         while (((fj >= 0LL) && (strcmp(_tr_strz(List_TrStr_get(files, fj)), _tr_strz(cur)) > 0))) {
 #line 157 "src/coverage.tr"
-            ({ TrStr _at_t10494 = (List_TrStr_get(files, fj)); List_TrStr_set(files, (fj + 1LL), _at_t10494); _tr_str_release(_at_t10494); });
+            ({ TrStr _at_t10562 = (List_TrStr_get(files, fj)); List_TrStr_set(files, (fj + 1LL), _at_t10562); _tr_str_release(_at_t10562); });
 #line 158 "src/coverage.tr"
             fj = (fj - 1LL);
         }
@@ -413,9 +413,9 @@ __attribute__((hot)) long long coverage_report(List_TrStr* c_files, TrStr cc, Tr
 #line 165 "src/coverage.tr"
     while ((k < files->len)) {
 #line 166 "src/coverage.tr"
-        if (({ TrStr _rt_t10495 = (List_TrStr_get(files, k)); __auto_type _wr = ((_tr_str_lenv((_rt_t10495)) > width)); _tr_str_release(_rt_t10495); _wr; })) {
+        if (({ TrStr _rt_t10563 = (List_TrStr_get(files, k)); __auto_type _wr = ((_tr_str_lenv((_rt_t10563)) > width)); _tr_str_release(_rt_t10563); _wr; })) {
 #line 166 "src/coverage.tr"
-            width = ({ TrStr _rt_t10496 = (List_TrStr_get(files, k)); __auto_type _wr = (_tr_str_lenv((_rt_t10496))); _tr_str_release(_rt_t10496); _wr; });
+            width = ({ TrStr _rt_t10564 = (List_TrStr_get(files, k)); __auto_type _wr = (_tr_str_lenv((_rt_t10564))); _tr_str_release(_rt_t10564); _wr; });
         }
 #line 167 "src/coverage.tr"
         k = (k + 1LL);
@@ -439,7 +439,7 @@ __attribute__((hot)) long long coverage_report(List_TrStr* c_files, TrStr cc, Tr
 #line 176 "src/coverage.tr"
         List_i64* missing = (void*)List_i64_new();
 #line 177 "src/coverage.tr"
-        ({ TrStr _sbt_t10498 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("SF:", 3LL)), (f))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); StringBuilder_append(lcov, _sbt_t10498); _tr_str_release(_sbt_t10498); });
+        ({ TrStr _sbt_t10566 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("SF:", 3LL)), (f))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); StringBuilder_append(lcov, _sbt_t10566); _tr_str_release(_sbt_t10566); });
 #line 178 "src/coverage.tr"
         long long ln = 1LL;
 #line 179 "src/coverage.tr"
@@ -463,14 +463,14 @@ __attribute__((hot)) long long coverage_report(List_TrStr* c_files, TrStr cc, Tr
                     List_i64_append(missing, ln);
                 }
 #line 187 "src/coverage.tr"
-                ({ __auto_type _ord_t10499 = (({ TrStr _tr_cl = (({ TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(ln)))); TrStr _tr_cres = _tr_strx_concatv((_tr_str_lit_len("DA:", 3LL)), _tr_cr); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(",", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _sbt_t10500 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t10499); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(c)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); StringBuilder_append(lcov, _sbt_t10500); _tr_str_release(_sbt_t10500); });
+                ({ __auto_type _ord_t10567 = (({ TrStr _tr_cl = (({ TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(ln)))); TrStr _tr_cres = _tr_strx_concatv((_tr_str_lit_len("DA:", 3LL)), _tr_cr); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(",", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _sbt_t10568 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t10567); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(c)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); StringBuilder_append(lcov, _sbt_t10568); _tr_str_release(_sbt_t10568); });
             }
 #line 188 "src/coverage.tr"
             ln = (ln + 1LL);
             _tr_str_release(key);
         }
 #line 189 "src/coverage.tr"
-        ({ __auto_type _ord_t10501 = (({ TrStr _tr_cl = (({ TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(nlines)))); TrStr _tr_cres = _tr_strx_concatv((_tr_str_lit_len("LF:", 3LL)), _tr_cr); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("\nLH:", 4LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _sbt_t10502 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t10501); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(nhit)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("\nend_of_record\n", 15LL))); _tr_str_release(_tr_cl); _tr_cres; })); StringBuilder_append(lcov, _sbt_t10502); _tr_str_release(_sbt_t10502); });
+        ({ __auto_type _ord_t10569 = (({ TrStr _tr_cl = (({ TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(nlines)))); TrStr _tr_cres = _tr_strx_concatv((_tr_str_lit_len("LF:", 3LL)), _tr_cr); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("\nLH:", 4LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _sbt_t10570 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t10569); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(nhit)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("\nend_of_record\n", 15LL))); _tr_str_release(_tr_cl); _tr_cres; })); StringBuilder_append(lcov, _sbt_t10570); _tr_str_release(_sbt_t10570); });
 #line 190 "src/coverage.tr"
         double pct = 100.0;
 #line 191 "src/coverage.tr"
@@ -479,9 +479,9 @@ __attribute__((hot)) long long coverage_report(List_TrStr* c_files, TrStr cc, Tr
             pct = ((((double)(nhit)) * 100.0) / ((double)(nlines)));
         }
 #line 192 "src/coverage.tr"
-        TrStr pct_s = ({ __auto_type _ord_t10503 = (({ TrStr _tr_cl = (_tr_str_wrap(_tr_int_to_str((long long)(_tr_idiv((long long)(((long long)_tr_f2i((double)(((pct * 10.0) + 0.5)), 64, 1))), (long long)(10LL)))))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(".", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); __auto_type _wr = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t10503); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(_tr_imod((long long)(((long long)_tr_f2i((double)(((pct * 10.0) + 0.5)), 64, 1))), (long long)(10LL)))))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("%", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); _wr; });
+        TrStr pct_s = ({ __auto_type _ord_t10571 = (({ TrStr _tr_cl = (_tr_str_wrap(_tr_int_to_str((long long)(_tr_idiv((long long)(((long long)_tr_f2i((double)(((pct * 10.0) + 0.5)), 64, 1))), (long long)(10LL)))))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(".", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); __auto_type _wr = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t10571); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(_tr_imod((long long)(((long long)_tr_f2i((double)(((pct * 10.0) + 0.5)), 64, 1))), (long long)(10LL)))))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("%", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); _wr; });
 #line 193 "src/coverage.tr"
-        ({ __auto_type _ord_t10505 = (_cov_pad(f, width)); TrStr _at_t10504 = (_tr_str_wrap(_tr_int_to_str((long long)(nlines)))); __auto_type _ord_t10507 = (({ TrStr _tr_cl = (_ord_t10505); TrStr _tr_cr = (_cov_lpad(_at_t10504, 8LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _at_t10506 = (_tr_str_wrap(_tr_int_to_str((long long)(nhit)))); __auto_type _ord_t10508 = (({ TrStr _tr_cl = (_ord_t10507); TrStr _tr_cr = (_cov_lpad(_at_t10506, 6LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); __auto_type _ord_t10509 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t10508); TrStr _tr_cr = (_cov_lpad(pct_s, 7LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("  ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); ({ ({ TrStr _ps = ({ TrStr _tr_cl = (_ord_t10509); TrStr _tr_cr = (_cov_ranges(missing)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; }); printf("%s", _tr_strz(_ps)); _tr_str_release(_ps); }); printf("\n"); }); _tr_str_release(_at_t10504); _tr_str_release(_at_t10506); });
+        ({ __auto_type _ord_t10573 = (_cov_pad(f, width)); TrStr _at_t10572 = (_tr_str_wrap(_tr_int_to_str((long long)(nlines)))); __auto_type _ord_t10575 = (({ TrStr _tr_cl = (_ord_t10573); TrStr _tr_cr = (_cov_lpad(_at_t10572, 8LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _at_t10574 = (_tr_str_wrap(_tr_int_to_str((long long)(nhit)))); __auto_type _ord_t10576 = (({ TrStr _tr_cl = (_ord_t10575); TrStr _tr_cr = (_cov_lpad(_at_t10574, 6LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); __auto_type _ord_t10577 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t10576); TrStr _tr_cr = (_cov_lpad(pct_s, 7LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("  ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); ({ ({ TrStr _ps = ({ TrStr _tr_cl = (_ord_t10577); TrStr _tr_cr = (_cov_ranges(missing)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; }); printf("%s", _tr_strz(_ps)); _tr_str_release(_ps); }); printf("\n"); }); _tr_str_release(_at_t10572); _tr_str_release(_at_t10574); });
 #line 194 "src/coverage.tr"
         tot_lines = (tot_lines + nlines);
 #line 195 "src/coverage.tr"
@@ -500,21 +500,21 @@ __attribute__((hot)) long long coverage_report(List_TrStr* c_files, TrStr cc, Tr
         tpct = ((((double)(tot_hit)) * 100.0) / ((double)(tot_lines)));
     }
 #line 199 "src/coverage.tr"
-    TrStr tpct_s = ({ __auto_type _ord_t10510 = (({ TrStr _tr_cl = (_tr_str_wrap(_tr_int_to_str((long long)(_tr_idiv((long long)(((long long)_tr_f2i((double)(((tpct * 10.0) + 0.5)), 64, 1))), (long long)(10LL)))))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(".", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); __auto_type _wr = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t10510); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(_tr_imod((long long)(((long long)_tr_f2i((double)(((tpct * 10.0) + 0.5)), 64, 1))), (long long)(10LL)))))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("%", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); _wr; });
+    TrStr tpct_s = ({ __auto_type _ord_t10578 = (({ TrStr _tr_cl = (_tr_str_wrap(_tr_int_to_str((long long)(_tr_idiv((long long)(((long long)_tr_f2i((double)(((tpct * 10.0) + 0.5)), 64, 1))), (long long)(10LL)))))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(".", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); __auto_type _wr = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t10578); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(_tr_imod((long long)(((long long)_tr_f2i((double)(((tpct * 10.0) + 0.5)), 64, 1))), (long long)(10LL)))))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("%", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); _wr; });
 #line 200 "src/coverage.tr"
-    ({ __auto_type _ord_t10512 = (_cov_pad(_tr_str_lit_len("TOTAL", 5LL), width)); TrStr _at_t10511 = (_tr_str_wrap(_tr_int_to_str((long long)(tot_lines)))); __auto_type _ord_t10514 = (({ TrStr _tr_cl = (_ord_t10512); TrStr _tr_cr = (_cov_lpad(_at_t10511, 8LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _at_t10513 = (_tr_str_wrap(_tr_int_to_str((long long)(tot_hit)))); __auto_type _ord_t10515 = (({ TrStr _tr_cl = (_ord_t10514); TrStr _tr_cr = (_cov_lpad(_at_t10513, 6LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); ({ ({ TrStr _ps = ({ TrStr _tr_cl = (_ord_t10515); TrStr _tr_cr = (_cov_lpad(tpct_s, 7LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; }); printf("%s", _tr_strz(_ps)); _tr_str_release(_ps); }); printf("\n"); }); _tr_str_release(_at_t10511); _tr_str_release(_at_t10513); });
+    ({ __auto_type _ord_t10580 = (_cov_pad(_tr_str_lit_len("TOTAL", 5LL), width)); TrStr _at_t10579 = (_tr_str_wrap(_tr_int_to_str((long long)(tot_lines)))); __auto_type _ord_t10582 = (({ TrStr _tr_cl = (_ord_t10580); TrStr _tr_cr = (_cov_lpad(_at_t10579, 8LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _at_t10581 = (_tr_str_wrap(_tr_int_to_str((long long)(tot_hit)))); __auto_type _ord_t10583 = (({ TrStr _tr_cl = (_ord_t10582); TrStr _tr_cr = (_cov_lpad(_at_t10581, 6LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); ({ ({ TrStr _ps = ({ TrStr _tr_cl = (_ord_t10583); TrStr _tr_cr = (_cov_lpad(tpct_s, 7LL)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; }); printf("%s", _tr_strz(_ps)); _tr_str_release(_ps); }); printf("\n"); }); _tr_str_release(_at_t10579); _tr_str_release(_at_t10581); });
 #line 201 "src/coverage.tr"
     if ((!_tr_str_eqv((lcov_path), (_tr_str_lit_len("", 0LL))))) {
 #line 202 "src/coverage.tr"
-        ({ StringObj* _uf_t10516 = (StringBuilder_to_string(lcov)); TrStr _at_t10517 = (StringObj_as_str(_uf_t10516)); write_file(lcov_path, _at_t10517); _tr_str_release(_at_t10517); { if (_uf_t10516) { if (_uf_t10516->data) _tr_free(_uf_t10516->data); _tr_free(_uf_t10516); } } });
+        ({ StringObj* _uf_t10584 = (StringBuilder_to_string(lcov)); TrStr _at_t10585 = (StringObj_as_str(_uf_t10584)); write_file(lcov_path, _at_t10585); _tr_str_release(_at_t10585); { if (_uf_t10584) { if (_uf_t10584->data) _tr_free(_uf_t10584->data); _tr_free(_uf_t10584); } } });
 #line 203 "src/coverage.tr"
         ({ ({ TrStr _ps = _tr_strx_concatv((_tr_str_lit_len("coverage: LCOV data written to ", 31LL)), (lcov_path)); printf("%s", _tr_strz(_ps)); _tr_str_release(_ps); }); printf("\n"); });
     }
 #line 204 "src/coverage.tr"
     _tr_str_release(tool);
-    _tr_drop_val((void*)(counts), ({ static const _TrDropDesc _tdd_t10518 = {_TR_DK_DICT, 0, 0}; &_tdd_t10518; }));
+    _tr_drop_val((void*)(counts), ({ static const _TrDropDesc _tdd_t10586 = {_TR_DK_DICT, 0, 0}; &_tdd_t10586; }));
     List_TrStr_free(files);
-    _tr_drop_val((void*)(max_line), ({ static const _TrDropDesc _tdd_t10519 = {_TR_DK_DICT, 0, 0}; &_tdd_t10519; }));
+    _tr_drop_val((void*)(max_line), ({ static const _TrDropDesc _tdd_t10587 = {_TR_DK_DICT, 0, 0}; &_tdd_t10587; }));
     _tr_str_release(tmp);
     _tr_str_release(tpct_s);
     StringBuilder__tr_fn_free(lcov);

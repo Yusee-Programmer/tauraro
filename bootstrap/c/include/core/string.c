@@ -74,7 +74,7 @@ __attribute__((hot)) void StringObj_destroy(StringObj* self) {
         _tr_c_free(self->data);
     }
 #line 69 "std/core/string.tr"
-    self->data = ((char*)(0LL));
+    self->data = ((char*)(intptr_t)(0LL));
 #line 70 "std/core/string.tr"
     self->len = 0LL;
 #line 71 "std/core/string.tr"
@@ -220,7 +220,7 @@ __attribute__((hot)) long long StringBuilder_len(StringBuilder* self) {
 
 __attribute__((hot)) StringObj* StringBuilder_to_string(StringBuilder* self) {
 #line 142 "std/core/string.tr"
-    return ({ TrStr _at_t909 = (StringObj_as_str(self->buf)); __auto_type _wr = (StringObj_init(_at_t909)); _tr_str_release(_at_t909); _wr; });
+    return ({ TrStr _at_t911 = (StringObj_as_str(self->buf)); __auto_type _wr = (StringObj_init(_at_t911)); _tr_str_release(_at_t911); _wr; });
 }
 
 __attribute__((hot)) TrStr StringBuilder_to_owned(StringBuilder* self) {

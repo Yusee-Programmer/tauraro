@@ -163,7 +163,7 @@ __attribute__((hot)) bool ByteBuf_write_file(ByteBuf* self, TrStr path) {
 #line 111 "src/codegen/native/bytebuf.tr"
     char* fp = _tr_c_fopen(_tr_strz(path), _tr_strz(_tr_str_lit_len("wb", 2LL)));
 #line 112 "src/codegen/native/bytebuf.tr"
-    if ((((long long)(fp)) == 0LL)) {
+    if ((((long long)(intptr_t)(fp)) == 0LL)) {
 #line 112 "src/codegen/native/bytebuf.tr"
         return false;
     }

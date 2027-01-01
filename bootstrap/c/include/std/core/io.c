@@ -7,7 +7,7 @@ __attribute__((hot)) TrStr read_file(TrStr path) {
 #line 20 "./std/core/io.tr"
         char* fp = _tr_c_fopen(_tr_strz(path), _tr_strz(_tr_str_lit_len("rb", 2LL)));
 #line 21 "./std/core/io.tr"
-        if ((((unsigned long long)(fp)) == ((unsigned long long)(0LL)))) {
+        if ((((unsigned long long)(intptr_t)(fp)) == ((unsigned long long)(0LL)))) {
 #line 22 "./std/core/io.tr"
             return _tr_str_lit_len("", 0LL);
         }
@@ -36,7 +36,7 @@ __attribute__((hot)) bool file_exists(TrStr path) {
 #line 34 "./std/core/io.tr"
         char* fp = _tr_c_fopen(_tr_strz(path), _tr_strz(_tr_str_lit_len("rb", 2LL)));
 #line 35 "./std/core/io.tr"
-        if ((((unsigned long long)(fp)) != ((unsigned long long)(0LL)))) {
+        if ((((unsigned long long)(intptr_t)(fp)) != ((unsigned long long)(0LL)))) {
 #line 36 "./std/core/io.tr"
             _tr_c_fclose(fp);
 #line 37 "./std/core/io.tr"
@@ -53,7 +53,7 @@ __attribute__((hot)) bool write_file(TrStr path, TrStr content) {
 #line 42 "./std/core/io.tr"
         char* fp = _tr_c_fopen(_tr_strz(path), _tr_strz(_tr_str_lit_len("wb", 2LL)));
 #line 43 "./std/core/io.tr"
-        if ((((unsigned long long)(fp)) == ((unsigned long long)(0LL)))) {
+        if ((((unsigned long long)(intptr_t)(fp)) == ((unsigned long long)(0LL)))) {
 #line 44 "./std/core/io.tr"
             return false;
         }
@@ -74,7 +74,7 @@ __attribute__((hot)) bool append_file(TrStr path, TrStr content) {
 #line 67 "./std/core/io.tr"
         char* fp = _tr_c_fopen(_tr_strz(path), _tr_strz(_tr_str_lit_len("ab", 2LL)));
 #line 68 "./std/core/io.tr"
-        if ((((unsigned long long)(fp)) == ((unsigned long long)(0LL)))) {
+        if ((((unsigned long long)(intptr_t)(fp)) == ((unsigned long long)(0LL)))) {
 #line 69 "./std/core/io.tr"
             return false;
         }

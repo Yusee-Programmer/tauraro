@@ -126,7 +126,7 @@ __attribute__((hot)) TrStr _ll_hexpad16(long long v) {
         k = (k - 1LL);
     }
 #line 53 "src/codegen/llvm/lltype.tr"
-    return ({ StringObj* _uf_t20150 = (StringBuilder_to_string(sb)); __auto_type _wr = (StringObj_as_str(_uf_t20150)); { if (_uf_t20150) { if (_uf_t20150->data) _tr_free(_uf_t20150->data); _tr_free(_uf_t20150); } } _wr; });
+    return ({ StringObj* _uf_t20221 = (StringBuilder_to_string(sb)); __auto_type _wr = (StringObj_as_str(_uf_t20221)); { if (_uf_t20221) { if (_uf_t20221->data) _tr_free(_uf_t20221->data); _tr_free(_uf_t20221); } } _wr; });
 }
 
 __attribute__((hot)) TrStr _ll_str_escape(TrStr s, long long blen) {
@@ -158,6 +158,6 @@ __attribute__((hot)) TrStr _ll_str_escape(TrStr s, long long blen) {
         i = (i + 1LL);
     }
 #line 76 "src/codegen/llvm/lltype.tr"
-    return ({ StringObj* _uf_t20151 = (StringBuilder_to_string(sb)); __auto_type _wr = (StringObj_as_str(_uf_t20151)); { if (_uf_t20151) { if (_uf_t20151->data) _tr_free(_uf_t20151->data); _tr_free(_uf_t20151); } } _wr; });
+    return ({ StringObj* _uf_t20222 = (StringBuilder_to_string(sb)); __auto_type _wr = (StringObj_as_str(_uf_t20222)); { if (_uf_t20222) { if (_uf_t20222->data) _tr_free(_uf_t20222->data); _tr_free(_uf_t20222); } } _wr; });
 }
 
