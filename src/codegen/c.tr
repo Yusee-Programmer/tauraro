@@ -434,6 +434,14 @@ pub class CGenerator:
     pub cur_ret_c_type:   str                     # C return type of current function (for unwind default return)
     pub cur_is_main:      bool                    # true while generating C main()
     pub uw_target:        str                     # current unwind C label to goto when _tr_exc_pending()
+    pub qe_label:         str                     # innermost enclosing `finally` an Err exit (`raise` / `?`) must run first ("": leave directly)
+    pub qe_var:           str                     # C variable holding the pending Err while that finally runs
+    pub qe_used:          Map[str, bool]          # finally labels some Err exit jumps to
+    pub qe_floor:         int                     # owned locals deeper than this are released before the jump
+    pub qe_keep:          Vec[str]                # names a pending Err payload may alias (not released after the finally)
+    pub qe_keep_all:      bool
+    pub catch_here:       bool                    # inside a `try` body that has an `except` (same function)
+    pub main_err:         str                     # `def main() throws E`: E while generating main, else ""
     pub cur_fn_uw_label:  str                     # function-exit unwind C label
     pub uw_used:          Map[str, bool]          # unwind C labels actually jumped to (avoids -Wunused-label)
     pub in_unwind_cleanup: bool                   # true while emitting unwind drop/defer code
@@ -612,6 +620,14 @@ pub class CGenerator:
         g.cur_ret_c_type  = "void"
         g.cur_is_main     = false
         g.uw_target       = ""
+        g.qe_label        = ""
+        g.qe_var          = ""
+        g.qe_used         = Map[str, bool].init(8)
+        g.qe_floor        = 0
+        g.qe_keep         = Vec[str].init(2)
+        g.qe_keep_all     = false
+        g.catch_here      = false
+        g.main_err        = ""
         g.cur_fn_uw_label = ""
         g.uw_used         = Map[str, bool].init(32)
         g.in_unwind_cleanup = false
@@ -976,33 +992,58 @@ pub class CGenerator:
     # A payload that is a fresh value (literal, f-string) cannot alias a local, so it never keeps one alive;
     # any other expression keeps the conservative `_p_expr_moves_name` judgement.
     pub def p_emit_raise_with_drops(self, pad: str, e: Pointer[HirExpr], result_c: str):
-        if not self.cur_perceus_active or self.closure_env_var != "" or not self.p_has_undropped():
-            self.w(pad + "return " + result_c + ";\n")
-            return
-        mut fresh = false
-        if e as usize != 0 as usize:
-            match e.read():
-                case HirExpr.ELitStr(_, _, _): fresh = true
-                case HirExpr.EFString(_, _): fresh = true
-                case _: pass
         mut to_drop = Vec[str].init(2)
-        mut i = self.p_live_names.len - 1
-        while i >= 0:
-            if not self.p_live_dropped.get(i):
-                if fresh or not self._p_expr_moves_name(e, self.p_live_names.get(i)):
-                    to_drop.push(self.p_live_rels.get(i))
-            i = i - 1
-        if to_drop.len == 0:
-            self.w(pad + "return " + result_c + ";\n")
-            return
-        mut rt = "_pr_raise" + self.next_temp()
-        self.w(pad + "{ Result " + rt + " = (" + result_c + "); ")
+        if self.cur_perceus_active and self.closure_env_var == "" and self.p_has_undropped():
+            mut fresh = false
+            if e as usize != 0 as usize:
+                match e.read():
+                    case HirExpr.ELitStr(_, _, _): fresh = true
+                    case HirExpr.EFString(_, _): fresh = true
+                    # a str concatenation builds a new string
+                    case HirExpr.EBinOp(rz_op, rz_l, _, _): fresh = rz_op == "+" and _is_str_type(hir_expr_type(rz_l).name)
+                    case _: pass
+            mut i = self.p_live_names.len - 1
+            while i >= 0:
+                if not self.p_live_dropped.get(i) and (self.qe_label == "" or self.p_live_depths.get(i) > self.qe_floor):
+                    mut nm = self.p_live_names.get(i)
+                    if fresh or not self._p_expr_moves_name(e, nm):
+                        to_drop.push(self.p_live_rels.get(i))
+                    elif self.qe_label != "":
+                        self.qe_keep.push(nm)
+                i = i - 1
+        elif self.qe_label != "":
+            self.qe_keep_all = true
+        mut drops = ""
         mut di = 0
         while di < to_drop.len:
-            self.w(to_drop.get(di) + " ")
+            drops = drops + to_drop.get(di) + " "
             self.perceus_ret_borrow_drops = self.perceus_ret_borrow_drops + 1
             di = di + 1
-        self.w("return " + rt + "; }\n")
+        self.w(pad + self.p_err_leave(result_c, drops) + "\n")
+
+    # Leave on an Err (`raise` / `?`) with the Result `res_c`, releasing `drops` once it is built.
+    # Inside a `try` with `finally` the value is parked and control goes to the finally block, which
+    # leaves afterwards (see gen_try); otherwise `defer`s run and the function returns: `main` prints
+    # the error and exits 1, an `-> Option[T]` function returns None.
+    pub def p_err_leave(self, res_c: str, drops: str) -> str:
+        if self.qe_label != "":
+            self.qe_used.insert(self.qe_label, true)
+            return "{ " + self.qe_var + " = (" + res_c + "); " + drops + "goto " + self.qe_label + "; }"
+        mut defers = ""
+        mut di = self.defer_stack.len - 1
+        while di >= 0:
+            defers = defers + self.defer_stack.get(di)
+            if di == 0: break
+            di = di - 1
+        if self.main_err != "":
+            mut r = "_tr_me" + self.next_temp()
+            return "{ Result " + r + " = (" + res_c + ");\n" + defers + drops + " TrStr* _tr_mm = (TrStr*)" + r + ".data.Err.err; fflush(stdout); fprintf(stderr, \"error: %s\\n\", _tr_mm ? _tr_strz(*_tr_mm) : \"\"); if (_tr_mm) { _tr_str_release(*_tr_mm); _tr_free(_tr_mm); } return 1; }"
+        if self.cur_ret_c_type == "Option":
+            mut o = "_tr_on" + self.next_temp()
+            return "{ Result " + o + " = (" + res_c + "); (void)" + o + ";\n" + defers + drops + "return ((Option){.tag=Option_None}); }"
+        if defers == "" and drops == "": return "return " + res_c + ";"
+        mut rt = "_pr_raise" + self.next_temp()
+        return "{ Result " + rt + " = (" + res_c + ");\n" + defers + drops + "return " + rt + "; }"
 
     pub def p_emit_return_with_drops(self, pad: str, e: Pointer[HirExpr], ret_expr_c: str):
         if not self.cur_perceus_active or self.closure_env_var != "" or self.cur_ret_c_type == "void" or self.cur_ret_c_type == "":
@@ -1136,33 +1177,44 @@ pub class CGenerator:
             i = i - 1
         return out
 
-    # The C text of the Err exit of an expression-position `?` whose Result temporary is `nq`.
-    pub def p_qr_expr_err_exit(self, nq: str) -> str:
+    # The releases due before an Err exit of `?`: the live owned locals the statement cannot consume.
+    pub def p_qr_drops_text(self) -> str:
         if not (self.cur_perceus_active and self.closure_env_var == "" and self.p_has_undropped()):
-            return "return " + nq
+            if self.qe_label != "" and self.p_has_undropped(): self.qe_keep_all = true
+            return ""
         mut bad = Vec[str].init(4)
-        if not self._qr_stmt_bad_names(bad): return "return " + nq
-        mut out = "{ "
+        if not self._qr_stmt_bad_names(bad):
+            if self.qe_label != "": self.qe_keep_all = true
+            return ""
+        mut out = ""
         mut i = self.p_live_names.len - 1
         while i >= 0:
-            if not self.p_live_dropped.get(i) and not bad.contains(self.p_live_names.get(i)):
-                out = out + self.p_live_rels.get(i) + " "
-                self.perceus_unwind_drops = self.perceus_unwind_drops + 1
+            if not self.p_live_dropped.get(i) and (self.qe_label == "" or self.p_live_depths.get(i) > self.qe_floor):
+                if not bad.contains(self.p_live_names.get(i)):
+                    out = out + self.p_live_rels.get(i) + " "
+                    self.perceus_unwind_drops = self.perceus_unwind_drops + 1
+                elif self.qe_label != "":
+                    self.qe_keep.push(self.p_live_names.get(i))
             i = i - 1
+        return out
+
+    # The C text of the Err exit of an expression-position `?` whose Result temporary is `nq`.
+    pub def p_qr_expr_err_exit(self, nq: str) -> str:
+        mut out = self.p_qr_drops_text()
         mut wi = 0
         while wi < self.wrap_temp_names.len:
             out = out + "_tr_str_release(" + self.wrap_temp_names.get(wi) + "); "
             wi = wi + 1
-        return out + "return " + nq + "; }"
+        return self.p_err_leave(nq, out)
 
     pub def p_emit_qr_err_return(self, pad: str, tmp_qr: str):
-        if self.cur_perceus_active and self.closure_env_var == "" and self.p_has_undropped():
+        if self.cur_perceus_active and self.closure_env_var == "" and self.p_has_undropped() and self.qe_label == "" and self.main_err == "" and self.cur_ret_c_type != "Option" and self.defer_stack.len == 0:
             self.w(pad + "if (" + tmp_qr + ".tag == Result_Err) {\n")
             self.p_emit_unwind_drops(pad + "    ")
             self.w(pad + "    return " + tmp_qr + ";\n")
             self.w(pad + "}\n")
         else:
-            self.w(pad + "if (" + tmp_qr + ".tag == Result_Err) return " + tmp_qr + ";\n")
+            self.w(pad + "if (" + tmp_qr + ".tag == Result_Err) " + self.p_err_leave(tmp_qr, self.p_qr_drops_text()) + "\n")
 
     pub def _sv_key(self, env: Map[str, str], nm: str) -> str:
         if env.contains(nm): return env.get(nm)
@@ -3172,6 +3224,8 @@ pub class CGenerator:
         mut saved_fn_uw = self.cur_fn_uw_label
         mut saved_floor_fb = self.uw_floor
         self.uw_floor = 0
+        self.qe_label = ""
+        self.catch_here = false
         mut fn_uw = ""
         if self.prog_has_raise:
             fn_uw = "_tr_fuw" + self.next_temp()
@@ -12109,6 +12163,13 @@ pub class CGenerator:
         return "({ Result " + qc + " = (" + inner_s + "); if (" + qc + ".tag == Result_Err) { " + e1c + " " + qn + " = " + take + "; void* _qv" + qc + " = " + conv_s + ";" + rel + " " + qc + " = (Result){.tag=Result_Err, .data.Err.err=_qv" + qc + "}; } " + qc + "; })"
 
     pub def gen_call(self, callee: Pointer[HirExpr], args: Vec[Pointer[HirExpr]], call_ty: AstType) -> str:
+        # `?` on an Option (inserted by sema): None takes the Err exit, Some(v) is the Ok payload
+        match callee.read():
+            case HirExpr.EIdent(_oq_n, _, _):
+                if _oq_n == "_tr_opt_as_res" and args.len == 1:
+                    mut oq = "_oq" + self.next_temp()
+                    return "({ Option " + oq + " = (" + self.gen_expr(args.get(0)) + "); (Result){.tag=(" + oq + ".tag == Option_Some ? Result_Ok : Result_Err), .data.Ok.val=(" + oq + ".tag == Option_Some ? " + oq + ".data.Some.val : NULL)}; })"
+            case _: pass
         # kernel_launch("name", grid, block, args...): rewrite into a cached kernel
         # load + per-arg bind (typed by the @kernel's signature) + launch.
         match callee.read():
@@ -14940,20 +15001,20 @@ pub class CGenerator:
             if t_n == "bool": return "((" + obj_s + ") ? _tr_str_lit(\"true\") : _tr_str_lit(\"false\"))"
             if t_n == "char": return self.wrapstr("_tr_char_to_str_alloc(" + obj_s + ")")
             # Fall through for class types (StringBuilder, user classes) so they hit their own branch
-            if not (self.classes.contains(t_n) and t_n != "Vec" and t_n != "Map" and t_n != "Dict" and t_n != "List") and t_n != "StringBuilder":
+            if not (self.classes.contains(t_n) and t_n != "Vec" and t_n != "Map" and t_n != "Dict" and t_n != "List") and t_n != "StringBuilder" and not (self.enums.contains(t_n) and self.has_method(t_n, method)):
                 return obj_s
         # String receivers parse; numeric receivers cast.
         if method == "to_float":
             if _is_str_type(t_n): return "_tr_str_to_float(" + self.strz(obj_s) + ")"
             # Fall through for user classes that define their own to_float(self) method
             # so it hits normal class-method dispatch further below (same guard as to_str above).
-            if not (self.classes.contains(t_n) and t_n != "Vec" and t_n != "Map" and t_n != "Dict" and t_n != "List"):
+            if not (self.classes.contains(t_n) and t_n != "Vec" and t_n != "Map" and t_n != "Dict" and t_n != "List") and not (self.enums.contains(t_n) and self.has_method(t_n, method)):
                 return "(double)(" + obj_s + ")"
         if method == "to_int":
             if _is_str_type(t_n): return "_tr_str_to_int(" + self.strz(obj_s) + ")"
             # Fall through for user classes that define their own to_int(self) method
             # so it hits normal class-method dispatch further below (same guard as to_str above).
-            if not (self.classes.contains(t_n) and t_n != "Vec" and t_n != "Map" and t_n != "Dict" and t_n != "List"):
+            if not (self.classes.contains(t_n) and t_n != "Vec" and t_n != "Map" and t_n != "Dict" and t_n != "List") and not (self.enums.contains(t_n) and self.has_method(t_n, method)):
                 return "(long long)(" + obj_s + ")"
 
         # Float math methods - expose libc math as methods on float/f64 values.
@@ -17369,6 +17430,15 @@ pub class CGenerator:
         # `long long`/void C return type) instead of `_tr_exc_raise(...)`.
         mut saved_throws = self.cur_throws_ty
         self.cur_throws_ty = ""
+        mut saved_cqe = self.qe_label
+        mut saved_catch = self.catch_here
+        mut saved_merr = self.main_err
+        mut saved_cdefers = self.defer_stack
+        mut saved_cpre = self.defers_pre_flushed
+        self.qe_label = ""
+        self.catch_here = false
+        self.main_err = ""
+        self.reset_defer_stack()
         # ... unless it is spelled `def (...) throws E -> R:` (bug log #18): then its C return
         # type is the uniform `Result` and return/raise/? wrap exactly as in a throws function.
         mut clo_is_throws = false
@@ -17428,6 +17498,11 @@ pub class CGenerator:
         self.closure_cap_set = saved_cap
         self.closure_env_var = saved_env
         self.cur_throws_ty = saved_throws
+        self.qe_label = saved_cqe
+        self.catch_here = saved_catch
+        self.main_err = saved_merr
+        self.defer_stack = saved_cdefers
+        self.defers_pre_flushed = saved_cpre
         self.closure_buf.append(thisdef)
 
         # Emit per-closure drop glue and TrTypeInfo for heap-allocated closure envs.
@@ -18186,6 +18261,17 @@ pub class CGenerator:
                 case _: pass
         match s_ptr.read():
             case HirStmt.SExpr(e):
+                # a `raise` that stays in the function for a handler / finally block (see sema's SRaise)
+                if e as usize != 0 as usize:
+                    match e.read():
+                        case HirExpr.ECall(rl_callee, rl_args, _):
+                            match rl_callee.read():
+                                case HirExpr.EIdent(rl_n, _, _):
+                                    if rl_n == "_tr_raise_local" and rl_args.len == 1:
+                                        self.gen_stmt(box_hirstmt(HirStmt.SRaise(rl_args.get(0))), indent)
+                                        return
+                                case _: pass
+                        case _: pass
                 # ? propagation at expression-statement level
                 if e as usize != 0 as usize:
                     match e.read():
@@ -19968,7 +20054,8 @@ pub class CGenerator:
             case HirStmt.STry(try_body, catches, finally_b):
                 self.gen_try(try_body, catches, finally_b, indent)
             case HirStmt.SRaise(e):
-                if self.cur_throws_ty != "":
+                # a `str` raised inside a `try` body that has an `except` is caught there, in a throws function too
+                if (self.cur_throws_ty != "" or self.main_err != "") and not (self.catch_here and self.uw_target != "" and _is_str_type(self.resolve_generic_prim(hir_expr_type(e).name))):
                     # throws function: raise becomes return Result_Err. wrap_voidp_arg(e)
                     # may itself have hoisted fresh-str-argument temps onto
                     # wrap_temp_decls/wrap_temp_names (e.g. `raise(Err.init(rc, a + b))`,
@@ -20952,18 +21039,40 @@ pub class CGenerator:
         if has_fin: post_catch_uw = fin_lbl
         self.w(pad + "{\n")
         mut outer_floor = self.uw_floor
+        mut outer_catch = self.catch_here
+        mut outer_qe = self.qe_label
+        mut outer_qv = self.qe_var
+        mut outer_qf = self.qe_floor
+        mut outer_keep = self.qe_keep
+        mut outer_keep_all = self.qe_keep_all
+        mut qe_decl_at = self.buf
+        mut qe_lbl = ""
+        mut qe_res = ""
+        if has_fin:
+            # `raise` / `?` leaving this try first run the finally block, then leave
+            qe_lbl = "_tr_qfin" + self.next_temp()
+            qe_res = "_tr_qres" + self.next_temp()
+            self.qe_label = qe_lbl
+            self.qe_var = qe_res
+            self.qe_floor = self.p_depth
+            self.qe_keep = Vec[str].init(2)
+            self.qe_keep_all = false
+            self.buf = StringBuilder.init(512)
         if catches.len > 0:
             self.uw_target = catch_lbl
             self.uw_floor = self.p_depth
         else:
             self.uw_target = post_catch_uw
             if has_fin: self.uw_floor = self.p_depth
+        if catches.len > 0: self.catch_here = true
         self.gen_block(try_body, indent + 1)
+        self.catch_here = outer_catch
         if catches.len > 0 and self.uw_used.contains(catch_lbl):
             self.w(pad + "    goto " + ok_lbl + ";\n")
             self.w(pad + catch_lbl + ":;\n")
             mut i = 0
-            while i < catches.len:
+            # exception types are not matched: the first `except` clause handles every exception
+            while i < 1:
                 mut cc = catches.get(i).read()
                 self.w(pad + "    {\n")
                 if cc.err_name != "":
@@ -20978,7 +21087,25 @@ pub class CGenerator:
                 self.w(pad + "    }\n")
                 i = i + 1
             self.w(pad + ok_lbl + ":;\n")
+        mut err_exit = false
+        mut keep = self.qe_keep
+        mut keep_all = self.qe_keep_all
         if has_fin:
+            err_exit = self.qe_used.contains(qe_lbl)
+            self.qe_label = outer_qe
+            self.qe_var = outer_qv
+            self.qe_floor = outer_qf
+            self.qe_keep = outer_keep
+            self.qe_keep_all = outer_keep_all
+            mut qe_body = self.buf.to_string().as_str()
+            self.buf = qe_decl_at
+            if err_exit:
+                self.w(pad + "    Result " + qe_res + " = {0}; int " + qe_res + "_set = 0;\n")
+            self.w(qe_body)
+        if has_fin:
+            if err_exit:
+                # the error exits enter here; the ordinary paths fall past the flag assignment
+                self.w(pad + "    if (0) { " + qe_lbl + ": " + qe_res + "_set = 1; }\n")
             if self.uw_used.contains(fin_lbl):
                 self.w(pad + fin_lbl + ":;\n")
             mut fs_v = "_tr_fs" + self.next_temp()
@@ -20993,6 +21120,19 @@ pub class CGenerator:
                 self.w(pad + "    " + fin_end_lbl + ":;\n")
             self.w(pad + "        _tr_exc_restore(" + fs_v + ");\n")
             self.w(pad + "    }\n")
+            if err_exit:
+                mut drops = ""
+                if self.cur_perceus_active and self.closure_env_var == "":
+                    mut li = self.p_live_names.len - 1
+                    while li >= 0:
+                        if not self.p_live_dropped.get(li) and (outer_qe == "" or self.p_live_depths.get(li) > outer_qf):
+                            if not keep_all and not keep.contains(self.p_live_names.get(li)):
+                                drops = drops + self.p_live_rels.get(li) + " "
+                            elif outer_qe != "":
+                                self.qe_keep.push(self.p_live_names.get(li))
+                        li = li - 1
+                    if keep_all: self.qe_keep_all = true
+                self.w(pad + "    if (" + qe_res + "_set) " + self.p_err_leave(qe_res, drops) + "\n")
             if outer_uw != "":
                 self.w(pad + "    if (__builtin_expect(_tr_exc_pending(), 0)) goto " + outer_uw + ";\n")
                 self.uw_used.insert(outer_uw, true)
@@ -23010,7 +23150,9 @@ pub class CGenerator:
                 self.coll_local_idict = Map[str, bool].init(16)
                 self.coll_local_strval = Map[str, bool].init(16)
                 self.coll_local_vtcoll = Map[str, str].init(16)
+                self.main_err = f.throws_ty.name
                 self.gen_func_body_of(f)
+                self.main_err = ""
                 self.cur_func  = ""
             i = i + 1
 
@@ -24031,7 +24173,9 @@ pub class CGenerator:
                         self.coll_local_idict = Map[str, bool].init(16)
                         self.coll_local_strval = Map[str, bool].init(16)
                         self.coll_local_vtcoll = Map[str, str].init(16)
+                        self.main_err = f.throws_ty.name
                         self.gen_func_body_of(f)
+                        self.main_err = ""
                         self.cur_func  = ""
                 i = i + 1
 

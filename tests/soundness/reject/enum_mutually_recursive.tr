@@ -1,0 +1,10 @@
+# EXPECT: [E-8]
+enum A:
+    Nil
+    HasB(B)
+
+enum B:
+    HasA(A)
+
+def main():
+    print(1)

@@ -1,0 +1,36 @@
+# Unnamed variant payloads (`Disconnected(str)`), and enum `extend` methods named like the built-in
+# conversions.
+enum Conn:
+    Open
+    Disconnected(str)
+    Code(int, str)
+    Many(List[int])
+
+extend Conn:
+    def to_str(self) -> str:
+        match self:
+            case Conn.Open:
+                return "open"
+            case Conn.Disconnected(why):
+                return "down: " + why
+            case Conn.Code(n, s):
+                return f"{n} {s}"
+            case Conn.Many(xs):
+                return f"many {len(xs)}"
+    def to_int(self) -> int:
+        return 7
+
+def main():
+    mut c = Conn.Disconnected("lost")
+    print(c.to_str())
+    print(Conn.Open.to_str())
+    print(Conn.Code(4, "x").to_str())
+    mut xs: List[int] = [1, 2]
+    mut many = Conn.Many(xs)
+    print(many.to_str())
+    print(c.to_int())
+    match c:
+        case Conn.Disconnected(m):
+            print(len(m))
+        case _:
+            print("other")

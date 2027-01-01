@@ -264,12 +264,11 @@ for n in Counter.init(5):
 
 **When to use:** Any resource that needs guaranteed cleanup — file handles, locks, connections, temporary state.
 
-`__enter__` is called when entering the `with` block and its return value is bound to the alias. `__exit__` is called when the block **completes normally**.
-
-**Current limitation:** `__exit__` is **not** called when the block is left by an exception,
-`return`, `break` or `continue`, and its return value cannot suppress an exception. For cleanup
-that must happen on those paths, use `try` / `finally` (see
-[Error Handling](12_error_handling.md)).
+`__enter__` is called when entering the `with` block and its return value is bound to the alias.
+`__exit__` is called on **every** exit from the block: its normal end, `return`, `break`, `continue`,
+`raise` and `?`. It runs like a `finally` block (see [Error Handling](12_error_handling.md)); its
+return value is ignored, so it cannot suppress an error. `__exit__` may be declared as `(self)`,
+`(self, exc_type: str)` or with three `str` parameters; they receive empty strings.
 
 **How it works:**
 
@@ -302,12 +301,13 @@ with FileCtx.init("data.txt") as fc:
 ```
 
 The compiler expands `with obj as alias:` to:
-1. Store the expression in a temporary
+1. Evaluate the expression (a variable or field is used in place; anything else is held in a temporary)
 2. Call `__enter__()` — bind the result to `alias`
 3. Execute the body
-4. Call `__exit__()` after the body
+4. Call `__exit__()` on the way out, whichever way that is
 
-**Common Mistakes:** Relying on `__exit__` to run on an early exit or an exception — it does not (yet).
+**Common Mistakes:** Expecting `__exit__` to swallow an exception by returning `true` — the error
+always continues to the caller.
 
 ---
 
@@ -367,7 +367,7 @@ print(r)             # 21
 | `__iter__`     | `for x in a:` (setup)                                |
 | `__next__`     | `for x in a:` (advance — returns `Option[T]`)        |
 | `__enter__`    | `with a as x:` (setup)                               |
-| `__exit__`     | `with a as x:` (teardown)                            |
+| `__exit__`     | `with a as x:` (teardown, on every exit)             |
 | `__call__`     | `a(args...)`                                         |
 
 ---

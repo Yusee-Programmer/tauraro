@@ -1,0 +1,26 @@
+# `?` on an Option inside a function returning an Option: None returns early, Some(v) yields v.
+def find(n: int) -> Option[int]:
+    if n < 0: return Option.None
+    return Option.Some(n)
+
+def name(n: int) -> Option[str]:
+    if n < 0: return Option.None
+    return Option.Some(f"name{n}")
+
+def plus_one(n: int) -> Option[int]:
+    mut x = find(n)?
+    return Option.Some(x + 1)
+
+def greet(n: int) -> Option[int]:
+    try:
+        mut s = name(n)?
+        print("hello " + s)
+        return Option.Some(len(s))
+    finally:
+        print("finally")
+
+def main():
+    print(plus_one(-1).is_none())
+    print(plus_one(1).unwrap())
+    print(greet(-1).is_none())
+    print(greet(2).unwrap())

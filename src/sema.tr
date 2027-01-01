@@ -199,6 +199,11 @@ def _hl_has_float(hl: Vec[Pointer[HirExpr]]) -> bool:
         i = i + 1
     return false
 
+# The finally bodies enclosing a `with` statement, remembered until it is lowered.
+class WithFins:
+    pub fins: Vec[Block]
+    pub in_loop: bool
+
 def _block_mutates_self(b: Block) -> bool:
     mut i = 0
     while i < b.stmts.len:
@@ -691,6 +696,8 @@ pub class Sema:
     pub none_arith_names: Vec[str]     # deferred: arithmetic on a None-initialised global (name)
     pub none_arith_msgs: Vec[str]
     pub fin_done: Map[str, bool]     # `try` statements whose exits were already rewritten to run their finally (by an outer try)
+    pub with_fin_ids: Map[str, int]  # `with` statements inside a try-with-finally: index into with_fins (exits rewritten when lowered)
+    pub with_fins: Vec[Pointer[WithFins]]
     pub global_firm: Map[str, str]   # module-level variables whose kind is certain (annotation / literal initialiser)
     pub extern_defs: Map[str, FunctionDef]   # extern "C" declarations (name -> signature) for call checks
     pub ambiguous_classes: Map[str, bool]   # class names declared more than once (different modules); member checks skip them
@@ -700,6 +707,7 @@ pub class Sema:
     pub warn_seen:          Map[str, bool]   # warn_here dedup
     pub cur_fn_throws:      bool   # the function being lowered is declared `throws E` (raise returns Err)
     pub try_catch_depth:    int    # lexical `try:` bodies with an `except` around the statement being lowered
+    pub try_fin_depth:      int    # lexical `try` statements with a `finally` around it (bodies and handlers)
     pub fn_try_ok:          bool   # `?` allowed: the enclosing fn throws / returns Result|Option (or we are in a closure)
     pub closure_depth:      int
     pub infer_mode:      bool                    # return-type inference dry run (see src/infer.tr)
@@ -910,6 +918,7 @@ extend Sema:
         s.fn_try_ok          = true
         s.cur_fn_err_ty      = Pointer[AstType](0)
         s.try_catch_depth    = 0
+        s.try_fin_depth      = 0
         s.cur_fn_throws      = false
         s.warn_seen          = Map[str, bool].init(8)
         s.closure_depth      = 0
@@ -993,6 +1002,8 @@ extend Sema:
         s.ambiguous_classes = Map[str, bool].init(8)
         s.extern_defs = Map[str, FunctionDef].init(16)
         s.fin_done = Map[str, bool].init(8)
+        s.with_fin_ids = Map[str, int].init(8)
+        s.with_fins = Vec[Pointer[WithFins]].init(2)
         s.global_firm = Map[str, str].init(16)
         s.none_globals = Map[str, bool].init(8)
         s.assigned_names = Map[str, bool].init(64)
@@ -3538,7 +3549,18 @@ extend Sema:
             case Stmt.SUnsafe(ub):
                 return self._fin_box_s(Stmt.SUnsafe(self._fin_rewrite_block(ub, fin, in_loop)))
             case Stmt.SWith(wi, wa, wbb):
-                return self._fin_box_s(Stmt.SWith(wi, wa, self._fin_rewrite_block(wbb, fin, in_loop)))
+                # a context manager's own `__exit__` must run before the enclosing finally bodies, and whether
+                # this is one is known only when it is lowered: remember the enclosing bodies until then
+                mut nsw = self._fin_box_s(Stmt.SWith(wi, wa, wbb))
+                mut wf = WithFins()
+                wf.fins = fin
+                wf.in_loop = in_loop
+                unsafe:
+                    mut wfp = alloc[WithFins](1)
+                    wfp.write(wf)
+                    self.with_fins.push(wfp)
+                self.with_fin_ids.insert((nsw as usize).to_str(), self.with_fins.len - 1)
+                return nsw
             case Stmt.SMatch(me, arms):
                 mut narms = Vec[MatchArm].init(arms.len)
                 mut ai = 0
@@ -3577,6 +3599,188 @@ extend Sema:
                 if ifb.stmts.len > 0: self.fin_done.insert((ires as usize).to_str(), true)
                 return ires
             case _: return st
+
+    # `with` over a context manager (a class with `__exit__`) is lowered as
+    #     mut ctx = expr;  mut alias = ctx.__enter__()
+    #     try: body  finally: ctx.__exit__(..)
+    # so `__exit__` runs on every exit (end of block, return, break, continue, raise, `?`). Returns a
+    # null pointer when this is not that case (`wf_idx`: the enclosing finally bodies, if any).
+    pub def _lower_with_cm(self, items: Vec[Pointer[Expr]], aliases: Vec[str], body: Block, wf_idx: int) -> Pointer[HirStmt]:
+        mut nil_st = Pointer[HirStmt](0)
+        if items.len == 0 or items.get(0) as usize == 0 as usize: return nil_st
+        if items.len > 1:
+            # `with a as x, b as y:` is `with a as x:` around `with b as y:`
+            mut ri = Vec[Pointer[Expr]].init(items.len)
+            mut ra = Vec[str].init(items.len)
+            mut k = 1
+            while k < items.len:
+                ri.push(items.get(k))
+                if k < aliases.len: ra.push(aliases.get(k))
+                else: ra.push("")
+                k = k + 1
+            mut inner = Block.init()
+            inner.push(self._fin_box_s(Stmt.SWith(ri, ra, body)))
+            mut oi = Vec[Pointer[Expr]].init(1)
+            oi.push(items.get(0))
+            mut oa = Vec[str].init(1)
+            if aliases.len > 0: oa.push(aliases.get(0))
+            else: oa.push("")
+            mut outer = self._fin_box_s(Stmt.SWith(oi, oa, inner))
+            if wf_idx >= 0: self.with_fin_ids.insert((outer as usize).to_str(), wf_idx)
+            return self.lower_stmt(outer)
+        mut e0 = self.errors.len
+        mut probe = self.lower_expr(items.get(0))
+        while self.errors.len > e0: self.errors.pop()
+        mut tn = hir_expr_type(probe).name
+        if tn == "" or not self.classes.contains(tn) or self.enums.contains(tn) or not self.class_method_exists(tn, "__exit__"): return nil_st
+        mut alias = ""
+        if aliases.len > 0: alias = aliases.get(0)
+        self.do_temp_ctr = self.do_temp_ctr + 1
+        mut ctx = "_trwith" + self.do_temp_ctr.to_str()
+        mut has_enter = self.class_method_exists(tn, "__enter__")
+        mut pre = Block.init()
+        mut ctx_e = items.get(0)
+        if not self._wl_is_path(items.get(0)):
+            # a freshly built context is held for the block; with no `__enter__` the alias names it
+            if not has_enter and alias != "": ctx = alias
+            pre.push(self._fin_box_s(Stmt.SLet(ctx, Ownership.Own, true, false, false, Pointer[AstType](0), items.get(0))))
+            ctx_e = self._fin_box_e(Expr.EIdent(ctx))
+        if has_enter:
+            mut call = self._fin_box_e(Expr.EMethodCall(ctx_e, "__enter__", Vec[Pointer[Expr]].init(0)))
+            mut en = self._find_method_in(tn, "__enter__", 0)
+            mut returns = en.name == "" or (en.ret_ty as usize != 0 as usize and en.ret_ty.read().name != "" and en.ret_ty.read().name != "void" and en.ret_ty.read().name != "None")
+            if alias != "": pre.push(self._fin_box_s(Stmt.SLet(alias, Ownership.Own, true, false, false, Pointer[AstType](0), call)))
+            elif returns: pre.push(self._fin_box_s(Stmt.SLet(ctx + "e", Ownership.Own, true, false, false, Pointer[AstType](0), call)))
+            else: pre.push(self._fin_box_s(Stmt.SExpr(call)))
+        elif alias != "" and alias != ctx and self._wl_is_path(items.get(0)):
+            pre.push(self._fin_box_s(Stmt.SLet(alias, Ownership.Own, true, false, false, Pointer[AstType](0), ctx_e)))
+        # `__exit__(self)`, `(self, exc_type)` or the full three-string form: pass that many empty strings
+        mut xargs = Vec[Pointer[Expr]].init(3)
+        mut ex = self._find_method_in(tn, "__exit__", 0)
+        mut np = 0
+        if ex.name != "":
+            np = ex.params.len
+            if np > 0 and ex.params.get(0).name == "self": np = np - 1
+        mut k = 0
+        while k < np and k < 3:
+            xargs.push(self._fin_box_e(Expr.ELitStr("", 0)))
+            k = k + 1
+        mut fin = Block.init()
+        fin.push(self._fin_box_s(Stmt.SExpr(self._fin_box_e(Expr.EMethodCall(ctx_e, "__exit__", xargs)))))
+        mut tr = self._fin_box_s(Stmt.STry(body, Vec[Pointer[CatchClause]].init(0), fin))
+        if wf_idx >= 0:
+            mut wfr = self.with_fins.get(wf_idx).read()
+            tr = self._fin_rewrite_stmt(tr, wfr.fins, wfr.in_loop)
+        pre.push(tr)
+        return self.lower_stmt(self._fin_box_s(Stmt.SIf(self._fin_box_e(Expr.ELitBool(true)), pre, Vec[ElifClause].init(0), Block.init())))
+
+    # method `m` of `cls` or of a base class (empty name when there is none)
+    pub def _find_method_in(self, cls: str, m: str, depth: int) -> FunctionDef:
+        mut nothing = FunctionDef.init("")
+        if depth > 40 or not self.classes.contains(cls): return nothing
+        mut cd = self.classes.get(cls)
+        mut i = 0
+        while i < cd.methods.len:
+            if cd.methods.get(i).name == m: return cd.methods.get(i)
+            i = i + 1
+        mut b = 0
+        while b < cd.base_classes.len:
+            mut f = self._find_method_in(cd.base_classes.get(b), m, depth + 1)
+            if f.name != "": return f
+            b = b + 1
+        return nothing
+
+    pub def _is_base_of(self, base: str, cls: str, depth: int) -> bool:
+        if base == cls: return true
+        if depth > 40 or not self.classes.contains(cls): return false
+        mut c = self.classes.get(cls)
+        mut i = 0
+        while i < c.base_classes.len:
+            if self._is_base_of(base, c.base_classes.get(i), depth + 1): return true
+            i = i + 1
+        return false
+
+    # `raise(v)`: v is the error value of the function. With `throws E` it must be an E (a str raised inside a
+    # `try` body that has an `except` is caught there); otherwise the exception carries a str.
+    pub def check_raise_value(self, h: Pointer[HirExpr]):
+        if self.closure_depth > 0 or self.infer_mode or _is_invalid_ptr(h as usize): return
+        mut got = self.firm_family(h)
+        mut gty = hir_expr_type(h).name
+        mut gcls = ""
+        if got == "" and gty != "" and (self.classes.contains(gty) or self.enums.contains(gty)): gcls = gty
+        mut want = AstType.init("str")
+        if self.cur_fn_throws and self.cur_fn_err_ty as usize != 0 as usize: want = self.cur_fn_err_ty.read()
+        mut wf = self.decl_family(want)
+        if self.try_catch_depth > 0 and got == "str": return
+        mut bad = false
+        if wf == "str" or wf == "int" or wf == "float" or wf == "bool":
+            bad = gcls != "" or (got != "" and got != wf)
+        elif self.classes.contains(want.name) or self.enums.contains(want.name):
+            if got == "str" or got == "int" or got == "float" or got == "bool": bad = true
+            elif gcls != "": bad = not self._is_base_of(want.name, gcls, 0)
+        if not bad: return
+        mut what = gcls
+        if what == "": what = got
+        mut why = "the exception raised by `raise` carries a str (this function has no `throws` clause)"
+        if self.cur_fn_throws: why = "'" + self.current_func_name + "' is declared `throws " + want.name + "`"
+        self.error("[E-5] Type mismatch: `raise` is given a '" + what + "', but " + why + ".\n      FIX: raise a " + want.name + " value (for example build the message with an f-string), or change the `throws` type of the function.")
+
+    # `x?` on an Option[T]: it returns None from a function that returns an Option. `?` on a Result cannot be
+    # used there, and the other way round ([F-6]: there is no error value to convert).
+    pub def _try_kind_check(self, inner_name: str):
+        if self.closure_depth > 0 or self.infer_mode or self.cur_fn_ret as usize == 0 as usize: return
+        mut rn = self.cur_fn_ret.read().name
+        mut can_err = self.cur_fn_throws
+        if inner_name == "Option" and (can_err or rn != "Option"):
+            self.error("[F-6] `?` on an Option returns None, but '" + self.current_func_name + "' does not return an Option.\n      FIX: handle it here (`if v.is_none(): raise(..)`, then `v.unwrap()`), or declare the function `-> Option[T]`.")
+        elif inner_name == "Result" and not can_err and rn == "Option":
+            self.error("[F-6] `?` on a Result propagates an error, but '" + self.current_func_name + "' returns an Option, which has no error value.\n      FIX: test `r.is_err()` and return None, or declare the function `throws E`.")
+
+    # [E-8] an enum variant or @value_type field that holds its own type by value has no finite size.
+    pub def check_byvalue_recursion(self):
+        mut eks = self.enums.keys()
+        mut i = 0
+        while i < eks.len:
+            mut en = eks.get(i)
+            mut ed = self.enums.get(en)
+            mut vi = 0
+            while vi < ed.variants.len:
+                mut fs = ed.variants.get(vi).fields
+                mut fi = 0
+                while fi < fs.len:
+                    if fs.get(fi).ty as usize != 0 as usize and self._byvalue_reaches(fs.get(fi).ty.read(), en, Map[str, bool].init(8)):
+                        self.current_line = ed.line
+                        self.error("[E-8] Enum '" + en + "' holds itself by value (variant '" + ed.variants.get(vi).name + "'), so it has no finite size.\n      FIX: add an indirection: use a `class` for the recursive node (class values are references), or hold the children in a Box[T] or List[T].")
+                        return
+                    fi = fi + 1
+                vi = vi + 1
+            i = i + 1
+
+    pub def _byvalue_reaches(self, t: AstType, target: str, seen: Map[str, bool]) -> bool:
+        if t.name == "Array" and t.args.len > 0: return self._byvalue_reaches(t.args.get(0).read(), target, seen)
+        mut is_enum = self.enums.contains(t.name)
+        if not is_enum and not (self.classes.contains(t.name) and not self.classes.get(t.name).is_class): return false
+        if t.name == target: return true
+        if seen.contains(t.name): return false
+        seen.insert(t.name, true)
+        if is_enum:
+            mut ed = self.enums.get(t.name)
+            mut vi = 0
+            while vi < ed.variants.len:
+                mut fs = ed.variants.get(vi).fields
+                mut fi = 0
+                while fi < fs.len:
+                    if fs.get(fi).ty as usize != 0 as usize and self._byvalue_reaches(fs.get(fi).ty.read(), target, seen): return true
+                    fi = fi + 1
+                vi = vi + 1
+        else:
+            mut cd = self.classes.get(t.name)
+            mut k = 0
+            while k < cd.fields.len:
+                mut fty = cd.fields.get(k).ty
+                if fty as usize != 0 as usize and self._byvalue_reaches(fty.read(), target, seen): return true
+                k = k + 1
+        return false
 
     # `Vec[Nope].init(4)`: the type arguments of a constructor call must name types that exist.
     pub def check_type_args_of_ctor(self, obj: Pointer[Expr]):
@@ -7397,6 +7601,7 @@ extend Sema:
         # (`Pair[int]` for `Pair[A, B]`): previously accepted and only surfaced as a
         # baffling "'B' undeclared" error in the generated C.
         self.check_type_arities(prog)
+        self.check_byvalue_recursion()
         self.check_base_classes(prog)
 
         # [S-2] (--strict): the leak-freedom GUARANTEE. Reject strong-ownership CYCLES
@@ -15305,6 +15510,8 @@ extend Sema:
         mut saved_try_ok = self.fn_try_ok
         mut saved_err_ty = self.cur_fn_err_ty
         mut saved_tc_depth = self.try_catch_depth
+        mut saved_tf_depth = self.try_fin_depth
+        self.try_fin_depth = 0
         mut saved_fn_throws = self.cur_fn_throws
         self.cur_fn_throws = f.throws_ty as usize != 0 as usize and f.throws_ty.read().name != ""
         self.try_catch_depth = 0
@@ -15585,6 +15792,9 @@ extend Sema:
                     _gbi = _gbi + 1
                 _gci = _gci + 1
         mut _is_entry_main = f.name == "main" and self.current_class_name == ""
+        if _is_entry_main and f.throws_ty as usize != 0 as usize and f.throws_ty.read().name != "" and self.decl_family(f.throws_ty.read()) != "str":
+            self.current_line = f.line
+            self.error("[E-5] Type mismatch: `main` can only be declared `throws str` (an error that leaves it is printed and the program exits with status 1), not `throws " + f.throws_ty.read().name + "`.\n      FIX: declare `def main() throws str`, or handle the error inside main.")
         if not f.is_extern and f.body.stmts.len > 0 and f.ret_ty as usize != 0 as usize:
             mut ret_nm = f.ret_ty.read().name
             if ret_nm != "void" and ret_nm != "None" and ret_nm != "" and f.name != "init" and f.name != "new" and not _is_entry_main:
@@ -15611,6 +15821,7 @@ extend Sema:
         self.fn_try_ok = saved_try_ok
         self.cur_fn_err_ty = saved_err_ty
         self.try_catch_depth = saved_tc_depth
+        self.try_fin_depth = saved_tf_depth
         self.cur_fn_throws = saved_fn_throws
         self.current_func_name = ""
         self.current_func_generics = saved_func_generics
@@ -16122,7 +16333,7 @@ extend Sema:
                         # payload reads stay excluded (they leak here rather than risk a use-after-free), except
                         # when the payload is a freshly built `str` (f-string / call): it is built into a
                         # temporary first, then the locals are released, then the temporary is raised.
-                        if self.cur_fn_throws and self.try_catch_depth == 0 and self.closure_depth == 0:
+                        if self.cur_fn_throws and self.try_catch_depth == 0 and self.try_fin_depth == 0 and self.closure_depth == 0:
                             mut rz_excl = Vec[str].init(2)
                             mut rz_expr = Pointer[HirExpr](0)
                             match _hs.read():
@@ -17545,6 +17756,7 @@ extend Sema:
                 mut _fin_has = finally_b.stmts.len > 0 and not self.fin_done.contains((s_ptr as usize).to_str())
                 mut _try_src = try_body
                 if _fin_has: _try_src = self._fin_rewrite_block(try_body, self._fin_stack1(finally_b), false)
+                if finally_b.stmts.len > 0: self.try_fin_depth = self.try_fin_depth + 1
                 mut h_try_body = self.lower_block(_try_src)
                 if catches.len > 0: self.try_catch_depth = self.try_catch_depth - 1
                 mut h_catches = Vec[Pointer[HirCatchClause]].init(catches.len)
@@ -17553,19 +17765,22 @@ extend Sema:
                     mut cc = catches.get(k).read()
                     mut hcc_val = HirCatchClause()
                     hcc_val.err_name = cc.err_name
+                    # the payload of an exception is always the raised str: `except T as e` does not match on T
                     hcc_val.err_type = AstType.init("str")
-                    if cc.err_type as usize != 0 as usize: hcc_val.err_type = cc.err_type.read()
+                    self.open_block()
                     # Bind the `except E as e` variable so the catch body can use it
                     # (otherwise the [N-3] check would flag `e` as undefined).
                     if cc.err_name != "":
                         self.declare(cc.err_name, SymbolKind.SVariable, box_asttype(hcc_val.err_type), true)
                     if _fin_has: hcc_val.body = self.lower_block(self._fin_rewrite_block(cc.body.read(), self._fin_stack1(finally_b), false))
                     else: hcc_val.body = self.lower_block(cc.body.read())
+                    self.close_block()
                     unsafe:
                         mut hcc = alloc[HirCatchClause](1)
                         hcc.write(hcc_val)
                         h_catches.push(hcc)
                     k = k + 1
+                if finally_b.stmts.len > 0: self.try_fin_depth = self.try_fin_depth - 1
                 mut h_finally_b = self.lower_block(finally_b)
                 self.block_depth = self.block_depth - 1
                 self.close_block()
@@ -17579,7 +17794,16 @@ extend Sema:
                     if not self.cur_fn_throws and not self.warn_seen.contains(f7_key):
                         self.warn_seen.insert(f7_key, true)
                         self.error("[F-7] `raise` in '" + self.current_func_name + "', whose signature does not say it can fail (--strict).\n      FIX: declare it `def " + self.current_func_name + "(...) throws str -> T` (callers then handle the Result or use `?`), catch it in a `try:`/`except` here, or call `panic(msg)` for an unrecoverable error (an abort no `except` can catch).")
-                return box_hirstmt(HirStmt.SRaise(self.lower_expr(e)))
+                mut h_rz = self.lower_expr(e)
+                self.check_raise_value(h_rz)
+                # In a `throws` function a `raise` inside a try with `finally`, or a str raised inside a try with
+                # `except`, does not leave the function at once: the locals must stay alive for the handler /
+                # finally block, so it is not lowered as a terminator (no early-exit releases before it).
+                if self.cur_fn_throws and self.closure_depth == 0 and (self.try_fin_depth > 0 or (self.try_catch_depth > 0 and hir_expr_type(h_rz).name == "str")):
+                    mut rz_args = Vec[Pointer[HirExpr]].init(1)
+                    rz_args.push(h_rz)
+                    return box_hirstmt(HirStmt.SExpr(box_hirexpr(HirExpr.ECall(box_hirexpr(HirExpr.EIdent("_tr_raise_local", AstType.init("def"), false)), rz_args, AstType.init("void")))))
+                return box_hirstmt(HirStmt.SRaise(h_rz))
             case Stmt.SAssert(cond, msg):
                 mut _as_c = self.lower_expr(cond)
                 self.check_bool_ctx(_as_c, "an assert condition")
@@ -17603,6 +17827,14 @@ extend Sema:
                                 if hir_expr_type(wl_h).name == "Mutex":
                                     return self._lower_with_lock(wl_obj, aliases.get(0), body)
                         case _: pass
+                mut w_body = body
+                mut wf_idx = -1
+                if self.with_fin_ids.contains((s_ptr as usize).to_str()): wf_idx = self.with_fin_ids.get((s_ptr as usize).to_str())
+                mut w_cm = self._lower_with_cm(items, aliases, body, wf_idx)
+                if w_cm as usize != 0 as usize: return w_cm
+                if wf_idx >= 0:
+                    mut wfr = self.with_fins.get(wf_idx).read()
+                    w_body = self._fin_rewrite_block(body, wfr.fins, wfr.in_loop)
                 # `with make_res(5) as r:` on a class with no __enter__/__exit__ is a scoped binding: lowered as
                 # `mut r = make_res(5)` + body so `r` is an ordinary owned local (released at the end of the block,
                 # moves and returns tracked). The alias was bound with no release before (a leak).
@@ -17615,8 +17847,8 @@ extend Sema:
                         mut wb_b = Block.init()
                         wb_b.push(self._fin_box_s(Stmt.SLet(aliases.get(0), Ownership.Own, true, false, false, Pointer[AstType](0), items.get(0))))
                         mut wb_i = 0
-                        while wb_i < body.stmts.len:
-                            wb_b.push(body.stmts.get(wb_i))
+                        while wb_i < w_body.stmts.len:
+                            wb_b.push(w_body.stmts.get(wb_i))
                             wb_i = wb_i + 1
                         # a `with` with no context items: a plain scope whose body ends with the block (the
                         # return-path analysis treats a `with` body like straight-line code)
@@ -17639,7 +17871,7 @@ extend Sema:
                         mut wi_ty = hir_expr_type(h_wi)
                         self.declare(aliases.get(k), SymbolKind.SVariable, box_asttype(wi_ty), true)
                     k = k + 1
-                mut h_with_body = self.lower_block(body)
+                mut h_with_body = self.lower_block(w_body)
                 self.finalize_scope_drops(h_with_body)
                 self.exit_scope()
                 return box_hirstmt(HirStmt.SWith(h_items, aliases, h_with_body))
@@ -22502,6 +22734,17 @@ extend Sema:
                     self.error("[F-4] '?' used in '" + self.current_func_name + "', which neither throws nor returns a Result/Option. FIX: declare it 'def " + self.current_func_name + "(...) throws str -> T' (or return Result[T, E]), or handle the error with 'if r.is_err:' instead of '?'.")
                 mut hinner = self.lower_expr(inner)
                 mut inner_ty = hir_expr_type(hinner)
+                if inner_ty.name == "Option" or inner_ty.name == "Result": self._try_kind_check(inner_ty.name)
+                if inner_ty.name == "Option" and inner_ty.args.len > 0 and not self.classes.contains("Option"):
+                    # `?` on an Option: None takes the early return, Some(v) is the value
+                    mut oq_ok = inner_ty.args.get(0).read()
+                    mut oq_res = AstType.init("Result")
+                    oq_res.args.push(box_asttype(oq_ok))
+                    oq_res.args.push(box_asttype(AstType.init("str")))
+                    mut oq_args = Vec[Pointer[HirExpr]].init(1)
+                    oq_args.push(hinner)
+                    mut oq_call = box_hirexpr(HirExpr.ECall(box_hirexpr(HirExpr.EIdent("_tr_opt_as_res", AstType.init("def"), false)), oq_args, oq_res))
+                    return box_hirexpr(HirExpr.ETryExpr(oq_call, oq_ok))
                 # Roadmap 4.4: `?` on a Result whose error type differs from the enclosing
                 # function's converts it through the target type's structural `from_error`
                 # hook (Rust's From); with no hook the mismatch is [F-6] (the Err payload
@@ -22721,6 +22964,11 @@ extend Sema:
             case Stmt.SReturn(_): return true
             case Stmt.SRaise(_): return true
             case Stmt.SExpr(bpe): return _is_panic_call(bpe) and not self.fn_defs.contains("panic")
+            case Stmt.SWith(_, _, wbody): return self.block_returns(wbody)
+            case Stmt.STry(tbody, tcatches, tfin):
+                if self.block_returns(tfin): return true
+                if not self.block_returns(tbody): return false
+                return tcatches.len == 0 or self.block_returns(tcatches.get(0).read().body.read())
             case Stmt.SUnsafe(body): return self.block_returns(body)
             case Stmt.SIf(cond, then_b, elifs, else_b):
                 if else_b.stmts.len == 0: return false

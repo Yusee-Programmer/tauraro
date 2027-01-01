@@ -1,0 +1,12 @@
+# EXPECT: [E-5]
+class ParseError:
+    pub msg: str
+
+def f():
+    raise(ParseError())
+
+def main():
+    try:
+        f()
+    except e:
+        print(e)

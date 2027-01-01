@@ -804,11 +804,15 @@ with Resource.init("path") as res:
 # __exit__ is called automatically here, even if an exception was raised
 ```
 
-The compiler expands `with X as alias:` into:
-1. Evaluate `X` and store it in a temporary
-2. Call `X.__enter__()` and bind the result to `alias`
-3. Run the body
-4. Call `X.__exit__(NULL, NULL, NULL)` unconditionally after the body
+For a class with `__exit__`, `with X as alias:` means:
+1. Evaluate `X` (a variable or field is used in place; anything else is held in a temporary)
+2. Call `X.__enter__()` (if the class has it) and bind the result to `alias`
+3. Run the body inside a `try`
+4. In its `finally`, call `X.__exit__()` — it runs when the body ends, `return`s, `break`s,
+   `continue`s, raises, or leaves through `?`. Its parameters (if any, up to three `str`) receive
+   empty strings, and its return value is ignored: it cannot suppress the error.
+
+`with a as x, b as y:` is `with a as x:` around `with b as y:`, so `b` is exited first.
 
 ```python
 from std.io.file import File

@@ -1,0 +1,111 @@
+# In a `throws` function `raise` and `?` run the enclosing `finally` blocks (innermost first) before
+# the error leaves, and an `except` in the function catches a `str` raised in its own `try` body.
+def check(n: int) throws str -> int:
+    if n < 0: raise(f"negative {n}")
+    return n
+
+def via_q(n: int) throws str -> int:
+    mut log: List[str] = []
+    log.append("q")
+    try:
+        mut name = f"item {n}"
+        mut x = check(n)?
+        print(f"{name} ok {x}")
+    finally:
+        print(f"finally {log[0]}")
+    return 1
+
+def via_raise(n: int) throws str -> int:
+    mut tag = f"tag{n}"
+    try:
+        mut inner = f"inner{n}"
+        if n < 0: raise("direct " + inner)
+    finally:
+        print(f"finally {tag}")
+    return 2
+
+def local_catch(n: int) throws str -> int:
+    try:
+        if n < 0: raise(f"local {n}")
+    except e:
+        print(f"caught {e}")
+    return 3
+
+def nested(n: int) throws str -> int:
+    try:
+        try:
+            if n == 1: raise("one")
+            mut v = check(n)?
+            print(v)
+        finally:
+            print("inner finally")
+    finally:
+        print("outer finally")
+    return 4
+
+def catch_past_finally(n: int) throws str -> int:
+    try:
+        try:
+            if n < 0: raise("through finally")
+        finally:
+            print("inner cleanup")
+    except e:
+        print(f"outer caught {e}")
+    return 5
+
+def from_handler(n: int) throws str -> int:
+    try:
+        raise(f"first {n}")
+    except e:
+        raise("again: " + e)
+    finally:
+        print("handler finally")
+    return 6
+
+def in_loop() throws str -> int:
+    for i in range(3):
+        try:
+            mut s = f"s{i}"
+            mut y = check(1 - i)?
+            print(f"{s} {y}")
+        finally:
+            print(f"loop finally {i}")
+    return 7
+
+def deferred(n: int) throws str -> int:
+    defer print("deferred")
+    try:
+        mut x = check(n)?
+        return x
+    finally:
+        print("finally before defer")
+
+def in_expr(n: int) throws str -> int:
+    try:
+        print(check(n)? + 10)
+    finally:
+        print("expr finally")
+    return 8
+
+def show(r: Result[int, str]):
+    if r.is_err():
+        print(f"err {r.unwrap_err()}")
+    else:
+        print(f"ok {r.unwrap()}")
+
+def main():
+    show(via_q(1))
+    show(via_q(-1))
+    show(via_raise(1))
+    show(via_raise(-2))
+    show(local_catch(-3))
+    show(nested(1))
+    show(nested(-4))
+    show(nested(5))
+    show(catch_past_finally(-1))
+    show(from_handler(9))
+    show(in_loop())
+    show(deferred(-5))
+    show(deferred(6))
+    show(in_expr(-6))
+    show(in_expr(1))

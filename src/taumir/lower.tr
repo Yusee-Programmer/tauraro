@@ -2869,6 +2869,13 @@ def _lower_stmt_impl(m: LModule, lf: LFunc, s: Pointer[HirStmt]) -> bool:
         case HirStmt.SForUnpack(vars, iter, body):
             return _lower_for_unpack(m, lf, vars, iter, body)
         case HirStmt.SExpr(e):
+            # a `raise` sema keeps inside the function for a handler / finally block (see its SRaise)
+            if e as usize != 0 as usize:
+                match e.read():
+                    case HirExpr.ECall(rlc, rla, _):
+                        if _ident_name(rlc) == "_tr_raise_local" and rla.len == 1:
+                            return _lower_stmt_impl(m, lf, box_hirstmt(HirStmt.SRaise(rla.get(0))))
+                    case _: pass
             # sema's drop flag (roadmap 1.3): a move out of a maybe-moved local zeroes it, so its
             # flagged scope-exit drop (a null-safe object release) is a no-op on that path.
             match e.read():

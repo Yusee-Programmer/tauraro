@@ -669,11 +669,27 @@ def _ix_scan_stmt(b: MirBuilder, sp: Pointer[HirStmt]):
                 k6 = k6 + 1
         case _: pass
 
+# sema lowers a `raise` that stays in the function for a handler / finally block as a call (so no
+# early-exit release precedes it); in the MIR it is an ordinary `raise`.
+def _raise_view(s: HirStmt) -> HirStmt:
+    match s:
+        case HirStmt.SExpr(e):
+            if e as usize != 0 as usize:
+                match e.read():
+                    case HirExpr.ECall(callee, args, _):
+                        match callee.read():
+                            case HirExpr.EIdent(n, _, _):
+                                if n == "_tr_raise_local" and args.len == 1: return HirStmt.SRaise(args.get(0))
+                            case _: pass
+                    case _: pass
+        case _: pass
+    return s
+
 # Does this block always leave (return / raise / break / continue as its last statement)?
 def _ix_block_exits(hb: HirBlock) -> bool:
     mut i = hb.stmts.len - 1
     while i >= 0:
-        match hb.stmts.get(i).read():
+        match _raise_view(hb.stmts.get(i).read()):
             case HirStmt.SLineMarker(_): pass
             case HirStmt.SReturn(_): return true
             case HirStmt.SRaise(_): return true
@@ -1178,7 +1194,7 @@ def lower_stmts(b: MirBuilder, hb: HirBlock):
             # block to keep the CFG well-formed.
             b.cur = b.new_block()
         mut sp = hb.stmts.get(i)
-        match sp.read():
+        match _raise_view(sp.read()):
             case HirStmt.SLet(nm, _, slet_m, _, _, slet_ty, val):
                 lower_expr_effects(b, val)
                 anf_lower_children(b, val)

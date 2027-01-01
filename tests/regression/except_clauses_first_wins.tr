@@ -1,0 +1,29 @@
+# `except T as e`: exception types are not matched. `e` is the raised str, every clause has its
+# own scope, and only the first clause runs.
+def boom(n: int) -> void:
+    if n > 0: raise(f"boom {n}")
+
+def main():
+    try:
+        boom(1)
+    except ValueError as e:
+        print(f"first {e}")
+    except KeyError as e:
+        print(f"second {e}")
+    except e:
+        print(f"third {e}")
+    try:
+        boom(2)
+    except Exception as e:
+        print(f"typed {e}")
+    try:
+        boom(3)
+    except ValueError:
+        print("bare type name")
+    try:
+        boom(0)
+        print("no error")
+    except e:
+        print("not reached")
+    finally:
+        print("done")

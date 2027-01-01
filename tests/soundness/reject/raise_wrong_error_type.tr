@@ -1,0 +1,10 @@
+# EXPECT: [E-5]
+class ParseError:
+    pub msg: str
+
+def f() throws str -> int:
+    raise(ParseError())
+
+def main():
+    mut r = f()
+    print(r.is_err())

@@ -67,9 +67,14 @@ except e:
         print(f"unexpected error: {e}")
 ```
 
-**Current limitation:** the parser accepts Python-style `except Type as e:` and several `except`
-clauses, but the types are not matched. A typed clause that uses `e` fails to compile (`[C-1]`),
-and when a `try` has several clauses every one of them runs, in order. Write one clause.
+**Exception types are not matched.** The parser accepts Python-style `except Type as e:` and several
+`except` clauses, but there is no type matching: **the first clause handles every exception** and the
+clauses after it never run. In every clause that names a variable, the variable is the raised `str`
+(never an instance of `Type`), and each clause has its own scope, so several clauses may all say
+`as e`. `except Name:` (no `as`) binds the message to `Name`. Write one clause and test the message.
+
+**The raised value is a `str`.** Outside a `throws` function, `raise(v)` with a value that is not a
+`str` is `[E-5]`.
 
 **finally — always runs:**
 
@@ -88,13 +93,13 @@ def process_resource(path: str) -> void:
 `try`, and when a `return`, `break` or `continue` in the `try` body or a handler leaves the `try`.
 For `return expr`, `expr` is evaluated before the `finally` body runs, as in Python.
 
-Current limitations:
+This includes a `throws` function: `raise` and `?` run the enclosing `finally` blocks (innermost
+first) before the error leaves the function. The error value is computed first. `defer` statements run
+after the `finally` blocks.
 
-- An exception raised by the `finally` body while it runs for an early `return`/`break`/`continue`
-  inside a `try` that has handlers can be caught by that same `try`'s handlers (Python would not).
-- In a `throws` function, an error that leaves through `?`, or a `raise` (which returns `Err`
-  directly), does **not** run `finally`; that `raise` is not caught by a local `except` either.
-  Do not rely on `finally` for cleanup on those paths (use `defer` or scoped ownership).
+Current limitation: when a `finally` body runs for an early `return`/`break`/`continue` and that body
+itself raises (or fails a `?`), the same `try` can see the error again: its handlers can catch it and
+its `finally` body can run a second time (Python would not).
 
 **assert — contract checking:**
 
@@ -170,7 +175,11 @@ def parse_int(s: str) throws str -> int:
 
 The `throws ErrorType` annotation changes the return type to `Result[ReturnType, ErrorType]`. Inside a `throws` function:
 - `return value` wraps the value as a success result.
-- `raise(err)` wraps the error and returns immediately.
+- `raise(err)` wraps the error and returns, after running any enclosing `finally` blocks. `err` must
+  have the declared error type (`[E-5]` otherwise; the value is not converted with `from_error`).
+- A `str` raised inside a `try` body that has an `except` clause **in the same function** is caught by
+  that clause instead of returning. A non-`str` error value is never caught by `except`.
+- `?` is never caught by `except`: it always returns the error to the caller (running `finally`).
 
 `Result[T, E]` is a small C struct (tag plus payload) and involves no `setjmp`. Payloads such as a
 `str` error are boxed on the heap.
@@ -188,6 +197,14 @@ def tripled(s: str) throws str -> int:
 ```
 
 On the happy path, `?` is a single conditional branch. On error, it propagates immediately without unwinding a stack.
+
+**`?` on an `Option[T]`** works in a function that returns an `Option`: `Some(v)` gives `v`, `None`
+returns `None` at once. Mixing the two (`?` on an Option in a function that returns no Option, or `?`
+on a Result in an `-> Option[T]` function) is `[F-6]`.
+
+**`main` may be declared `throws str`** (`def main() throws str:`). `?` and `raise` work in it; an
+error that leaves `main` is printed to standard error as `error: <message>` and the program exits with
+status 1. Other error types on `main` are `[E-5]`.
 
 **Handling a Result value:**
 
@@ -507,9 +524,9 @@ _ = dangerous()          # explicitly discard
 | Feature | Keyword | Notes |
 |---------|---------|-------|
 | Exception block | `try` | `setjmp`-based |
-| Catch exception | `except` | One clause; no type matching |
-| Cleanup | `finally` | Runs on success, error and early exit (see limitations above) |
-| Raise exception | `raise` | Jumps to nearest `try` |
+| Catch exception | `except` | No type matching: the first clause catches everything |
+| Cleanup | `finally` | Runs on success, error and early exit |
+| Raise exception | `raise` | Jumps to nearest `try`; in a `throws` function returns `Err` unless caught there |
 | Contract check | `assert` | Aborts on false |
 | Fallible function | `throws` | Changes return to `Result[T,E]` |
 | Error propagation | `?` | Propagates or unwraps |

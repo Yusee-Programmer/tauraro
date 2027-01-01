@@ -1,0 +1,11 @@
+# EXPECT: [F-6]
+def find() -> Option[int]:
+    return Option.None
+
+def f() throws str -> int:
+    mut x = find()?
+    return x
+
+def main():
+    mut r = f()
+    print(r.is_err())

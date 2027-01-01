@@ -1,0 +1,12 @@
+# EXPECT: parse-error
+# EXPECT-TEXT: case Result.Ok(v):
+def f() throws str -> int:
+    return 1
+
+def main():
+    mut r = f()
+    match r:
+        case Ok(v):
+            print(v)
+        case Result.Err(e):
+            print(e)

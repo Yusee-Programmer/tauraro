@@ -735,6 +735,41 @@ extend Parser:
 
     # -- Param list parsing ----------------------------------------------------
 
+    # The payload of an enum variant: `name: Type` fields, or bare types (`Disconnected(str)`,
+    # `Code(int, str)`), which are named `_0`, `_1`, ... by position.
+    pub def parse_variant_fields(self) -> Vec[Param]:
+        self.skip_newlines_and_indent()
+        match self.peek():
+            case Token.Ident(_):
+                if self.pos + 1 < self.tokens.len and self.tokens.get(self.pos + 1) == Token.Colon:
+                    return self.parse_param_list()
+            case Token.RParen:
+                return Vec[Param].init(0)
+            case _: pass
+        mut pl = Vec[Param].init(4)
+        while True:
+            self.skip_newlines_and_indent()
+            if self.peek() == Token.RParen or self.peek() == Token.Eof: break
+            mut start = self.pos
+            mut ty = self.parse_type()
+            if self.pos == start:
+                self.emit_diag("expected a type in the variant payload", "write `Variant(name: Type)` or `Variant(Type)`.")
+                self.pos = self.pos + 1
+                continue
+            # `Word(ref str from src)`: the region the borrowed payload comes from
+            if self.peek() == Token.KwFrom:
+                self.pos = self.pos + 1
+                ty.from_param = self.consume_ident()
+                ty.from_regions.push(ty.from_param)
+            mut pr = Param()
+            pr.name = "_" + pl.len.to_str()
+            pr.ty = box_asttype(ty)
+            pl.push(pr)
+            self.skip_newlines_and_indent()
+            if self.peek() == Token.Comma: self.pos = self.pos + 1
+            else: break
+        return pl
+
     pub def parse_param_list(self) -> Vec[Param]:
         mut pl = Vec[Param].init(4)
         mut going = True
@@ -1599,12 +1634,31 @@ extend Parser:
                             case _:
                                 pass
                         return Pattern.PVariant(type_name, variant)
+                    case Token.LParen:
+                        # `case Ok(v):` -- a variant pattern always names its enum
+                        mut owner = "TheEnum"
+                        if type_name == "Ok" or type_name == "Err": owner = "Result"
+                        elif type_name == "Some": owner = "Option"
+                        self.emit_diag("a variant pattern must name its enum: '" + type_name + "(..)' alone is not a pattern", "write `case " + owner + "." + type_name + "(v):`.")
+                        mut depth = 0
+                        while self.peek() != Token.Eof and self.peek() != Token.Newline:
+                            mut t = self.peek()
+                            self.pos = self.pos + 1
+                            if t == Token.LParen: depth = depth + 1
+                            elif t == Token.RParen:
+                                depth = depth - 1
+                                if depth == 0: break
+                        return Pattern.PWild
                     case _:
                         pass
                 return Pattern.PBind(type_name)
             case Token.IntLit(v):
                 self.pos = self.pos + 1
                 return Pattern.PLitInt(v)
+            case Token.KwNone:
+                self.emit_diag("`case None:` is not a pattern", "write `case Option.None:`.")
+                self.pos = self.pos + 1
+                return Pattern.PWild
             case Token.KwTrue:
                 self.pos = self.pos + 1
                 return Pattern.PLitBool(True)
@@ -3688,7 +3742,7 @@ extend Parser:
                         mut evd = VariantDef.init(evn)
                         if self.peek() == Token.LParen:
                             self.pos = self.pos + 1
-                            evd.fields = self.parse_param_list()
+                            evd.fields = self.parse_variant_fields()
                             self.close_params()
                         e.variants.push(evd)
                     case _:
@@ -3737,7 +3791,7 @@ extend Parser:
                     mut vd = VariantDef.init(vname)
                     if self.peek() == Token.LParen:
                         self.pos = self.pos + 1
-                        vd.fields = self.parse_param_list()
+                        vd.fields = self.parse_variant_fields()
                         self.close_params()
                     e.variants.push(vd)
                     self.expect_newline()

@@ -1,0 +1,24 @@
+# `def main() throws str`: `?` works in main; an error that leaves main is printed ("error: ...") and
+# the program exits 1 (here the failing call is guarded so the test exits 0).
+def check(n: int) throws str -> int:
+    if n < 0: raise("negative")
+    return n
+
+def main() throws str:
+    mut names: List[str] = ["a"]
+    mut x = check(3)?
+    print(f"{names[0]} {x}")
+    try:
+        mut y = check(4)?
+        print(y)
+    finally:
+        print("finally")
+    try:
+        raise(f"caught in main {x}")
+    except e:
+        print(e)
+    if x > 100:
+        mut z = check(-1)?
+        print(z)
+        raise("never")
+    print("end")

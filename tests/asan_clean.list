@@ -316,3 +316,9 @@ tests/regression/fstring_binary_grouped.tr
 tests/regression/operator_dunder_types.tr
 tests/regression/property_and_repr.tr
 tests/regression/set_ctor_iter_clone.tr
+tests/regression/except_clauses_first_wins.tr
+tests/regression/throws_raise_try_finally.tr
+tests/regression/main_throws_exit.tr
+tests/regression/option_question_mark.tr
+tests/regression/with_exit_on_every_path.tr
+tests/regression/enum_unnamed_payload_and_methods.tr

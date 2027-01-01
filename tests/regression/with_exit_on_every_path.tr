@@ -1,0 +1,95 @@
+# `with`: `__exit__` runs when the body ends, returns, breaks, continues, raises or propagates with `?`.
+class Ctx:
+    pub name: str
+
+extend Ctx:
+    pub def __enter__(self) -> Ctx:
+        print(f"enter {self.name}")
+        return self
+    pub def __exit__(self):
+        print(f"exit {self.name}")
+
+class OnlyExit:
+    pub tag: str
+
+extend OnlyExit:
+    pub def __exit__(self, exc_type: str):
+        print(f"close {self.tag}")
+
+def mk(n: str) -> Ctx:
+    mut c = Ctx()
+    c.name = n + "!"
+    return c
+
+def ret() -> str:
+    with mk("ret") as c:
+        return c.name + " returned"
+
+def loops():
+    for i in range(3):
+        with mk(f"loop{i}") as c:
+            if i == 0: continue
+            if i == 1: break
+    print("after loops")
+
+def raiser():
+    with mk("raise") as c:
+        raise("x")
+
+def thr(b: bool) throws str -> int:
+    with mk("thr") as c:
+        if b: raise("y")
+        return 5
+
+def check() throws str -> int:
+    raise("bad")
+
+def q() throws str -> int:
+    with mk("q") as c:
+        mut v = check()?
+        return v
+
+def two() -> int:
+    with mk("a") as a, mk("b") as b:
+        return len(a.name) + len(b.name)
+
+def in_try() -> int:
+    try:
+        with mk("in-try") as c:
+            return 1
+    finally:
+        print("outer finally")
+
+def only_exit(flag: bool) -> int:
+    mut held = OnlyExit()
+    held.tag = "held"
+    with held:
+        if flag: return 1
+    with OnlyExit() as fresh:
+        fresh.tag = "fresh"
+        if not flag: return 2
+    return 0
+
+def main():
+    print(ret())
+    loops()
+    try:
+        raiser()
+    except e:
+        print(f"caught {e}")
+    mut r1 = thr(true)
+    print(r1.is_err())
+    mut r2 = thr(false)
+    print(r2.unwrap())
+    mut r3 = q()
+    print(r3.is_err())
+    print(two())
+    print(in_try())
+    print(only_exit(true))
+    print(only_exit(false))
+    mut kept = mk("kept")
+    with kept as k:
+        print("body")
+    print(kept.name)
+    with mk("noalias"):
+        print("body2")

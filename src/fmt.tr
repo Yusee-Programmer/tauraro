@@ -787,7 +787,17 @@ extend Formatter:
         while vi < e.variants.len:
             mut v = e.variants.get(vi)
             if v.fields.len > 0:
-                self.line(v.name + "(" + self.params_str(v.fields) + ")")
+                if v.fields.get(0).name == "_0":
+                    # unnamed payload (`Code(int, str)`): the parser named the fields by position
+                    mut tys = ""
+                    mut fi = 0
+                    while fi < v.fields.len:
+                        if fi > 0: tys = tys + ", "
+                        tys = tys + self.type_str(v.fields.get(fi).ty)
+                        fi = fi + 1
+                    self.line(v.name + "(" + tys + ")")
+                else:
+                    self.line(v.name + "(" + self.params_str(v.fields) + ")")
             else:
                 self.line(v.name)
             vi = vi + 1

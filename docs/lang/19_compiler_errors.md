@@ -40,7 +40,7 @@ category, with its cause, a triggering example, and the fix.
 | [F-3] | Function | Missing `return` on a code path |
 | [F-4] | Function | A `throws` function value was passed where a plain `def(...) -> R` is expected, or the reverse |
 | [F-5] | Function | A closure/function that returns a non-`int` value was passed to a bare `lambda`-typed slot (which is called as returning `int`) |
-| [F-6] | Function | `?` propagates an error type that differs from the function's own and the target type has no `from_error` conversion hook (or more than one) |
+| [F-6] | Function | `?` propagates an error type that differs from the function's own and the target type has no `from_error` conversion hook (or more than one); `?` mixing Option and Result |
 | [F-7] | Function (`--strict`) | `raise` can leave a function whose signature has no `throws E` (use `throws`, a local `try:`, or `panic(msg)`) |
 | [F-8] | Function (warning; error under `--strict`) | The result of a `@must_use` function/method or of a `@must_use` class (guard, builder) is discarded; under `--strict` also a `Result` from a method call |
 | [E-1] | Existence | (1) Non-exhaustive `match`; (2) explicit `main()` call; (3) no such method on type |
@@ -60,6 +60,7 @@ category, with its cause, a triggering example, and the fix.
 | [N-10] | Name | An executable program without a `main` function |
 | [N-12] | Name | A call to a `_tr_*` runtime intrinsic the runtime does not define |
 | [N-11] | Name | An override whose signature differs from the inherited method |
+| [E-8] | Type | An enum or `@value_type` holds itself by value (no finite size) |
 | [E-9] | Existence | A type or function name used as a value |
 | [N-5] | Name | Duplicate declaration (function, type, field, method, variant, parameter, global) |
 | [N-4] | Name | Unknown type in an annotation |
@@ -970,6 +971,9 @@ purpose.
 
 > `[F-1]` and `[F-2]` are not used — see "Reserved / Not Yet Implemented" below.
 
+`?` on an `Option` returns `None`, so it needs a function that returns an `Option`; `?` on a `Result`
+cannot be used in an `-> Option[T]` function. Both are `[F-6]`.
+
 ---
 
 ## Existence Rules (E-series)
@@ -1169,6 +1173,35 @@ assigning a `List[float]` to a `List[int]` variable; `items.remove("a")` on a `L
 an index); `a as B` between unrelated classes (outside `unsafe:`); an `if` used as a value without
 `else`; an unsupported f-string format spec; `/` on a class that defines `__div__` but not
 `__truediv__`.
+
+---
+
+`raise(v)` is covered too: `v` must have the function's declared `throws E` type (a `str` without a
+`throws` clause), and `main` can only be declared `throws str`.
+
+---
+
+### [E-8] Recursive Value Type
+
+**Message:** `Enum 'Tree' holds itself by value (variant 'Node'), so it has no finite size.`
+
+**Cause:** Enums (and `@value_type` classes) are stored inline. A payload of the enum's own type,
+directly or through another enum or value type, would need infinite space.
+
+```python
+enum Tree:
+    Leaf
+    Node(left: Tree, right: Tree)    # E-8
+```
+
+**FIX:** Add an indirection. Make the recursive node a `class` (class values are references), or keep
+the children in a `Box[T]` or `List[T]`.
+
+```python
+enum Tree:
+    Leaf
+    Node(children: List[Tree])       # OK
+```
 
 ---
 

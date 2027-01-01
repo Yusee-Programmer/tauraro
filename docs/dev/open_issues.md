@@ -29,6 +29,7 @@ Memory-safety items are also tracked in [the known soundness gaps](../lang/advan
 | reported | `d.set("count", 5)` on an untyped `Dict` is a runtime null-pointer fatal error, not a compile error | |
 | reported | `StrSet`: `add("a"); remove("a"); add("a")` gives `len() == 1` but `to_vec()` has 2 entries | |
 | reported | LeakSanitizer leaks: `print(mk().s)` with a `ref str` field (45 B); `shared k = [1, 2]` (64 B); `@value_type` with str/List fields in loops or collections; a global's old value is not released when a function assigns a new one | |
+| confirmed | LeakSanitizer leaks: an unbound temporary `Result` (`f().is_err()`); a returned `Option[str]` built from a concatenation; a temporary enum with a collection payload used as a method receiver; a generic-class local on a failing `?` | `print(f().is_err())` with `f() throws str` |
 
 ## Type checking gaps (accepted, then a late C error or wrong code)
 
@@ -43,6 +44,17 @@ output instead of giving a Tauraro diagnostic. None is a silent memory error unl
   `throws` function `?` and `raise` skip `finally` and a local `except` does not catch the `raise`; a
   `throws str` function may `raise(ClassInstance)`; `?` inside `def main() throws str` is [C-1].
 - `with`: `__exit__` is not called when the body returns, raises or breaks (only on normal completion).
+- Interfaces: a `-> void` interface method accepts an implementation returning a value ([I-3] skipped);
+  parameter types of implementations are not checked; `IAnimal.init("x")` or assigning a non-implementing
+  class to an interface variable is a late [C-1]; `[T: IComparable]` with `less_than(self, other: IComparable)`
+  is an [ICE]; `[T where T: IKey]` is accepted then [LNK-1]; methods named `read`/`write` in an `extend` of a
+  class implementing an interface give [ICE].
+- Generics: `def f[K, V](a: List[K], b: List[V])` with an inferred call gives [LNK-1]; `type(x) == "int"` in a
+  generic used with str is an [ICE]; `Box.init(3)` (no type argument) is a late [C-1]; a generic printing an
+  f-string for int and str is an [ICE]; a generic value type as a Dict value is [C-1].
+- Operators: `__add__ -> int` (also `__truediv__`, `__neg__`, `__call__`) types the result as the class;
+  `__div__` is not used for `/` (use `__truediv__`); `mut d = a * 2.0` with `__mul__(self, k: float)` is
+  [C-1] while `d = a * 2.0` works; `not obj` prints `X.obj at 0x..`.
 - Ownership checks: [M-2] is not reported for a `ref` view followed by a move of the owner; [M-4] misses
   `append` and reassignment through a `get(0)` view; [L-3] is not reported for
   `def f(s: ref str) -> ref str from s: return s.upper()`; `view = &items` is [C-1]; default-mode move tracking

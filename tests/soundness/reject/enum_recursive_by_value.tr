@@ -1,0 +1,8 @@
+# EXPECT: [E-8]
+enum Tree:
+    Leaf
+    Node(left: Tree, right: Tree)
+
+def main():
+    mut t = Tree.Leaf
+    print(1)
