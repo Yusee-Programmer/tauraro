@@ -62,8 +62,7 @@ output instead of giving a Tauraro diagnostic. None is a silent memory error unl
   not diagnosed; the same `pub` function name in two modules silently resolves to the first; a const named
   `O_RDONLY`/`RTLD_LAZY` or a global named `input` gives [ICE]/[C-1].
 - FFI: an extern variadic call with extra arguments is [E-4]; `-L dir` before the input file crashes the
-  driver, otherwise `-L` and `-fopenmp` are ignored; the C backend's `-w` hides `Pointer[A]` to `Pointer[B]`
-  mismatches.
+  driver, otherwise `-L` and `-fopenmp` are ignored.
 - Misc: `a, b = [1, 2]` passes `--check` then fails in C ([R-4]); `Set[int]()` is [LNK-1] and
   `Dict[str, int]()` is [C-1]; `s.clone()` on a `Set` is [LNK-1]; `for v in set` is [C-1]; `items.remove("a")`
   on `List[str]` is a late [C-1]; `ints = floats` (List[float] to List[int]) is accepted; `a: bool = 1` and
@@ -73,8 +72,14 @@ output instead of giving a Tauraro diagnostic. None is a silent memory error unl
   `@property` is accepted but not implemented ([E-7] on use); a string literal spanning lines is accepted.
 - f-strings: `{255:b}` and `{n:,}` print junk; `{b:>6}` on a bool crashes; `f"value = {}"` prints
   `value = None`.
-- FFI: the C backend's `-w` hides `Pointer[A]` to `Pointer[B]` mismatches; `--export-cpp` leaks the
-  boxed `str` slots of a returned or passed tuple.
+- FFI: `--export-cpp` leaks the boxed `str` slots of a returned or passed tuple.
+- Checker gaps that are only caught by the C compile (late `[C-1]`; they were silent miscompiles while the
+  driver passed `-w`): `Pointer[A]` passed, returned or assigned as `Pointer[B]`; a pointer stored in an
+  `int` or an `int` in a `Pointer` without `as`; a generic `T` bound to two unrelated classes in one call.
+  Gaps that go through type-erased storage still build: a class `B` value in a `List[A]` / `Dict[str, A]`,
+  `Ok("x")` in a `Result[int, str]`.
+- C diagnostics: an `extern "C"` declaration that
+  disagrees with the real C signature (`Pointer[int]` for `int*`) is not detected.
 - A local in a generic class's method that has the same name as a module global is typed as the global
   when passed to a function value (a global `input` plus `from std.test import ...` gives a false [E-5]).
 - `Chan` objects are never freed (LeakSanitizer reports them).

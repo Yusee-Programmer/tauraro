@@ -7810,6 +7810,12 @@ pub class CGenerator:
                     mut _fc_t = target_ty.name
                     if _fc_t == "u64" or _fc_t == "usize": return "((" + self.type_to_c(target_ty) + ")_tr_f2u((double)(" + self.gen_expr(expr) + ")))"
                     return "((" + self.type_to_c(target_ty) + ")_tr_f2i((double)(" + self.gen_expr(expr) + "), " + _tr_int_bits(_fc_t) + ", " + _tr_int_signed(_fc_t) + "))"
+                # address <-> integer of another width (`p as i32`, `k as Pointer[T]`, and any
+                # pointer/int cast on a 32-bit target): the truncation or extension is asked for,
+                # so go through intptr_t - a direct C cast is rejected (see strict_c_flags).
+                mut _pc_src: str = self.resolve_generic_prim(hir_expr_type(expr).name)
+                if (_is_int_type(target_ty.name) and (_pc_src == "Pointer" or self.classes.contains(_pc_src))) or (target_ty.name == "Pointer" and _is_int_type(_pc_src)):
+                    return "((" + self.type_to_c(target_ty) + ")(intptr_t)(" + self.gen_expr(expr) + "))"
                 return "((" + self.type_to_c(target_ty) + ")(" + self.gen_expr(expr) + "))"
             case HirExpr.EFString(parts, _): return self.gen_fstring(parts)
             case HirExpr.ETryExpr(expr, ok_ty):

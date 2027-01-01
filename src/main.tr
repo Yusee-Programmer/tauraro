@@ -1320,104 +1320,44 @@ pub def make_dir(path: str):
     else:
         _tr_system("mkdir -p \"" + path + "\" 2>/dev/null")
 
-# Compile a list of C files into a single exe.
-# link_paths: path-based files (.c/.o/.a/.dll/.lib) - quoted in the command.
-# lib_flags:  -l<name> library flags - appended verbatim after all file args.
-pub def compile_all_c(c_files: Vec[str], exe_path: str, inc_dir: str,
-                      link_paths: Vec[str], lib_flags: Vec[str],
-                      opt_level: str, verbose: bool, static_link: bool,
-                      target: str, sysroot: str, debug_mode: bool) -> int:
-    mut cc = detect_c_compiler()
-    if target == "": require_c_compiler(cc)
-    mut triple = ""
-    mut cross_flags = ""
-    if target != "":
-        triple = resolve_target_triple(target)
-        cc = resolve_cross_driver(triple)              # compiler + target-select flag (zig cc if installed)
-        cross_flags = target_extra_flags(triple)
-        if sysroot != "":
-            cross_flags = cross_flags + " --sysroot=\"" + sysroot + "\""
-    mut static_flag = ""
-    if static_link: static_flag = " -static"
-    # Flags valid on both GCC and Clang.
-    # -fno-strict-aliasing: generated C reinterprets pointers between
-    # unrelated types constantly (Pointer[char] casts, TrStr/_tr_strz
-    # boxing, void* runtime helpers) - none of it goes through unions or
-    # memcpy, so it's all strict-aliasing UB in the strict sense. At -O2
-    # GCC's strict-aliasing-based optimizations (load/store reordering,
-    # caching a value across what looks like a non-aliasing write) then
-    # produce genuinely wrong codegen - this is not a false-positive
-    # warning, it manifests as real, hard-to-reproduce heap corruption at
-    # runtime. Confirmed empirically: the same generated C compiled with
-    # clang(-cl), or with plain gcc + this flag alone added, runs clean;
-    # unmodified gcc -O2 without it crashes ~100% of the time under any
-    # workload exercising more than a trivial amount of the runtime.
-    mut warn_flags = " -fno-strict-aliasing -Wno-string-compare -w -Wno-comment -Wno-attributes -Wno-unused-value"
-    # Clang-only: suppress warnings that are Clang-specific or have no GCC equivalent.
-    if is_clang_compiler(cc):
-        warn_flags = warn_flags + " -Wno-unknown-attributes -Wno-parentheses-equality"
-    mut native_flags = ""
-    if target == "" and opt_level == "3":
-        native_flags = " -march=native -ffp-contract=off -funroll-loops"
-    # Signed integer overflow is DEFINED: two's-complement wrap-around at every optimization level
-    # (-fwrapv), never C undefined behaviour the optimizer may exploit, and never a silent abort that
-    # depends on -O. (Previously -O0..-O2 used -ftrapv and -O3/-Os had neither, so the same program
-    # aborted in one build and was undefined in another.)
-    mut overflow_flag = " -fwrapv"
-    mut cmd = cc + " -O" + opt_level + overflow_flag + static_flag + native_flags + cross_flags + warn_flags + " \"-I" + inc_dir + "\" -o \"" + exe_path + "\""
+# C diagnostics that mean the generated C does not agree with its own types. Each one is a place
+# where the C compiler would silently reinterpret a value (a checker gap turned into wrong code),
+# so they are hard errors. Every other warning stays unreported (the output is captured and only
+# shown on failure). `-w` must never be on these commands: it silences -Werror= diagnostics too.
+# The flags after the base set do not exist in every compiler (-Wreturn-mismatch is gcc 14+ /
+# recent clang; the other two are clang-only), so each is probed first.
+pub def strict_c_flags(cc: str) -> str:
+    mut flags = " -Werror=incompatible-pointer-types -Werror=int-conversion -Werror=implicit-function-declaration -Werror=implicit-int -Werror=int-to-pointer-cast -Werror=pointer-to-int-cast"
+    mut null_dev = "/dev/null"
+    if _tr_is_windows(): null_dev = "nul"
+    mut extra = Vec[str].init(3)
+    extra.push("-Werror=return-mismatch")
+    extra.push("-Werror=incompatible-function-pointer-types")
+    extra.push("-Werror=int-to-void-pointer-cast")
     mut i = 0
-    while i < c_files.len:
-        cmd = cmd + " \"" + c_files.get(i) + "\""
+    while i < extra.len:
+        if _tr_system(cc + " -Werror " + extra.get(i) + " -fsyntax-only -x c " + null_dev + " >" + null_dev + " 2>&1") == 0:
+            flags = flags + " " + extra.get(i)
         i = i + 1
-    i = 0
-    while i < link_paths.len:
-        cmd = cmd + " \"" + link_paths.get(i) + "\""
+    return flags
+
+# gcc before 14 has no flag for a mismatched `return` (a value in a void function, or none in a
+# non-void one): it only warns. Rewrite those warnings as errors; returns "" when `log` has none.
+pub def promote_return_mismatch(log: str) -> str:
+    if not _tr_str_contains(log, "in function returning"): return ""
+    mut found = false
+    mut out = ""
+    mut lines = log.split("\n")
+    mut i = 0
+    while i < lines.len:
+        mut ln = lines.get(i)
+        if _tr_str_contains(ln, ": warning: ") and (_tr_str_contains(ln, "with a value, in function returning void") or _tr_str_contains(ln, "with no value, in function returning non-void")):
+            ln = ln.replace(": warning: ", ": error: ")
+            found = true
+        out = out + ln + "\n"
         i = i + 1
-    i = 0
-    while i < lib_flags.len:
-        cmd = cmd + " " + lib_flags.get(i)
-        i = i + 1
-    cmd = cmd + " -lm"
-    if debug_mode:
-        cmd = cmd + " -fsanitize=address,undefined -g -DTAURARO_DEBUG"
-    # Windows OUTPUT: link Winsock2 when any networking module is present.
-    # Target-gated so a Windows->Linux/wasm cross does not request ws2_32.
-    if out_is_windows(target, triple):
-        # Windows' default 1 MB main-thread stack is 8x smaller than Linux/macOS; give the program
-        # (the compiler itself is a Tauraro program) the same headroom for deep recursion.
-        cmd = cmd + " -Wl,--stack,16777216"
-        mut need_wsa: bool = false
-        mut need_systre: bool = false
-        mut need_psapi: bool = false
-        mut wi = 0
-        while wi < c_files.len:
-            mut cf = c_files.get(wi)
-            if _tr_str_contains(cf, "tcp.c") or _tr_str_contains(cf, "/net/"):
-                need_wsa = true
-            # std.regex on MinGW compiles against a real <regex.h> now
-            # (TAURARO_HAVE_REGEX covers __MINGW32__/__MINGW64__ -- see
-            # runtime/tauraro_rt.h's own note on this), but on SOME MinGW
-            # distributions (MSYS2-derived) regcomp/regexec/regfree/regerror
-            # live in a separate libsystre (a POSIX-named wrapper over
-            # libtre) -- other distributions bundle those symbols directly
-            # and have no such library file at all, so -lsystre/-ltre are
-            # only added below after mingw_regex_libs_link() actually
-            # confirms they exist and are needed (see its own comment).
-            if _tr_str_contains(cf, "regex.c") or _tr_str_contains(cf, "/regex/"):
-                need_systre = true
-            # std.prof's memory stats (RSS/peak RSS) call GetProcessMemoryInfo,
-            # which lives in psapi.dll/-lpsapi on MinGW.
-            if _tr_str_contains(cf, "prof.c") or _tr_str_contains(cf, "/prof/"):
-                need_psapi = true
-            wi = wi + 1
-        if need_wsa:
-            cmd = cmd + " -lws2_32 -lbcrypt -mconsole"
-        if need_systre and mingw_regex_libs_link(cc, cross_flags):
-            cmd = cmd + " -lsystre -ltre"
-        if need_psapi:
-            cmd = cmd + " -lpsapi"
-    if verbose: print("  [CC] " + cmd)
-    return run_link(cmd, exe_path, verbose)
+    if not found: return ""
+    return out
 
 # Map a generated C file path to its object-file path (foo.c -> foo.o).
 pub def obj_path_for(c_path: str) -> str:
@@ -1598,7 +1538,7 @@ pub def compile_all_c_incremental(c_files: Vec[str], needs: Vec[bool], exe_path:
     # clang(-cl), or with plain gcc + this flag alone added, runs clean;
     # unmodified gcc -O2 without it crashes ~100% of the time under any
     # workload exercising more than a trivial amount of the runtime.
-    mut warn_flags = " -fno-strict-aliasing -Wno-string-compare -w -Wno-comment -Wno-attributes -Wno-unused-value"
+    mut warn_flags = " -fno-strict-aliasing -Wno-string-compare -Wno-comment -Wno-attributes -Wno-unused-value"
     if is_clang_compiler(cc):
         warn_flags = warn_flags + " -Wno-unknown-attributes -Wno-parentheses-equality"
     mut native_flags = ""
@@ -1631,6 +1571,10 @@ pub def compile_all_c_incremental(c_files: Vec[str], needs: Vec[bool], exe_path:
             break
         omp_i = omp_i + 1
 
+    # Per-module compiles of the generated C turn type-mismatch diagnostics into errors. The link
+    # below stays silent (-w) instead: hand-written C files passed with --link are compiled there.
+    mut ccommon = common + strict_c_flags(cc)
+
     # -- 1. Compile each changed module to its .o (in parallel) -----------------
     # Pass 1 decides which objects need (re)compiling; pass 2 runs those compiles on
     # TAURARO_JOBS worker threads (default: CPU count), each job's output captured to a
@@ -1653,12 +1597,12 @@ pub def compile_all_c_incremental(c_files: Vec[str], needs: Vec[bool], exe_path:
             # an earlier build must never be left at `opath` for the link to pick up.
             delete_file(opath)
             todo.push(i)
-            todo_cmds.push(cc + common + " -c \"" + cpath + "\" -o \"" + opath + "\" > \"" + opath + ".log\" 2>&1")
+            todo_cmds.push(cc + ccommon + " -c \"" + cpath + "\" -o \"" + opath + "\" > \"" + opath + ".log\" 2>&1")
             if verbose: print("  [CC -c] " + cpath)
         else:
             compiled = compiled + 1
         i = i + 1
-    prepare_pch(cc, common, inc_dir, todo.len, target, verbose)
+    prepare_pch(cc, ccommon, inc_dir, todo.len, target, verbose)
     # Run shim compiles (usually the heaviest jobs) and module compiles as ONE batch.
     mut nshim = pend.cmds.len
     mut all_cmds = Vec[str].init(nshim + todo.len + 1)
@@ -1696,17 +1640,22 @@ pub def compile_all_c_incremental(c_files: Vec[str], needs: Vec[bool], exe_path:
             mut trc = rcs.get(nshim + ti)
             if file_exists(tlog):
                 mut ttxt = read_file(tlog)
+                if trc == 0:
+                    mut promoted = promote_return_mismatch(ttxt)
+                    if promoted != "":
+                        ttxt = promoted
+                        trc = 1
                 if trc != 0 and _tr_getenv("TAURARO_SHOW_C_ERRORS") != "1" and not verbose:
                     # The generated C was rejected: that is a compiler bug (or a construct sema
                     # should have diagnosed), so don't hand the user raw C-compiler output.
                     print_ice(tpath, ttxt)
-                elif ttxt.len() > 0:
+                elif ttxt.len() > 0 and (trc != 0 or verbose or _tr_getenv("TAURARO_SHOW_C_ERRORS") == "1"):
                     print(ttxt)
                 delete_file(tlog)
             if trc == 0 and not file_exists(topath):
                 # Lost-rename race (see above): the compiler exited 0 but the object never
                 # landed. Retry once, serially, before treating it as a hard failure.
-                trc = _tr_system(cc + common + " -c \"" + tpath + "\" -o \"" + topath + "\"")
+                trc = _tr_system(cc + ccommon + " -c \"" + tpath + "\" -o \"" + topath + "\"")
                 if trc == 0 and not file_exists(topath):
                     print(c_red("error") + ": compiling " + tpath + " reported success but " + topath + " was not written (lost atomic-rename race?)")
                     trc = 1
@@ -1727,7 +1676,7 @@ pub def compile_all_c_incremental(c_files: Vec[str], needs: Vec[bool], exe_path:
     # personality are pulled in (and, under LTO, so bitcode objects link in place).
     mut link_driver = cc
     if link_cxx: link_driver = cxx_of(cc)
-    mut cmd = link_driver + common + shared_flag + " -o \"" + exe_path + "\""
+    mut cmd = link_driver + common + " -w" + shared_flag + " -o \"" + exe_path + "\""
     i = 0
     while i < o_files.len:
         cmd = cmd + " \"" + o_files.get(i) + "\""
@@ -1798,7 +1747,7 @@ pub def compile_wasm_incremental(c_files: Vec[str], needs: Vec[bool], exe_path: 
     mut cc = "zig cc -target wasm32-freestanding"
     # -fno-strict-aliasing: see the identical comment on the native/cross
     # compile_incremental warn_flags above - same generated C, same UB.
-    mut warn_flags = " -fno-strict-aliasing -Wno-string-compare -w -Wno-comment -Wno-attributes -Wno-unused-value -Wno-unknown-attributes -Wno-parentheses-equality"
+    mut warn_flags = " -fno-strict-aliasing -Wno-string-compare -Wno-comment -Wno-attributes -Wno-unused-value -Wno-unknown-attributes -Wno-parentheses-equality"
     # Same target_extra_flags("wasm32-unknown-unknown") flags the generic cross
     # path would apply, inlined here since this function bypasses that path.
     # -fno-sanitize=undefined: zig cc enables UBSan by default for freestanding
@@ -1811,7 +1760,7 @@ pub def compile_wasm_incremental(c_files: Vec[str], needs: Vec[bool], exe_path: 
     # "function import requires a callable" for __ubsan_handle_type_mismatch_v1
     # and __multi3, imports a simpler probe program never pulled in.
     mut wasm_flags = " -nostdlib --no-standard-libraries -fno-sanitize=undefined -DTAURARO_WASM=1 -DTAURARO_NO_OS=1"
-    mut common = " -O" + opt_level + wasm_flags + warn_flags + " \"-I" + inc_dir + "\""
+    mut common = " -O" + opt_level + wasm_flags + warn_flags + strict_c_flags(cc) + " \"-I" + inc_dir + "\""
 
     # -- 1. Compile each changed module to its .o (cache reused across builds) --
     mut o_files = Vec[str].init(c_files.len)
@@ -1865,29 +1814,6 @@ pub def compile_wasm_incremental(c_files: Vec[str], needs: Vec[bool], exe_path: 
     if wlrc != 0: report_tool_log(wllog, "the wasm link")
     delete_file(wllog)
     return wlrc
-
-pub def compile_c_to_exe(c_path: str, exe_path: str, opt_level: str, verbose: bool) -> int:
-    mut cc = detect_c_compiler()
-    mut opt_flag = "-O" + opt_level
-    mut out_dir = strip_trailing_sep(dir_of_path(c_path))
-    # -fno-strict-aliasing: generated C reinterprets pointers between
-    # unrelated types constantly (Pointer[char] casts, TrStr/_tr_strz
-    # boxing, void* runtime helpers) - none of it goes through unions or
-    # memcpy, so it's all strict-aliasing UB in the strict sense. At -O2
-    # GCC's strict-aliasing-based optimizations (load/store reordering,
-    # caching a value across what looks like a non-aliasing write) then
-    # produce genuinely wrong codegen - this is not a false-positive
-    # warning, it manifests as real, hard-to-reproduce heap corruption at
-    # runtime. Confirmed empirically: the same generated C compiled with
-    # clang(-cl), or with plain gcc + this flag alone added, runs clean;
-    # unmodified gcc -O2 without it crashes ~100% of the time under any
-    # workload exercising more than a trivial amount of the runtime.
-    mut warn_flags = " -fno-strict-aliasing -Wno-string-compare -w -Wno-comment -Wno-attributes -Wno-unused-value"
-    if is_clang_compiler(cc):
-        warn_flags = warn_flags + " -Wno-unknown-attributes -Wno-parentheses-equality"
-    mut cmd = cc + " " + opt_flag + warn_flags + " \"-I" + out_dir + "\" -o \"" + exe_path + "\" \"" + c_path + "\" -lm"
-    if verbose: print("  [CC] " + cmd)
-    return _tr_system(cmd)
 
 # --- Build cleanup ------------------------------------------------------------
 # -- Error/warning formatting --------------------------------------------------
@@ -3082,7 +3008,8 @@ pub def main(args: Vec[str]):
         else:
             force_all = true
     # Compile-flag signature: any change invalidates every object file.
-    mut flags_sig = "opt=" + opt_level + ";tgt=" + target
+    # "cdiag": objects built before type-mismatch diagnostics were errors must be rebuilt.
+    mut flags_sig = "opt=" + opt_level + ";tgt=" + target + ";cdiag=1"
     if static_link: flags_sig = flags_sig + ";static"
     if debug_mode:  flags_sig = flags_sig + ";debug"
     if ub_oracle:   flags_sig = flags_sig + ";ubo"

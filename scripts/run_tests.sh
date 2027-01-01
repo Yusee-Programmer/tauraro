@@ -438,6 +438,21 @@ expect_diag "generic fn scalar param as wrong dict key" 'def put[T](d: Dict[str,
 expect_diag "float expr returned as class" 'class Foo:\n    v: int\nextend Foo:\n    pub def f(self) -> Foo:\n        return self.v.to_float() + 0.5\ndef main():\n    print(1)\n' "declared to return"
 expect_diag "List[int] literal of bools" 'def f(x: int) -> bool:\n    return x > 1\ndef main():\n    mut a: List[int] = [f(1), f(2)]\n    print(len(a))\n' "list literal holds bool"
 expect_diag "map result indexed by str" 'def main():\n    ys = map(lambda v: v * 0.5, [1.0, 3.0])\n    print(ys["a"])\n' "is indexed with a str"
+# Type errors the checker does not catch yet must still stop the build: the C compile of the
+# generated code treats them as errors. expect_no_build <label> <program text> passes when no
+# executable comes out (whether the checker or the C compiler rejected it).
+expect_no_build() {
+    printf '%b' "$2" > "$diagdir/nb.tr"
+    rm -f "$diagdir/nb" "$diagdir/nb.exe"
+    "$TAURAROC" "$diagdir/nb.tr" -o "$diagdir/nb" >/dev/null 2>&1
+    local rc=$?
+    if [ $rc -eq 0 ] || [ -f "$diagdir/nb" ] || [ -f "$diagdir/nb.exe" ]; then diagfail="$diagfail [$1: built]"; fi
+}
+expect_no_build "Pointer[int] passed as Pointer[float]" 'def f(p: Pointer[float]) -> float:\n    unsafe:\n        return p.read()\ndef main():\n    unsafe:\n        mut p = alloc[int](1)\n        p.write(5)\n        print(f(p))\n'
+expect_no_build "Pointer[int] returned as Pointer[float]" 'def g() -> Pointer[float]:\n    unsafe:\n        return alloc[int](1)\ndef main():\n    mut q = g()\n    print(1)\n'
+expect_no_build "pointer stored in an int" 'def main():\n    unsafe:\n        mut p = alloc[int](1)\n        mut n: int = p\n        print(n)\n'
+expect_no_build "int stored in a pointer" 'def main():\n    unsafe:\n        mut p: Pointer[int] = 5\n        print(1)\n'
+expect_no_build "generic T bound to two classes" 'def pick[T](a: T, b: T) -> T:\n    return b\nclass A:\n    pub x: int\nclass B:\n    pub y: str\ndef main():\n    mut r = pick(A(), B())\n    print(r.x)\n'
 if [ -n "$diagfail" ]; then
     echo "  FAILED:$diagfail"
     failed=$((failed + 1))

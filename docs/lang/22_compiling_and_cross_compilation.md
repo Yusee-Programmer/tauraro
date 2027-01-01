@@ -280,6 +280,36 @@ include a loop's condition re-check on the line after it.
 
 ---
 
+## C type diagnostics are errors
+
+The C backend compiles the C it generates with these diagnostics turned into errors. Each one means a
+value is being used as a type it does not have. A C compiler that only warns would build a program that
+silently does the wrong thing, so the build fails instead, with `[C-1]` (mapped to your `.tr` line) or
+`[ICE]`.
+
+| C flag (`-Werror=...`) | What it catches |
+|------|------|
+| `incompatible-pointer-types` | e.g. a `Pointer[int]` used as a `Pointer[float]`, or one class used as another |
+| `int-conversion` | a pointer stored in an integer, or an integer in a pointer, without `as` |
+| `implicit-function-declaration` | a call to a function that does not exist |
+| `implicit-int` | a declaration with no type |
+| `int-to-pointer-cast`, `pointer-to-int-cast` | a C cast between a pointer and an integer of another size |
+| `return-mismatch` (gcc 14+, recent clang) | a value returned from a `void` function, or none from a non-`void` one |
+| `incompatible-function-pointer-types` (clang) | a function pointer with the wrong signature (gcc reports these as `incompatible-pointer-types`) |
+| `int-to-void-pointer-cast` (clang) | the `void*` case of `int-to-pointer-cast` |
+
+- The flags in the last three rows are used only if the C compiler accepts them. gcc older than 14 has
+  no `return-mismatch` flag, so `tauraroc` reads its warning and fails the build itself (this relies on
+  the C compiler's messages being in English).
+- An explicit `as` between a pointer and an integer is allowed at any width (`p as i32`).
+- All other C warnings are not shown (`TAURARO_SHOW_C_ERRORS=1` or `--verbose` prints them).
+- The flags apply to the generated C only. Files passed with `--link`, and shims, are not affected.
+- A checker gap that passes `--check` usually shows up here. Please report it.
+- `--emit c` only writes the C. If you compile it yourself, add the flags above and do not pass `-w`,
+  which also silences `-Werror=`.
+
+---
+
 ## How output paths work
 
 Given no `-o`/`-d`, the executable lands in the **current working directory** with the

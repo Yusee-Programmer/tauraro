@@ -12,6 +12,7 @@ there is no deprecation period.
 ## [Unreleased]
 
 ### Changed
+- The C compile of generated code no longer passes `-w`: type-mismatch diagnostics (incompatible pointer types, pointer/integer conversion and casts of another size, implicit function declarations and `int`, mismatched `return`) are errors, so a type-checker gap that reaches the generated C fails the build instead of producing a wrong program. Code such as passing a `Pointer[int]` as a `Pointer[float]` or `mut n: int = p` used to build and now reports `[C-1]`. Explicit `as` casts between pointers and integers are unaffected.
 - `str` in an `extern "C"` / `"CPP"` signature is rejected (`[F-9]`); declare `Pointer[char]`, or use `extern "tauraro":` for a shim that takes `TrStr`.
 - `b = a` that declares `b` moves a `List`/`Dict`/`Set` like `mut b = a` does (`[M-1]` on later use of `a`); re-assigning an existing variable still shares the collection.
 - Two imported modules declaring the same `pub def` are rejected (`[N-13]`); `mod.fn()` reports `[N-3]` naming `from mod import fn`.

@@ -1,0 +1,22 @@
+# tests/lang/336_ptr_int_casts.tr
+# Explicit `as` casts between pointers and integers of a different width. The generated C goes
+# through intptr_t: a direct C cast is a hard error (int-to-pointer-cast / pointer-to-int-cast).
+
+from std.test import TestRunner
+
+def main():
+    mut t = TestRunner.init("336_ptr_int_casts")
+    unsafe:
+        mut p = alloc[int](1)
+        p.write(41)
+        mut full = p as int
+        mut low = p as i32
+        mut low_u = p as u16
+        t.assert_true(low == (full as i32), "pointer -> i32 keeps the low 32 bits")
+        t.assert_true(low_u == (full as u16), "pointer -> u16 keeps the low 16 bits")
+        mut k: i32 = 7
+        mut q = k as Pointer[int]
+        t.assert_eq_int(q as int, 7, "i32 -> pointer -> int keeps the value")
+        mut back = full as Pointer[int]
+        t.assert_eq_int(back.read(), 41, "int -> pointer round trip")
+    t.summary()

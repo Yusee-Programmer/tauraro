@@ -251,6 +251,21 @@ objects that are up to date) and then links them. Cross-module inlining therefor
 needs LTO. The `build/` tree stays in place after a build; with `--emit c`,
 compilation is skipped entirely.
 
+Per-module compiles add `strict_c_flags(cc)`: `-Werror=` for `incompatible-pointer-types`,
+`int-conversion`, `implicit-function-declaration`, `implicit-int`, `int-to-pointer-cast`,
+`pointer-to-int-cast`, plus, when the compiler accepts them, `return-mismatch`,
+`incompatible-function-pointer-types` and `int-to-void-pointer-cast` (for gcc without
+`return-mismatch`, `promote_return_mismatch` fails the build from the log). A type-checker
+gap then fails the build (`[C-1]`/`[ICE]`, which the fuzzer counts) and never becomes wrong
+code. Never add `-w` to these commands: it silences `-Werror=` too. Compile output is
+captured and shown only on failure (or with `--verbose` / `TAURARO_SHOW_C_ERRORS=1`). The
+link step keeps `-w`, because hand-written `--link` C files are compiled there. The wasm
+path uses the same flags. Codegen must therefore emit type-correct C: cast only where the
+reinterpretation is intended (an `as` between pointer and integer goes through `intptr_t`).
+`-Werror=return-type` is deliberately not used: it also rejects "control reaches end of
+non-void function", which the C emitted for an exhaustive `match` triggers (a missing
+`return` is already `[F-3]`).
+
 ---
 
 ## Walkthrough: Adding a New Keyword/Statement
