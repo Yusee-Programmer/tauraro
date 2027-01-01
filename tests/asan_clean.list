@@ -322,3 +322,6 @@ tests/regression/main_throws_exit.tr
 tests/regression/option_question_mark.tr
 tests/regression/with_exit_on_every_path.tr
 tests/regression/enum_unnamed_payload_and_methods.tr
+tests/regression/scalar_alias.tr
+tests/regression/global_c_name_clash.tr
+tests/regression/extern_varargs.tr

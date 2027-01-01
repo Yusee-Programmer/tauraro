@@ -79,18 +79,20 @@ automatic. Opt out with `--no-auto-cpp` (then link `<out>_shim.o -lstdc++` manua
 | `float` | `double` |
 | `f32` | `float` |
 | `char` | `char` |
-| `str` | Tauraro's string struct `TrStr`, **not** `const char*` (see below) |
+| `str` | Tauraro's string struct `TrStr`; rejected in `extern "C"` (`[F-9]`, see below) |
 | `bool` | `bool` |
 | `Pointer[T]` | `T*` |
 | `Pointer[void]` | `void*` |
 | `lambda` | Function pointer |
 
-**C strings: use `Pointer[char]`.** A `str` in an `extern "C"` signature is passed as Tauraro's
-internal string struct (`TrStr`: data pointer plus refcount). That suits C shims written against
-`tauraro_rt.h`, as the standard library's are, but not an ordinary C library: your own `const char*`
-function crashes, and a libc function such as `puts` is rejected (`[C-1]`). For ordinary C, declare
-strings as `Pointer[char]`, pass `s as Pointer[char]`, and convert returned pointers with `p as str`.
-Bindgen output already uses `Pointer[char]`.
+**C strings: use `Pointer[char]`.** A `str` is not a `const char*`, so a `str` parameter or
+return type in an `extern "C"` / `extern "CPP"` declaration is rejected with `[F-9]`. Declare the
+string as `Pointer[char]`, pass `s as Pointer[char]` (the bytes are NUL-terminated), and convert a
+returned pointer with `p as str`. Bindgen output already uses `Pointer[char]`.
+
+A C shim written against `tauraro_rt.h` that really takes Tauraro's string struct (`TrStr`: data
+pointer, length, refcount) is declared in an `extern "tauraro":` block. The standard library, the
+runtime's `_tr*` functions and generated C++ shim bindings are exempt from `[F-9]`.
 
 ```python
 extern "C":
@@ -292,7 +294,7 @@ string in an `extern` block — they generate identical C declarations.
 
 ```python
 extern "CPP":
-    def cpp_create_widget(name: str) -> Pointer[void]
+    def cpp_create_widget(name: Pointer[char]) -> Pointer[void]
     def cpp_destroy_widget(w: Pointer[void]) -> void
 ```
 
@@ -321,7 +323,7 @@ extern "C" void cpp_destroy_widget(void* w) {
 
 ```python
 extern "CPP":
-    def cpp_create_widget(name: str) -> Pointer[void]
+    def cpp_create_widget(name: Pointer[char]) -> Pointer[void]
     def cpp_destroy_widget(w: Pointer[void]) -> void
 ```
 
@@ -477,21 +479,20 @@ for the full picture, including Tauraro-side `args...` -> `List[T]`):
 
 ```python
 extern "C":
-    def printf(fmt: str, args...) -> int
-    def fprintf(stream: Pointer[void], fmt: str, args...) -> int
-    def sprintf(buf: str, fmt: str, args...) -> int
-    def snprintf(buf: str, n: usize, fmt: str, args...) -> int
-    def sscanf(s: str, fmt: str, args...) -> int
+    def printf(fmt: Pointer[char], args...) -> c_int
+    def fprintf(stream: Pointer[void], fmt: Pointer[char], args...) -> c_int
+    def sprintf(buf: Pointer[char], fmt: Pointer[char], args...) -> c_int
+    def snprintf(buf: Pointer[char], n: usize, fmt: Pointer[char], args...) -> c_int
+    def sscanf(s: Pointer[char], fmt: Pointer[char], args...) -> c_int
 ```
 
 ```python
 unsafe:
-    printf("%s has %d items\n", name as Pointer[char], count)
+    printf("%s has %d items\n" as Pointer[char], name as Pointer[char], count as c_int)
 ```
 
-**Current limitation:** the compiler parses `args...` in an `extern` block but the argument-count
-check ignores it, so a call with extra arguments is rejected with `[E-4]`. Until this is fixed, wrap
-the variadic C function in a small fixed-arity C function and `--link` it.
+Extra arguments are passed as C varargs, with C's default promotions. A `str` among the extra
+arguments is passed as its NUL-terminated `char*`.
 
 The type safety of variadic arguments is your responsibility — the compiler does not check that format strings match argument types.
 
@@ -500,13 +501,13 @@ The type safety of variadic arguments is your responsibility — the compiler do
 **Mistake: using `printf` where Tauraro's `print(f"...")` is available.**
 ```python
 unsafe:
-    printf("x = %d\n", x)    # verbose — and no type checking on the format
+    printf("x = %lld\n" as Pointer[char], x)    # verbose — and no type checking on the format
 ```
 ```python
 print(f"x = {x}")    # preferred — type-safe, no unsafe required
 ```
 
-**Mistake: passing a Tauraro `str` to `%s` in `printf`.** A Tauraro `str` is not a bare `const char*`; pass `name as Pointer[char]`. Passing an `int` to `%s` is undefined behavior with no compiler warning.
+**Mistake: a format that does not match the arguments.** A Tauraro `int` is 64-bit (`%lld`, or cast with `as c_int` for `%d`). Passing an `int` to `%s` is undefined behavior with no compiler warning.
 
 ### Best Practices
 
@@ -595,15 +596,15 @@ def read_file(path: str) -> str:
     return out
 ```
 
-A module-level `const` whose name is also a C macro (`O_RDONLY`, `RTLD_LAZY`) currently breaks the
-generated C.
+A module-level `const` or global may reuse a C macro or libc name (`O_RDONLY`, `RTLD_LAZY`): the
+compiler renames it in the generated C. The value is the one you declare, not the C header's.
 
 **Win32 API:**
 ```python
 extern "C":
     def GetLastError() -> u32
     def CreateFileA(
-        name:     str,
+        name:     Pointer[char],
         access:   u32,
         share:    u32,
         sec:      Pointer[void],
@@ -645,8 +646,9 @@ Always check return values. POSIX calls return `-1` on error; Win32 calls return
 
 ### When to use
 
-Pass `-l` flags to link against any C library. There is no `-L` flag: for a library outside the
-linker's default directories, pass the file with `--link <path>` (or set `LIBRARY_PATH` for gcc).
+Pass `-l` flags to link against any C library. For a library outside the linker's default
+directories, add `-L <dir>` (or `-L<dir>`), or pass the file itself with `--link <path>`.
+`-fopenmp` is forwarded to the C compiler and linker.
 
 ### How it works
 
@@ -668,8 +670,6 @@ tauraroc main.tr -l ws2_32 -l user32 -l gdi32 --run
 
 ### Common Mistakes
 
-**Mistake: passing `-L`.** It is not an option; the directory after it is read as the input file.
-
 **Mistake: using the full filename instead of the library name.**
 ```bash
 -l libcurl.so    # wrong
@@ -679,7 +679,7 @@ tauraroc main.tr -l ws2_32 -l user32 -l gdi32 --run
 ### Best Practices
 
 1. Document all required `-l` flags in a build comment at the top of the main file.
-2. Keep project-local libraries in `./libs` and pass them with `--link`.
+2. Keep project-local libraries in `./libs` and pass them with `-L ./libs -l name` or `--link`.
 
 ---
 
@@ -837,8 +837,8 @@ def load_plugin(path: str, func_name: str) -> lambda:
 **Windows (`LoadLibraryA`):**
 ```python
 extern "C":
-    def LoadLibraryA(path: str) -> Pointer[void]
-    def GetProcAddress(h: Pointer[void], name: str) -> Pointer[void]
+    def LoadLibraryA(path: Pointer[char]) -> Pointer[void]
+    def GetProcAddress(h: Pointer[void], name: Pointer[char]) -> Pointer[void]
     def FreeLibrary(h: Pointer[void]) -> bool
 ```
 

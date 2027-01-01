@@ -1,0 +1,22 @@
+# tests/regression/global_c_name_clash.tr (listed in tests/asan_clean.list)
+# Constants and globals may use names that C headers or the runtime already define.
+const O_RDONLY = 7
+const RTLD_LAZY = 9
+const stat_x = 2
+
+mut input = "abc"
+mut daemon = 1
+mut tzname = "z"
+
+def bump():
+    daemon += 1
+
+def main():
+    bump()
+    assert O_RDONLY == 7
+    assert RTLD_LAZY == 9
+    assert daemon == 2
+    assert input == "abc"
+    assert tzname == "z"
+    assert stat_x == 2
+    print("ok")

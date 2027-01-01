@@ -446,6 +446,11 @@ async def main():
 | `m.set(v)` | Store new value and release lock |
 | `m.unlock()` | Release lock without storing (use after `get()` if no update needed) |
 
+The element type may be written on the constructor (`Mutex[List[int]].init([1, 2])`,
+`Atomic[int].init(0)`). A `shared m = Mutex.init(0)` handle (type `Shared[Mutex[int]]`, likewise for
+`RwLock`, `Atomic` and `Chan`) has the same methods as the primitive itself; `clone()` the handle to
+give another thread or a class field its own reference.
+
 **Rule:** Every `m.get()` must be followed by either `m.set(v)` or `m.unlock()`.
 
 **Auto-unlock (RAII):** The compiler emits a cleanup guard that releases the lock when the binding goes out of scope — explicit `m.unlock()` is optional:

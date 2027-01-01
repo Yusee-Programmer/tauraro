@@ -23,7 +23,7 @@ from core.string import StringObj, StringBuilder
 from lexer import Lexer
 from parser import Parser
 from token import Token
-from ast import Program, Decl, FunctionDef, ClassDef, EnumDef, InterfaceDef, ImportItem
+from ast import Program, Decl, FunctionDef, ClassDef, EnumDef, InterfaceDef, ImportItem, AstType
 
 extern "C":
     def _tr_set_ice_ctx(s: str)
@@ -87,6 +87,8 @@ pub class ModuleResolver:
     pub loaded_paths:     Vec[str]
     pub loaded_mods:      Vec[str]
     pub loaded_trusted:   Vec[bool]
+    pub type_refs:        Vec[AstType]   # every written type of every loaded file (expand_scalar_aliases)
+    pub module_names:     Map[str, str]  # names written after `import` (head segment / alias) -> module path
 
 extend ModuleResolver:
     pub def init() -> ModuleResolver:
@@ -113,6 +115,8 @@ extend ModuleResolver:
         r.loaded_paths     = Vec[str].init(32)
         r.loaded_mods      = Vec[str].init(32)
         r.loaded_trusted   = Vec[bool].init(32)
+        r.type_refs        = Vec[AstType].init(1024)
+        r.module_names     = Map[str, str].init(8)
         r.search_paths.push(".")
         r.search_paths.push("tauraro")
         r.search_paths.push("..")
@@ -227,12 +231,96 @@ extend ModuleResolver:
                     vname = _tr_readdir(vh)
                 _tr_closedir(vh)
         self.resolve_file(main_path, true)
+        self.expand_scalar_aliases()
         mut p = Program.init()
         mut i = 0
         while i < self.all_decls.len:
             p.push(self.all_decls.get(i))
             i = i + 1
         return p
+
+    # [N-13] There is one namespace for functions across modules: two user modules that both declare
+    # `pub def f` would silently resolve every `f` to whichever loaded first, and one file importing
+    # `f` from two modules names two different functions.
+    pub def check_ambiguous_imports(self):
+        mut owner = Map[str, str].init(64)
+        mut k = 0
+        while k < self.all_decls.len and k < self.all_decl_modules.len:
+            match self.all_decls.get(k).read():
+                case Decl.DFunction(f):
+                    if f.is_public and not f.is_lib and f.name != "main":
+                        mut m = self.all_decl_modules.get(k)
+                        if owner.contains(f.name) and owner.get(f.name) != m:
+                            self.import_errors.push("[N-13] `pub def " + f.name + "` is declared by both " + self._mod_shown(owner.get(f.name)) + " and " + self._mod_shown(m) + ": an import of '" + f.name + "' would be ambiguous.\n      FIX: rename one of the functions (module functions share one namespace).")
+                        else: owner.insert(f.name, m)
+                case _: pass
+            k = k + 1
+        mut from_seen = Map[str, str].init(16)
+        mut p = 0
+        while p < self.pending_syms.len:
+            mut parts = self.pending_syms.get(p).split("|")
+            p = p + 1
+            if parts.len != 4: continue
+            mut nm = parts.get(3)
+            mut md = parts.get(2)
+            if nm == "*" or not self._declares_pub_fn(md, nm): continue
+            mut key = parts.get(0) + "|" + nm
+            if from_seen.contains(key) and from_seen.get(key) != md:
+                self.import_errors.push(parts.get(0) + ":" + parts.get(1) + ": [N-13] '" + nm + "' is imported from both '" + from_seen.get(key) + "' and '" + md + "', which each declare it: the name is ambiguous.\n      FIX: import it from one of the modules only.")
+            else: from_seen.insert(key, md)
+
+    pub def _mod_shown(self, m: str) -> str:
+        if m == "": return "the main file"
+        return "module '" + m + "'"
+
+    pub def _declares_pub_fn(self, mod: str, name: str) -> bool:
+        mut k = 0
+        while k < self.all_decls.len and k < self.all_decl_modules.len:
+            if self.all_decl_modules.get(k) == mod:
+                match self.all_decls.get(k).read():
+                    case Decl.DFunction(f):
+                        if f.name == name and f.is_public: return true
+                    case _: pass
+            k = k + 1
+        return false
+
+    # `type uL = c_long` / `type Id = int` / `type Name = str`: an alias of a scalar (or of another
+    # such alias) is replaced by the scalar in every written type, so that all later passes (print,
+    # format, operators, ownership) treat a value of it exactly like the scalar.
+    pub def expand_scalar_aliases(self):
+        mut al = Map[str, str].init(16)
+        mut names = Vec[str].init(4)
+        mut i = 0
+        while i < self.all_decls.len:
+            match self.all_decls.get(i).read():
+                case Decl.DTypeAlias(an, tp):
+                    if tp as usize != 0 as usize and tp.read().args.len == 0:
+                        al.insert(an, tp.read().name)
+                        names.push(an)
+                case _: pass
+            i = i + 1
+        if names.len == 0: return
+        mut final_ty = Map[str, str].init(16)
+        i = 0
+        while i < names.len:
+            mut cur = names.get(i)
+            mut hops = 0
+            while al.contains(cur) and hops < 16:
+                cur = al.get(cur)
+                hops = hops + 1
+            if self._is_scalar_type_name(cur): final_ty.insert(names.get(i), cur)
+            i = i + 1
+        i = 0
+        while i < self.type_refs.len:
+            mut t = self.type_refs.get(i)
+            if t.args.len == 0 and final_ty.contains(t.name): t.name = final_ty.get(t.name)
+            i = i + 1
+
+    pub def _is_scalar_type_name(self, n: str) -> bool:
+        if n == "int" or n == "float" or n == "bool" or n == "char" or n == "str": return true
+        if n == "i8" or n == "i16" or n == "i32" or n == "i64" or n == "u8" or n == "u16" or n == "u32" or n == "u64": return true
+        if n == "usize" or n == "isize" or n == "f32" or n == "f64": return true
+        return n.starts_with("c_") and n != "c_void" and n != "c_void_ptr"
 
     # 1-based line of the `import`/`from` statement naming mod_path (0 if not found).
     pub def _import_line(self, source: str, mod_path: str) -> int:
@@ -441,6 +529,10 @@ extend ModuleResolver:
         while pgi < parser.pub_globals.len:
             self.pub_globals.push(path + "|" + parser.pub_globals.get(pgi))
             pgi = pgi + 1
+        mut tri = 0
+        while tri < parser.type_refs.len:
+            self.type_refs.push(parser.type_refs.get(tri))
+            tri = tri + 1
 
         # Scan declarations: load imported modules first, then collect decls.
         mut i = 0
@@ -448,6 +540,17 @@ extend ModuleResolver:
             mut decl_ptr = prog.get(i)
             match decl_ptr.read():
                 case Decl.DImport(mod_path, alias):
+                    # remember the names `import` mentions: `mod.f()` is not a thing ([N-3])
+                    mut im_dot = mod_path.index_of(".")
+                    mut im_head = mod_path
+                    if im_dot > 0: im_head = mod_path.slice(0, im_dot)
+                    self.module_names.insert(im_head, mod_path)
+                    mut im_last = im_head
+                    if im_dot > 0:
+                        mut im_parts = mod_path.split(".")
+                        im_last = im_parts.get(im_parts.len - 1)
+                    self.module_names.insert(im_last, mod_path)
+                    if alias != "": self.module_names.insert(alias, mod_path)
                     self.resolve_module_path(mod_path)
                     if not self.last_found:
                         self.import_errors.push(path + ":" + self._import_line(source, mod_path).to_str() + ": [N-7] Module '" + mod_path + "' was not found.\n      FIX: check the module path (dots for directories), or add its directory to TAURARO_PATH.")
@@ -471,6 +574,13 @@ extend ModuleResolver:
                     # core (like Rust's std), applying only to ordinary user code.
                     if file_trusted:
                         self._mark_decl_lib(decl_ptr)
+                    # Only code written against the Tauraro runtime may pass `str` through an extern
+                    # signature ([F-9]): the audited library and generated C++ shim bindings.
+                    if file_trusted or self._contains(source, "# tauraro-cpp-shim:"):
+                        match decl_ptr.read():
+                            case Decl.DExtern(_, efs):
+                                unsafe: decl_ptr.write(Decl.DExtern("tauraro", efs))
+                            case _: pass
                     self.all_decls.push(decl_ptr)
                     self.all_decl_modules.push(self.current_mod)
             i = i + 1

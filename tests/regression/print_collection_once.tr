@@ -1,0 +1,24 @@
+# tests/regression/print_collection_once.tr
+# Formatting a list-typed expression evaluates it once: a call runs once, and printing
+# `m.get()` locks the mutex once (it deadlocked).
+def mk(calls: mut ref List[int]) -> List[int]:
+    calls.append(1)
+    return [1, 2]
+
+def main():
+    mut calls: List[int] = []
+    mut s = str(mk(calls))
+    assert len(calls) == 1
+    assert s == "[1, 2]"
+    mut m = Mutex.init([3, 4])
+    mut t = str(m.get())
+    m.unlock()
+    assert t == "[3, 4]"
+    mut xs = ["a"]
+    mut u = str(xs)
+    assert u == "['a']" and len(xs) == 1
+    mut d: Dict[str, int] = {}
+    d["k"] = 1
+    mut ds = str(d)
+    assert ds == "{'k': 1}"
+    print("ok")

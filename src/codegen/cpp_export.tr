@@ -258,7 +258,7 @@ pub class CppExporter:
     # Argument passed from a C++ wrapper INTO the C symbol / bridge.
     def _cpp_call_arg(self, ty: AstType, name: str) -> str:
         mut k = self._cpp_ty_kind(ty)
-        if k == "str": return "TrStr{ (char*)" + name + ".c_str(), (long*)0 }"
+        if k == "str": return "_TrArg(" + name + ")"
         if k == "class": return name + ".raw()"
         return name
     def _cpp_ret_type(self, ty: AstType) -> str:
@@ -275,7 +275,7 @@ pub class CppExporter:
     def _cpp_ret_stmt(self, ty: AstType, call: str) -> str:
         mut k = self._cpp_ty_kind(ty)
         if k == "void": return call + ";"
-        if k == "str": return "TrStr _r = " + call + "; return std::string(_r.data ? _r.data : \"\");"
+        if k == "str": return "TrStr _r = " + call + "; return _tr_take(_r);"
         if k == "class": return "return " + ty.name + "::_wrap(" + call + ");"
         return "return " + call + ";"
 
@@ -334,7 +334,7 @@ pub class CppExporter:
                 mut sfx = self._cpp_list_sfx(p3.ty)
                 mut tmp = "_l" + i.to_str()
                 mut econv = "_e"
-                if p3.ty.args.get(0).read().name == "str": econv = "TrStr{ (char*)_e.c_str(), (long*)0 }"
+                if p3.ty.args.get(0).read().name == "str": econv = "_TrArg(_e)"
                 wb.append("        void* " + tmp + " = tr__list_" + sfx + "_new();\n")
                 wb.append("        for (const auto& _e : " + pn3 + ") tr__list_" + sfx + "_push(" + tmp + ", " + econv + ");\n")
                 call_args = call_args + tmp
@@ -344,9 +344,9 @@ pub class CppExporter:
                 mut vk = self._cpp_dict_vkind(p3.ty)
                 mut tmp = "_d" + i.to_str()
                 mut kconv = "_kv.first"
-                if self._cpp_dict_kkind(p3.ty) == "s": kconv = "TrStr{ (char*)_kv.first.c_str(), (long*)0 }"
+                if self._cpp_dict_kkind(p3.ty) == "s": kconv = "_TrArg(_kv.first)"
                 mut vconv = "_kv.second"
-                if vk == "str": vconv = "TrStr{ (char*)_kv.second.c_str(), (long*)0 }"
+                if vk == "str": vconv = "_TrArg(_kv.second)"
                 wb.append("        void* " + tmp + " = tr__dict_" + vt + "_new();\n")
                 wb.append("        for (const auto& _kv : " + pn3 + ") tr__dict_" + vt + "_set(" + tmp + ", " + kconv + ", " + vconv + ");\n")
                 call_args = call_args + tmp
@@ -359,7 +359,7 @@ pub class CppExporter:
                     mut sk = self._cpp_slot_kind(p3.ty.args.get(ti).read().name)
                     mut g = "std::get<" + ti.to_str() + ">(" + pn3 + ")"
                     if sk == "str":
-                        wb.append("        " + tmp + ".data[" + ti.to_str() + "] = tr__box_str(TrStr{ (char*)" + g + ".c_str(), (long*)0 });\n")
+                        wb.append("        " + tmp + ".data[" + ti.to_str() + "] = tr__box_str(_TrArg(" + g + "));\n")
                     elif sk == "f64":
                         wb.append("        " + tmp + ".data[" + ti.to_str() + "] = tr__box_f64(" + g + ");\n")
                     else:
@@ -389,7 +389,7 @@ pub class CppExporter:
                     wb.append("        long long _n = tr__list_" + rsfx + "_len(_r);\n")
                     wb.append("        std::vector<" + ecpp + "> _v; _v.reserve((size_t)_n);\n")
                     if f.ret_ty.args.get(0).read().name == "str":
-                        wb.append("        for (long long _i = 0; _i < _n; ++_i) { TrStr _s = tr__list_" + rsfx + "_get(_r, _i); _v.push_back(std::string(_s.data ? _s.data : \"\")); }\n")
+                        wb.append("        for (long long _i = 0; _i < _n; ++_i) { TrStr _s = tr__list_" + rsfx + "_get(_r, _i); _v.push_back(std::string(_s.data ? _s.data : \"\", _s.data ? _s.len : 0)); }\n")
                     else:
                         wb.append("        for (long long _i = 0; _i < _n; ++_i) _v.push_back(tr__list_" + rsfx + "_get(_r, _i));\n")
                     wb.append("        tr__list_" + rsfx + "_free(_r);\n        return _v;\n")
@@ -407,7 +407,7 @@ pub class CppExporter:
                 else:
                     wb.append("            long long _k = tr__list_i64_get(_ks, _i); long long _kk2 = _k;\n")
                 if vk == "str":
-                    wb.append("            TrStr _vv = tr__dict_" + vt + "_get(_r, _k); _m[_kk2] = std::string(_vv.data ? _vv.data : \"\");\n")
+                    wb.append("            TrStr _vv = tr__dict_" + vt + "_get(_r, _k); _m[_kk2] = std::string(_vv.data ? _vv.data : \"\", _vv.data ? _vv.len : 0);\n")
                 else:
                     wb.append("            _m[_kk2] = tr__dict_" + vt + "_get(_r, _k);\n")
                 wb.append("        }\n")
@@ -420,7 +420,7 @@ pub class CppExporter:
                     mut sk = self._cpp_slot_kind(f.ret_ty.args.get(ti).read().name)
                     mut slot = "_r.data[" + ti.to_str() + "]"
                     if sk == "str":
-                        wb.append("        TrStr _ts" + ti.to_str() + " = tr__unbox_str(" + slot + "); std::string " + ev + "(_ts" + ti.to_str() + ".data ? _ts" + ti.to_str() + ".data : \"\");\n")
+                        wb.append("        TrStr _ts" + ti.to_str() + " = tr__unbox_str(" + slot + "); std::string " + ev + "(_ts" + ti.to_str() + ".data ? _ts" + ti.to_str() + ".data : \"\", _ts" + ti.to_str() + ".data ? _ts" + ti.to_str() + ".len : 0);\n")
                     elif sk == "f64":
                         wb.append("        double " + ev + " = tr__unbox_f64(" + slot + ");\n")
                     else:
@@ -430,7 +430,7 @@ pub class CppExporter:
                     ti = ti + 1
                 wb.append("        return std::make_tuple(" + parts + ");\n")
             elif rk == "str":
-                wb.append("        return std::string(_r.data ? _r.data : \"\");\n")
+                wb.append("        return _tr_take(_r);\n")
             elif rk == "class":
                 wb.append("        return " + f.ret_ty.name + "::_wrap(_r);\n")
             else:
@@ -610,6 +610,8 @@ pub class CppExporter:
                     b.append("return (void*)" + f.name + "(" + fargs + "); }\n")
                 else:
                     b.append("return " + f.name + "(" + fargs + "); }\n")   # scalar/str/tuple return by value
+        b.append("TR_EXPORT TrStr tr__str_new(const char* p, size_t n){ TrStr t = _tr_str_new(n); if (n) memcpy(t.data, p, n); return t; }\n")
+        b.append("TR_EXPORT void tr__str_release(TrStr s){ _tr_str_release(s); }\n")
         b.append(self._cpp_list_bridges())
         b.append("#ifdef __cplusplus\n}\n#endif\n")
         return b.to_string().as_str()
@@ -662,7 +664,7 @@ pub class CppExporter:
             elif vk == "str":
                 vc = "TrStr"
                 getval = "_tr_str_unbox(" + getraw + ")"
-                setval = setpre + "_tr_str_box(v))"
+                setval = setpre + "_tr_str_box(_tr_str_retain(v)))"
             b.append("TR_EXPORT " + vc + " tr__dict_" + V + "_get(void* d, " + kc + " k){ return " + getval + "; }\n")
             b.append("TR_EXPORT void tr__dict_" + V + "_set(void* d, " + kc + " k, " + vc + " v){ " + setval + "; }\n")
             mut freefn = "Dict_free((Dict*)d)"
@@ -679,7 +681,7 @@ pub class CppExporter:
         # Tuple slot box/unbox: str slots are boxed pointers, float slots are f64-bit-punned; int/bool
         # slots are read/written directly as long long.
         if self.needs_tuple:
-            b.append("TR_EXPORT long long tr__box_str(TrStr s){ return (long long)(uintptr_t)_tr_str_box(s); }\n")
+            b.append("TR_EXPORT long long tr__box_str(TrStr s){ return (long long)(uintptr_t)_tr_str_box(_tr_str_retain(s)); }\n")
             b.append("TR_EXPORT TrStr tr__unbox_str(long long p){ return _tr_str_unbox((void*)(uintptr_t)p); }\n")
             b.append("TR_EXPORT long long tr__box_f64(double d){ return (long long)(uintptr_t)_tr_f64_to_ptr(d); }\n")
             b.append("TR_EXPORT double tr__unbox_f64(long long p){ return _tr_ptr_to_f64((void*)(uintptr_t)p); }\n")
@@ -696,7 +698,7 @@ pub class CppExporter:
         sb.append("/* Generated by `tauraroc --export-cpp`. Call Tauraro from C++: include this,\n")
         sb.append("   link the Tauraro library, and use the `" + ns + "::` wrappers. */\n")
         sb.append("#ifndef TAURARO_CPP_EXPORTS_H\n#define TAURARO_CPP_EXPORTS_H\n\n")
-        sb.append("#include <string>\n#include <cstdint>\n")
+        sb.append("#include <string>\n#include <cstddef>\n#include <cstdint>\n")
         if self.list_elems.keys().len > 0: sb.append("#include <vector>\n")
         if self.dict_variants.keys().len > 0: sb.append("#include <map>\n")
         if self.needs_tuple: sb.append("#include <tuple>\n")
@@ -704,7 +706,8 @@ pub class CppExporter:
         # Raw C ABI. TrStr is Tauraro's borrowed/owned string view (data + optional rc);
         # declared here so the header needs nothing from the Tauraro runtime.
         sb.append("extern \"C\" {\n")
-        sb.append("typedef struct { char* data; long* rc; } TrStr;\n")
+        sb.append("typedef struct { char* data; size_t len; long* rc; } TrStr;\n")
+        sb.append("TrStr tr__str_new(const char*, size_t); void tr__str_release(TrStr);\n")
         if self.needs_tuple: sb.append("typedef struct { long long data[8]; } TrTuple;\n")
         # per-List-element bridge prototypes
         mut lk = self.list_elems.keys()
@@ -756,6 +759,10 @@ pub class CppExporter:
         sb.append("}\n\n")
         # Ergonomic C++ layer: classes first (free fns may return them), then free functions.
         sb.append("namespace " + ns + " {\n")
+        # Strings cross the boundary by copy: an argument is an owned Tauraro str (the library may
+        # keep it past the call), a returned str is copied into std::string and then released.
+        sb.append("    struct _TrArg { TrStr s; _TrArg(const std::string& x): s(tr__str_new(x.data(), x.size())) {} ~_TrArg() { tr__str_release(s); } operator TrStr() const { return s; } };\n")
+        sb.append("    inline std::string _tr_take(TrStr s) { std::string r(s.data ? s.data : \"\", s.data ? s.len : 0); tr__str_release(s); return r; }\n")
         ci = 0
         if not _is_invalid_ptr(prog as usize) and not _is_invalid_ptr(prog.classes as usize):
             while ci < prog.classes.len:

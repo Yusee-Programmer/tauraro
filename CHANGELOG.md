@@ -11,6 +11,19 @@ there is no deprecation period.
 
 ## [Unreleased]
 
+### Changed
+- `str` in an `extern "C"` / `"CPP"` signature is rejected (`[F-9]`); declare `Pointer[char]`, or use `extern "tauraro":` for a shim that takes `TrStr`.
+- `b = a` that declares `b` moves a `List`/`Dict`/`Set` like `mut b = a` does (`[M-1]` on later use of `a`); re-assigning an existing variable still shares the collection.
+- Two imported modules declaring the same `pub def` are rejected (`[N-13]`); `mod.fn()` reports `[N-3]` naming `from mod import fn`.
+
+### Fixed
+- Scalar type aliases (including `c_*`) work as extern returns, parameters and fields; extern variadic calls accept extra arguments; constants and globals may reuse C macro / libc names.
+- `-L dir` no longer crashes the driver; `-L` and `-fopenmp` reach the C compiler and linker.
+- `--export-cpp`: `str`, `Dict` and tuple values cross correctly (the header's `TrStr` layout was wrong) and strings are copied both ways.
+- `Shared[Mutex|RwLock|Atomic|Chan]` handles and `Mutex[T].init` / `Atomic[int].init` compile and release correctly; `chan_select` handles `str` channels, indexed channels, `break`/`continue`, and no longer hangs on closed channels.
+- `str()`/`repr()` of a `List`/`Dict`/`Set` give its text (the result was a double free); printing a list-typed call evaluates it once.
+- Ownership: `[M-2]` on using a `ref` view after its source was moved; `[M-4]` on `append`, `extend` or replacing a container while an element view is live; `[L-3]` on returning a fresh string as a borrow; `len()` of a pointer to a collection is `[E-5]`.
+
 ### Added
 - **C-step ownership-trace validation (G-50 / 12 §8 A1, testing level, not proof):** `scripts/check_c_validation.sh` (CI step after the Lean translation-validation step in `.github/workflows/verify.yml`) compiles the unchanged emitted C of the `tests/proof_validate/` programs with a recording layer (end of `runtime/tauraro_rt.h`, only with `-DTAURARO_OWN_TRACE`; class-object `_tr_obj_alloc`/`_tr_obj_retain`/`_tr_obj_release` with object serial, prior count, `__func__` and `#line` source line; gcc `-finstrument-functions` for activations) and `scripts/cval_check.py` checks each run against the Lean file `tauraroc --emit-proof` exports: V1 per-object refcount automaton, V2 no leak at exit, V3 no object allocated in an activation of a function the OC-MIR gives no escape route outlives it, V4 only exported+validated functions run, plus equal stdout with the default build. 13/13 programs accepted; 7/7 corrupted-C variants rejected (missing / duplicated / one-path-only release, missing retain on a field store and on an owned return, extra retain, raw count change bypassing the primitives). Not an operation-level refinement of the OC-MIR (the C backend is HIR-driven with its own parameter convention); only executed paths and class objects. Default builds are unchanged: the block preprocesses to nothing, and the emitted C, the 16 `tests/proof_validate/` executables and a self-rebuilt `tauraroc` are byte-identical.
 - **Mechanized Lean 4 exclusive `mut ref` borrows in the core calculus (`proof/Tauraro/{Core,Base,Call,Safety,Leak,Elision,TryFinally,Validate,Examples}.lean`):** folded single-level exclusive `mut ref` borrows (`Ty.mbor`, `mborrow`/`mwrite`/`endmb`, `NoMutBor`, `NoLocalBor`) directly into `Core.lean`, proving Aliasing XOR Mutability (`core_mut_exclusive`), INV-1 (`no_memory_error`), refcount invariance (`rc_invariant`), THM-ELISION (`elision_sound` with `mborrow`→`dup`, `mwrite`→`write`, `endmb`→`drop`), `TryFinally` lowering, and decidable validation (`mborProg_*` plus negative Aliasing XOR Mutability rejections); documented the exact remaining G-50 scope in `12_formal_core.md`, `10_known_soundness_gaps.md`, and `proof/README.md`.

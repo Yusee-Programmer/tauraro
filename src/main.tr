@@ -117,6 +117,8 @@ pub def print_usage():
     print("  --link <path>     Link a file by path (.c .o .a .dll .lib .so)")
     print("  -l<name>          Link a library by name (e.g. -luser32, -lgdi32)")
     print("  -l <name>         Same as -l<name> with a space")
+    print("  -L <dir>          Add a library search directory (also -L<dir>)")
+    print("  -fopenmp          Compile and link with OpenMP")
     print("  --static          Statically link the output binary")
     print("  --target <name>   Cross-compile for a target platform (C and LLVM backends):")
     print("                      android-arm64, android-arm32, android-x86_64, android-x86")
@@ -1621,6 +1623,13 @@ pub def compile_all_c_incremental(c_files: Vec[str], needs: Vec[bool], exe_path:
     if use_lto: lto_flag = " -flto"
     # Flags common to both per-module `-c` compiles and the final link.
     mut common = " -O" + opt_level + overflow_flag + static_flag + native_flags + cross_flags + warn_flags + dbg + pic + lto_flag + " \"-I" + inc_dir + "\""
+    # -fopenmp is needed by the per-module compiles as well as by the link
+    mut omp_i = 0
+    while omp_i < lib_flags.len:
+        if lib_flags.get(omp_i) == "-fopenmp":
+            common = common + " -fopenmp"
+            break
+        omp_i = omp_i + 1
 
     # -- 1. Compile each changed module to its .o (in parallel) -----------------
     # Pass 1 decides which objects need (re)compiling; pass 2 runs those compiles on
@@ -2428,6 +2437,13 @@ pub def main(args: Vec[str]):
             lib_flags.push("-l" + args.get(i))
         elif str_starts_with(arg, "-l") and arg != "-l":
             lib_flags.push(arg)
+        elif arg == "-L" and i + 1 < args.len:
+            i = i + 1
+            lib_flags.push("-L\"" + args.get(i) + "\"")
+        elif str_starts_with(arg, "-L") and arg != "-L":
+            lib_flags.push("-L\"" + arg.slice(2, arg.len()) + "\"")
+        elif arg == "-fopenmp":
+            lib_flags.push(arg)
         elif arg == "-O0": opt_level = "0"; opt_level_explicit = true
         elif arg == "-O1": opt_level = "1"; opt_level_explicit = true
         elif arg == "-O2": opt_level = "2"; opt_level_explicit = true
@@ -2551,6 +2567,7 @@ pub def main(args: Vec[str]):
     resolver.audit_root = audit_std
     mut prog = resolver.resolve_main(input_path)
     resolver.check_imported_symbols()
+    resolver.check_ambiguous_imports()
     # Build summary of the trust boundary: every module trusted on the command line is named, and an
     # ignored user `# @trusted` pragma is a warning (the module keeps the raw-pointer checks).
     mut tn_k = 0
@@ -2600,6 +2617,7 @@ pub def main(args: Vec[str]):
     # zero-heap guarantee honest (see [H-1] in sema.check_no_heap / the ETuple case).
     sema.heap_boxes_tuples = (backend != "c")
     sema.current_file = input_path   # track source file for error messages
+    sema.module_names = resolver.module_names
     mut pg_k = 0
     while pg_k < resolver.pub_globals.len:
         sema.priv_pub_globals.insert(resolver.pub_globals.get(pg_k), true)

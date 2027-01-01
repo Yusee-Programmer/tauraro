@@ -20,10 +20,6 @@ Memory-safety items are also tracked in [the known soundness gaps](../lang/advan
 | fixed | A failing `assert cond, "msg"` crashed (the message struct was passed to `%s`) | prints the message and aborts (runtime `_TR_ASSERT_MSG`) |
 | fixed | A tuple literal with more than 8 elements wrote past the 8-slot tuple | `tests/soundness/reject/tuple_more_than_8.tr` ([E-5]) |
 | fixed | `LruCache` / `Cache` index removal broke linear-probe chains (evicted keys still reported, recent ones missed) | `tests/regression/lru_remove_probe_chain.tr` |
-| reported | `extern` function with a `str` parameter is given a `TrStr` prototype: `puts(s: str)` is [C-1], a user C function receiving it can crash (FFI; use `Pointer[char]`) | `extern "C": def puts(s: str) -> int` |
-| reported | A type alias of a `c_*` type (`type uL = c_long`) used as an extern return prints as a str and crashes | `type uL = c_long`; `atol(...) -> uL`; `print(...)` |
-| reported | `--export-cpp`: a str-concat return aborts "out of memory"; Dict gives "Null list access"; a tuple with str is garbage | export a function returning `a + b` |
-| reported | A `Chan[str]` received in a `chan_select` arm is printed as an integer (pointer) | `chan_select: case m = s.recv(): print(f"got {m}")` |
 | reported | `def get_config() -> Dict:` returning a literal, then `cfg.get("host")` printed garbage (`Dict[str, str]` works); untyped Dict with non-str values gives wrong values | see `docs/lang/07_collections.md` |
 | reported | `List[int].get(i)` out of range silently returns 0 (`items[i]` is bounds-checked) | `xs.get(10)` on a 3-element list |
 | reported | `d.set("count", 5)` on an untyped `Dict` is a runtime null-pointer fatal error, not a compile error | |
@@ -68,6 +64,24 @@ output instead of giving a Tauraro diagnostic. None is a silent memory error unl
 - FFI: an extern variadic call with extra arguments is [E-4]; `-L dir` before the input file crashes the
   driver, otherwise `-L` and `-fopenmp` are ignored; the C backend's `-w` hides `Pointer[A]` to `Pointer[B]`
   mismatches.
+- Misc: `a, b = [1, 2]` passes `--check` then fails in C ([R-4]); `Set[int]()` is [LNK-1] and
+  `Dict[str, int]()` is [C-1]; `s.clone()` on a `Set` is [LNK-1]; `for v in set` is [C-1]; `items.remove("a")`
+  on `List[str]` is a late [C-1]; `ints = floats` (List[float] to List[int]) is accepted; `a: bool = 1` and
+  passing 1 to a bool parameter are accepted; `a as B` between unrelated classes is accepted; `if s.find("b"):`
+  is accepted ([T-5] not applied to call results); `X += 4` on an immutable global inside a function creates a
+  local silently; variant field access `s.code` / `.value` on a Result / `mut x = if c: 1` give late [C-1];
+  `@property` is accepted but not implemented ([E-7] on use); a string literal spanning lines is accepted.
+- f-strings: `{255:b}` and `{n:,}` print junk; `{b:>6}` on a bool crashes; `f"value = {}"` prints
+  `value = None`.
+- FFI: the C backend's `-w` hides `Pointer[A]` to `Pointer[B]` mismatches; `--export-cpp` leaks the
+  boxed `str` slots of a returned or passed tuple.
+- A local in a generic class's method that has the same name as a module global is typed as the global
+  when passed to a function value (a global `input` plus `from std.test import ...` gives a false [E-5]).
+- `Chan` objects are never freed (LeakSanitizer reports them).
+- `str(t)` of a tuple is [C-1]. A freshly built list passed straight to `str()`/`print()` and a
+  `Mutex[List[T]]` payload are not freed (LeakSanitizer reports them).
+- Element views (`x = xs[i]`, `xs.get(i)`) block mutation of `xs` ([M-4]) until the end of their block,
+  not just until the view's last use.
 - bindgen: zlib.h emits an undefined `off_t`; Python.h with `--macros` emits reserved words as identifiers;
   `--macros` plus `--link m.c` gives [LNK-1].
 - std: `std.net.dns` and `std.net.dnsmsg` both define `class Dns` (an import of both clashes, seen through

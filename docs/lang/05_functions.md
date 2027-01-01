@@ -809,18 +809,19 @@ Tauraro itself — only declare one via `extern "C"`.
 
 ```python
 extern "C":
-    def printf(fmt: str, args...) -> int
-    def snprintf(buf: str, n: int, fmt: str, args...) -> int
+    def printf(fmt: Pointer[char], args...) -> c_int
+    def snprintf(buf: Pointer[char], n: usize, fmt: Pointer[char], args...) -> c_int
 ```
 
 A trailing `args...` in an `extern "C"` declaration emits C's `...`
-variadic signature (`int printf(const char* fmt, ...)`). Call sites pass
-arguments through unchanged:
+variadic signature (`int printf(const char* fmt, ...)`). Extra arguments are
+passed as C varargs (a `str` as its `char*`):
 
 ```python
-printf("value = %d\n", 42)
-printf("x=%d y=%d\n", x, y)
-snprintf(buf, 256, "result: %f", result)
+unsafe:
+    printf("value = %d\n" as Pointer[char], 42 as c_int)
+    printf("x=%lld y=%lld\n" as Pointer[char], x, y)
+    snprintf(buf, 256 as usize, "result: %f" as Pointer[char], result)
 ```
 
 ### Common Mistakes

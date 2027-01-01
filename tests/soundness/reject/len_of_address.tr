@@ -1,0 +1,5 @@
+# EXPECT: [E-5]
+def main():
+    mut items = [1, 2, 3]
+    view = &items
+    print(len(view))

@@ -41,12 +41,17 @@ when no other arm is ready at once.
 
 Rules:
 - The keyword is `chan_select:`, and every arm starts with `case`
-- Each channel arm is `v = ch.recv()` or `ch.send(value)`; write the channel as a plain variable
+- Each channel arm is `v = ch.recv()` or `ch.send(value)`; `v` has the channel's element type, and
+  the channel may be any expression (`chans[0]`), evaluated once when the statement starts, as is a
+  value to send
+- `break` and `continue` in an arm body apply to the enclosing loop
 - Use at most one `timeout(ms)` arm and at most one `default` arm
 - Do not combine `timeout` and `default`: the compiler accepts both, but `default` runs
   immediately, so the timeout never fires
 - If several arms are ready, the search starts at a random arm
 - A `recv` arm is ready only when a value is buffered; a closed, empty channel does not make it ready
+- When every channel arm's channel is closed for good (nothing left to receive, nothing can be sent)
+  and there is no `timeout` or `default` arm, the statement ends without running any arm
 - The statement is a polling loop: while it waits it keeps checking the arms (yielding between
   rounds), so a long wait uses CPU
 
@@ -148,10 +153,10 @@ def send_either(msg: int, first: Chan[int], second: Chan[int]) -> void:
 
 ## Common Mistakes
 
-**Forgetting `default` when you don't want to block.** A `chan_select:` with no `default` and no `timeout` waits until one arm is ready. If all channels are empty and will stay empty, it never returns:
+**Forgetting `default` when you don't want to block.** A `chan_select:` with no `default` and no `timeout` waits until one arm is ready or every channel in it is closed. If all channels are empty and nobody closes them or sends, it never returns:
 
 ```python
-# HANGS if both channels are empty and no sender exists:
+# HANGS if both channels are empty, stay open and no sender exists:
 chan_select:
     case msg = chan_a.recv():
         print(msg)

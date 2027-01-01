@@ -1,0 +1,52 @@
+# chan_select: a recv arm on a closed, empty channel does not hang (no arm runs), Chan[str] arms
+# bind and send strings, a send arm on an indexed channel works, and break/continue in an arm
+# body act on the enclosing loop.
+def main():
+    mut ok = true
+    mut c = Chan[int].init(1)
+    c.close()
+    chan_select:
+        case v = c.recv():
+            ok = false
+    mut s = Chan[str].init(2)
+    s.send("hel" + "lo")
+    chan_select:
+        case m = s.recv():
+            if m != "hello": ok = false
+    chan_select:
+        case s.send("w" + "x"):
+            pass
+    if s.recv() != "wx": ok = false
+    mut chans: List[Chan[int]] = []
+    mut c0: Chan[int] = Chan.init(1)
+    chans.push(c0)
+    chan_select:
+        case chans[0].send(3):
+            pass
+    if chans[0].recv() != 3: ok = false
+    mut d = Chan[int].init(4)
+    d.send(1)
+    d.send(2)
+    mut i = 0
+    mut got = 0
+    while i < 5:
+        i += 1
+        chan_select:
+            case x = d.recv():
+                if x == 1: continue
+                got = x
+                break
+            case default:
+                break
+    if got != 2 or i != 2: ok = false
+    mut k = Chan[int].init(1)
+    mut timed = false
+    chan_select:
+        case y = k.recv():
+            ok = false
+        case timeout(20):
+            timed = true
+    if ok and timed:
+        print("OK")
+    else:
+        print("FAIL")

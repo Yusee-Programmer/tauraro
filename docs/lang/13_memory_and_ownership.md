@@ -164,7 +164,7 @@ print(len(data))        # ERROR [M-1]: 'data' was moved and cannot be used again
 
 **What counts as a move.** There are two modes.
 
-* **Default mode.** A move is a *binding transfer*. `mut b = a` moves a `List`, `Dict`, `Set`, or a non-`Copy` class or enum value; the plain assignment form (`b = a`) moves only class and enum values. `str`, scalars and classes made only of copyable fields are never moved. Calls do **not** move: passing a value to a function or method, `append`ing it to a collection, storing it in a field, or handing it to `Thread.spawn` *borrows* it for the call; whoever stores it takes its own (reference-counted) reference, so the caller's variable stays valid. (Cross-thread transfers are policed separately by `[T-1]`/`[T-7]`.) A move inside a loop body is checked as well: moving an outer variable on every iteration is `[M-1]` unless the body reassigns it first or ends with `break`/`return`. A `defer` statement reads its variables at function exit, so moving such a variable away is `[M-1]` too.
+* **Default mode.** A move is a *binding transfer*. A declaration (`mut b = a`, or `b = a` when `b` is new) moves a `List`, `Dict`, `Set`, or a non-`Copy` class or enum value. Re-assigning an existing variable (`b = a`) moves class and enum values; a collection is then shared by both names. `str`, scalars and classes made only of copyable fields are never moved. Calls do **not** move: passing a value to a function or method, `append`ing it to a collection, storing it in a field, or handing it to `Thread.spawn` *borrows* it for the call; whoever stores it takes its own (reference-counted) reference, so the caller's variable stays valid. (Cross-thread transfers are policed separately by `[T-1]`/`[T-7]`.) A move inside a loop body is checked as well: moving an outer variable on every iteration is `[M-1]` unless the body reassigns it first or ends with `break`/`return`. A `defer` statement reads its variables at function exit, so moving such a variable away is `[M-1]` too.
 * **`--strict` (Rust-style consuming calls).** Passing a non-`Copy` local **by value consumes it**. The full rules are in [Consuming calls under `--strict`](#consuming-calls-under---strict) below. Default-mode behaviour and generated code are unchanged by `--strict`'s move rules: they are a pure compile-time check.
 
 The compiler traces the control-flow graph: every path after a move is checked to ensure the moved-from variable is not accessed.
@@ -242,8 +242,8 @@ print(a)                             # OK
 | | default | `--strict` |
 |---|---|---|
 | `b = a` / `mut b = a` (class/enum) | `[M-1]`/`[M-5]` | same |
-| `mut b = a` (`List`, `Dict`, `Set`) | `[M-1]`/`[M-5]` | same |
-| `b = a` without `mut` (`List`, `Dict`, `Set`) | allowed | `[M-1]`/`[M-5]` |
+| `mut b = a`, or `b = a` declaring `b` (`List`, `Dict`, `Set`) | `[M-1]`/`[M-5]` | same |
+| `b = a` re-assigning `b` (`List`, `Dict`, `Set`) | allowed | `[M-1]`/`[M-5]` |
 | `b = a` (`str`) | allowed | allowed |
 | `f(a)`, `m.put(a)`, `xs.append(a)`, `Some(a)`, `(a, b)`, `obj.f = a`, `d[k] = a`, `Shared.init(a)`, `Thread.spawn(f, a)`, `chan.send(a)` | borrow, `a` stays valid | consumes `a` |
 | closure captured by a spawned / returned / stored closure | borrow | consumes the captured locals |
@@ -352,6 +352,10 @@ items.push([3])        # ERROR [M-4]: Cannot mutate 'items' while 'view' holds a
 
 **Compiler message:** `Cannot mutate 'items' while 'view' holds a reference into it.`
 **FIX:** *Finish using `view` before modifying `items`, or copy it first.*
+
+A view taken with `items.get(i)` counts like `items[i]`. While it is live, `append`, `push`,
+`extend`, `clear` and the other mutators, and replacing the container (`items = []`), are all
+`[M-4]`.
 
 This prevents iterator invalidation — a common C++ bug where the container is replaced or resized while an iterator holds a pointer into the old allocation.
 

@@ -1,0 +1,8 @@
+# EXPECT: [F-9]
+# A C function cannot receive a Tauraro str: declare Pointer[char] and pass a C string.
+extern "C":
+    def puts(s: str) -> c_int
+
+def main():
+    unsafe:
+        puts("hi")

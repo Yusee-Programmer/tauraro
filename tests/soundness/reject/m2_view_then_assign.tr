@@ -1,0 +1,7 @@
+# EXPECT: [M-2]
+def main():
+    mut data = [1, 2]
+    view: ref List[int] = data
+    owner = data
+    print(len(view))
+    print(len(owner))

@@ -43,6 +43,7 @@ category, with its cause, a triggering example, and the fix.
 | [F-6] | Function | `?` propagates an error type that differs from the function's own and the target type has no `from_error` conversion hook (or more than one); `?` mixing Option and Result |
 | [F-7] | Function (`--strict`) | `raise` can leave a function whose signature has no `throws E` (use `throws`, a local `try:`, or `panic(msg)`) |
 | [F-8] | Function (warning; error under `--strict`) | The result of a `@must_use` function/method or of a `@must_use` class (guard, builder) is discarded; under `--strict` also a `Result` from a method call |
+| [F-9] | Function / FFI | A `str` parameter or return type in an `extern "C"` / `extern "CPP"` declaration |
 | [E-1] | Existence | (1) Non-exhaustive `match`; (2) explicit `main()` call; (3) no such method on type |
 | [E-2] | Existence | Nested declaration used outside `main()` |
 | [E-4] | Existence | Wrong number of arguments in a call |
@@ -61,6 +62,7 @@ category, with its cause, a triggering example, and the fix.
 | [N-12] | Name | A call to a `_tr_*` runtime intrinsic the runtime does not define |
 | [N-11] | Name | An override whose signature differs from the inherited method |
 | [E-8] | Type | An enum or `@value_type` holds itself by value (no finite size) |
+| [N-13] | Name | The same `pub` function name declared by two imported modules |
 | [E-9] | Existence | A type or function name used as a value |
 | [N-5] | Name | Duplicate declaration (function, type, field, method, variant, parameter, global) |
 | [N-4] | Name | Unknown type in an annotation |
@@ -969,6 +971,20 @@ returns a `Result` is also `[F-8]` when its result is dropped (in default mode t
 **FIX:** bind the value and use it (`g = acquire()`), or write `_ = acquire()` to discard it on
 purpose.
 
+### [F-9] `str` in an `extern` Signature
+
+**Message:** `extern function 'puts' uses 'str' for parameter 's', but a Tauraro str is not a C string.`
+
+```python
+extern "C":
+    def puts(s: str) -> c_int            # F-9
+    def strlen(s: Pointer[char]) -> usize   # OK
+```
+
+**FIX:** Declare the string as `Pointer[char]`, pass `s as Pointer[char]`, and turn a returned pointer
+into a string with `p as str`. A C shim written against `tauraro_rt.h` that takes `TrStr` itself is
+declared in an `extern "tauraro":` block. See [Chapter 17](17_extern_and_ffi.md).
+
 > `[F-1]` and `[F-2]` are not used — see "Reserved / Not Yet Implemented" below.
 
 `?` on an `Option` returns `None`, so it needs a function that returns an `Option`; `?` on a `Result`
@@ -1314,7 +1330,7 @@ and `.value` on a `Result`.
 - `mut y: count = 4` where `count` is a variable reports **[N-4]** `'count' is a variable, not a type`.
 - `A.m()` where `m` takes `self` reports **[E-4]** `is an instance method` (call `obj.m()` or `A.m(obj)`).
 - `obj.make()` where `make` has no `self` reports **[E-4]** `is a static method` (call `A.make()`).
-- Top-level classes, enums, interfaces and globals named like a C keyword / libc function / macro (`sin`, `printf`, `INT_MAX`, `size_t`, `unix`, ...) report **[N-1]**. Locals, parameters, loop variables, lambda parameters and fields with such names are renamed automatically in the generated C.
+- Top-level classes, enums, interfaces and globals named like a C keyword / libc function / macro (`sin`, `printf`, `INT_MAX`, `size_t`, `unix`, ...) report **[N-1]**. Locals, parameters, loop variables, lambda parameters and fields with such names are renamed automatically in the generated C, as are constants and globals that collide with other C macros, libc or runtime names (`O_RDONLY`, `RTLD_LAZY`, `daemon`, `input`).
 
 ### [N-12] Unknown Runtime Intrinsic
 
@@ -1323,6 +1339,15 @@ and `.value` on a `Result`.
 **FIX:** Check the spelling against `runtime/tauraro_rt.h`, or declare the C function with `extern def`.
 
 Related early checks: `Type.init(...)` on a class that defines no `init` is **[E-1]**; an unknown `name!(...)` macro call and a lone undefined name used as a statement are **[N-3]**; field types of a class are checked with **[N-4]**; a method called `main` (or a value-returning `free`) is **[N-1]**; printing a `Result`/`Option` variable is **[E-5]**.
+
+### [N-13] Ambiguous Import
+
+**Message:** ``` `pub def hello` is declared by both 'a' and 'b': an import of 'hello' would be ambiguous. ```
+
+All modules share one namespace, so two imported modules cannot both declare a `pub def` with the
+same name.
+
+**FIX:** Rename one of the functions, or import only one of the modules.
 
 ### [E-9] Type or Function Used as a Value
 
@@ -1338,6 +1363,9 @@ Also `[E-9]`: assigning to a `@property`.
 
 **Cause:** A variable or function name that is not declared. Also reported for an
 undefined name used as a method receiver (`zz.go()`) or as a subscript (`xs[k]`).
+
+`import mod` does not create a value named `mod`: `mod.fn()` reports `[N-3]`. Import the name with
+`from mod import fn` and call `fn()`.
 
 ---
 

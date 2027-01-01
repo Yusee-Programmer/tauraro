@@ -1,0 +1,6 @@
+# EXPECT: [N-13]
+from mods.amb_a import hello
+from mods.amb_b import hello
+
+def main():
+    print(hello())

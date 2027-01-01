@@ -1,0 +1,40 @@
+# tests/regression/scalar_alias.tr (listed in tests/asan_clean.list)
+# A type alias of a scalar (including the c_* C types) behaves as that scalar everywhere: extern
+# return, parameters, returns, fields, printing and str().
+from std.test import TestRunner
+
+type uL = c_long
+type I = int
+type D = c_double
+type B = bool
+
+extern "C":
+    def atol(s: Pointer[char]) -> uL
+    def atof(s: Pointer[char]) -> D
+
+def twice(x: uL) -> uL:
+    return x + x
+
+def bump(x: I) -> I:
+    return x + 1
+
+def same(x: B) -> B:
+    return x
+
+class Flags:
+    pub a: B
+
+def main():
+    mut t = TestRunner.init("scalar_alias")
+    mut s = "42"
+    mut a: uL = 5
+    t.assert_eq_str(str(twice(a)), "10", "alias param and return")
+    t.assert_eq_int(bump(1), 2, "int alias")
+    mut w = same(true)
+    mut c = Flags()
+    t.assert_eq_str(f"{w} {c.a}", "true false", "bool alias")
+    unsafe:
+        mut v = atol(s as Pointer[char])
+        t.assert_eq_str(f"v={v} {str(v)}", "v=42 42", "extern return through an alias")
+        t.assert_true(atof(s as Pointer[char]) == 42.0, "float alias extern return")
+    t.summary()

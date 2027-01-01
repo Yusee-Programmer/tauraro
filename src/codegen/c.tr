@@ -9,7 +9,7 @@ from core.alloc import alloc
 from core.io import write_file
 from hir import HirProgram, HirFunction, HirClass, HirEnum, HirInterface, HirStmt, HirExpr, HirBlock, HirParam, HirField, HirVariant, HirFStringPart, HirComprehension, HirCatchClause, HirMatchArm, HirChanSelectArm, _tr_str_len, hir_expr_type
 from ast import AstType, Decorator, Pattern, Ownership, Decl, unify_generic, unify_generic_ty, type_mentions, subst_type_param, mangle_targ, split_targs, decode_targ
-from codegen.libc_names import libc_fn_names
+from codegen.libc_names import libc_fn_names, libc_macro_names, libc_lower_macro_names, runtime_c_names
 from mir import lower_program, compute_mir_summaries, perceus_fn_info, perceus_drops_place, MirSummary, PerceusFunction
 
 extern "C":
@@ -114,6 +114,18 @@ pub def _is_c_macro_name(n: str) -> bool:
     if n == "bool" or n == "_Bool" or n == "assert" or n == "offsetof" or n == "alloca" or n == "setjmp" or n == "va_list" or n == "va_start" or n == "va_end" or n == "va_arg" or n == "complex" or n == "imaginary": return true
     # <windows.h> (rpcndr.h / combaseapi.h)
     if n == "small" or n == "interface": return true
+    # every other object-like macro of the headers the runtime includes (`O_RDONLY`, `st_mtime`)
+    if _c_name_has_lower(n): return libc_lower_macro_names().index_of(" " + n + " ") >= 0
+    return libc_macro_names().index_of(" " + n + " ") >= 0
+
+def _c_name_has_lower(n: str) -> bool:
+    mut i = 0
+    while i < n.len():
+        mut c = n.char_at(i)
+        if c >= 97 and c <= 122:
+            # lower-case macro names all carry an underscore (`st_mtime`, `sa_handler`)
+            return n.index_of("_") >= 0 or n == "bool"
+        i = i + 1
     return false
 
 # C name of a class / struct field: escaped only when C cannot use the name
@@ -8381,11 +8393,12 @@ pub class CGenerator:
         mut cn = ty.name
         if cn == "List" or cn == "Vec":
             if ty.args.len == 0:
-                return "_tr_collection_to_str((void*)((_TrListHdr*)(" + s + "))->data, ((_TrListHdr*)(" + s + "))->len, sizeof(void*), _tr_fmt_str_raw, \"[\", \"]\", \", \")"
+                return "({ _TrListHdr* _tr_ph = (_TrListHdr*)(" + s + "); _tr_collection_to_str((void*)_tr_ph->data, _tr_ph->len, sizeof(void*), _tr_fmt_str_raw, \"[\", \"]\", \", \"); })"
             mut elem_ty = ty.args.get(0).read()
             mut fmt_fn = self.ensure_elem_fmt_fn(elem_ty)
             mut elem_ct = self.type_to_c(elem_ty)
-            return "_tr_collection_to_str((void*)((_TrListHdr*)(" + s + "))->data, ((_TrListHdr*)(" + s + "))->len, sizeof(" + elem_ct + "), " + fmt_fn + ", \"[\", \"]\", \", \")"
+            # bound once: `print(f())` must not call f twice (and `print(m.get())` must not re-lock)
+            return "({ _TrListHdr* _tr_ph = (_TrListHdr*)(" + s + "); _tr_collection_to_str((void*)_tr_ph->data, _tr_ph->len, sizeof(" + elem_ct + "), " + fmt_fn + ", \"[\", \"]\", \", \"); })"
         if cn == "Set":
             mut set_elem_ty = AstType.init("str")
             if ty.args.len > 0: set_elem_ty = ty.args.get(0).read()
@@ -12521,6 +12534,9 @@ pub class CGenerator:
                 if self.is_heap_class_tn(self.resolve_generic_tyname(str_t_n)):
                     mut _sdn = self.resolve_generic_tyname(str_t_n)
                     return "_tr_str_wrap(_tr_default_obj_str(\"" + _sdn + "\", (void*)(" + self.gen_expr(str_arg) + ")))"
+                # a list / set / dict: its text form (the pointer was read as a C string: double free)
+                if (str_t_n == "List" or str_t_n == "Vec" or str_t_n == "Set" or str_t_n == "Dict" or str_t_n == "Map") and not self.has_method(str_t_n, "to_str"):
+                    return "_tr_str_wrap(" + self.gen_collection_to_str(self.gen_expr(str_arg), hir_expr_type(str_arg)) + ")"
                 return "_tr_str_wrap((char*)(" + self.gen_expr(str_arg) + "))"
             return "_tr_str_lit(\"\")"
 
@@ -12537,6 +12553,9 @@ pub class CGenerator:
                 if self.is_heap_class_tn(self.resolve_generic_tyname(repr_t_n)):
                     mut _rdn = self.resolve_generic_tyname(repr_t_n)
                     return "_tr_str_wrap(_tr_default_obj_str(\"" + _rdn + "\", (void*)(" + self.gen_expr(repr_arg) + ")))"
+                # a list / set / dict: its text form (the pointer was read as a C string: double free)
+                if (repr_t_n == "List" or repr_t_n == "Vec" or repr_t_n == "Set" or repr_t_n == "Dict" or repr_t_n == "Map") and not self.has_method(repr_t_n, "to_str"):
+                    return "_tr_str_wrap(" + self.gen_collection_to_str(self.gen_expr(repr_arg), hir_expr_type(repr_arg)) + ")"
                 return "_tr_str_wrap((char*)(" + self.gen_expr(repr_arg) + "))"
             return "_tr_str_lit(\"\")"
 
@@ -14255,6 +14274,40 @@ pub class CGenerator:
                 return self.gen_method_call_impl(obj2, method, args2, call_ty)
         return self.gen_method_call_impl(obj, method, args, call_ty)
 
+    # A `shared` local or `Shared[T]` value holding a built-in sync handle (Mutex / RwLock / Atomic / Chan):
+    # the box's payload IS the handle, so the handle's built-in methods apply to `box->data`.
+    pub def _sync_handle_name(self, n: str) -> bool:
+        if not (n == "Mutex" or n == "RwLock" or n == "Atomic" or n == "Chan"): return false
+        # std declares these names as empty stub classes; a user's own class of the name is not a handle
+        if not self.classes.contains(n): return true
+        mut c = self.classes.get(n)
+        return c.fields.len == 0 and c.methods.len == 0
+
+    pub def _shared_sync_name(self, obj: Pointer[HirExpr], obj_s: str) -> str:
+        if self.shared_vars.contains(obj_s):
+            mut vn = self.shared_vars.get(obj_s)
+            if self._sync_handle_name(vn): return vn
+            return ""
+        mut ty = hir_expr_type(obj)
+        if ty.name == "Shared" and ty.args.len > 0:
+            mut an = ty.args.get(0).read().name
+            if self._sync_handle_name(an): return an
+        return ""
+
+    # The receiver's handle type with a `Shared[..]` layer removed (for its element type argument).
+    pub def _sync_recv_ty(self, obj: Pointer[HirExpr]) -> AstType:
+        mut ty = hir_expr_type(obj)
+        if ty.name == "Shared" and ty.args.len > 0 and self._sync_handle_name(ty.args.get(0).read().name): return ty.args.get(0).read()
+        return ty
+
+    pub def _sync_unwrap(self, sn: str, obj_s: str) -> str:
+        return "((" + self.type_to_c(AstType.init(sn)) + ")((" + obj_s + ")->data))"
+
+    # The lock handle a scope guard remembers (`sn` non-empty: it sits inside a Shared box).
+    pub def _guard_src(self, sn: str, obj: Pointer[HirExpr]) -> str:
+        if sn != "": return self._sync_unwrap(sn, self.gen_expr(obj))
+        return self.gen_expr(obj)
+
     pub def gen_method_call_impl(self, obj: Pointer[HirExpr], method: str, args: Vec[Pointer[HirExpr]], call_ty: AstType) -> str:
         mut obj_s = self.gen_expr(obj)
         mut t_n: str = hir_expr_type(obj).name
@@ -14283,6 +14336,17 @@ pub class CGenerator:
             mut _ual = self._resolve_alias_tr(t_n)
             if _is_int_type(_ual) or _is_float_type(_ual) or _ual == "bool" or _ual == "char":
                 t_n = _ual
+
+        if method == "init" or method == "new":
+            match obj.read():
+                case HirExpr.EIndex(_ta_base, _, _):
+                    match _ta_base.read():
+                        case HirExpr.EIdent(_ta_n, _, _):
+                            if self._sync_handle_name(_ta_n):
+                                obj_s = _ta_n
+                                t_n = _ta_n
+                        case _: pass
+                case _: pass
 
         # Fixed-size array element read a[i]: sema lowers to EMethodCall(a,"get_index",[i]).
         # Emit a bounds-checked aggregate index; N is the compile-time length on the type.
@@ -14369,6 +14433,11 @@ pub class CGenerator:
                         return "({ _TrWeakBox* _wu = (" + obj_s + "); _tr_weak_is_alive(_wu) ? ((Option){.tag=Option_Some, .data.Some.val=_tr_ar_retain(_wu->box->data, " + self.obj_drop_fn(_wk_tn) + ")}) : ((Option){.tag=Option_None}); })"
                 return "({ _TrWeakBox* _wu = (" + obj_s + "); _tr_weak_is_alive(_wu) ? ((Option){.tag=Option_Some, .data.Some.val=(void*)(_wu->box->data)}) : ((Option){.tag=Option_None}); })"
             if method == "drop" or method == "free": return "_tr_weak_drop(" + obj_s + ")"
+        if method != "clone" and method != "drop" and method != "is_null" and method != "downgrade":
+            mut _ssn = self._shared_sync_name(obj, obj_s)
+            if _ssn != "":
+                obj_s = self._sync_unwrap(_ssn, obj_s)
+                t_n = _ssn
         # Shared var: unwrap _TrSharedBox* -> (TypeName*)obj->data for method dispatch
         if self.shared_vars.contains(obj_s):
             mut sh_ty = self.shared_vars.get(obj_s)
@@ -14575,8 +14644,8 @@ pub class CGenerator:
             # box holding a private deep copy (the sender keeps its own str; str is Copy). The
             # receiver owns the unpacked result.
             mut ch_is_str = false
-            if t_n == "Chan" and hir_expr_type(obj).args.len > 0:
-                ch_is_str = _is_str_type(self.resolve_generic_prim(hir_expr_type(obj).args.get(0).read().name))
+            if t_n == "Chan" and self._sync_recv_ty(obj).args.len > 0:
+                ch_is_str = _is_str_type(self.resolve_generic_prim(self._sync_recv_ty(obj).args.get(0).read().name))
             if method == "send":
                 mut ch_v = "0LL"
                 if args.len > 0:
@@ -14627,7 +14696,7 @@ pub class CGenerator:
                 return "_tr_mutexbox_new(0LL)"
             if method == "lock" or method == "get":
                 mut mx_get = "_tr_mutexbox_lock_get(" + obj_s + ")"
-                mut mx_obj_ty = hir_expr_type(obj)
+                mut mx_obj_ty = self._sync_recv_ty(obj)
                 if mx_obj_ty.args.len > 0:
                     if _is_str_type(self.resolve_generic_prim(mx_obj_ty.args.get(0).read().name)): return "_tr_boxstr_copy(" + mx_get + ")"
                     return self.unwrap_voidp_as(mx_get, mx_obj_ty.args.get(0).read())
@@ -14650,7 +14719,7 @@ pub class CGenerator:
                     if _is_str_type(self.resolve_generic_prim(hir_expr_type(args.get(0)).name)): rw_init_v = self.chan_str_pack(args.get(0))
                 return "_tr_rwlbox_new(" + rw_init_v + ")"
             mut rw_is_str = false
-            if hir_expr_type(obj).args.len > 0: rw_is_str = _is_str_type(self.resolve_generic_prim(hir_expr_type(obj).args.get(0).read().name))
+            if self._sync_recv_ty(obj).args.len > 0: rw_is_str = _is_str_type(self.resolve_generic_prim(self._sync_recv_ty(obj).args.get(0).read().name))
             if method == "read" or method == "read_lock":
                 if rw_is_str: return "_tr_boxstr_copy(_tr_rwlbox_read_get(" + obj_s + "))"
                 return "_tr_rwlbox_read_get(" + obj_s + ")"
@@ -18737,7 +18806,16 @@ pub class CGenerator:
                         match v.read():
                             case HirExpr.EMethodCall(au_obj, au_method, _, _):
                                 if not _is_invalid_ptr(au_obj as usize):
-                                    mut au_oty = hir_expr_type(au_obj)
+                                    mut au_oty = self._sync_recv_ty(au_obj)
+                                    mut au_box = ""
+                                    mut au_src = ""
+                                    match au_obj.read():
+                                        case HirExpr.EIdent(au_id, _, _): au_src = _safe_c_varname(au_id)
+                                        case _: pass
+                                    mut au_ssn = self._shared_sync_name(au_obj, au_src)
+                                    if au_ssn != "":
+                                        au_oty = AstType.init(au_ssn)
+                                        au_box = au_ssn
                                     # The cleanup guard variable is DECLARED (NULL) at the top of the enclosing C
                                     # block and only assigned here: an error-unwind `goto` earlier in the block then
                                     # never jumps over the initialization of a cleanup variable (clang rejects that
@@ -18746,13 +18824,13 @@ pub class CGenerator:
                                     mut _gw_top = self.gw_decls.len - 1
                                     if au_oty.name == "Mutex" and (au_method == "get" or au_method == "lock"):
                                         if _gw_top >= 0: self.gw_decls.set(_gw_top, self.gw_decls.get(_gw_top) + "__attribute__((cleanup(_tr_mutexbox_cleanup))) _TrMutexBox* __g_" + _sn + " = NULL;\n")
-                                        self.w(pad + "__g_" + _sn + " = " + self.gen_expr(au_obj) + ";\n")
+                                        self.w(pad + "__g_" + _sn + " = " + self._guard_src(au_box, au_obj) + ";\n")
                                     elif au_oty.name == "RwLock" and (au_method == "read" or au_method == "read_lock"):
                                         if _gw_top >= 0: self.gw_decls.set(_gw_top, self.gw_decls.get(_gw_top) + "__attribute__((cleanup(_tr_rwlbox_cleanup_r))) _TrRWLBox* __g_" + _sn + " = NULL;\n")
-                                        self.w(pad + "__g_" + _sn + " = " + self.gen_expr(au_obj) + ";\n")
+                                        self.w(pad + "__g_" + _sn + " = " + self._guard_src(au_box, au_obj) + ";\n")
                                     elif au_oty.name == "RwLock" and (au_method == "write" or au_method == "write_lock"):
                                         if _gw_top >= 0: self.gw_decls.set(_gw_top, self.gw_decls.get(_gw_top) + "__attribute__((cleanup(_tr_rwlbox_cleanup_w))) _TrRWLBox* __g_" + _sn + " = NULL;\n")
-                                        self.w(pad + "__g_" + _sn + " = " + self.gen_expr(au_obj) + ";\n")
+                                        self.w(pad + "__g_" + _sn + " = " + self._guard_src(au_box, au_obj) + ";\n")
                             case _: pass
                     _sa_callee = self._sa_caller_ok(n, ty, v)
                     if _sa_callee != "":
@@ -18799,7 +18877,21 @@ pub class CGenerator:
                                 case _: pass
                             if self.is_heap_class_tn(sh_type_name) and _sh_ref:
                                 _sh_val = "_tr_obj_retain(" + _sh_val + ")"
-                            self.w(" = _tr_shared_new(" + _sh_val + ", " + _sh_drop + ");\n")
+                            # the box owns one reference to a built-in lock / atomic handle
+                            if self._sync_handle_name(sh_type_name):
+                                if sh_type_name == "Mutex":
+                                    _sh_drop = "(void(*)(void*))_tr_mutexbox_drop"
+                                    if _sh_ref: _sh_val = "_tr_mutexbox_clone(" + _sh_val + ")"
+                                elif sh_type_name == "RwLock":
+                                    _sh_drop = "(void(*)(void*))_tr_rwlbox_drop"
+                                    if _sh_ref: _sh_val = "_tr_rwlbox_clone(" + _sh_val + ")"
+                                elif sh_type_name == "Atomic" and not _sh_ref:
+                                    _sh_drop = "_tr_atomic_release_v"
+                                elif sh_type_name == "Atomic" or sh_type_name == "Chan":
+                                    _sh_drop = "_tr_shared_keep"
+                            mut _sh_new = "_tr_shared_new"
+                            if self._sync_handle_name(sh_type_name): _sh_new = "_tr_shared_new_handle"
+                            self.w(" = " + _sh_new + "(" + _sh_val + ", " + _sh_drop + ");\n")
                             self.shared_vars.insert(n + "@new", sh_type_name)
                         if is_clone and self.shared_vars.contains(n + "@new"): self.shared_vars.remove(n + "@new")
                         self.shared_vars.insert(n, sh_type_name)
@@ -21141,127 +21233,141 @@ pub class CGenerator:
         self.w(pad + "}\n")
 
     pub def gen_chan_select(self, arms: Vec[Pointer[HirChanSelectArm]], indent: int):
-        # chan_select generates a polling loop.
-        # Active cases (recv/send) are tried in random order each pass.
-        # default fires only if NO active case succeeded in a pass (non-blocking).
-        # timeout fires only if NO active case succeeded AND deadline passed (soft deadline).
+        # chan_select: a polling loop picks ONE arm, then its body runs outside the loop (so that
+        # `break` / `continue` in a body belong to the enclosing Tauraro loop).
+        # Channels and send values are evaluated once, on entry. Active cases (recv/send) are tried
+        # from a random start each pass; default / timeout fire only when none is ready. A statement
+        # whose every channel arm is closed for good (and with no default / timeout) runs no arm.
         pad = _indent_str(indent)
         mut tmp = self.next_temp()
         mut n = arms.len
-        mut has_default = false
-        mut has_timeout = false
-        mut timeout_ms_s = "5000LL"
         mut default_idx = -1
         mut timeout_idx = -1
-        mut active_n = 0
+        mut timeout_ms_s = "5000LL"
+        mut active = Vec[int].init(n)
         mut ai = 0
         while ai < n:
             if not _is_invalid_ptr(arms.get(ai) as usize):
                 mut ak = arms.get(ai).read()
-                if ak.kind == 3:
-                    has_default = true
-                    default_idx = ai
+                if ak.kind == 3: default_idx = ai
                 elif ak.kind == 2:
-                    has_timeout = true
                     timeout_idx = ai
                     if not _is_invalid_ptr(ak.timeout_ms as usize):
                         timeout_ms_s = self.gen_expr(ak.timeout_ms)
                 else:
-                    active_n = active_n + 1
+                    active.push(ai)
             ai = ai + 1
-        if active_n == 0: active_n = 1
+        mut na = active.len
         self.w(pad + "{ /* chan_select */\n")
-        if has_timeout:
+        if timeout_idx >= 0:
             self.w(pad + "  long long _cst_dl_" + tmp + " = _tr_monotonic_ms() + (long long)(" + timeout_ms_s + ");\n")
-        self.w(pad + "  int _cst_start_" + tmp + " = (int)(rand() % " + str(active_n) + ");\n")
-        self.w(pad + "  int _cst_done_" + tmp + " = 0;\n")
-        self.w(pad + "  while (!_cst_done_" + tmp + ") {\n")
-        # Build list of active-only indices for random rotation
-        self.w(pad + "    int _cst_active_" + tmp + "[" + str(n) + "]; int _cst_na_" + tmp + " = 0;\n")
-        mut idx2 = 0
-        while idx2 < n:
-            if not _is_invalid_ptr(arms.get(idx2) as usize):
-                mut ak2 = arms.get(idx2).read()
-                if ak2.kind != 2 and ak2.kind != 3:
-                    self.w(pad + "    _cst_active_" + tmp + "[_cst_na_" + tmp + "++] = " + str(idx2) + ";\n")
-            idx2 = idx2 + 1
-        # Try active cases in random order
-        self.w(pad + "    for (int _csi_" + tmp + " = 0; _csi_" + tmp + " < _cst_na_" + tmp + " && !_cst_done_" + tmp + "; _csi_" + tmp + "++) {\n")
-        self.w(pad + "      int _csc_" + tmp + " = _cst_active_" + tmp + "[(_csi_" + tmp + " + _cst_start_" + tmp + ") % (_cst_na_" + tmp + " > 0 ? _cst_na_" + tmp + " : 1)];\n")
-        self.w(pad + "      switch (_csc_" + tmp + ") {\n")
+        mut elem_tys = Map[str, str].init(4)
+        mut dead_s = ""
+        mut k = 0
+        while k < na:
+            mut i = active.get(k)
+            mut arm = arms.get(i).read()
+            mut key = tmp + "_" + str(i)
+            # the channel is the receiver of the arm's `.recv()` / `.send(v)`
+            mut cobj = arm.chan_expr
+            if not _is_invalid_ptr(cobj as usize):
+                match arm.chan_expr.read():
+                    case HirExpr.EMethodCall(co, cm, _, _):
+                        if cm == "recv" or cm == "receive" or cm == "send": cobj = co
+                    case _: pass
+            mut chan_s = self.flush_wraps(self.gen_expr(cobj), false)
+            mut cty = self._sync_recv_ty(cobj)
+            if self._shared_sync_name(cobj, chan_s) == "Chan": chan_s = self._sync_unwrap("Chan", chan_s)
+            self.w(pad + "  _TrChan* _cch_" + key + " = " + chan_s + ";\n")
+            mut elem_c = "long long"
+            if cty.args.len > 0:
+                mut en = self.resolve_generic_prim(cty.args.get(0).read().name)
+                if _is_str_type(en): elem_c = "TrStr"
+                else:
+                    elem_c = self.type_to_c(cty.args.get(0).read())
+                    if elem_c == "" or elem_c == "void": elem_c = "long long"
+            elem_tys.insert(str(i), elem_c)
+            if arm.kind == 0:
+                self.w(pad + "  long long _crv_" + key + " = 0;\n")
+            else:
+                mut val = arm.val_expr
+                if _is_invalid_ptr(val as usize) and not _is_invalid_ptr(arm.chan_expr as usize):
+                    match arm.chan_expr.read():
+                        case HirExpr.EMethodCall(_, _, sargs, _):
+                            if sargs.len > 0: val = sargs.get(0)
+                        case _: pass
+                mut val_s = "0LL"
+                if not _is_invalid_ptr(val as usize): val_s = self.flush_wraps(self.gen_expr(val), false)
+                if elem_c == "TrStr":
+                    mut own = ""
+                    if not _is_invalid_ptr(val as usize) and self._is_fresh_str_expr(val): own = " __attribute__((cleanup(_tr_str_cleanup)))"
+                    self.w(pad + "  TrStr _csv_" + key + own + " = " + val_s + ";\n")
+                else:
+                    self.w(pad + "  long long _csv_" + key + " = (long long)(" + val_s + ");\n")
+            mut gone = "_tr_chan_is_closed(_cch_" + key + ")"
+            if arm.kind == 0: gone = "(" + gone + " && _tr_chan_len(_cch_" + key + ") == 0)"
+            if dead_s == "": dead_s = gone
+            else: dead_s = dead_s + " && " + gone
+            k = k + 1
+        self.w(pad + "  int _csel_" + tmp + " = -1;\n")
+        mut mod_n = na
+        if mod_n == 0: mod_n = 1
+        self.w(pad + "  int _cst_start_" + tmp + " = (int)(rand() % " + str(mod_n) + ");\n")
+        self.w(pad + "  (void)_cst_start_" + tmp + ";\n")
+        self.w(pad + "  for (;;) {\n")
+        # observed BEFORE the pass: a channel closed and drained now cannot yield a value later
+        if default_idx < 0 and timeout_idx < 0 and na > 0:
+            self.w(pad + "    int _cdead_" + tmp + " = " + dead_s + ";\n")
+        k = 0
+        while k < na:
+            # the k-th probe of this pass is active arm (start + k) % na
+            self.w(pad + "    for (int _csi_" + tmp + " = 0; _csi_" + tmp + " < 1 && _csel_" + tmp + " < 0; _csi_" + tmp + "++) switch ((" + str(k) + " + _cst_start_" + tmp + ") % " + str(na) + ") {\n")
+            mut j = 0
+            while j < na:
+                mut i = active.get(j)
+                mut arm = arms.get(i).read()
+                mut key = tmp + "_" + str(i)
+                self.w(pad + "      case " + str(j) + ": ")
+                if arm.kind == 0:
+                    self.w("_crv_" + key + " = _tr_chan_try_recv_val(_cch_" + key + "); if (_crv_" + key + " != LLONG_MIN) _csel_" + tmp + " = " + str(i) + "; break;\n")
+                else:
+                    mut send_s = "_tr_chan_try_send(_cch_" + key + ", _csv_" + key + ")"
+                    if elem_tys.get(str(i)) == "TrStr": send_s = "_tr_chan_str_try_send(_cch_" + key + ", _tr_chan_str_pack(_csv_" + key + "))"
+                    self.w("if (" + send_s + ") _csel_" + tmp + " = " + str(i) + "; break;\n")
+                j = j + 1
+            self.w(pad + "    }\n")
+            k = k + 1
+        self.w(pad + "    if (_csel_" + tmp + " >= 0) break;\n")
+        if timeout_idx >= 0:
+            self.w(pad + "    if (_tr_monotonic_ms() >= _cst_dl_" + tmp + ") { _csel_" + tmp + " = " + str(timeout_idx) + "; break; }\n")
+        if default_idx >= 0:
+            self.w(pad + "    _csel_" + tmp + " = " + str(default_idx) + "; break;\n")
+        elif timeout_idx < 0 and na > 0:
+            self.w(pad + "    if (_cdead_" + tmp + ") break;\n")
+        if default_idx < 0:
+            self.w(pad + "    _tr_thread_sleep_ms(0);\n")
+        self.w(pad + "  }\n")
         mut bi = 0
         while bi < n:
             if not _is_invalid_ptr(arms.get(bi) as usize):
                 mut arm = arms.get(bi).read()
-                if arm.kind != 2 and arm.kind != 3:
-                    self.w(pad + "        case " + str(bi) + ": {\n")
-                    if arm.kind == 0:
-                        # recv arm - extract channel from ch.recv() if needed
-                        mut chan_s = ""
-                        if not _is_invalid_ptr(arm.chan_expr as usize):
-                            match arm.chan_expr.read():
-                                case HirExpr.EMethodCall(rc_obj, rc_meth, _, _):
-                                    if rc_meth == "recv" or rc_meth == "receive":
-                                        chan_s = self.gen_expr(rc_obj)
-                                    else:
-                                        chan_s = self.gen_expr(arm.chan_expr)
-                                case _:
-                                    chan_s = self.gen_expr(arm.chan_expr)
-                        self.w(pad + "          long long _crv_" + tmp + "_" + str(bi) + " = _tr_chan_try_recv_val(" + chan_s + ");\n")
-                        self.w(pad + "          if (_crv_" + tmp + "_" + str(bi) + " != LLONG_MIN) {\n")
-                        if arm.var_name != "":
-                            self.w(pad + "            long long " + _safe_c_varname(arm.var_name) + " = _crv_" + tmp + "_" + str(bi) + ";\n")
-                        self.gen_block(arm.body, indent + 3)
-                        self.w(pad + "            _cst_done_" + tmp + " = 1;\n")
-                        self.w(pad + "          }\n")
-                    elif arm.kind == 1:
-                        # send arm - extract chan/val from ch.send(val) if needed
-                        mut send_chan_s = ""
-                        mut send_val_s = "0LL"
-                        if not _is_invalid_ptr(arm.chan_expr as usize):
-                            match arm.chan_expr.read():
-                                case HirExpr.EMethodCall(sc_obj, sc_meth, sc_args, _):
-                                    send_chan_s = self.gen_expr(sc_obj)
-                                    if sc_args.len > 0: send_val_s = self.gen_expr(sc_args.get(0))
-                                case _:
-                                    send_chan_s = self.gen_expr(arm.chan_expr)
-                        if not _is_invalid_ptr(arm.val_expr as usize): send_val_s = self.gen_expr(arm.val_expr)
-                        if send_chan_s != "":
-                            self.w(pad + "          if (_tr_chan_try_send(" + send_chan_s + ", " + send_val_s + ")) {\n")
-                            self.gen_block(arm.body, indent + 3)
-                            self.w(pad + "            _cst_done_" + tmp + " = 1;\n")
-                            self.w(pad + "          }\n")
-                    self.w(pad + "          break;\n")
-                    self.w(pad + "        }\n")
+                mut key = tmp + "_" + str(bi)
+                self.w(pad + "  if (_csel_" + tmp + " == " + str(bi) + ") {\n")
+                if arm.kind == 0:
+                    mut elem_c = elem_tys.get(str(bi))
+                    mut named = arm.var_name != "" and arm.var_name != "_"
+                    if elem_c == "TrStr":
+                        # the arm owns the received string; the binding borrows it
+                        self.w(pad + "    TrStr _cso_" + key + " __attribute__((cleanup(_tr_str_cleanup))) = _tr_chan_str_take(_crv_" + key + ");\n")
+                        if named: self.w(pad + "    TrStr " + _safe_c_varname(arm.var_name) + " = _cso_" + key + ";\n")
+                    elif named:
+                        mut cv = "_crv_" + key
+                        if elem_c.ends_with("*"): cv = "(" + elem_c + ")(uintptr_t)" + cv
+                        elif elem_c != "long long": cv = "(" + elem_c + ")" + cv
+                        self.w(pad + "    " + elem_c + " " + _safe_c_varname(arm.var_name) + " = " + cv + ";\n")
+                self.gen_block(arm.body, indent + 2)
+                self.w(pad + "  }\n")
             bi = bi + 1
-        self.w(pad + "        default: break;\n")
-        self.w(pad + "      }\n")  # switch
-        self.w(pad + "    }\n")    # for active
-        # After trying all active cases - check fallback cases
-        self.w(pad + "    if (!_cst_done_" + tmp + ") {\n")
-        if has_timeout:
-            mut to_arm = arms.get(timeout_idx).read()
-            self.w(pad + "      if (_tr_monotonic_ms() >= _cst_dl_" + tmp + ") {\n")
-            self.gen_block(to_arm.body, indent + 3)
-            self.w(pad + "        _cst_done_" + tmp + " = 1;\n")
-            self.w(pad + "      } else ")
-        else:
-            self.w(pad + "      ")
-        if has_default:
-            mut def_arm = arms.get(default_idx).read()
-            if has_timeout:
-                self.w("{\n")
-            else:
-                self.w("{\n")
-            self.gen_block(def_arm.body, indent + 3)
-            self.w(pad + "        _cst_done_" + tmp + " = 1;\n")
-            self.w(pad + "      }\n")
-        elif not has_timeout:
-            self.w("{ _tr_thread_sleep_ms(0); }\n")
-        else:
-            self.w("{ _tr_thread_sleep_ms(0); }\n")
-        self.w(pad + "    }\n")
-        self.w(pad + "  }\n")  # while
         self.w(pad + "} /* end chan_select */\n")
 
     pub def _collect_drops_for_lets(self, b: HirBlock, let_names: Map[str, bool], drop_map: Map[str, Pointer[HirStmt]]):
@@ -22734,6 +22840,32 @@ pub class CGenerator:
                 case _: pass
             gi = gi + 1
 
+    # Module globals are emitted under their own name. One that a C header already uses (a libc
+    # function such as `daemon`, a macro such as `O_RDONLY`, the runtime's `input`) is renamed for
+    # every generated file by a `#define` placed after the runtime include.
+    pub def global_rename_defines(self, prog: HirProgram) -> str:
+        mut out = ""
+        if _is_invalid_ptr(prog as usize) or _is_invalid_ptr(prog.top_level_stmts as usize): return out
+        mut seen = Map[str, bool].init(8)
+        mut gi = 0
+        while gi < prog.top_level_stmts.len:
+            mut nm = ""
+            match prog.top_level_stmts.get(gi).read():
+                case HirStmt.SLet(gn, _, _, _, _, _, _): nm = gn
+                case HirStmt.SAssign(gt, _):
+                    match gt.read():
+                        case HirExpr.EIdent(gn2, _, _): nm = gn2
+                        case _: pass
+                case _: pass
+            gi = gi + 1
+            if nm == "" or seen.contains(nm) or _is_c_lang_keyword(nm): continue
+            seen.insert(nm, true)
+            mut to = _safe_c_varname(nm)
+            mut probe = " " + nm + " "
+            if to == nm and (libc_fn_names().index_of(probe) >= 0 or runtime_c_names().index_of(probe) >= 0): to = "_tr_g_" + nm
+            if to != nm: out = out + "#undef " + nm + "\n#define " + nm + " " + to + "\n"
+        return out
+
     pub def scan_mono_prog(self, prog: HirProgram):
         # The entry module's globals: a generic class's mono methods (emitted into this header,
         # see fn_mono_body) may read or assign them (`cnt = cnt + 1` in a `__del__`).
@@ -22791,6 +22923,7 @@ pub class CGenerator:
         if self.ub_oracle: self.w("#define TAURARO_UBO 1\n")
         self.w(self.emit_tier_hooks(prog))
         self.w("#include \"tauraro_rt.h\"\n")
+        self.w(self.global_rename_defines(prog))
 
         # -- Forward declarations (opaque struct pointers) ------------
         # Skip generic classes - their monomorphized versions are emitted below
@@ -23261,6 +23394,7 @@ pub class CGenerator:
         # (else a std module like std.hal.mmio hits the TAURARO_KERNEL #error).
         out.append(self.emit_tier_hooks(prog))
         out.append("#include \"tauraro_rt.h\"\n\n")
+        out.append(self.global_rename_defines(prog))
 
         # `generate_module_compat` ALSO emits a StringBuilder/StringObj fallback
         # typedef gated by the same TAURARO_RT_NO_STRINGBUILDER macro (for

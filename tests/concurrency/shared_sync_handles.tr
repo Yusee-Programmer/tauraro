@@ -1,0 +1,40 @@
+# Shared[Mutex[T]] / Shared[Atomic[int]] handles: methods reach the primitive, the explicit
+# type-argument constructors work, and a clone crosses into a spawned task.
+class Holder:
+    pub lock: Shared[Mutex[int]]
+
+def bump(m: Shared[Mutex[int]]) -> void:
+    mut v = m.get()
+    m.set(v + 1)
+
+def use_field(h: Holder):
+    mut v = h.lock.get()
+    h.lock.set(v + 10)
+
+async def main():
+    shared m = Mutex.init(0)
+    mut v = m.get()
+    m.set(v + 1)
+    task_group:
+        spawn bump(m.clone())
+        spawn bump(m.clone())
+    mut h = Holder()
+    h.lock = m.clone()
+    use_field(h)
+    mut total = h.lock.get()
+    h.lock.unlock()
+    shared a = Atomic.new(5)
+    a.add(2)
+    mut l = Mutex[List[int]].init([1, 2])
+    mut x = l.get()
+    x.append(3)
+    mut n = len(x)
+    mut shown = str(x)
+    mut first = x[0] + 1
+    l.unlock()
+    mut at = Atomic[int].init(0)
+    at.fetch_add(1)
+    if total == 13 and a.load() == 7 and n == 3 and at.load() == 1 and shown == "[1, 2, 3]" and first == 2:
+        print("OK")
+    else:
+        print(f"FAIL {total} {a.load()} {n} {at.load()}")

@@ -49,7 +49,9 @@ The `mod.tr` form: a directory with a `mod.tr` file inside. This lets you split 
 
 **There are no module namespaces.** The program is built as one unit: once a module is imported
 (by any of these forms), its `pub` names are visible **unqualified**. `module.symbol` access does
-not work (`[N-3]`), and two modules' `pub` names share one namespace.
+not work (`[N-3]`, which names the fix: `from mod import fn`), and all modules' `pub` names share one
+namespace. Two of your modules declaring a `pub def` with the same name is an error (`[N-13]`), as is
+`from`-importing one name from two modules.
 
 ### `import`
 
@@ -372,7 +374,7 @@ exported from a `--lib` build and listed in the generated header.
 pub export def max(a: int, b: int) -> int: ...
 
 # utils.tr
-pub export def max(a: float, b: float) -> float: ...  # CONFLICT: same name in one program
+pub export def max(a: float, b: float) -> float: ...  # [N-13]: same name in one program
 ```
 **Fix:** Use distinct names.
 

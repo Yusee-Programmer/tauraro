@@ -1,0 +1,7 @@
+# EXPECT: [L-3]
+def first_word(s: ref str) -> ref str from s:
+    return s.upper()
+
+def main():
+    mut s = "abc"
+    print(first_word(s))

@@ -1986,6 +1986,8 @@ typedef struct _TrSharedBox {
     _Atomic(int) weakcount;   /* outstanding Weak[T] handles + 1 while any strong handle lives */
     void* data;
     void (*drop)(void*);      /* payload field-drop (_trdrop_T); NULL → plain free */
+    void (*release)(void*);   /* set for a lock / atomic / channel handle payload, which is not
+                               * an ARC object: releases the box's reference to it */
 } _TrSharedBox;
 
 static inline _TrSharedBox* _tr_shared_new(void* data, void (*drop)(void*)) {
@@ -1994,8 +1996,16 @@ static inline _TrSharedBox* _tr_shared_new(void* data, void (*drop)(void*)) {
     atomic_init(&b->weakcount, 1);    /* the implicit weak held by all strong handles */
     b->data = data;
     b->drop = drop;
+    b->release = 0;
     return b;
 }
+/* `shared m = Mutex.init(0)` and friends */
+static inline _TrSharedBox* _tr_shared_new_handle(void* data, void (*release)(void*)) {
+    _TrSharedBox* b = _tr_shared_new(data, 0);
+    b->release = release;
+    return b;
+}
+static inline void _tr_shared_keep(void* h) { (void)h; }   /* channels are never freed */
 static inline _TrSharedBox* _tr_shared_clone(_TrSharedBox* b) {
     if (b) { atomic_fetch_add_explicit(&b->refcount, 1, memory_order_relaxed); }
     return b;
@@ -2013,7 +2023,8 @@ static inline void _tr_shared_drop(_TrSharedBox* b) {
          * fields + struct via the refcount; otherwise a plain free. */
         void* d = b->data;
         b->data = NULL;
-        if (b->drop) { _tr_obj_release(d, b->drop); } else { _tr_free(d); }
+        if (b->release) { b->release(d); }
+        else if (b->drop) { _tr_obj_release(d, b->drop); } else { _tr_free(d); }
         /* Now give up the strong side's implicit weak: frees the block iff no Weak[T] remains. */
         _tr_shared_weak_release(b);
     }

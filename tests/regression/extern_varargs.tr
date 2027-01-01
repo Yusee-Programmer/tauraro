@@ -1,0 +1,12 @@
+# tests/regression/extern_varargs.tr (listed in tests/asan_clean.list)
+# A variadic extern function takes extra arguments, which are passed as C varargs.
+extern "C":
+    def printf(fmt: Pointer[char], args...) -> c_int
+
+def main():
+    mut a: c_int = 3
+    mut s = "x" + "y"
+    unsafe:
+        printf("%d %s %.1f\n" as Pointer[char], a, s, 2.5)
+        printf("%lld\n" as Pointer[char], 4)
+        printf("plain\n" as Pointer[char])

@@ -1,0 +1,7 @@
+# EXPECT: [M-1]
+# `d = c` moves a List, the same as `mut d = c`.
+def main():
+    mut c = [1]
+    d = c
+    print(len(d))
+    print(len(c))

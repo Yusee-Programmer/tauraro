@@ -749,6 +749,10 @@ pub class Sema:
     pub in_assign_target_plain: bool    # the assignment LHS being lowered IS a bare identifier (`x = ...`): a re-initialising write, so moved/freed state of x is not a use
     pub in_callee_pos: bool             # lowering the callee of a call (a builtin name there is a call, not a value)
     pub in_recv_pos: bool               # [N-3] lowering a method/prop/index receiver — skip undefined-name check (module receivers like `OS`/`math` resolve to no symbol)
+    pub ref_views: Map[str, str]         # [M-2]: `v: ref T = x` -> v views x
+    pub ref_view_names: Vec[str]
+    pub dead_views: Map[str, str]        # views whose source has been moved since
+    pub module_names: Map[str, str]      # names written after `import` (from the resolver)
     pub container_borrows: Map[str, str] # container_var -> borrowing_var
     pub holds_regions: Map[str, str]     # roadmap 2.2 (--strict): local object -> the parameter region it holds a borrow of (stored into one of its `ref` fields), or "@local:<x>" for a borrow of the owned local x
     pub capturing_moves: bool           # Fix 1: branch snapshot - are we tracking move deltas?
@@ -961,6 +965,10 @@ extend Sema:
         s.in_recv_pos       = false
         s.in_callee_pos     = false
         s.container_borrows = Map[str, str].init(16)
+        s.ref_views = Map[str, str].init(8)
+        s.ref_view_names = Vec[str].init(0)
+        s.dead_views = Map[str, str].init(8)
+        s.module_names = Map[str, str].init(8)
         s.holds_regions = Map[str, str].init(4)
         s.alias_assigned = Map[str, bool].init(8)
         s.c_freed_strs = Map[str, bool].init(8)
@@ -1697,6 +1705,11 @@ extend Sema:
                 case Stmt.SWith(_, _, wb2): self._wl_scan(wb2, guards, gtys, locals, depth, g, mx)
                 case _: pass
 
+    # `Shared[Mutex[T]]` / `Shared[RwLock[T]]` lock the handle inside the box.
+    pub def unshared_lock_ty(self, ty: AstType) -> AstType:
+        if ty.name == "Shared" and ty.args.len > 0 and (ty.args.get(0).read().name == "Mutex" or ty.args.get(0).read().name == "RwLock"): return ty.args.get(0).read()
+        return ty
+
     pub def _lower_with_lock(self, obj: Pointer[Expr], g: str, body: Block) -> Pointer[HirStmt]:
         mut mx = self._wl_root(obj)
         if not self._wl_is_path(obj):
@@ -1708,7 +1721,7 @@ extend Sema:
         mut pe0 = self.errors.len
         mut ph = self.lower_expr(obj)
         while self.errors.len > pe0: self.errors.pop()
-        mut pty = hir_expr_type(ph)
+        mut pty = self.unshared_lock_ty(hir_expr_type(ph))
         mut ptn = "?"
         if pty.args.len > 0 and pty.args.get(0) as usize != 0 as usize: ptn = pty.args.get(0).read().name
         gtys.push(ptn)
@@ -3364,7 +3377,17 @@ extend Sema:
             if fd.params.get(pi).is_variadic: return
             pi = pi + 1
         mut want = fd.params.len - sk
-        if want != args.len:
+        # an `extern` function declared with a trailing `args...` is a C variadic: the extra
+        # arguments pass as C varargs, a str as its C string (a TrStr struct would be garbage)
+        if fd.is_variadic and args.len >= want:
+            mut vi = want
+            while vi < args.len:
+                if hir_expr_type(args.get(vi)).name == "str":
+                    mut cp = AstType.init("Pointer")
+                    cp.args.push(box_asttype(AstType.init("char")))
+                    args.set(vi, box_hirexpr(HirExpr.ECast(args.get(vi), cp)))
+                vi = vi + 1
+        if want != args.len and not (fd.is_variadic and args.len > want):
             mut plural = "s"
             if want == 1: plural = ""
             mut verb = "were"
@@ -3372,7 +3395,7 @@ extend Sema:
             self.error("[E-4] " + what + " takes " + want.to_str() + " argument" + plural + " but " + args.len.to_str() + " " + verb + " given.\n      FIX: call it with exactly " + want.to_str() + " argument" + plural + " (see its definition).")
             return
         mut ai = 0
-        while ai < args.len:
+        while ai < args.len and ai < want:
             mut pty = fd.params.get(sk + ai).ty
             if pty as usize != 0 as usize and self.interfaces.contains(pty.read().name) and not self.classes.contains(pty.read().name):
                 mut _ic = self.firm_class(args.get(ai))
@@ -5537,9 +5560,46 @@ extend Sema:
             if self.capturing_moves:
                 self.branch_moved_buf.push(name)
 
+    # [M-2] The variable a borrowed place is rooted in: `x`, `x.f`, `x[i].g` -> x.
+    pub def _borrow_root(self, e: Pointer[Expr]) -> str:
+        if e as usize == 0 as usize: return ""
+        match e.read():
+            case Expr.EIdent(n): return n
+            case Expr.EPropAccess(base, _): return self._borrow_root(base)
+            case Expr.EIndex(base, _): return self._borrow_root(base)
+            case _: return ""
+
+    # `view: ref T = src...` declares a view of src's value.
+    pub def _record_ref_view(self, view: str, val: Pointer[Expr]):
+        mut root = self._borrow_root(val)
+        if root == "" or root == view: return
+        mut sym = self.resolve(root)
+        if sym.name == "" or self.is_primitive(sym.ty.read()) or sym.ty.read().name == "str": return
+        if not self.ref_views.contains(view): self.ref_view_names.push(view)
+        self.ref_views.insert(view, root)
+
+    # `view` is bound to something else: it no longer views its old source.
+    pub def _forget_ref_view(self, view: str):
+        if self.ref_views.contains(view): self.ref_views.remove(view)
+        if self.dead_views.contains(view): self.dead_views.remove(view)
+
+    # `src` was moved: every `ref` view of it is unusable from here on.
+    pub def _kill_ref_views(self, src: str):
+        mut i = 0
+        while i < self.ref_view_names.len:
+            mut v = self.ref_view_names.get(i)
+            i = i + 1
+            if self.ref_views.contains(v) and self.ref_views.get(v) == src and self.resolve(v).name != "":
+                self.dead_views.insert(v, src)
+                self.mark_moved(v)
+
     pub def check_not_moved(self, name: str, ty_name: str):
         if self.is_primitive_name(ty_name): return
         mut sym = self.resolve(name)
+        if sym.name != "" and sym.is_moved and self.dead_views.contains(name):
+            mut src = self.dead_views.get(name)
+            self.error("[M-2] Cannot move '" + src + "' while it is borrowed: '" + name + "' views it and is used after the move.\n      FIX: finish using '" + name + "' before moving '" + src + "', or move a clone.")
+            return
         if sym.name != "" and sym.is_moved:
             self.error("[M-1] '" + name + "' was moved and cannot be used again.\n      FIX: Use the variable that now owns it, or call .clone() to copy before moving.")
 
@@ -5602,6 +5662,111 @@ extend Sema:
                 self.globals.insert(name, mi_sym)
                 if self.capturing_inits:
                     self.branch_init_buf.push(name)
+
+    # Record that local `name` is bound to an element of a collection (`coll.get(i)` / `.first()` /
+    # `.last()` / `coll[i]`): it is a view, not an owner.
+    pub def _record_elem_borrow(self, name: str, val_ptr: Pointer[Expr], hval: Pointer[HirExpr], ty_name: str):
+        # a local that BORROWS a collection element ALIASES it and does
+        # NOT own it. RHS forms: `coll.get(i)` / `.first()` / `.last()`, or `coll[i]`.
+        # For a CLASS-instance element this is critical for auto-drop soundness: the
+        # element's str fields belong to the collection, so dropping the borrow would
+        # free live data (UAF — this is what corrupted f-string format specs read from
+        # `parts.get(i)`). Mark the local "@borrowed" so is_droppable_sym skips it.
+        if val_ptr as usize != 0 as usize:
+            mut pc_cont_nm = ""
+            mut pc_meth = ""
+            match val_ptr.read():
+                case Expr.EMethodCall(pc_obj, pc_m, _):
+                    pc_meth = pc_m
+                    match pc_obj.read():
+                        case Expr.EIdent(pc_src): pc_cont_nm = pc_src
+                        case _: pass
+                case Expr.EIndex(pc_iobj, _):
+                    pc_meth = "get"
+                    match pc_iobj.read():
+                        case Expr.EIdent(pc_isrc): pc_cont_nm = pc_isrc
+                        case _: pass
+                case _: pass
+            # `x = self.items.get(i)` / `obj.table.get(k)`: the container is a FIELD
+            # (not a bare local), but the element is just as much owned by it. A
+            # collection (or user-`free()` class) element borrowed that way must not
+            # be auto-dropped either -- Dict/List/Map/Set elements are NOT returned
+            # retained, so releasing the alias frees the container's own element
+            # (use-after-free on the next access; std/i18n Translator._tables).
+            # A Shared/Weak handle read out of a collection (`h = hub.subs[0]`, `xs.get(i)`) is the
+            # collection's own slot: never dropped through the alias.
+            if (pc_meth == "get" or pc_meth == "first" or pc_meth == "last") and (ty_name == "Weak" or ty_name == "Shared" or hir_expr_type(hval).name == "Weak" or hir_expr_type(hval).name == "Shared"):
+                self.set_borrows_region(name, "@borrowed")
+            if pc_cont_nm == "" and (pc_meth == "get" or pc_meth == "first" or pc_meth == "last"):
+                match hval.read():
+                    case HirExpr.EMethodCall(pc_ho, _, _, _):
+                        mut pc_hn = hir_expr_type(pc_ho).name
+                        if pc_hn == "Vec" or pc_hn == "List" or pc_hn == "Dict" or pc_hn == "Map" or pc_hn == "Set":
+                            mut pc_fe = hir_expr_type(hval).name
+                            if self.class_has_free(pc_fe):
+                                self.set_borrows_region(name, "@borrowed")
+                    case _: pass
+            if pc_cont_nm != "" and (pc_meth == "get" or pc_meth == "first" or pc_meth == "last"):
+                mut pc_cont_sym = self.resolve(pc_cont_nm)
+                mut pc_cont_ty = pc_cont_sym.ty.read()
+                mut pc_ctn = pc_cont_ty.name
+                if (pc_ctn == "Mutex" or pc_ctn == "RwLock") and hir_expr_type(hval).name != "str":
+                    # `mut x = mutex.get()` / `rwlock.get()` BORROWS the guarded
+                    # value — the lock OWNS it. Auto-dropping x would free the
+                    # guarded content (e.g. Dict_free_objval on a Mutex[Map]'s Map,
+                    # or _tr_obj_release on a Mutex[Class]'s instance) → UAF on the
+                    # next .get(). Mark it @borrowed so is_droppable_sym skips it.
+                    self.set_borrows_region(name, "@borrowed")
+                elif pc_ctn == "Vec" or pc_ctn == "List" or pc_ctn == "Dict" or pc_ctn == "Map" or pc_ctn == "Set":
+                    mut pc_elem_ty = hir_expr_type(hval).name
+                    # A @value_type element is returned BY VALUE (a copy), so
+                    # `x = d.get(k)` is NOT a borrow into the container.
+                    mut pc_is_vt = self.classes.contains(pc_elem_ty) and not self.classes.get(pc_elem_ty).is_class
+                    if (not self.is_primitive(hir_expr_type(hval))) and not pc_is_vt:
+                        self.container_borrows.insert(pc_cont_nm, name)
+                        # Class-instance element borrow: must NOT be auto-dropped.
+                        # (str/collection elements are returned retained by .get, so
+                        # they remain owned and droppable as usual.)
+                        if pc_elem_ty != "str" and pc_elem_ty != "Vec" and pc_elem_ty != "List" and pc_elem_ty != "Dict" and pc_elem_ty != "Map" and pc_elem_ty != "Set":
+                            self.set_borrows_region(name, "@borrowed")
+
+    pub def _forget_handle_slot_borrow(self, name: str, val: Pointer[Expr]):
+        mut cont = ""
+        if val as usize != 0 as usize:
+            match val.read():
+                case Expr.EIndex(obj, _): cont = self._borrow_root(obj)
+                case Expr.EMethodCall(obj2, _, _): cont = self._borrow_root(obj2)
+                case _: pass
+        if cont == "" or not self.container_borrows.contains(cont): return
+        if self.container_borrows.get(cont) != name: return
+        mut cty = self.resolve(cont).ty.read()
+        if cty.args.len == 0: return
+        mut en = cty.args.get(cty.args.len - 1).read().name
+        if en == "Shared" or en == "Weak": self.container_borrows.remove(cont)
+
+    # Is the element view still usable here (not left behind in a finished block)?
+    pub def _view_in_scope(self, name: str) -> bool:
+        mut sym = self.resolve(name)
+        return sym.name != "" and not self.sym_out_of_scope(sym)
+
+    # An element view ends with the block that declared it: forget its borrow (M-4) then.
+    pub def _drop_scope_borrows(self):
+        if self.scopes.len == 0: return
+        mut sc = self.scopes.get(self.scopes.len - 1)
+        mut keys = self.container_borrows.keys()
+        mut i = 0
+        while i < keys.len:
+            mut k = keys.get(i)
+            if self.container_borrows.contains(k) and sc.variables.contains(self.container_borrows.get(k)):
+                self.container_borrows.remove(k)
+            i = i + 1
+
+    # True when `target` is a plain local / parameter name (not a module global).
+    pub def _plain_move_target(self, target: Pointer[Expr]) -> bool:
+        if target as usize == 0 as usize: return false
+        match target.read():
+            case Expr.EIdent(n): return self.resolve(n).name == "" or not self.is_global_not_local(n)
+            case _: return false
 
     # remove any container borrow where var_name is the borrow key
     pub def clear_container_borrow(self, var_name: str):
@@ -5911,6 +6076,7 @@ extend Sema:
                     self.clo_let_ptrs.pop()
                     self.clo_let_scopes.pop()
                 es_k = es_k - 1
+        self._drop_scope_borrows()
         self.scopes.pop()
         self.current_scope_depth = self.current_scope_depth - 1
         self.block_depth = self.block_depth_stack.get(self.block_depth_stack.len - 1)
@@ -6873,12 +7039,34 @@ extend Sema:
     #   "<param>"/"<region>" = shares a parameter (directly) or another local's region
     #     (transitively — `mut x = w` inherits w's region);
     #   "" = unknown (slices, calls, anything we can't prove — NEVER flagged → sound).
+    # An f-string, or a string method that always builds a new string (`s.upper()`) on a str
+    # variable or literal: certainly owned data, never a view of the receiver.
+    pub def _fresh_str_expr_ast(self, e: Pointer[Expr]) -> bool:
+        match e.read():
+            case Expr.EFString(_): return true
+            case Expr.EMethodCall(recv, m, _):
+                if not (m == "upper" or m == "lower" or m == "to_upper" or m == "to_lower" or m == "replace" or m == "repeat" or m == "capitalize" or m == "title" or m == "reverse" or m == "format" or m == "join" or m == "lpad" or m == "rpad" or m == "pad_left" or m == "pad_right" or m == "zfill" or m == "center" or m == "replace_first" or m == "remove_char"): return false
+                if recv as usize == 0 as usize: return false
+                match recv.read():
+                    case Expr.EIdent(n):
+                        mut sy = self.resolve(n)
+                        return sy.name != "" and sy.ty as usize != 0 as usize and sy.ty.read().name == "str"
+                    case Expr.ELitStr(_, _): return true
+                    case Expr.EMethodCall(_, _, _): return self._fresh_str_expr_ast(recv)
+                    case _: return false
+            case _: return false
+
     pub def compute_region(self, e: Pointer[Expr]) -> str:
         if e as usize == 0 as usize: return ""
         match e.read():
             case Expr.EBinOp(cr_op, _, _):
                 if cr_op == "+": return "@owned"
                 return ""
+            case Expr.EMethodCall(_, _, _):
+                if self._fresh_str_expr_ast(e): return "@owned"
+                return ""
+            case Expr.EFString(_):
+                return "@owned"
             case Expr.EIdent(cr_nm):
                 mut cr_sym = self.resolve(cr_nm)
                 if cr_sym.name == "": return ""
@@ -7746,10 +7934,11 @@ extend Sema:
                         hp.top_level_stmts.push(pre_global_hir.get(i))
                     else:
                         hp.top_level_stmts.push(self.lower_stmt(s))
-                case Decl.DExtern(_, functions):
+                case Decl.DExtern(abi, functions):
                     mut ei = 0
                     while ei < functions.len:
                         mut ef = functions.get(ei)
+                        if abi != "tauraro": self.check_extern_c_str(ef)
                         mut hef = self.lower_func(ef)
                         hef.is_extern = true
                         hp.extern_funcs.push(hef)
@@ -14808,6 +14997,24 @@ extend Sema:
             self._check_dup_params(m, owner + ".")
             mi = mi + 1
 
+    # [F-9] A Tauraro `str` is a struct, not C's `const char*`: an ordinary C function declared
+    # with one cannot compile (libc) or reads garbage (a user library). Runtime functions
+    # (`_tr...`) and blocks written as `extern "tauraro":` use the runtime ABI on purpose.
+    pub def check_extern_c_str(self, f: FunctionDef):
+        if f.name.starts_with("_tr") or f.name.starts_with("tr_") or f.name.starts_with("tauraro_"): return
+        mut bad = ""
+        mut i = 0
+        while i < f.params.len:
+            mut pt = f.params.get(i).ty
+            if pt as usize != 0 as usize and self._resolve_alias_name(pt.read().name) == "str": bad = "parameter '" + f.params.get(i).name + "'"
+            i = i + 1
+        if f.ret_ty as usize != 0 as usize and self._resolve_alias_name(f.ret_ty.read().name) == "str": bad = "the return type"
+        if bad == "": return
+        mut sl = self.current_line
+        if f.line > 0: self.current_line = f.line
+        self.error("[F-9] extern function '" + f.name + "' uses `str` for " + bad + ", but a Tauraro str is not a C string.\n      FIX: declare it as `Pointer[char]`, pass `s as Pointer[char]` and convert a returned pointer with `p as str`. A shim written against tauraro_rt.h is declared in an `extern \"tauraro\":` block.")
+        self.current_line = sl
+
     pub def check_duplicate_decls(self, prog: Program):
         mut root_file = self.current_file
         mut types = Map[str, str].init(32)
@@ -15532,6 +15739,9 @@ extend Sema:
         self.current_func_constraints = f.constraints
         # clear container-borrow state - it must not leak between functions
         self.container_borrows = Map[str, str].init(16)
+        self.ref_views = Map[str, str].init(8)
+        self.ref_view_names = Vec[str].init(0)
+        self.dead_views = Map[str, str].init(8)
         self.holds_regions = Map[str, str].init(4)
         # Gap 1: capture 'from' lifetime param for escape-analysis check in SReturn
         mut saved_ret_from = self.current_func_ret_from
@@ -16432,6 +16642,11 @@ extend Sema:
                 # optional); only flagged under --strict for Rust-model checking.
                 if self.strict_mode and self.current_func_ret_borrow_str and e as usize != 0 as usize:
                     match e.read():
+                        case Expr.EMethodCall(_, _, _):
+                            if self._fresh_str_expr_ast(e):
+                                self.error("[L-3] borrow-returning function returns a freshly-built string (owned), not a borrow of region '" + self.current_func_ret_from + "'.\n      FIX: return a slice/view of the region source, or change the return type to a plain owned 'str'.")
+                        case Expr.EFString(_):
+                            self.error("[L-3] borrow-returning function returns a freshly-built string (owned), not a borrow of region '" + self.current_func_ret_from + "'.\n      FIX: return a slice/view of the region source, or change the return type to a plain owned 'str'.")
                         case Expr.EBinOp(l3_op, _, _):
                             if l3_op == "+":
                                 self.error("[L-3] borrow-returning function returns a freshly-built string (owned), not a borrow of region '" + self.current_func_ret_from + "'.\n      FIX: return a slice/view of the region source, or change the return type to a plain owned 'str'.")
@@ -16598,6 +16813,8 @@ extend Sema:
                                 case _: pass
                         case _: pass
                 mut hval = self.lower_expr(val_ptr)
+                self._forget_ref_view(name)
+                if ty_ptr as usize != 0 as usize and ty_ptr.read().is_borrow: self._record_ref_view(name, val_ptr)
                 self.check_not_void_call(hval, "the initializer of '" + name + "'")
                 self.closure_hint = Pointer[AstType](0)
                 if ty.name != "void" and ty.name != "None": hval = self._patch_empty_dict_hint(hval, ty)
@@ -16628,6 +16845,7 @@ extend Sema:
                                 self.check_defer_capture_moved(m1_src)
                                 self.mark_moved(m1_src)
                                 self.mark_alias_moved(m1_src)
+                                self._kill_ref_views(m1_src)
                                 m1_move_src = m1_src
                             elif self.class_has_free(m1_ty.name) and m1_sym.name != "" and not m1_sym.is_shared:
                                 # A destructor class whose fields all look copy-like (e.g. Url:
@@ -16746,76 +16964,14 @@ extend Sema:
                             mut pd_sym = pd_scope.variables.get(name)
                             pd_sym.is_init = false
                             pd_scope.variables.insert(name, pd_sym)
-                # a local that BORROWS a collection element ALIASES it and does
-                # NOT own it. RHS forms: `coll.get(i)` / `.first()` / `.last()`, or `coll[i]`.
-                # For a CLASS-instance element this is critical for auto-drop soundness: the
-                # element's str fields belong to the collection, so dropping the borrow would
-                # free live data (UAF — this is what corrupted f-string format specs read from
-                # `parts.get(i)`). Mark the local "@borrowed" so is_droppable_sym skips it.
-                if val_ptr as usize != 0 as usize:
-                    mut pc_cont_nm = ""
-                    mut pc_meth = ""
-                    match val_ptr.read():
-                        case Expr.EMethodCall(pc_obj, pc_m, _):
-                            pc_meth = pc_m
-                            match pc_obj.read():
-                                case Expr.EIdent(pc_src): pc_cont_nm = pc_src
-                                case _: pass
-                        case Expr.EIndex(pc_iobj, _):
-                            pc_meth = "get"
-                            match pc_iobj.read():
-                                case Expr.EIdent(pc_isrc): pc_cont_nm = pc_isrc
-                                case _: pass
-                        case _: pass
-                    # `x = self.items.get(i)` / `obj.table.get(k)`: the container is a FIELD
-                    # (not a bare local), but the element is just as much owned by it. A
-                    # collection (or user-`free()` class) element borrowed that way must not
-                    # be auto-dropped either -- Dict/List/Map/Set elements are NOT returned
-                    # retained, so releasing the alias frees the container's own element
-                    # (use-after-free on the next access; std/i18n Translator._tables).
-                    # A Shared/Weak handle read out of a collection (`h = hub.subs[0]`, `xs.get(i)`) is the
-                    # collection's own slot: never dropped through the alias.
-                    if (pc_meth == "get" or pc_meth == "first" or pc_meth == "last") and (ty.name == "Weak" or ty.name == "Shared" or hir_expr_type(hval).name == "Weak" or hir_expr_type(hval).name == "Shared"):
-                        self.set_borrows_region(name, "@borrowed")
-                    if pc_cont_nm == "" and (pc_meth == "get" or pc_meth == "first" or pc_meth == "last"):
-                        match hval.read():
-                            case HirExpr.EMethodCall(pc_ho, _, _, _):
-                                mut pc_hn = hir_expr_type(pc_ho).name
-                                if pc_hn == "Vec" or pc_hn == "List" or pc_hn == "Dict" or pc_hn == "Map" or pc_hn == "Set":
-                                    mut pc_fe = hir_expr_type(hval).name
-                                    if self.class_has_free(pc_fe):
-                                        self.set_borrows_region(name, "@borrowed")
-                            case _: pass
-                    if pc_cont_nm != "" and (pc_meth == "get" or pc_meth == "first" or pc_meth == "last"):
-                        mut pc_cont_sym = self.resolve(pc_cont_nm)
-                        mut pc_cont_ty = pc_cont_sym.ty.read()
-                        mut pc_ctn = pc_cont_ty.name
-                        if (pc_ctn == "Mutex" or pc_ctn == "RwLock") and hir_expr_type(hval).name != "str":
-                            # `mut x = mutex.get()` / `rwlock.get()` BORROWS the guarded
-                            # value — the lock OWNS it. Auto-dropping x would free the
-                            # guarded content (e.g. Dict_free_objval on a Mutex[Map]'s Map,
-                            # or _tr_obj_release on a Mutex[Class]'s instance) → UAF on the
-                            # next .get(). Mark it @borrowed so is_droppable_sym skips it.
-                            self.set_borrows_region(name, "@borrowed")
-                        elif pc_ctn == "Vec" or pc_ctn == "List" or pc_ctn == "Dict" or pc_ctn == "Map" or pc_ctn == "Set":
-                            mut pc_elem_ty = hir_expr_type(hval).name
-                            # A @value_type element is returned BY VALUE (a copy), so
-                            # `x = d.get(k)` is NOT a borrow into the container.
-                            mut pc_is_vt = self.classes.contains(pc_elem_ty) and not self.classes.get(pc_elem_ty).is_class
-                            if (not self.is_primitive(hir_expr_type(hval))) and not pc_is_vt:
-                                self.container_borrows.insert(pc_cont_nm, name)
-                                # Class-instance element borrow: must NOT be auto-dropped.
-                                # (str/collection elements are returned retained by .get, so
-                                # they remain owned and droppable as usual.)
-                                if pc_elem_ty != "str" and pc_elem_ty != "Vec" and pc_elem_ty != "List" and pc_elem_ty != "Dict" and pc_elem_ty != "Map" and pc_elem_ty != "Set":
-                                    self.set_borrows_region(name, "@borrowed")
+                self._record_elem_borrow(name, val_ptr, hval, ty.name)
                 # `x = obj.m.get()`: the lock behind a FIELD owns the guarded value just as a local lock
                 # does (only the bare-local receiver was recognised above), so releasing `x` at scope exit
                 # freed the payload under the lock.
                 if hval as usize != 0 as usize and not _is_invalid_ptr(hval as usize):
                     match hval.read():
                         case HirExpr.EMethodCall(lk_recv, lk_m, _, _):
-                            mut lk_tn = hir_expr_type(lk_recv).name
+                            mut lk_tn = self.unshared_lock_ty(hir_expr_type(lk_recv)).name
                             if (lk_tn == "Mutex" or lk_tn == "RwLock") and (lk_m == "get" or lk_m == "lock" or lk_m == "read" or lk_m == "write" or lk_m == "read_lock" or lk_m == "write_lock") and hir_expr_type(hval).name != "str":
                                 self.set_borrows_region(name, "@borrowed")
                         case _: pass
@@ -17116,6 +17272,7 @@ extend Sema:
                 # First assignment to an undeclared name (bare `name = expr`, no
                 # `mut`): implicitly declare it with the inferred type so its
                 # methods/fields resolve (e.g. `obj = Foo(); obj.bar()`).
+                mut sa_declares = false
                 if target as usize != 0 as usize:
                     match target.read():
                         case Expr.EIdent(sa_decl_name):
@@ -17126,10 +17283,15 @@ extend Sema:
                             mut sa_existing = self.resolve(sa_decl_name)
                             if self.sym_out_of_scope(sa_existing): sa_existing = Symbol.init("", SymbolKind.SVariable, box_asttype(AstType.init("void")))
                             if sa_existing.name == "":
+                                sa_declares = true
                                 # Bare `name = expr` with no prior declaration and no `mut`:
                                 # declares an IMMUTABLE binding (Rust-like default).
                                 self.declare(sa_decl_name, SymbolKind.SVariable, box_asttype(hir_expr_type(hv)), false)
                                 self.unset_track(sa_decl_name, val)
+                                self._record_elem_borrow(sa_decl_name, val, hv, hir_expr_type(hv).name)
+                                # a bare alias of a Shared/Weak slot is a handle, not a view into the
+                                # collection's storage: it does not block later mutation (M-4)
+                                self._forget_handle_slot_borrow(sa_decl_name, val)
                                 self._mark_open_if_empty(sa_decl_name, hv)
                                 self._mark_handle_borrow(sa_decl_name, val, hv)
                                 # Roadmap 2.1 (--strict): `r = f(xs)` where f returns `ref .. from p`
@@ -17206,11 +17368,15 @@ extend Sema:
                             mut sa_sym = self.resolve(sa_src)
                             mut sa_ty = sa_sym.ty.read()
                             mut sa_is_known = self.classes.contains(sa_ty.name) or self.enums.contains(sa_ty.name)
+                            # declaring `b = a` hands a collection over, as `mut b = a` does. Re-assigning
+                            # an existing variable (`a = b`) keeps both names on the one collection.
+                            if (sa_ty.name == "List" or sa_ty.name == "Dict" or sa_ty.name == "Set" or sa_ty.name == "Vec" or sa_ty.name == "Map") and sa_declares and self._plain_move_target(target): sa_is_known = true
                             if sa_is_known and not self.is_primitive(sa_ty) and not self.is_copy_class(sa_ty.name) and sa_sym.name != "" and not sa_sym.is_shared:
                                 self.check_no_active_borrows(sa_src, sa_ty.name)
                                 self.check_defer_capture_moved(sa_src)
                                 self.mark_moved(sa_src)
                                 self.mark_alias_moved(sa_src)
+                                self._kill_ref_views(sa_src)
                                 sa_move_src = sa_src
                             elif sa_is_known and self.class_has_free(sa_ty.name) and sa_sym.name != "" and not sa_sym.is_shared:
                                 self.mark_moved(sa_src)   # see the SLet case: single owner for auto-drop
@@ -17226,7 +17392,13 @@ extend Sema:
                 # clear container borrow when the borrowing variable is reassigned
                 if target as usize != 0 as usize:
                     match target.read():
-                        case Expr.EIdent(pc_tgt): self.clear_container_borrow(pc_tgt)
+                        case Expr.EIdent(pc_tgt):
+                            if self.container_borrows.contains(pc_tgt):
+                                mut pc_view = self.container_borrows.get(pc_tgt)
+                                if pc_view != pc_tgt and self._view_in_scope(pc_view) and self.resolve(pc_view).borrows_region == "@borrowed":
+                                    self.error("[M-4] Cannot replace '" + pc_tgt + "' while '" + pc_view + "' holds a reference into it.\n      FIX: Finish using '" + pc_view + "' before assigning to '" + pc_tgt + "', or take an owned element with `pop()` / a clone.")
+                            self.clear_container_borrow(pc_tgt)
+                            self._forget_ref_view(pc_tgt)
                         case _: pass
                 hv = self.retype_none(hv, hir_expr_type(htgt))
                 mut sa_st = box_hirstmt(HirStmt.SAssign(htgt, hv))
@@ -17824,7 +17996,7 @@ extend Sema:
                                 mut wl_e0 = self.errors.len
                                 mut wl_h = self.lower_expr(wl_obj)
                                 while self.errors.len > wl_e0: self.errors.pop()
-                                if hir_expr_type(wl_h).name == "Mutex":
+                                if self.unshared_lock_ty(hir_expr_type(wl_h)).name == "Mutex":
                                     return self._lower_with_lock(wl_obj, aliases.get(0), body)
                         case _: pass
                 mut w_body = body
@@ -17921,8 +18093,14 @@ extend Sema:
                     if arm.kind == 0 and arm.var_name != "":
                         mut recv_ty = AstType.init("int")
                         if arm.chan_expr as usize != 0 as usize:
+                            # the element type is the channel's: `ch.recv()` is read off `ch`
                             mut chan_hir = harm_v.chan_expr
+                            match chan_hir.read():
+                                case HirExpr.EMethodCall(co, cm, _, _):
+                                    if cm == "recv" or cm == "receive": chan_hir = co
+                                case _: pass
                             mut chan_ty = hir_expr_type(chan_hir)
+                            if chan_ty.name == "Shared" and chan_ty.args.len > 0 and chan_ty.args.get(0).read().name == "Chan": chan_ty = chan_ty.args.get(0).read()
                             if not _is_invalid_ptr(chan_ty.args as usize) and chan_ty.args.len > 0:
                                 recv_ty = chan_ty.args.get(0).read()
                         self.declare(arm.var_name, SymbolKind.SVariable, box_asttype(recv_ty), true)
@@ -19831,7 +20009,9 @@ extend Sema:
                     sym = Symbol.init("", SymbolKind.SVariable, box_asttype(AstType.init("void")))
                     _n3_known = false
                 if sym.name == "" and name != "" and not self.in_assign_target and not _n3_recv_ok and not _n3_known:
-                    self.error("[N-3] name '" + name + "' is not defined.\n      FIX: check the spelling, declare it with 'mut " + name + " = ...', or import it before use.")
+                    if self.module_names.contains(name):
+                        self.error("[N-3] '" + name + "' is a module name, and qualified access (`" + name + ".item`) is not supported.\n      FIX: import the items you use by name: `from " + self.module_names.get(name) + " import item`, then write `item`.")
+                    else: self.error("[N-3] name '" + name + "' is not defined.\n      FIX: check the spelling, declare it with 'mut " + name + " = ...', or import it before use.")
                 # First-class function reference: a top-level function used as a
                 # value carries its def(...)->R signature (not its return type).
                 if self.fn_sigs.contains(name) and sym.kind == SymbolKind.SFunction:
@@ -19852,7 +20032,11 @@ extend Sema:
                     self.error("[M-6] '" + name + "' was freed by 'dealloc()' and can no longer be used.\n      FIX: Remove all uses of '" + name + "' after 'dealloc()', or restructure so the pointer is freed only when no longer needed.")
                 # use-after-definite-move (hard error)
                 elif sym.is_moved and not self.in_assign_target_plain and not self.is_primitive(ty) and not self.is_copy_class(ty.name) and sym.name != "" and not sym.is_shared:
-                    self.error("[M-1] '" + name + "' was moved and cannot be used again.\n      FIX: Use the variable that now owns it, or call .clone() to copy before moving.")
+                    if self.dead_views.contains(name):
+                        mut vsrc = self.dead_views.get(name)
+                        self.error("[M-2] Cannot move '" + vsrc + "' while it is borrowed: '" + name + "' views it and is used after the move.\n      FIX: finish using '" + name + "' before moving '" + vsrc + "', or move a clone.")
+                    else:
+                        self.error("[M-1] '" + name + "' was moved and cannot be used again.\n      FIX: Use the variable that now owns it, or call .clone() to copy before moving.")
                 # Fix 1: use-after-maybe-move - hard error (moved in some branch = definitely unsafe to use)
                 elif sym.is_maybe_moved and not self.in_assign_target_plain and not self.is_primitive(ty) and not self.is_copy_class(ty.name) and sym.name != "" and not sym.is_shared:
                     self.error("[M-5] '" + name + "' may have been moved on some code paths, making this use unsafe.\n      FIX: Ensure '" + name + "' is not moved before this point on any branch, or restructure so the use is inside the branch where it's still valid.")
@@ -20606,6 +20790,11 @@ extend Sema:
                                     _bi = _bi + 1
                                 if n == "len" and hl.len == 1:
                                     mut _lf = self.firm_family(hl.get(0))
+                                    mut _lpt = hir_expr_type(hl.get(0))
+                                    if _lpt.name == "Pointer" and _lpt.args.len > 0:
+                                        mut _lpe = _lpt.args.get(0).read().name
+                                        if _lpe == "List" or _lpe == "Dict" or _lpe == "Set" or _lpe == "str":
+                                            self.error("[E-5] Type mismatch: len() needs a string, list, dict or set, but is given a Pointer[" + _lpe + "] (`&x` takes a raw address).\n      FIX: for a borrowed view write `view: ref " + _lpe + " = x`, or pass x itself.")
                                     if _lf == "int" or _lf == "float" or _lf == "bool" or _lf == "None" or _lf == "Tuple":
                                         self.error("[E-5] Type mismatch: len() needs a string, list, dict or set, but is given " + self.family_word(_lf) + ".\n      FIX: len() counts elements; for a number use str(x).len() or compare the value directly.")
                                 if (n == "int" or n == "float") and hl.len == 1:
@@ -21189,6 +21378,10 @@ extend Sema:
                         mut _elem_name = self.type_alias_elem.get(hobj_ty.name)
                         _alias_ty = AstType.init_generic(_alias_base, box_asttype(AstType.init(_elem_name)))
                     hobj_ty = _alias_ty
+                # A built-in lock / atomic / channel inside a Shared box: its methods are the handle's.
+                if hobj_ty.name == "Shared" and hobj_ty.args.len > 0 and method != "clone" and method != "drop" and method != "is_null" and method != "downgrade":
+                    mut _sh_in = hobj_ty.args.get(0).read()
+                    if (_sh_in.name == "Mutex" or _sh_in.name == "RwLock" or _sh_in.name == "Atomic" or _sh_in.name == "Chan") and (not self.classes.contains(_sh_in.name) or self.classes.get(_sh_in.name).methods.len == 0): hobj_ty = _sh_in
                 # Receiver identifier name (e.g. "Thread", "Coro", "ThreadPool")
                 # for static-call dispatch. Used to disambiguate `Thread.spawn`
                 # (Sendable-checked) from other `X.spawn` methods like
@@ -21244,7 +21437,7 @@ extend Sema:
                 if (_recv_name == "StringBuilder" or _recv_name == "StringObj") and method != "init" and not self.is_local_var(_recv_name) and not self.classes.contains(_recv_name):
                     self.error("[E-1] '" + _recv_name + "." + method + "(...)' cannot be resolved: '" + _recv_name + "' is not imported, and without an instance only `" + _recv_name + ".init(...)` exists.\n      FIX: import it (`from std.core.string import " + _recv_name + "`) or call the method on a value: `sb.append(...)`.")
                 if _recv_name != "" and not self.is_local_var(_recv_name) and not self._is_known_type_name(_recv_name):
-                    if self.resolve(_recv_name).name == "":
+                    if self.resolve(_recv_name).name == "" and not self.module_names.contains(_recv_name):
                         self.error("[E-1] '" + _recv_name + "' is not a defined type or value, so '" + _recv_name + "." + method + "(...)' cannot be resolved.\n      FIX: check the spelling, import the type, or define it — a call on an unknown name would otherwise emit invalid C.")
                 # Callable-field call: obj.f(args) where f is a def(...)-typed
                 # FIELD (not a method) -> lower to field access + indirect call.
@@ -21277,14 +21470,15 @@ extend Sema:
                         mut _cf_prop = box_hirexpr(HirExpr.EPropAccess(hobj, method, _cf_ty))
                         return box_hirexpr(HirExpr.ECall(_cf_prop, hl, _cf_ret))
                 # error if mutating a container that has an active borrow
-                if method == "push" or method == "pop" or method == "insert" or method == "remove" or method == "clear":
+                if method == "push" or method == "append" or method == "extend" or method == "pop" or method == "insert" or method == "remove" or method == "clear":
                     mut pc_obj_nm = ""
                     match obj.read():
                         case Expr.EIdent(pc_src): pc_obj_nm = pc_src
                         case _: pass
                     if pc_obj_nm != "" and self.container_borrows.contains(pc_obj_nm):
                         mut pc_borrow_var = self.container_borrows.get(pc_obj_nm)
-                        self.error("[M-4] Cannot mutate '" + pc_obj_nm + "' while '" + pc_borrow_var + "' holds a reference into it.\n      FIX: Finish using '" + pc_borrow_var + "' before modifying '" + pc_obj_nm + "', or copy it first: 'mut copy = " + pc_borrow_var + "'.")
+                        if self._view_in_scope(pc_borrow_var):
+                            self.error("[M-4] Cannot mutate '" + pc_obj_nm + "' while '" + pc_borrow_var + "' holds a reference into it.\n      FIX: Finish using '" + pc_borrow_var + "' before modifying '" + pc_obj_nm + "', or copy it first: 'mut copy = " + pc_borrow_var + "'.")
                 # Get receiver identifier name for built-in module dispatch
                 mut _bm_obj_nm = ""
                 match obj.read():
@@ -21459,6 +21653,15 @@ extend Sema:
                                     mut _mx_rt = AstType.init(ret_ty.name)
                                     _mx_rt.args.push(box_asttype(_mx_pt2))
                                     ret_ty = _mx_rt
+                            case _: pass
+                    # `Mutex[List[int]].init(..)`: the element type written on the constructor
+                    # wins over what the initial value alone shows
+                    if (ret_ty.name == "Mutex" or ret_ty.name == "RwLock") and not self.classes.contains(ret_ty.name) and method == "init":
+                        match obj.read():
+                            case Expr.EIndex(_, _mx_ix):
+                                mut _mx_wr = AstType.init(ret_ty.name)
+                                _mx_wr.args.push(self._targ_of(_mx_ix))
+                                ret_ty = _mx_wr
                             case _: pass
                 elif method == "offset":
                     # [P-2] (default-on): raw pointer ARITHMETIC can fabricate an

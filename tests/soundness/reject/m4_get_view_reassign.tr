@@ -1,0 +1,12 @@
+# EXPECT: [M-4]
+class P:
+    pub n: int
+    def init() -> P:
+        mut p = P()
+        p.n = 1
+        return p
+def main():
+    mut items: List[P] = [P.init()]
+    mut view = items.get(0)
+    items = []
+    print(view.n)

@@ -124,6 +124,7 @@ pub class Parser:
     pub user_box: bool          # this file declares its own `class/enum/type Box` (then Box[T] is not the builtin unique owner)
     pub pending_unsafe: bool    # an `unsafe` modifier was consumed before the next `def` (see take_unsafe_def)
     pub pub_globals: Vec[str]   # module-level `pub mut x = ...` / `pub x = ...` names (visible to other modules)
+    pub type_refs: Vec[AstType]  # every type written in this file (the resolver expands scalar aliases in them)
 
 extend Parser:
     pub def init(tokens: Vec[Token], lines: Vec[int]) -> Parser:
@@ -138,6 +139,7 @@ extend Parser:
         p.current_file = ""
         p.import_aliases = Map[str, str].init(8)
         p.pub_globals = Vec[str].init(0)
+        p.type_refs = Vec[AstType].init(64)
         p.pending_unsafe = false
         p.user_box = false
         mut ubi = 0
@@ -583,6 +585,11 @@ extend Parser:
     # -- Type parsing ----------------------------------------------------------
 
     pub def parse_type(self) -> AstType:
+        mut t = self.parse_type_raw()
+        self.type_refs.push(t)
+        return t
+
+    pub def parse_type_raw(self) -> AstType:
         mut name = ""
         match self.peek():
             case Token.KwNone:
