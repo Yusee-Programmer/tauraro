@@ -107,7 +107,7 @@ repository means committing a regenerated `bootstrap/c/`.
    and on Linux
    `LEAKS=1 bash scripts/asan_check.sh $(cat tests/asan_clean.list)`. A test listed
    in `tests/asan_clean.list` must stay leak-free; `tests/asan_leak_allow.list`
-   currently has no entries.
+   currently has one entry (`global_assign_from_local`, see G-52 in the known gaps).
 4. **Docs** — `bash scripts/check_doc_claims.sh` and
    `python3 scripts/gen_explain.py --check`.
 5. **Bless** — `bash scripts/regen-bootstrap.sh <new binary>` and commit the seed.

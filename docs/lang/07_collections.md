@@ -769,15 +769,17 @@ mut saved: List[int] = []
 
 def fill() -> void:
     mut local: List[int] = [1, 2, 3]
-    saved = local          # UNSAFE today: see below
+    saved = local          # the global takes its own reference; `local` is released at scope exit
 
-def fill_ok() -> void:
+def fill_copy() -> void:
     mut local: List[int] = [1, 2, 3]
-    saved = local.clone()  # OK: the global gets its own copy
+    saved = local.clone()  # an independent (shallow) copy instead of a shared one
 ```
-**Known defect:** assigning a function's local collection or string directly to a module-level
-variable does not currently keep it alive, so reading `saved` after `fill()` is a
-use-after-free. Assign a copy, or return the value and assign it in the calling scope.
+Assigning a function's local collection, string or object to a module-level variable keeps it
+alive: the global takes its own reference. (Before 2027-01-01 it stored a raw pointer and reading
+`saved` after `fill()` was a use-after-free; `tests/regression/global_assign_from_local.tr`.)
+The global's previous value is not released by that assignment, so repeatedly overwriting a
+global from locals can leak the old values.
 
 **Manually freeing a collection:**
 ```python

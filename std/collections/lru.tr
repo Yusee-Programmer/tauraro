@@ -222,17 +222,39 @@ extend LruCache[K, V]:
             i = (i + 1) % self.idx_capacity
         return false
 
+    # Linear-probing removal by backward shift: marking the slot unused broke the probe chain of every key
+    # stored after it (lookups missed them, re-inserts duplicated them, `has` answered wrongly). Entries
+    # later in the chain whose home slot is not cyclically in (hole, j] move back into the hole.
     pub def _idx_remove(self, key: K):
         mut i = self._idx_hash(key)
         while True:
             mut entry = self.idx_buckets[i]
             if not entry.used: return
-            if entry.key == key:
-                entry.used = false
-                self.idx_buckets[i] = entry
-                self.idx_count = self.idx_count - 1
-                return
+            if entry.key == key: break
             i = (i + 1) % self.idx_capacity
+        mut hole = LruIndexEntry[K]()
+        hole.slot = -1
+        hole.used = false
+        self.idx_buckets[i] = hole
+        self.idx_count = self.idx_count - 1
+        mut j = i
+        while True:
+            j = (j + 1) % self.idx_capacity
+            mut ej = self.idx_buckets[j]
+            if not ej.used: return
+            mut k = self._idx_hash(ej.key)
+            mut stays = false
+            if i <= j:
+                stays = i < k and k <= j
+            else:
+                stays = i < k or k <= j
+            if not stays:
+                self.idx_buckets[i] = ej
+                mut hole2 = LruIndexEntry[K]()
+                hole2.slot = -1
+                hole2.used = false
+                self.idx_buckets[j] = hole2
+                i = j
 
     pub def _idx_clear(self):
         mut i = 0

@@ -1,0 +1,29 @@
+# Memory-safety bugs found by the 2027-01-01 documentation audit:
+# - a List[Interface] literal of class instances held raw pointers where readers expect boxed interface
+#   objects (garbage vtable, crash on the first call);
+# - str()/repr() of a class with no __str__/__repr__ wrapped the object pointer as a string and released
+#   it as one (heap-use-after-free).
+interface IAnimal:
+    def speak(self) -> str
+
+class Dog implements IAnimal:
+    pub name: str
+    def speak(self) -> str:
+        return "woof " + self.name
+
+class Plain:
+    pub n: int
+
+def main():
+    mut d = Dog()
+    d.name = "rex"
+    mut l: List[IAnimal] = [d, d]
+    for a in l:
+        print(a.speak())
+    print(len(l))
+    mut p = Plain()
+    p.n = 3
+    mut s = str(p)
+    print(s.starts_with("Plain.obj at 0x"))
+    print(repr(p).starts_with("Plain.obj at 0x"))
+    print(p.n)

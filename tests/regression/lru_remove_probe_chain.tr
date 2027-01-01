@@ -1,0 +1,24 @@
+# LruCache / Cache index: linear-probing removal marked the slot unused, breaking the probe chain of keys
+# stored after it, so evicted keys were still reported by has() (97 of 211 instead of 50). Backward-shift
+# deletion keeps the chains intact: exactly the 50 cached keys are found.
+from std.collections.lru import LruCache
+
+def main():
+    mut c = LruCache[str, str].init(50)
+    mut i = 0
+    while i < 5000:
+        c.put(str((i * 7919) % 211), str(i))
+        i = i + 1
+    mut hits = 0
+    mut k = 0
+    while k < 211:
+        if c.has(str(k)): hits = hits + 1
+        k = k + 1
+    print(c.len())
+    print(hits)
+    mut miss = 0
+    mut j = 4950
+    while j < 5000:
+        if not c.has(str((j * 7919) % 211)): miss = miss + 1
+        j = j + 1
+    print(miss)

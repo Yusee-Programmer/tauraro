@@ -1,0 +1,26 @@
+# A module-level variable assigned a value a local owns (`g = local` inside a function) now takes its own
+# reference; it stored the raw pointer, and the local's release at scope exit left the global dangling
+# (heap-use-after-free on the next read). str, List and class values.
+class Box:
+    pub n: int
+
+mut g = ""
+mut gl: List[int] = []
+mut gb = Box()
+
+def fill():
+    local = "a" + str(1)
+    g = local
+    mut ll = [1, 2, 3]
+    ll.append(4)
+    gl = ll
+    mut b = Box()
+    b.n = 9
+    gb = b
+
+def main():
+    fill()
+    print("[" + g + "]")
+    print(len(gl))
+    print(gl[3])
+    print(gb.n)

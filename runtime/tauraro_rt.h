@@ -440,15 +440,17 @@ static int printf(const char* fmt,...){ char b[1024]; va_list ap; va_start(ap,fm
 /* ── Assert macros ───────────────────────────────────────────────────────── */
 #if defined(TAURARO_KERNEL) && defined(__KERNEL__)
 #  define _TR_ASSERT(cond)          do { if (!(cond)) { pr_err("assertion failed: %s  at %s:%d\n", #cond, __FILE__, __LINE__); BUG(); } } while(0)
-#  define _TR_ASSERT_MSG(cond, msg) do { if (!(cond)) { pr_err("assertion failed: %s  message: %s  at %s:%d\n", #cond, (msg), __FILE__, __LINE__); BUG(); } } while(0)
+#  define _TR_ASSERT_MSG(cond, msg) do { if (!(cond)) { TrStr _tr_am = (msg); pr_err("assertion failed: %s  message: %.*s  at %s:%d\n", #cond, (int)_tr_am.len, _tr_am.data ? _tr_am.data : "", __FILE__, __LINE__); BUG(); } } while(0)
 #elif defined(TAURARO_KERNEL)
 #  define _TR_ASSERT(cond)          do { if (!(cond)) { while(1); } } while(0)
 #  define _TR_ASSERT_MSG(cond, msg) do { if (!(cond)) { (void)(msg); while(1); } } while(0)
 #else
 #  define _TR_ASSERT(cond) \
     do { if (!(cond)) { fprintf(stderr, "assertion failed: %s\n  at %s:%d\n", #cond, __FILE__, __LINE__); abort(); } } while(0)
+/* `msg` is a TrStr (the assert message): printed by length, evaluated only when the assertion fails
+ * (it was passed to %s as a struct, which crashed every failing `assert cond, "msg"`). */
 #  define _TR_ASSERT_MSG(cond, msg) \
-    do { if (!(cond)) { fprintf(stderr, "assertion failed: %s\n  message: %s\n  at %s:%d\n", #cond, (msg), __FILE__, __LINE__); abort(); } } while(0)
+    do { if (!(cond)) { TrStr _tr_am = (msg); fprintf(stderr, "assertion failed: %s\n  message: %.*s\n  at %s:%d\n", #cond, (int)_tr_am.len, _tr_am.data ? _tr_am.data : "", __FILE__, __LINE__); abort(); } } while(0)
 #endif
 
 /* ââ Diagnostic + trap hooks ââ *

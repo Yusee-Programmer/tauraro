@@ -1746,6 +1746,38 @@ extend Sema:
                     ti = ti + 1
             case _: pass
 
+    # `mut l: List[IAnimal] = [d, d]`: a list literal of class instances stored as a List of an interface was
+    # built from the raw instance pointers, while every reader expects heap-boxed interface objects (a garbage
+    # vtable on the first call). Expand it to an empty list plus one `append` per element, which boxes each one.
+    pub def _expand_iface_list_literal(self, b: Block, i: int):
+        mut sp = b.stmts.get(i)
+        if sp as usize == 0 as usize: return
+        match sp.read():
+            case Stmt.SLet(nm, own, im, ic, ish, ty, val):
+                if ty as usize == 0 as usize or val as usize == 0 as usize: return
+                mut t = ty.read()
+                if not ((t.name == "List" or t.name == "Vec") and t.args.len == 1 and self.interfaces.contains(t.args.get(0).read().name)): return
+                match val.read():
+                    case Expr.EList(items):
+                        if items.len == 0: return
+                        mut tail = Vec[Pointer[Stmt]].init(4)
+                        while b.stmts.len > i + 1:
+                            tail.push(b.stmts.get(i + 1))
+                            b.stmts.remove(i + 1)
+                        b.stmts.set(i, box_astestmt(Stmt.SLet(nm, own, im, ic, ish, ty, box_astexpr(Expr.EList(Vec[Pointer[Expr]].init(0))))))
+                        mut k = 0
+                        while k < items.len:
+                            mut args = Vec[Pointer[Expr]].init(1)
+                            args.push(items.get(k))
+                            b.stmts.push(box_astestmt(Stmt.SExpr(box_astexpr(Expr.EMethodCall(box_astexpr(Expr.EIdent(nm)), "append", args)))))
+                            k = k + 1
+                        mut ti = 0
+                        while ti < tail.len:
+                            b.stmts.push(tail.get(ti))
+                            ti = ti + 1
+                    case _: pass
+            case _: pass
+
     # `return make().field` (a str or plain-class field of a fresh instance): bind the instance to an owned local
     # first (`mut _trrfN = make()` then `return _trrfN.field`), so the field read is retained into the return value
     # and the instance released like any other local (it leaked before).
@@ -15657,6 +15689,7 @@ extend Sema:
             if not self.infer_mode:
                 self._hoist_match_call(b, i)
                 self._hoist_return_field(b, i)
+                self._expand_iface_list_literal(b, i)
             mut orig_ptr = b.stmts.get(i)
             mut _hs = self.lower_stmt(orig_ptr)
             self.apply_escape_marks(_hs)
@@ -21776,6 +21809,10 @@ extend Sema:
                     m = m + 1
                 return box_hirexpr(HirExpr.EFString(hparts, AstType.init("str")))
             case Expr.ETuple(items):
+                # A tuple holds at most 8 elements (TrTuple has 8 slots): a longer literal wrote past the end of
+                # the struct (out-of-bounds stack write, garbage when printed).
+                if items.len > 8:
+                    self.error("[E-5] Type mismatch: a tuple holds at most 8 elements, but this one has " + items.len.to_str() + ".\n      FIX: use a List, a class or a @value_type for more fields, or nest tuples.")
                 # [H-1] under --no-heap: a tuple literal heap-allocates on the LLVM/native
                 # backends (the C backend keeps it as a stack `TrTuple` value, so it's allowed
                 # there). Reject it on the heap-boxing backends so the zero-heap guarantee holds.

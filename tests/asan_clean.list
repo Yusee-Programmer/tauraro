@@ -310,3 +310,5 @@ tests/regression/fresh_list_obj_index_local.tr
 tests/regression/hoist_list_rebind_in_loop.tr
 tests/regression/dict_keys_iter_mutation.tr
 tests/regression/dict_keys_iter_mutation_via_call.tr
+tests/regression/lru_remove_probe_chain.tr
+tests/regression/safety_audit_fixes.tr

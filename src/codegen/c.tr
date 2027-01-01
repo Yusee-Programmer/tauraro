@@ -12535,6 +12535,11 @@ pub class CGenerator:
                 if self.has_method(str_t_n, "__repr__"):
                     return self.cls_method_c_call(str_t_n, "__repr__", self.gen_expr(str_arg), "")
                 if _is_str_type(str_t_n): return self.gen_expr(str_arg)
+                # a class instance with no __str__/__repr__: the default "Name.obj at 0x..." text (as print shows);
+                # the object pointer was wrapped as a C string and later released as one (heap-use-after-free)
+                if self.is_heap_class_tn(self.resolve_generic_tyname(str_t_n)):
+                    mut _sdn = self.resolve_generic_tyname(str_t_n)
+                    return "_tr_str_wrap(_tr_default_obj_str(\"" + _sdn + "\", (void*)(" + self.gen_expr(str_arg) + ")))"
                 return "_tr_str_wrap((char*)(" + self.gen_expr(str_arg) + "))"
             return "_tr_str_lit(\"\")"
 
@@ -12548,6 +12553,9 @@ pub class CGenerator:
                 if self.has_method(repr_t_n, "__str__"):
                     return self.cls_method_c_call(repr_t_n, "__str__", self.gen_expr(repr_arg), "")
                 if _is_str_type(repr_t_n): return self.gen_expr(repr_arg)
+                if self.is_heap_class_tn(self.resolve_generic_tyname(repr_t_n)):
+                    mut _rdn = self.resolve_generic_tyname(repr_t_n)
+                    return "_tr_str_wrap(_tr_default_obj_str(\"" + _rdn + "\", (void*)(" + self.gen_expr(repr_arg) + ")))"
                 return "_tr_str_wrap((char*)(" + self.gen_expr(repr_arg) + "))"
             return "_tr_str_lit(\"\")"
 
@@ -19535,6 +19543,25 @@ pub class CGenerator:
                             mut _sx_c = self.type_to_c(_sxt)
                             self.w(pad + "{ " + _sx_c + " _sxn" + _sx_n + " = " + _sx_new + "; " + _sx_c + " _sxo" + _sx_n + " = " + _sx_l + "; " + _sx_l + " = _sxn" + _sx_n + "; " + self._sx_release_stmt("_sxo" + _sx_n, _sxt.name) + " }\n")
                             return
+                    case _: pass
+                # A module-level variable assigned a value some local still owns (`g = local` inside a function,
+                # str / collection / class): the local is released at its scope exit, so the global must take a
+                # reference of its own. It stored the raw pointer before (heap-use-after-free on the next read of
+                # `g`). The old value is not released here (a possible leak, never a dangling pointer).
+                match t.read():
+                    case HirExpr.EIdent(_gn, _, _):
+                        if self.global_vars.contains(_gn) and not self.str_local_names.contains(_gn) and not self.class_local_names.contains(_gn) and not self.coll_owned_locals.contains(_gn) and not self.coll_local_ty.contains(_gn):
+                            mut _gty = hir_expr_type(t)
+                            mut _gstore = ""
+                            if _gty.name == "str":
+                                _gstore = self.str_retain_wrap(v, _assign_rhs, false)
+                            elif self._is_builtin_coll_tn(_gty.name):
+                                _gstore = self.coll_store_val(v, _assign_rhs)
+                            elif self.is_heap_class_tn(self.resolve_generic_tyname(_gty.name)) and not self.has_method(self.resolve_generic_tyname(_gty.name), "free"):
+                                _gstore = self.obj_retain_wrap(v, _assign_rhs, false)
+                            if _gstore != "" and _gstore != _assign_rhs:
+                                self.w(pad + self.gen_expr(t) + " = " + _gstore + ";\n")
+                                return
                     case _: pass
                 # The same field inside a generic monomorph (`self.val = v` with V = List[int]): its
                 # _trdrop releases the collection, so the store must take a reference too. It did not, and
