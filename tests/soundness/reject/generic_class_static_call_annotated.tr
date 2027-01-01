@@ -1,0 +1,19 @@
+# EXPECT: [G-2]
+# `a: Crate[int] = Crate.init(7)` with a Crate[str] also in the program called Crate_str_init for the int
+# (the annotated form picked an arbitrary instantiation): a static call needs the type arguments.
+class Crate[T]:
+    pub v: T
+
+extend Crate:
+    pub def init(v: T) -> Crate[T]:
+        mut b = Crate[T]()
+        b.v = v
+        return b
+    pub def get(self) -> T:
+        return self.v
+
+def main():
+    s = Crate[str].init("hi")
+    print(s.get())
+    a: Crate[int] = Crate.init(7)
+    print(a.get())

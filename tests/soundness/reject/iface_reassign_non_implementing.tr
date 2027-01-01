@@ -1,0 +1,27 @@
+# EXPECT: [G-1]
+# Reassigning an interface-typed variable with a class that does not implement the interface was a late C error.
+interface IAnimal:
+    def speak(self) -> str
+
+class Dog implements IAnimal:
+    pub n: str
+
+extend Dog:
+    pub def speak(self) -> str:
+        return "d"
+
+class Rock:
+    pub x: int
+
+class Keeper:
+    pub a: int
+
+extend Keeper:
+    pub def take(self, a: IAnimal) -> str:
+        return a.speak()
+
+def main():
+    mut a: IAnimal = Dog()
+    r = Rock()
+    a = r
+    print(a.speak())

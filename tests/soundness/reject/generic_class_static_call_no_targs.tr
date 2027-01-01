@@ -1,0 +1,18 @@
+# EXPECT: [G-2]
+# 'Crate.init(3)' on a generic class without type arguments (passed as an argument) was a late [C-1].
+class Crate[T]:
+    pub v: T
+
+extend Crate:
+    pub def init(v: T) -> Crate[T]:
+        mut b = Crate[T]()
+        b.v = v
+        return b
+    pub def get(self) -> T:
+        return self.v
+
+def show(b: Crate[int]):
+    print(b.get())
+
+def main():
+    show(Crate.init(4))

@@ -1,0 +1,7 @@
+# EXPECT: [N-9]
+# 'IAnimal.init(..)' on an interface was a late [C-1].
+interface IAnimal:
+    def speak(self) -> str
+
+def main():
+    a = IAnimal.init("x")

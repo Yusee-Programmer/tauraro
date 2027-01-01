@@ -1,0 +1,27 @@
+# `[T: IComparable]` calling `a.less_than(b)` where the method takes the interface: inside the monomorph
+# the T-typed argument is upcast to the interface object (was an [ICE]: Num* passed for IComparable_obj).
+interface IComparable:
+    def less_than(self, other: IComparable) -> bool
+    def key(self) -> int
+
+class Num implements IComparable:
+    pub v: int
+
+extend Num:
+    pub def init(v: int) -> Num:
+        mut n = Num()
+        n.v = v
+        return n
+    pub def key(self) -> int:
+        return self.v
+    pub def less_than(self, other: IComparable) -> bool:
+        return self.v < other.key()
+
+def smaller[T: IComparable](a: T, b: T) -> bool:
+    return a.less_than(b)
+
+def main():
+    a = Num.init(1)
+    b = Num.init(2)
+    print(smaller(a, b))
+    print(smaller(b, a))

@@ -1,0 +1,14 @@
+# EXPECT: [E-5]
+# A generic @value_type as a Dict value is not supported (docs/lang/advanced/05_decorators.md); it was a late [C-1].
+@value_type
+class Pair[T]:
+    pub a: T
+    pub b: T
+
+def main():
+    mut d: Dict[str, Pair[int]] = {}
+    mut p = Pair[int]()
+    p.a = 1
+    p.b = 2
+    d["x"] = p
+    print(d["x"].a + d["x"].b)

@@ -1,0 +1,16 @@
+# EXPECT: [I-3]
+# An implementation's parameter type differs from the interface's (the vtable passes an int, the method reads a str).
+interface R:
+    def run(self, x: int) -> int
+
+class A implements R:
+    pub x: int
+
+extend A:
+    pub def run(self, x: str) -> int:
+        return 3
+
+def main():
+    a = A()
+    r: R = a
+    print(r.run(4))

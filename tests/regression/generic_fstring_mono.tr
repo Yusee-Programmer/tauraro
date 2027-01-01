@@ -1,0 +1,10 @@
+# An f-string placeholder of a type-parameter type formats as the monomorph's concrete type
+# (was an [ICE] "cannot convert to a pointer type": every placeholder was formatted as %s).
+def swap_print[T](a: T, b: T):
+    print(f"{b} {a}")
+
+def main():
+    swap_print(1, 2)
+    swap_print("x", "y")
+    swap_print(1.5, 2.5)
+    swap_print(true, false)

@@ -1779,6 +1779,64 @@ extend Sema:
                     case _: pass
             case _: pass
 
+    # `return [d, d]` from a `-> List[IAnimal]` function and `l = [d]` into an existing `List[IAnimal]` variable or
+    # field: bind the literal to an annotated temporary first (`mut _trilN: List[IAnimal] = [d, d]`, which
+    # _expand_iface_list_literal boxes element by element), then return / assign the temporary. The bare literal
+    # stored raw instance pointers where readers expect boxed interface objects (crash on the first call).
+    pub def _ta_hoist_iface_list_literal(self, b: Block, i: int):
+        mut sp = b.stmts.get(i)
+        if sp as usize == 0 as usize: return
+        mut lit: Pointer[Expr] = Pointer[Expr](0)
+        mut lty: Pointer[AstType] = Pointer[AstType](0)
+        mut tgt: Pointer[Expr] = Pointer[Expr](0)
+        mut is_ret = false
+        match sp.read():
+            case Stmt.SReturn(rv):
+                if rv as usize == 0 as usize or self.cur_fn_ret as usize == 0 as usize: return
+                lit = rv
+                lty = self.cur_fn_ret
+                is_ret = true
+            case Stmt.SAssign(at, av):
+                if at as usize == 0 as usize or av as usize == 0 as usize: return
+                mut tgt_ok = false
+                match at.read():
+                    case Expr.EIdent(_tn):
+                        tgt_ok = self.resolve(_tn).name != "" and self.resolve(_tn).kind == SymbolKind.SVariable
+                    case Expr.EPropAccess(_, _): tgt_ok = true
+                    case _: pass
+                if not tgt_ok: return
+                lit = av
+                tgt = at
+            case _: return
+        mut n_items = 0
+        match lit.read():
+            case Expr.EList(items): n_items = items.len
+            case _: return
+        if n_items == 0: return
+        if not is_ret:
+            mut pe0 = self.errors.len
+            mut ht = self.lower_expr(tgt)
+            while self.errors.len > pe0: self.errors.pop()
+            mut tty = hir_expr_type(ht)
+            lty = box_asttype(tty)
+        mut t = lty.read()
+        if not ((t.name == "List" or t.name == "Vec") and t.args.len == 1 and self.interfaces.contains(t.args.get(0).read().name) and not self.classes.contains(t.args.get(0).read().name)): return
+        self.do_temp_ctr = self.do_temp_ctr + 1
+        mut tn = "_tril" + self.do_temp_ctr.to_str()
+        mut tail = Vec[Pointer[Stmt]].init(4)
+        while b.stmts.len > i:
+            tail.push(b.stmts.get(i))
+            b.stmts.remove(i)
+        b.stmts.push(box_astestmt(Stmt.SLet(tn, Ownership.Own, true, false, false, lty, lit)))
+        if is_ret:
+            b.stmts.push(box_astestmt(Stmt.SReturn(box_astexpr(Expr.EIdent(tn)))))
+        else:
+            b.stmts.push(box_astestmt(Stmt.SAssign(tgt, box_astexpr(Expr.EIdent(tn)))))
+        mut ti = 1
+        while ti < tail.len:
+            b.stmts.push(tail.get(ti))
+            ti = ti + 1
+
     # `return make().field` (a str or plain-class field of a fresh instance): bind the instance to an owned local
     # first (`mut _trrfN = make()` then `return _trrfN.field`), so the field read is retained into the return value
     # and the instance released like any other local (it leaked before).
@@ -2999,6 +3057,7 @@ extend Sema:
                             case _: pass
                 case _: pass
         if not what.starts_with("the initializer of "): self.check_none_into_class(exp_ty, e, what)
+        self.ta_check_iface_assign(exp_ty, e, what)
         # Roadmap 4.5 newtypes: two @value_type classes are distinct types even when their
         # fields agree (`Meters` vs `Secs`); mixing them was only caught by the C compiler.
         if not _is_invalid_ptr(e as usize) and self.classes.contains(exp_ty.name) and not self.classes.get(exp_ty.name).is_class:
@@ -3171,6 +3230,121 @@ extend Sema:
             if self._class_implements(cd.base_classes.get(i), iface, depth + 1): return true
             i = i + 1
         return false
+
+    # [G-1] for every position that converts a class value to an interface (a declared variable, a
+    # return value, a field, a List[I] literal element): the class must say `implements I`, else
+    # codegen has no vtable wrapper and the C compiler rejects the store.
+    pub def ta_check_iface_assign(self, exp_ty: AstType, e: Pointer[HirExpr], what: str):
+        if _is_invalid_ptr(e as usize): return
+        mut _in = exp_ty.name
+        if self.interfaces.contains(_in) and not self.classes.contains(_in):
+            mut _ic = self.firm_class(e)
+            if _ic != "" and _ic != _in and self.classes.contains(_ic) and not self.ambiguous_classes.contains(_ic) and not self._class_implements(_ic, _in, 0):
+                if self.errors.len > 0 and self.errors.get(self.errors.len - 1).contains("[G-1] Class '" + _ic + "' is passed as interface '" + _in + "'"): return
+                self.error("[G-1] Class '" + _ic + "' is used as interface '" + _in + "' (" + what + "), but it does not say `implements " + _in + "`: an interface value needs the class's vtable wrapper.\n      FIX: write `class " + _ic + " implements " + _in + ":`, or use a bounded type parameter (`[T: " + _in + "]`), which accepts any class with the methods.")
+            return
+        if (_in == "List" or _in == "Vec") and exp_ty.args.len == 1 and not self.classes.contains(_in):
+            mut _el = exp_ty.args.get(0).read()
+            if self.interfaces.contains(_el.name) and not self.classes.contains(_el.name):
+                match e.read():
+                    case HirExpr.EList(_items, _):
+                        mut _li = 0
+                        mut _cls_items = 0
+                        while _li < _items.len:
+                            self.ta_check_iface_assign(_el, _items.get(_li), "element " + (_li + 1).to_str() + " of " + what)
+                            mut _itn = hir_expr_type(_items.get(_li)).name
+                            if self.classes.contains(_itn) and not self.interfaces.contains(_itn): _cls_items = _cls_items + 1
+                            _li = _li + 1
+                        # a literal of class instances is only boxed into interface objects when it initializes an
+                        # annotated binding (or is returned / assigned, which is rewritten to that form)
+                        if _cls_items > 0:
+                            self.error("[E-5] Type mismatch: " + what + " is a " + _in + "[" + _el.name + "] but is given a list literal of class instances here; such a literal is only converted to interface objects when it initializes a variable.\n      FIX: bind it first: `mut xs: " + _in + "[" + _el.name + "] = [...]`, then pass `xs`.")
+                    case _: pass
+
+    # `l.append(x)` / `l.push(x)` on a List[I] / Vec[I] (also the expansion of `mut l: List[I] = [a, b]`):
+    # x's class must implement I.
+    pub def ta_check_iface_append(self, recv: Pointer[HirExpr], arg: Pointer[HirExpr]):
+        if _is_invalid_ptr(recv as usize): return
+        mut _rt = hir_expr_type(recv)
+        if (_rt.name == "List" or _rt.name == "Vec") and _rt.args.len == 1 and not self.classes.contains(_rt.name):
+            mut _el = _rt.args.get(0).read()
+            if self.interfaces.contains(_el.name) and not self.classes.contains(_el.name):
+                self.ta_check_iface_assign(_el, arg, "an element of this " + _rt.name + "[" + _el.name + "]")
+
+    # Implementation signature vs interface signature ([I-3]): a `-> void` interface method must not be
+    # implemented by a method returning a value (the vtable slot has no return value), and each
+    # parameter type must match the interface's (the vtable passes the interface's parameter types).
+    pub def ta_iface_norm_ty(self, n: str) -> str:
+        mut s = n
+        if s == "" or s == "None": s = "void"
+        mut _g = 0
+        while self.type_aliases.contains(s) and _g < 8:
+            s = self.type_aliases.get(s)
+            _g = _g + 1
+        return s
+
+    pub def ta_check_iface_impl_sig(self, cname: str, ifc: str, idef: InterfaceDef, imeth: FunctionDef, cmeth: FunctionDef):
+        mut _ir = "void"
+        if imeth.ret_ty as usize != 0 as usize: _ir = self.ta_iface_norm_ty(imeth.ret_ty.read().name)
+        mut _cr = "void"
+        if cmeth.ret_ty as usize != 0 as usize: _cr = self.ta_iface_norm_ty(cmeth.ret_ty.read().name)
+        if _ir == "void" and _cr != "void":
+            self.error("[I-3] Class '" + cname + "': method '" + cmeth.name + "' returns '" + _cr + "' but interface '" + ifc + "' declares it '-> void'.\n      FIX: make it `-> void` (drop the returned value), or change the interface method's return type.")
+        if idef.generics.len > 0: return
+        mut _ips = Vec[Pointer[AstType]].init(4)
+        mut _pi = 0
+        while _pi < imeth.params.len:
+            if imeth.params.get(_pi).name != "self": _ips.push(imeth.params.get(_pi).ty)
+            _pi = _pi + 1
+        mut _cps = Vec[Pointer[AstType]].init(4)
+        mut _cnames = Vec[str].init(4)
+        _pi = 0
+        while _pi < cmeth.params.len:
+            if cmeth.params.get(_pi).name != "self":
+                _cps.push(cmeth.params.get(_pi).ty)
+                _cnames.push(cmeth.params.get(_pi).name)
+            _pi = _pi + 1
+        if _ips.len != _cps.len: return
+        _pi = 0
+        while _pi < _ips.len:
+            mut _ipt = _ips.get(_pi)
+            mut _cpt = _cps.get(_pi)
+            if _ipt as usize != 0 as usize and _cpt as usize != 0 as usize:
+                mut _is = self.ta_iface_norm_ty(self.io_ty_str(_ipt.read()))
+                mut _cs = self.ta_iface_norm_ty(self.io_ty_str(_cpt.read()))
+                if _is != _cs:
+                    self.error("[I-3] Class '" + cname + "': parameter '" + _cnames.get(_pi) + "' of method '" + cmeth.name + "' is '" + _cs + "' but interface '" + ifc + "' declares it '" + _is + "'.\n      FIX: declare it `" + _cnames.get(_pi) + ": " + _is + "` to match '" + ifc + "." + imeth.name + "' exactly.")
+            _pi = _pi + 1
+
+    # [G-3] `type(x)` where x is typed by a type parameter: generics are monomorphized and the
+    # parameter's type is not a runtime value (docs/lang/11_generics.md), so the check cannot work
+    # (it used to reach the C compiler as an invalid initializer).
+    pub def ta_check_type_of_generic(self, e: Pointer[HirExpr]):
+        if _is_invalid_ptr(e as usize): return
+        mut _tn = hir_expr_type(e).name
+        if _tn == "": return
+        mut _is_gp = self.current_func_generics.contains(_tn)
+        if not _is_gp and self.current_class_name != "" and self.classes.contains(self.current_class_name):
+            _is_gp = self.classes.get(self.current_class_name).generics.contains(_tn)
+        if _is_gp and not self.classes.contains(_tn) and not self.enums.contains(_tn):
+            self.error("[G-3] type() is used on a value of type parameter '" + _tn + "': a generic is compiled once per concrete type, and its type parameters are not runtime values, so this check cannot work.\n      FIX: put the type-specific behaviour behind an interface bound (`[" + _tn + ": IShow]`) or pass a strategy object; or write separate functions for the types you need.")
+
+    # [G-2] `Box.init(3)` / `Box.make()` on a user generic class without type arguments: codegen needs the
+    # concrete type, and without it picked some instantiation of the class (a late [C-1], or a call of
+    # `Box_str_init` for a `Box[int]` when both exist). docs/lang/11_generics.md: write `Box[int].init(3)`.
+    pub def ta_check_generic_static_call(self, recv: str, method: str, at: Pointer[Expr]):
+        if not self.classes.contains(recv) or self.ambiguous_classes.contains(recv): return
+        if self.is_builtin_dispatch_class(recv) or recv == "List" or recv == "Vec" or recv == "Dict" or recv == "Map" or recv == "Set" or recv == "Option" or recv == "Result": return
+        if self.resolve(recv).kind == SymbolKind.SVariable or self.is_local_var(recv): return
+        mut _cd = self.classes.get(recv)
+        if _cd.generics.len == 0 or self.current_class_name == recv: return
+        mut _gs = ""
+        mut _i = 0
+        while _i < _cd.generics.len:
+            if _i > 0: _gs = _gs + ", "
+            _gs = _gs + _cd.generics.get(_i)
+            _i = _i + 1
+        self.error("[G-2] Cannot infer the type parameters of generic class '" + recv + "' for '" + recv + "." + method + "(...)': the call does not name them.\n      FIX: name them: `" + recv + "[Type]." + method + "(...)` (for [" + _gs + "]); a type annotation on the receiving variable does not supply them.")
 
     pub def check_call_args(self, fd: FunctionDef, args: Vec[Pointer[HirExpr]], sk: int, what: str):
         # (checked inside unsafe: too - these are plain type / arity facts)
@@ -3693,7 +3867,25 @@ extend Sema:
             if t.args.get(ai).read().name == "void" and (t.name == "List" or t.name == "Vec" or t.name == "Dict" or t.name == "Map" or t.name == "Set" or t.name == "Option"):
                 self.error("[N-4] 'void' is not a valid element type for " + t.name + " (in " + where_ + ").\n      FIX: name the element type, e.g. " + t.name + "[int].")
             self.check_type_known(t.args.get(ai), where_)
+            self.ta_check_generic_vt_elem(t, ai, where_)
             ai = ai + 1
+
+    # A generic @value_type (`Pair[int]`) as a Dict / Map value or a Set element is not supported by the
+    # inline-struct tables (docs/lang/advanced/05_decorators.md); it reached C as a struct stored into a
+    # pointer-sized slot. Reported here instead of as a late [C-1].
+    pub def ta_check_generic_vt_elem(self, t: AstType, ai: int, where_: str):
+        if self.classes.contains(t.name): return
+        mut _slot = -1
+        if t.name == "Dict" or t.name == "Map": _slot = 1
+        if t.name == "Set": _slot = 0
+        if ai != _slot or ai >= t.args.len: return
+        mut _et = t.args.get(ai).read()
+        if not self.classes.contains(_et.name): return
+        mut _ecd = self.classes.get(_et.name)
+        if _ecd.is_class or _ecd.generics.len == 0: return
+        mut _what = "value"
+        if t.name == "Set": _what = "element"
+        self.error("[E-5] Type mismatch: the generic value type '" + self.io_ty_str(_et) + "' cannot be the " + _what + " type of a " + t.name + " (in " + where_ + "); generic @value_type classes are not supported as " + t.name + " " + _what + "s.\n      FIX: use a non-generic @value_type (e.g. `class IntPair:` with int fields), or make '" + _et.name + "' a normal (reference) class.")
 
     # `t.get(k)` / `t[k]` with a constant k outside a tuple of known arity: the tuple has no
     # element k (the read used to give 0 / garbage at run time).
@@ -15592,6 +15784,7 @@ extend Sema:
                             while _cp_i < _cmeth.params.len:
                                 if _cmeth.params.get(_cp_i).name != "self": _cp_cnt = _cp_cnt + 1
                                 _cp_i = _cp_i + 1
+                            self.ta_check_iface_impl_sig(c.name, _ifc_nm, _idef, _imeth, _cmeth)
                             if _ip_cnt != _cp_cnt:
                                 self.error("[I-3] Class '" + c.name + "': method '" + _cmeth.name + "' has " + str(_cp_cnt) + " parameter(s) but interface '" + _ifc_nm + "' requires " + str(_ip_cnt) + ".\n      FIX: Match the parameter list in '" + _ifc_nm + "' exactly.")
                         _cm_i = _cm_i + 1
@@ -15772,6 +15965,7 @@ extend Sema:
             if not self.infer_mode:
                 self._hoist_match_call(b, i)
                 self._hoist_return_field(b, i)
+                self._ta_hoist_iface_list_literal(b, i)
                 self._expand_iface_list_literal(b, i)
             mut orig_ptr = b.stmts.get(i)
             mut _hs = self.lower_stmt(orig_ptr)
@@ -16109,6 +16303,7 @@ extend Sema:
                     self.error("[E-5] Type mismatch: '" + self.current_func_name + "' has no return type but this returns " + self.family_word(self.firm_family(_ret_h)) + ".\n      FIX: declare the return type (`def " + self.current_func_name + "(...) -> <type>:`) or remove the value.")
                 if e as usize != 0 as usize and self.cur_fn_ret as usize != 0 as usize and self.closure_depth == 0:
                     self.check_none_into_class(self.cur_fn_ret.read(), _ret_h, "the return value of '" + self.current_func_name + "'")
+                    if self.interfaces.contains(self.cur_fn_ret.read().name): self.ta_check_iface_assign(self.cur_fn_ret.read(), _ret_h, "the return value of '" + self.current_func_name + "'")
                 if e as usize != 0 as usize and self.cur_fn_ret as usize != 0 as usize and self.closure_depth == 0:
                     mut _rc_n = self.cur_fn_ret.read().name
                     if _rc_n == "List" or _rc_n == "Vec" or _rc_n == "Dict" or _rc_n == "Map" or _rc_n == "Set":
@@ -16616,6 +16811,7 @@ extend Sema:
                                         self.check_expr_assignable(_fg_t, hv, "the field '" + _fname + "' of '" + _fo_ty.name + "'")
                         case HirExpr.EIdent(_an_n, _an_ty, _):
                             self.check_none_into_class(_an_ty, hv, "'" + _an_n + "'")
+                            if self.interfaces.contains(_an_ty.name): self.ta_check_iface_assign(_an_ty, hv, "the value assigned to '" + _an_n + "'")
                         case HirExpr.EIndex(_io, _, _):
                             # `items[i] = v`: v must fit the element type of a List[T] / Vec[T] declared variable
                             mut _io_ty = self.firm_type(_io)
@@ -20169,6 +20365,8 @@ extend Sema:
                             # A generic fn returning its type param (-> T) yields the
                             # CONCRETE type of the first argument declared as that T
                             # (otherwise `mut a = largest(1, 2)` emits a `T*` local).
+                            if n == "type" and hl.len == 1 and not self.fn_defs.contains(n) and not self.extern_defs.contains(n) and self.resolve(n).kind == SymbolKind.SFunction:
+                                self.ta_check_type_of_generic(hl.get(0))
                             if (n == "len" or n == "print" or n == "str" or n == "int" or n == "float") and not self.fn_defs.contains(n) and not self.extern_defs.contains(n) and self.resolve(n).kind == SymbolKind.SFunction:
                                 mut _bi = 0
                                 while _bi < hl.len:
@@ -20646,6 +20844,7 @@ extend Sema:
                 self.in_recv_pos = true
                 mut hobj = self.lower_expr(obj)
                 self.in_recv_pos = _saved_recv_mc
+                if (method == "append" or method == "push") and hl.len == 1: self.ta_check_iface_append(hobj, hl.get(0))
                 # `Type.method(args)` on a user class: arity / argument kinds, whatever the method is called
                 # (`Str.contains(s)` has the name of a built-in collection method but is the class's own).
                 mut _sc_done = false
@@ -20658,6 +20857,9 @@ extend Sema:
                             _sc_done = true
                         elif self.enums.contains(_sc_t) and not self.classes.contains(_sc_t) and self.resolve(_sc_t).kind != SymbolKind.SVariable and not self.is_local_var(_sc_t) and not self.ambiguous_classes.contains(_sc_t):
                             self.check_static_call(_sc_t, method, hl)
+                        elif self.interfaces.contains(_sc_t) and not self.enums.contains(_sc_t) and self.resolve(_sc_t).kind != SymbolKind.SVariable and not self.is_local_var(_sc_t):
+                            self.error("[N-9] '" + _sc_t + "' is an interface and cannot be instantiated or have static methods called on it ('" + _sc_t + "." + method + "()').\n      FIX: create a class that `implements " + _sc_t + "` and call '" + method + "' on that class instead.")
+                        self.ta_check_generic_static_call(_sc_t, method, e_ptr)
                         # `Type.init(...)` / `Type.helper(...)` from another module: a non-`pub` static
                         # method is private there too (a private `init` is a private constructor).
                         if self.priv_on and self.classes.contains(_sc_t) and self.resolve(_sc_t).kind != SymbolKind.SVariable and not self.is_local_var(_sc_t):

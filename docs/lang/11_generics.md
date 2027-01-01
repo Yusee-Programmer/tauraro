@@ -82,7 +82,7 @@ def sum_all[T](items: List[T]) -> T:
 
 # WRONG: Using type() on a generic parameter
 def check[T](x: T) -> bool:
-    return type(x) == "int"    # ERROR: types are erased to C — type() on T is not valid
+    return type(x) == "int"    # ERROR [G-3]: T is not a runtime value — type() on T is not valid
 ```
 
 ### Best Practices

@@ -1,0 +1,10 @@
+# EXPECT: [G-3]
+# type(x) on a value of a type parameter (docs/lang/11_generics.md) was an [ICE].
+def kind[T](x: T) -> str:
+    if type(x) == "int":
+        return "int"
+    return "other"
+
+def main():
+    print(kind(3))
+    print(kind("s"))

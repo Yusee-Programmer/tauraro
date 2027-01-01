@@ -1,0 +1,19 @@
+# EXPECT: parse-error
+# EXPECT-TEXT: a `where` clause is not allowed inside a type parameter list
+# '[T where T: IKey]' was read as three type parameters and failed at link time (undefined symbol).
+interface IKey:
+    def key(self) -> int
+
+class K implements IKey:
+    pub v: int
+
+extend K:
+    pub def key(self) -> int:
+        return self.v
+
+def get[T where T: IKey](x: T) -> int:
+    return x.key()
+
+def main():
+    k = K()
+    print(get(k))

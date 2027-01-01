@@ -1,0 +1,12 @@
+# EXPECT: [G-1]
+# A non-implementing class as an element of a List[IAnimal] literal was a late [C-1].
+interface IAnimal:
+    def speak(self) -> str
+
+class Rock:
+    pub x: int
+
+def main():
+    r = Rock()
+    l: List[IAnimal] = [r]
+    print(len(l))

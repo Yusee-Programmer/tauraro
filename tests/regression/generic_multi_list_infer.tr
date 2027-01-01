@@ -1,0 +1,14 @@
+# `def f[K, V](a: List[K], b: List[V])` called without type arguments: both parameters are inferred
+# from the arguments' element types (was [LNK-1]: the call named an unspecialized `f`).
+def f[K, V](a: List[K], b: List[V]) -> int:
+    return len(a) * 10 + len(b)
+
+def firsts[K, V](a: List[K], b: List[V]) -> str:
+    return f"{a[0]} {b[0]}"
+
+def main():
+    print(f([1, 2], ["a"]))
+    x: List[int] = [1]
+    y: List[str] = ["q", "r"]
+    print(f(x, y))
+    print(firsts(x, y))

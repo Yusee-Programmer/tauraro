@@ -1,0 +1,14 @@
+# EXPECT: [G-1]
+# A non-implementing class returned from a '-> IAnimal' function was a late [C-1].
+interface IAnimal:
+    def speak(self) -> str
+
+class Rock:
+    pub x: int
+
+def mk() -> IAnimal:
+    r = Rock()
+    return r
+
+def main():
+    print(mk().speak())

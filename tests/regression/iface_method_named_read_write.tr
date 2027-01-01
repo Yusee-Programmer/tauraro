@@ -1,0 +1,25 @@
+# Methods named like libc functions (read / write) implementing interface methods: the vtable names the
+# escaped C function (was an [ICE]: File_read undeclared).
+interface IReader:
+    def read(self) -> str
+
+interface IWriter:
+    def write(self, s: str) -> void
+
+class File implements IReader, IWriter:
+    pub data: str
+
+extend File:
+    pub def read(self) -> str:
+        return self.data
+    pub def write(self, s: str) -> void:
+        self.data = s
+
+def use(r: IReader) -> str:
+    return r.read()
+
+def main():
+    mut f = File()
+    f.write("hi")
+    print(f.read())
+    print(use(f))

@@ -1,0 +1,17 @@
+# EXPECT: [I-3]
+# A '-> void' interface method implemented by a method that returns a value (the [I-3] check skipped void).
+interface R:
+    def run(self) -> void
+
+class A implements R:
+    pub x: int
+
+extend A:
+    pub def run(self) -> int:
+        return 3
+
+def main():
+    a = A()
+    print(a.run())
+    r: R = a
+    r.run()

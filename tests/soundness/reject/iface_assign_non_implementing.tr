@@ -1,0 +1,12 @@
+# EXPECT: [G-1]
+# A class that does not implement the interface stored in an interface-typed variable was a late [C-1].
+interface IAnimal:
+    def speak(self) -> str
+
+class Rock:
+    pub x: int
+
+def main():
+    r = Rock()
+    a: IAnimal = r
+    print(a.speak())

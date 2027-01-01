@@ -1,0 +1,32 @@
+# A list literal of class instances returned from a `-> List[IAnimal]` function, or assigned to an existing
+# List[IAnimal] variable / field, is boxed element by element (it stored raw pointers: crash on the first call).
+interface IAnimal:
+    def speak(self) -> str
+
+class Dog implements IAnimal:
+    pub n: str
+
+extend Dog:
+    pub def speak(self) -> str:
+        return "woof " + self.n
+
+class Zoo:
+    pub animals: List[IAnimal]
+
+def mk(d: Dog) -> List[IAnimal]:
+    return [d, d]
+
+def main():
+    mut d = Dog()
+    d.n = "rex"
+    l2 = mk(d)
+    print(l2[1].speak())
+    print(len(l2))
+    mut l3: List[IAnimal] = []
+    l3 = [d]
+    print(l3[0].speak())
+    mut z = Zoo()
+    z.animals = [d, d, d]
+    print(len(z.animals))
+    for a in z.animals:
+        print(a.speak())

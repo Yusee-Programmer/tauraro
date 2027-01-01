@@ -1,0 +1,21 @@
+# EXPECT: [E-5]
+# A list literal of class instances passed to a List[IAnimal] parameter stored raw pointers (crash on the first call).
+interface IAnimal:
+    def speak(self) -> str
+
+class Dog implements IAnimal:
+    pub n: str
+
+extend Dog:
+    pub def speak(self) -> str:
+        return "woof " + self.n
+
+def show_all(l: List[IAnimal]) -> int:
+    for a in l:
+        print(a.speak())
+    return len(l)
+
+def main():
+    mut d = Dog()
+    d.n = "rex"
+    print(show_all([d, d]))

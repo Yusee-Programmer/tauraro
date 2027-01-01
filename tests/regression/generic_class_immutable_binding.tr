@@ -1,0 +1,21 @@
+# `b = Box[int].init(3)` as the only (immutable) binding of a generic class instance: the monomorph is
+# emitted as for `mut b = ...` (was a late [C-1]: unknown type name 'Box_i64').
+class Box[T]:
+    pub value: T
+
+extend Box:
+    pub def init(v: T) -> Box[T]:
+        mut b = Box[T]()
+        b.value = v
+        return b
+
+    pub def get(self) -> T:
+        return self.value
+
+def main():
+    b = Box[int].init(43)
+    print(b.get())
+    s = Box[str].init("hi")
+    print(s.get())
+    a: Box[int] = Box[int].init(7)
+    print(a.get())

@@ -3228,6 +3228,20 @@ extend Parser:
                 gc.bounds.push(box_asttype(self.parse_type()))
             constraints.push(gc)
 
+    # `[T where T: IKey]`: a `where` clause inside the type-parameter list is not Tauraro syntax (it used to
+    # be read as two more type parameters, `where` and `T`, and failed at link time). Reports it and skips
+    # to the closing `]`. Returns true when it did.
+    pub def reject_where_in_generics(self) -> bool:
+        match self.peek():
+            case Token.Ident(_wk):
+                if _wk == "where":
+                    self.emit_diag("a `where` clause is not allowed inside a type parameter list", "write the bound on the parameter itself: `[T: IKey]` (several bounds: `[T: IKey + IShow]`).")
+                    while self.peek() != Token.RBracket and self.peek() != Token.Eof and self.peek() != Token.Newline:
+                        self.pos = self.pos + 1
+                    return true
+            case _: pass
+        return false
+
     pub def parse_function_def(self, is_method: bool) -> FunctionDef:
         self.pos = self.pos + 1
         if not is_method:
@@ -3248,6 +3262,7 @@ extend Parser:
                     break
                 f.generics.push(_gpn)
                 self.parse_generic_bound(_gpn, f.constraints)
+                if self.reject_where_in_generics(): break
                 if self.peek() == Token.Comma:
                     self.pos = self.pos + 1
             if self.peek() == Token.RBracket:
@@ -3426,6 +3441,7 @@ extend Parser:
                     break
                 c.generics.push(_cgpn)
                 self.parse_generic_bound(_cgpn, c.constraints)
+                if self.reject_where_in_generics(): break
                 if self.peek() == Token.Comma:
                     self.pos = self.pos + 1
             if self.peek() == Token.RBracket:

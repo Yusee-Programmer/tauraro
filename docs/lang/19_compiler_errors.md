@@ -64,6 +64,7 @@ category, with its cause, a triggering example, and the fix.
 | [N-5] | Name | Duplicate declaration (function, type, field, method, variant, parameter, global) |
 | [N-4] | Name | Unknown type in an annotation |
 | [G-2] | Generics | A type parameter cannot be inferred from the arguments |
+| [G-3] | Generics | `type(x)` on a value whose type is a type parameter (types are not runtime values) |
 | [S-1] | Shared | `Shared[Self]` field creates a reference cycle |
 | [S-2] | Shared | A strong-ownership **cycle** among reference-counted classes (would leak). Break it with `Pointer[T]` or `Weak[T]` (non-owning edges), or make tree edges `Box[T]` (unique owners). `--strict` only |
 | [S-3] | Shared | A `Box[T]` (unique owner) is given a value that is still owned elsewhere: a field / element read, a `ref` borrow or a `.clone()`. `--strict` only |
@@ -1359,6 +1360,26 @@ at the definition itself, since no call could ever compile.
 infer it from.
 
 **FIX:** Give it explicitly: `conv[int](3)`.
+
+The same code is reported for a static call on a generic class that names no type arguments,
+`Box.init(3)` (also as the initializer of an annotated `b: Box[int] = ...`): write `Box[int].init(3)`.
+
+### [G-3] `type()` On a Type Parameter
+
+**Message:** `type() is used on a value of type parameter 'T': a generic is compiled once per concrete type, and its type parameters are not runtime values, so this check cannot work.`
+
+**Cause:** a generic body branches on `type(x) == "int"` where `x: T`. Generics are
+monomorphized (one C function per concrete type), so there is no runtime type to inspect.
+
+```python
+def kind[T](x: T) -> str:
+    if type(x) == "int":     # G-3
+        return "int"
+    return "other"
+```
+
+**FIX:** put the type-specific behaviour behind an interface bound (`[T: IShow]` and
+`x.show()`), pass a strategy object, or write one function per type.
 
 ---
 

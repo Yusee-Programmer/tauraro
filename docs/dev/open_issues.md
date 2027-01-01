@@ -15,6 +15,7 @@ Memory-safety items are also tracked in [the known soundness gaps](../lang/advan
 |---|---|---|
 | fixed | A function local (str / List / class) assigned to a module-level variable left the global dangling (heap-use-after-free) | `tests/regression/global_assign_from_local.tr` |
 | fixed | `mut l: List[IAnimal] = [d, d]` stored raw pointers where readers expect boxed interface objects (crash on the first method call) | `tests/regression/safety_audit_fixes.tr` |
+| fixed | The same `List[IAnimal]` literal returned from a function, assigned to an existing variable or field (now boxed), or passed as an argument (now [E-5]: bind it first) | `tests/regression/iface_list_literal_return_assign.tr`, `tests/soundness/reject/iface_list_literal_arg.tr` |
 | fixed | `str(obj)` / `repr(obj)` of a class with no `__str__`/`__repr__` released the object as a string (heap-use-after-free) | `tests/regression/safety_audit_fixes.tr` |
 | fixed | A failing `assert cond, "msg"` crashed (the message struct was passed to `%s`) | prints the message and aborts (runtime `_TR_ASSERT_MSG`) |
 | fixed | A tuple literal with more than 8 elements wrote past the 8-slot tuple | `tests/soundness/reject/tuple_more_than_8.tr` ([E-5]) |
@@ -34,14 +35,8 @@ Memory-safety items are also tracked in [the known soundness gaps](../lang/advan
 All of these compile far enough to fail in the C compiler (`[C-1]`/`[ICE]`/`[LNK-1]`) or produce wrong
 output instead of giving a Tauraro diagnostic. None is a silent memory error unless noted. All **reported**.
 
-- Interfaces: a `-> void` interface method accepts an implementation returning a value ([I-3] skipped);
-  parameter types of implementations are not checked; `IAnimal.init("x")` or assigning a non-implementing
-  class to an interface variable is a late [C-1]; `[T: IComparable]` with `less_than(self, other: IComparable)`
-  is an [ICE]; `[T where T: IKey]` is accepted then [LNK-1]; methods named `read`/`write` in an `extend` of a
-  class implementing an interface give [ICE].
-- Generics: `def f[K, V](a: List[K], b: List[V])` with an inferred call gives [LNK-1]; `type(x) == "int"` in a
-  generic used with str is an [ICE]; `Box.init(3)` (no type argument) is a late [C-1]; a generic printing an
-  f-string for int and str is an [ICE]; a generic value type as a Dict value is [C-1].
+- `type(x)` outside a generic returns a C string literal, so any use (`print(type(3))`, `type(x) == "int"`)
+  is a late [C-1] (inside a generic on a `T` value it is now [G-3]).
 - Recursive by-value enum ("field has incomplete type") is an [ICE]; an unnamed enum payload
   `Disconnected(str)` binds with the wrong type; an enum `extend` method named `to_str` is [C-1].
 - Error handling: `except T as e` using `e` is [C-1]; with several `except` clauses all of them run; in a

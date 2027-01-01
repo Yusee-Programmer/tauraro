@@ -4660,7 +4660,9 @@ pub class CGenerator:
                                         wcast2 = wcast2 + ", " + self.type_to_c(wp2.ty)
                                     wp_i = wp_i + 1
                                 wcast2 = wcast2 + ")"
-                                self.w("        ." + wm2.name + " = (" + wcast2 + ")(" + mono_name + "_" + wm2.name + "),\n")
+                                mut wm2_c = wm2.name
+                                if _is_c_keyword(wm2_c): wm2_c = "_tr_fn_" + wm2_c
+                                self.w("        ." + wm2.name + " = (" + wcast2 + ")(" + mono_name + "_" + wm2_c + "),\n")
                                 wm_i = wm_i + 1
                             self.w("    };\n")
                             self.w("    return (" + mono_iface_name + "_obj){ .vtable = (" + mono_iface_name + "_vtable*)&_vtbl_" + mono_name + "_" + mono_iface_name + ", .data = (void*)self };\n")
@@ -4788,6 +4790,25 @@ pub class CGenerator:
                     if _rtn != "" and _rtn != "void":
                         resolved.insert(pp.ty.name, _rtn)
                         if hir_expr_type(args.get(aidx)).args.len > 0: resolved_full.insert(pp.ty.name, self.targ_enc(hir_expr_type(args.get(aidx))))
+            pi = pi + 1
+        # `a: List[K], b: Dict[K, V]` and the like: take each still-open type parameter from the
+        # argument's own type arguments (the multi-parameter form of infer_generic_targ's fallback)
+        pi = 0
+        while pi < fd.params.len:
+            mut pp2 = fd.params.get(pi)
+            mut aidx3 = pi - sk
+            if pp2.name != "self" and pp2.ty.args.len > 0 and aidx3 >= 0 and aidx3 < args.len:
+                mut _ugi = 0
+                while _ugi < fd.generics.len:
+                    mut _ugn = fd.generics.get(_ugi)
+                    if not resolved.contains(_ugn):
+                        mut _ut2 = unify_generic_ty(pp2.ty, hir_expr_type(args.get(aidx3)), _ugn)
+                        if _ut2.name != "" and _ut2.name != "void" and _ut2.name != _ugn:
+                            mut _uen = self.targ_enc(_ut2)
+                            if _uen != "" and _uen != "void":
+                                resolved.insert(_ugn, self.resolve_generic_tyname(_ut2.name))
+                                resolved_full.insert(_ugn, _uen)
+                    _ugi = _ugi + 1
             pi = pi + 1
         mut progress = true
         while progress:
@@ -7540,7 +7561,9 @@ pub class CGenerator:
                     cast_sig = cast_sig + ", " + self.type_to_c(p.ty)
                 pi = pi + 1
             cast_sig = cast_sig + ")"
-            s = s + "        ." + m.name + " = (" + cast_sig + ")(" + cls_name + "_" + m.name + "),\n"
+            mut m_c = m.name
+            if _is_c_keyword(m_c): m_c = "_tr_fn_" + m_c
+            s = s + "        ." + m.name + " = (" + cast_sig + ")(" + cls_name + "_" + m_c + "),\n"
             mi = mi + 1
         s = s + "    };\n"
         s = s + "    return (" + mono_iface_name + "_obj){ .vtable = (" + mono_iface_name + "_vtable*)&_vtbl_" + cls_name + "_" + mono_iface_name + ", .data = (void*)self };\n"
@@ -13928,6 +13951,15 @@ pub class CGenerator:
     # still carry a leading `self` entry -- skip it so index 0 lines up with
     # `args.get(0)`. Empty/not-found (e.g. the base-class-fallback caller, which
     # doesn't track this) just falls back to a plain `gen_args`.
+    # A type parameter name inside a monomorphized body (`T` with T -> "Num*") resolved to its
+    # concrete class name, so interface upcasts apply to `T`-typed arguments too.
+    pub def ta_subst_class(self, n: str) -> str:
+        if self.classes.contains(n) or not self.type_subst.contains(n): return n
+        mut cv = self.type_subst.get(n)
+        if cv.ends_with("*"): cv = cv.slice(0, cv.len() - 1)
+        if self.classes.contains(cv): return cv
+        return n
+
     pub def gen_iface_wrapped_args(self, params: Vec[HirParam], args: Vec[Pointer[HirExpr]]) -> str:
         if params as usize == 0 as usize or params.len == 0: return self.gen_args(args)
         mut self_skip = 0
@@ -13937,7 +13969,7 @@ pub class CGenerator:
         while ai < args.len:
             mut pi = ai + self_skip
             if pi < params.len and self.interfaces.contains(params.get(pi).ty.name):
-                mut actual_ty_n = hir_expr_type(args.get(ai)).name
+                mut actual_ty_n = self.ta_subst_class(hir_expr_type(args.get(ai)).name)
                 if self.classes.contains(actual_ty_n): any_wrapped = true
             ai = ai + 1
         if not any_wrapped: return self.gen_args(args)
@@ -13956,7 +13988,7 @@ pub class CGenerator:
                     if _ep_iface.generics.len > 0 and _p_iface_ty.args.len > 0:
                         expected_iface = expected_iface + "_" + self.type_args_suffix(_p_iface_ty.args)
                     mut actual_ty_e = hir_expr_type(args.get(ai))
-                    mut actual_ty_n = actual_ty_e.name
+                    mut actual_ty_n = self.ta_subst_class(actual_ty_e.name)
                     if self.classes.contains(actual_ty_n):
                         mut _acls = self.classes.get(actual_ty_n)
                         if _acls.generics.len > 0 and actual_ty_e.args.len > 0:
@@ -16284,6 +16316,8 @@ pub class CGenerator:
                         self.wrap_temp_decls.push("__auto_type " + fs_t + " = (" + s + ")")
                     s = fs_t
                 mut ty_n: str = hir_expr_type(part.expr).name
+                # inside a generic monomorph a `T`-typed placeholder formats as its concrete type
+                if hir_expr_type(part.expr).args.len == 0: ty_n = self.resolve_generic_tyname(ty_n)
                 if ty_n == "None": ty_n = "void"   # an untyped None renders as `None` (_TR_AUTO_STR)
                 mut spec = part.fmt_spec  # e.g. ".2f", ">10", "05d"
                 if part.spec_args.len > 0:
@@ -16451,7 +16485,7 @@ pub class CGenerator:
                     fargs = fargs + ", " + self.strz(s)
                 else:
                     fmt = fmt + "%s"
-                    mut mono_fs = self.mono_cls_name_for(hir_expr_type(part.expr))
+                    mut mono_fs = self.dunder_cls_for(hir_expr_type(part.expr))
                     if self.has_method(mono_fs, "__str__"):
                         fargs = fargs + ", " + self.strz(self.cls_method_c_call(mono_fs, "__str__", s, ""))
                     elif self.has_method(mono_fs, "__repr__"):
@@ -22471,7 +22505,11 @@ pub class CGenerator:
                 # `v = idt(3)` (a bare first assignment declares v): the generic call's
                 # monomorph must be emitted like the `mut v = idt(3)` / SLet form.
                 if atgt as usize != 0 as usize: self.scan_mono_expr(atgt)
-                if aval as usize != 0 as usize: self.scan_mono_expr(aval)
+                if aval as usize != 0 as usize:
+                    self.scan_mono_expr(aval)
+                    # `b = Box[int].init(3)` (immutable first binding): its generic class type
+                    # must be monomorphized like the `mut b = ...` (SLet) form's
+                    if not _is_invalid_ptr(aval as usize): self.scan_mono_ty(hir_expr_type(aval))
             case HirStmt.SMultiLet(_, _, mval):
                 if mval as usize != 0 as usize: self.scan_mono_expr(mval)
             case HirStmt.SReturn(val):
