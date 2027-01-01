@@ -21,26 +21,26 @@ __attribute__((hot)) void Linter_report(Linter* self, TrStr name, long long line
         return;
     }
 #line 171 "src/lint.tr"
-    if (({ TrStr _ord_t2058 = (({ TrStr _tr_cl = (_tr_strx_concatv((name), (_tr_str_lit_len("@", 1LL)))); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(line)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); __auto_type _wr = (_tr_dict_containsv(self->line_allow, _ord_t2058)); _tr_str_release(_ord_t2058); _wr; })) {
+    if (({ TrStr _ord_t2147 = (({ TrStr _tr_cl = (_tr_strx_concatv((name), (_tr_str_lit_len("@", 1LL)))); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(line)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); __auto_type _wr = (_tr_dict_containsv(self->line_allow, _ord_t2147)); _tr_str_release(_ord_t2147); _wr; })) {
 #line 171 "src/lint.tr"
         return;
     }
 #line 172 "src/lint.tr"
-    TrStr text = ({ __auto_type _ord_t2059 = (_tr_strx_concatv((self->path), (_tr_str_lit_len(":", 1LL)))); __auto_type _wr = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t2059); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(line)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(": [lint:", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("] ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (msg)); _tr_str_release(_tr_cl); _tr_cres; })); _wr; });
+    TrStr text = ({ __auto_type _ord_t2148 = (_tr_strx_concatv((self->path), (_tr_str_lit_len(":", 1LL)))); __auto_type _wr = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t2148); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(line)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(": [lint:", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("] ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (msg)); _tr_str_release(_tr_cl); _tr_cres; })); _wr; });
 #line 173 "src/lint.tr"
     if ((!_tr_str_eqv((help), (_tr_str_lit_len("", 0LL))))) {
 #line 173 "src/lint.tr"
-        ({ TrStr _ap_t2060 = (_tr_str_lit_len("\n      FIX: ", 12LL)); TrStr _ap_t2061 = (help); _tr_str_append(&text, _ap_t2060); _tr_str_append(&text, _ap_t2061); });
+        ({ TrStr _ap_t2149 = (_tr_str_lit_len("\n      FIX: ", 12LL)); TrStr _ap_t2150 = (help); _tr_str_append(&text, _ap_t2149); _tr_str_append(&text, _ap_t2150); });
     }
 #line 174 "src/lint.tr"
     if ((lvl == LINT_DENY)) {
 #line 175 "src/lint.tr"
-        ({ TrStr _at_t2062 = (_tr_strx_concatv((_tr_str_lit_len("error|", 6LL)), (text))); List_TrStr_append(self->out, _at_t2062); _tr_str_release(_at_t2062); });
+        ({ TrStr _at_t2151 = (_tr_strx_concatv((_tr_str_lit_len("error|", 6LL)), (text))); List_TrStr_append(self->out, _at_t2151); _tr_str_release(_at_t2151); });
 #line 176 "src/lint.tr"
         self->deny_count = (self->deny_count + 1LL);
     } else {
 #line 178 "src/lint.tr"
-        ({ TrStr _at_t2063 = (_tr_strx_concatv((_tr_str_lit_len("warning|", 8LL)), (text))); List_TrStr_append(self->out, _at_t2063); _tr_str_release(_at_t2063); });
+        ({ TrStr _at_t2152 = (_tr_strx_concatv((_tr_str_lit_len("warning|", 8LL)), (text))); List_TrStr_append(self->out, _at_t2152); _tr_str_release(_at_t2152); });
 #line 179 "src/lint.tr"
         self->warn_count = (self->warn_count + 1LL);
     }
@@ -67,9 +67,9 @@ __attribute__((hot)) void Linter_read_pragmas(Linter* self, TrStr src) {
 #line 191 "src/lint.tr"
             if ((at >= 0LL)) {
 #line 192 "src/lint.tr"
-                bool standalone = ({ TrStr _rt_t2064 = (_tr_str_slicev((line), 0LL, at)); __auto_type _wr = (({ TrStr _cmpa_t2065 = (_tr_str_stripv((_rt_t2064))); TrStr _cmpb_t2066 = (_tr_str_lit_len("", 0LL)); _Bool _cmpr_t2067 = _tr_str_eqv(_cmpa_t2065, _cmpb_t2066); _tr_str_release(_cmpa_t2065); _cmpr_t2067; })); _tr_str_release(_rt_t2064); _wr; });
+                bool standalone = ({ TrStr _rt_t2153 = (_tr_str_slicev((line), 0LL, at)); __auto_type _wr = (({ TrStr _cmpa_t2154 = (_tr_str_stripv((_rt_t2153))); TrStr _cmpb_t2155 = (_tr_str_lit_len("", 0LL)); _Bool _cmpr_t2156 = _tr_str_eqv(_cmpa_t2154, _cmpb_t2155); _tr_str_release(_cmpa_t2154); _cmpr_t2156; })); _tr_str_release(_rt_t2153); _wr; });
 #line 193 "src/lint.tr"
-                ({ TrStr _at_t2068 = (_tr_str_slicev((line), (at + 7LL), _tr_str_lenv((line)))); Linter_apply_pragma(self, _at_t2068, standalone, ln); _tr_str_release(_at_t2068); });
+                ({ TrStr _at_t2157 = (_tr_str_slicev((line), (at + 7LL), _tr_str_lenv((line)))); Linter_apply_pragma(self, _at_t2157, standalone, ln); _tr_str_release(_at_t2157); });
             }
 #line 194 "src/lint.tr"
             ln = (ln + 1LL);
@@ -96,23 +96,23 @@ __attribute__((hot)) void Linter_apply_pragma(Linter* self, TrStr spec, bool sta
 #line 204 "src/lint.tr"
             lvl = LINT_ALLOW;
 #line 205 "src/lint.tr"
-            TrStr _strtmp_t2069 = _tr_str_lit_len("allow(", 6LL);
+            TrStr _strtmp_t2158 = _tr_str_lit_len("allow(", 6LL);
             _tr_str_release(word);
-            word = _strtmp_t2069;
+            word = _strtmp_t2158;
         } else if (_tr_str_starts_withv((rest), (_tr_str_lit_len("warn(", 5LL)))) {
 #line 207 "src/lint.tr"
             lvl = LINT_WARN;
 #line 208 "src/lint.tr"
-            TrStr _strtmp_t2070 = _tr_str_lit_len("warn(", 5LL);
+            TrStr _strtmp_t2159 = _tr_str_lit_len("warn(", 5LL);
             _tr_str_release(word);
-            word = _strtmp_t2070;
+            word = _strtmp_t2159;
         } else if (_tr_str_starts_withv((rest), (_tr_str_lit_len("deny(", 5LL)))) {
 #line 210 "src/lint.tr"
             lvl = LINT_DENY;
 #line 211 "src/lint.tr"
-            TrStr _strtmp_t2071 = _tr_str_lit_len("deny(", 5LL);
+            TrStr _strtmp_t2160 = _tr_str_lit_len("deny(", 5LL);
             _tr_str_release(word);
-            word = _strtmp_t2071;
+            word = _strtmp_t2160;
         } else {
 #line 213 "src/lint.tr"
             _tr_str_release(rest);
@@ -137,7 +137,7 @@ __attribute__((hot)) void Linter_apply_pragma(Linter* self, TrStr spec, bool sta
 #line 219 "src/lint.tr"
         while ((k < parts->len)) {
 #line 220 "src/lint.tr"
-            TrStr nm = ({ TrStr _rt_t2072 = (List_TrStr_get(parts, k)); __auto_type _wr = (_tr_str_stripv((_rt_t2072))); _tr_str_release(_rt_t2072); _wr; });
+            TrStr nm = ({ TrStr _rt_t2161 = (List_TrStr_get(parts, k)); __auto_type _wr = (_tr_str_stripv((_rt_t2161))); _tr_str_release(_rt_t2161); _wr; });
 #line 221 "src/lint.tr"
             if ((!_tr_str_eqv((nm), (_tr_str_lit_len("", 0LL))))) {
 #line 222 "src/lint.tr"
@@ -157,14 +157,14 @@ __attribute__((hot)) void Linter_apply_pragma(Linter* self, TrStr spec, bool sta
 #line 230 "src/lint.tr"
                         while ((q < names->len)) {
 #line 231 "src/lint.tr"
-                            ({ __auto_type _ord_t2074 = (({ TrStr _tr_cl = (List_TrStr_get(names, q)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("@", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _ord_t2075 = (({ TrStr _tr_cl = (_ord_t2074); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(line)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); _tr_dict_setv(self->line_allow, _ord_t2075, true); _tr_str_release(_ord_t2075); });
+                            ({ __auto_type _ord_t2163 = (({ TrStr _tr_cl = (List_TrStr_get(names, q)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("@", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _ord_t2164 = (({ TrStr _tr_cl = (_ord_t2163); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(line)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); _tr_dict_setv(self->line_allow, _ord_t2164, true); _tr_str_release(_ord_t2164); });
 #line 232 "src/lint.tr"
                             q = (q + 1LL);
                         }
                         List_TrStr_free(names);
                     } else {
 #line 234 "src/lint.tr"
-                        ({ TrStr _ord_t2076 = (({ TrStr _tr_cl = (_tr_strx_concatv((nm), (_tr_str_lit_len("@", 1LL)))); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(line)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); _tr_dict_setv(self->line_allow, _ord_t2076, true); _tr_str_release(_ord_t2076); });
+                        ({ TrStr _ord_t2165 = (({ TrStr _tr_cl = (_tr_strx_concatv((nm), (_tr_str_lit_len("@", 1LL)))); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(line)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); _tr_dict_setv(self->line_allow, _ord_t2165, true); _tr_str_release(_ord_t2165); });
                     }
                 }
             }
@@ -173,15 +173,15 @@ __attribute__((hot)) void Linter_apply_pragma(Linter* self, TrStr spec, bool sta
             _tr_str_release(nm);
         }
 #line 236 "src/lint.tr"
-        TrStr _strtmp_t2078 = ({ TrStr _rt_t2077 = (_tr_str_slicev((rest), (_tr_v_close + 1LL), _tr_str_lenv((rest)))); __auto_type _wr = (_tr_str_stripv((_rt_t2077))); _tr_str_release(_rt_t2077); _wr; });
+        TrStr _strtmp_t2167 = ({ TrStr _rt_t2166 = (_tr_str_slicev((rest), (_tr_v_close + 1LL), _tr_str_lenv((rest)))); __auto_type _wr = (_tr_str_stripv((_rt_t2166))); _tr_str_release(_rt_t2166); _wr; });
         _tr_str_release(rest);
-        rest = _strtmp_t2078;
+        rest = _strtmp_t2167;
 #line 237 "src/lint.tr"
         if (_tr_str_starts_withv((rest), (_tr_str_lit_len(",", 1LL)))) {
 #line 237 "src/lint.tr"
-            TrStr _strtmp_t2080 = ({ TrStr _rt_t2079 = (_tr_str_slicev((rest), 1LL, _tr_str_lenv((rest)))); __auto_type _wr = (_tr_str_stripv((_rt_t2079))); _tr_str_release(_rt_t2079); _wr; });
+            TrStr _strtmp_t2169 = ({ TrStr _rt_t2168 = (_tr_str_slicev((rest), 1LL, _tr_str_lenv((rest)))); __auto_type _wr = (_tr_str_stripv((_rt_t2168))); _tr_str_release(_rt_t2168); _wr; });
             _tr_str_release(rest);
-            rest = _strtmp_t2080;
+            rest = _strtmp_t2169;
         }
         _tr_str_release(word);
         _tr_str_release(inner);
@@ -192,7 +192,7 @@ __attribute__((hot)) void Linter_apply_pragma(Linter* self, TrStr spec, bool sta
 
 __attribute__((hot)) void Linter_report_unknown(Linter* self, TrStr nm, long long line) {
 #line 240 "src/lint.tr"
-    ({ __auto_type _ord_t2081 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("warning|", 8LL)), (self->path))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(":", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _ord_t2082 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t2081); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(line)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(": [lint] unknown lint '", 23LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (nm)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' in a `# lint:` pragma.\n      FIX: `tauraroc lint --lints` lists the lint names.", 81LL))); _tr_str_release(_tr_cl); _tr_cres; })); List_TrStr_append(self->out, _ord_t2082); _tr_str_release(_ord_t2082); });
+    ({ __auto_type _ord_t2170 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("warning|", 8LL)), (self->path))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(":", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _ord_t2171 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_ord_t2170); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(line)))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(": [lint] unknown lint '", 23LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (nm)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' in a `# lint:` pragma.\n      FIX: `tauraroc lint --lints` lists the lint names.", 81LL))); _tr_str_release(_tr_cl); _tr_cres; })); List_TrStr_append(self->out, _ord_t2171); _tr_str_release(_ord_t2171); });
 #line 241 "src/lint.tr"
     self->warn_count = (self->warn_count + 1LL);
 }
@@ -200,23 +200,23 @@ __attribute__((hot)) void Linter_report_unknown(Linter* self, TrStr nm, long lon
 __attribute__((hot)) void Linter_reset_fn(Linter* self) {
     size_t _tr_armark __attribute__((cleanup(_tr_ar_cleanup))) = _tr_ar_mark();
 #line 245 "src/lint.tr"
-    { void* _cfn_t2084 = (void*)(_tr_dict_new(8LL)); void* _cfo_t2084 = (void*)(self->params); self->params = (TrMap*)_cfn_t2084; _tr_ar_coll(_cfo_t2084, ({ static const _TrDropDesc _tdd_t2083 = {_TR_DK_DICT, 0, 0}; &_tdd_t2083; })); }
+    { void* _cfn_t2173 = (void*)(_tr_dict_new(8LL)); void* _cfo_t2173 = (void*)(self->params); self->params = (TrMap*)_cfn_t2173; _tr_ar_coll(_cfo_t2173, ({ static const _TrDropDesc _tdd_t2172 = {_TR_DK_DICT, 0, 0}; &_tdd_t2172; })); }
 #line 246 "src/lint.tr"
-    { void* _cfn_t2086 = (void*)(_tr_dict_new(16LL)); void* _cfo_t2086 = (void*)(self->bound); self->bound = (TrMap*)_cfn_t2086; _tr_ar_coll(_cfo_t2086, ({ static const _TrDropDesc _tdd_t2085 = {_TR_DK_DICT, 0, 0}; &_tdd_t2085; })); }
+    { void* _cfn_t2175 = (void*)(_tr_dict_new(16LL)); void* _cfo_t2175 = (void*)(self->bound); self->bound = (TrMap*)_cfn_t2175; _tr_ar_coll(_cfo_t2175, ({ static const _TrDropDesc _tdd_t2174 = {_TR_DK_DICT, 0, 0}; &_tdd_t2174; })); }
 #line 247 "src/lint.tr"
-    { void* _cfn_t2089 = (void*)(_tr_dict_new(16LL)); void* _cfo_t2089 = (void*)(self->bkind); self->bkind = (TrMap*)_cfn_t2089; _tr_ar_coll(_cfo_t2089, ({ static const _TrDropDesc _tdd_t2087 = {_TR_DK_STRBOX, 0, 0}; static const _TrDropDesc _tdd_t2088 = {_TR_DK_DICT, &_tdd_t2087, 0}; &_tdd_t2088; })); }
+    { void* _cfn_t2178 = (void*)(_tr_dict_new(16LL)); void* _cfo_t2178 = (void*)(self->bkind); self->bkind = (TrMap*)_cfn_t2178; _tr_ar_coll(_cfo_t2178, ({ static const _TrDropDesc _tdd_t2176 = {_TR_DK_STRBOX, 0, 0}; static const _TrDropDesc _tdd_t2177 = {_TR_DK_DICT, &_tdd_t2176, 0}; &_tdd_t2177; })); }
 #line 248 "src/lint.tr"
-    { void* _cfn_t2091 = (void*)(_tr_dict_new(16LL)); void* _cfo_t2091 = (void*)(self->reads); self->reads = (TrMap*)_cfn_t2091; _tr_ar_coll(_cfo_t2091, ({ static const _TrDropDesc _tdd_t2090 = {_TR_DK_DICT, 0, 0}; &_tdd_t2090; })); }
+    { void* _cfn_t2180 = (void*)(_tr_dict_new(16LL)); void* _cfo_t2180 = (void*)(self->reads); self->reads = (TrMap*)_cfn_t2180; _tr_ar_coll(_cfo_t2180, ({ static const _TrDropDesc _tdd_t2179 = {_TR_DK_DICT, 0, 0}; &_tdd_t2179; })); }
 #line 249 "src/lint.tr"
-    { void* _cfn_t2093 = (void*)(_tr_dict_new(16LL)); void* _cfo_t2093 = (void*)(self->last_read); self->last_read = (TrMap*)_cfn_t2093; _tr_ar_coll(_cfo_t2093, ({ static const _TrDropDesc _tdd_t2092 = {_TR_DK_DICT, 0, 0}; &_tdd_t2092; })); }
+    { void* _cfn_t2182 = (void*)(_tr_dict_new(16LL)); void* _cfo_t2182 = (void*)(self->last_read); self->last_read = (TrMap*)_cfn_t2182; _tr_ar_coll(_cfo_t2182, ({ static const _TrDropDesc _tdd_t2181 = {_TR_DK_DICT, 0, 0}; &_tdd_t2181; })); }
 #line 250 "src/lint.tr"
-    { void* _cfn_t2095 = (void*)(_tr_dict_new(16LL)); void* _cfo_t2095 = (void*)(self->last_read_n); self->last_read_n = (TrMap*)_cfn_t2095; _tr_ar_coll(_cfo_t2095, ({ static const _TrDropDesc _tdd_t2094 = {_TR_DK_DICT, 0, 0}; &_tdd_t2094; })); }
+    { void* _cfn_t2184 = (void*)(_tr_dict_new(16LL)); void* _cfo_t2184 = (void*)(self->last_read_n); self->last_read_n = (TrMap*)_cfn_t2184; _tr_ar_coll(_cfo_t2184, ({ static const _TrDropDesc _tdd_t2183 = {_TR_DK_DICT, 0, 0}; &_tdd_t2183; })); }
 #line 251 "src/lint.tr"
-    { void* _cfn_t2097 = (void*)(_tr_dict_new(8LL)); void* _cfo_t2097 = (void*)(self->captured); self->captured = (TrMap*)_cfn_t2097; _tr_ar_coll(_cfo_t2097, ({ static const _TrDropDesc _tdd_t2096 = {_TR_DK_DICT, 0, 0}; &_tdd_t2096; })); }
+    { void* _cfn_t2186 = (void*)(_tr_dict_new(8LL)); void* _cfo_t2186 = (void*)(self->captured); self->captured = (TrMap*)_cfn_t2186; _tr_ar_coll(_cfo_t2186, ({ static const _TrDropDesc _tdd_t2185 = {_TR_DK_DICT, 0, 0}; &_tdd_t2185; })); }
 #line 252 "src/lint.tr"
-    { void* _cfn_t2099 = (void*)((void*)List_TrStr_new()); void* _cfo_t2099 = (void*)(self->clone_names); self->clone_names = (List_TrStr*)_cfn_t2099; _tr_ar_coll(_cfo_t2099, ({ static const _TrDropDesc _tdd_t2098 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t2098; })); }
+    { void* _cfn_t2188 = (void*)((void*)List_TrStr_new()); void* _cfo_t2188 = (void*)(self->clone_names); self->clone_names = (List_TrStr*)_cfn_t2188; _tr_ar_coll(_cfo_t2188, ({ static const _TrDropDesc _tdd_t2187 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t2187; })); }
 #line 253 "src/lint.tr"
-    { void* _cfn_t2101 = (void*)((void*)List_i64_new()); void* _cfo_t2101 = (void*)(self->clone_lines); self->clone_lines = (List_i64*)_cfn_t2101; _tr_ar_coll(_cfo_t2101, ({ static const _TrDropDesc _tdd_t2100 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t2100; })); }
+    { void* _cfn_t2190 = (void*)((void*)List_i64_new()); void* _cfo_t2190 = (void*)(self->clone_lines); self->clone_lines = (List_i64*)_cfn_t2190; _tr_ar_coll(_cfo_t2190, ({ static const _TrDropDesc _tdd_t2189 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t2189; })); }
 #line 254 "src/lint.tr"
     self->loop_depth = 0LL;
 #line 255 "src/lint.tr"
@@ -255,7 +255,7 @@ __attribute__((hot)) void Linter_note_read(Linter* self, TrStr name) {
         _tr_dict_setv(self->last_read_n, name, 1LL);
     } else if ((self->cur_line == lr)) {
 #line 269 "src/lint.tr"
-        ({ __auto_type _ord_t2102 = ((((long long)(uintptr_t)_tr_dict_getv(self->last_read_n, name)) + 1LL)); _tr_dict_setv(self->last_read_n, name, _ord_t2102); });
+        ({ __auto_type _ord_t2191 = ((((long long)(uintptr_t)_tr_dict_getv(self->last_read_n, name)) + 1LL)); _tr_dict_setv(self->last_read_n, name, _ord_t2191); });
     } else {
 #line 272 "src/lint.tr"
         /* pass */
@@ -288,15 +288,15 @@ __attribute__((hot)) void Linter_check_shadow(Linter* self, TrStr name, TrStr wh
 #line 282 "src/lint.tr"
     if (_tr_dict_containsv(self->params, name)) {
 #line 283 "src/lint.tr"
-        ({ __auto_type _ord_t2104 = (self->cur_line); TrStr _at_t2103 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("the ", 4LL)), (what))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(" '", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' shadows the parameter '", 25LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' of the enclosing function.", 28LL))); _tr_str_release(_tr_cl); _tr_cres; })); Linter_report(self, _tr_str_lit_len("shadowing", 9LL), _ord_t2104, _at_t2103, _tr_str_lit_len("rename one of them.", 19LL)); _tr_str_release(_at_t2103); });
+        ({ __auto_type _ord_t2193 = (self->cur_line); TrStr _at_t2192 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("the ", 4LL)), (what))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(" '", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' shadows the parameter '", 25LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' of the enclosing function.", 28LL))); _tr_str_release(_tr_cl); _tr_cres; })); Linter_report(self, _tr_str_lit_len("shadowing", 9LL), _ord_t2193, _at_t2192, _tr_str_lit_len("rename one of them.", 19LL)); _tr_str_release(_at_t2192); });
     } else if (_tr_dict_containsv(self->bound, name)) {
 #line 285 "src/lint.tr"
-        if ((_tr_str_eqv((what), (_tr_str_lit_len("loop variable", 13LL))) && ({ TrStr _cmpa_t2105 = (_tr_str_retain(_tr_str_unbox(_tr_dict_getv(self->bkind, name)))); TrStr _cmpb_t2106 = (_tr_str_lit_len("loop variable", 13LL)); _Bool _cmpr_t2107 = _tr_str_eqv(_cmpa_t2105, _cmpb_t2106); _tr_str_release(_cmpa_t2105); _cmpr_t2107; }))) {
+        if ((_tr_str_eqv((what), (_tr_str_lit_len("loop variable", 13LL))) && ({ TrStr _cmpa_t2194 = (_tr_str_retain(_tr_str_unbox(_tr_dict_getv(self->bkind, name)))); TrStr _cmpb_t2195 = (_tr_str_lit_len("loop variable", 13LL)); _Bool _cmpr_t2196 = _tr_str_eqv(_cmpa_t2194, _cmpb_t2195); _tr_str_release(_cmpa_t2194); _cmpr_t2196; }))) {
 #line 285 "src/lint.tr"
             return;
         }
 #line 286 "src/lint.tr"
-        ({ __auto_type _ord_t2108 = (self->cur_line); TrStr _ord_t2109 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("the ", 4LL)), (what))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(" '", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' shadows the local '", 21LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' (line ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(((long long)(uintptr_t)_tr_dict_getv(self->bound, name)))))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(").", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); Linter_report(self, _tr_str_lit_len("shadowing", 9LL), _ord_t2108, _ord_t2109, _tr_str_lit_len("rename one of them.", 19LL)); _tr_str_release(_ord_t2109); });
+        ({ __auto_type _ord_t2197 = (self->cur_line); TrStr _ord_t2198 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("the ", 4LL)), (what))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(" '", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' shadows the local '", 21LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (name)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' (line ", 8LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cr = (_tr_str_wrap(_tr_int_to_str((long long)(((long long)(uintptr_t)_tr_dict_getv(self->bound, name)))))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, _tr_cr); _tr_str_release(_tr_cl); _tr_str_release(_tr_cr); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(").", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); Linter_report(self, _tr_str_lit_len("shadowing", 9LL), _ord_t2197, _ord_t2198, _tr_str_lit_len("rename one of them.", 19LL)); _tr_str_release(_ord_t2198); });
     }
 }
 
@@ -316,28 +316,28 @@ __attribute__((hot)) void Linter_walk_block(Linter* self, Block* b) {
 #line 296 "src/lint.tr"
         bool is_term = false;
 #line 297 "src/lint.tr"
-        __auto_type _t2110 = _TR_PTR_DEREF(sp);
-        if (_t2110.tag == Stmt_SLine) {
-            __auto_type n = _t2110.data.SLine.n;
+        __auto_type _t2199 = _TR_PTR_DEREF(sp);
+        if (_t2199.tag == Stmt_SLine) {
+            __auto_type n = _t2199.data.SLine.n;
 #line 299 "src/lint.tr"
             is_line = true;
 #line 300 "src/lint.tr"
             self->cur_line = n;
-        } else if (_t2110.tag == Stmt_SPass) {
+        } else if (_t2199.tag == Stmt_SPass) {
             is_line = true;
-        } else if (_t2110.tag == Stmt_SReturn) {
-            __auto_type _ = _t2110.data.SReturn.val;
+        } else if (_t2199.tag == Stmt_SReturn) {
+            __auto_type _ = _t2199.data.SReturn.val;
             is_term = true;
-        } else if (_t2110.tag == Stmt_SRaise) {
-            __auto_type _ = _t2110.data.SRaise.val;
+        } else if (_t2199.tag == Stmt_SRaise) {
+            __auto_type _ = _t2199.data.SRaise.val;
             is_term = true;
-        } else if (_t2110.tag == Stmt_SBreak) {
-            __auto_type _ = _t2110.data.SBreak.val;
+        } else if (_t2199.tag == Stmt_SBreak) {
+            __auto_type _ = _t2199.data.SBreak.val;
             is_term = true;
-        } else if (_t2110.tag == Stmt_SContinue) {
+        } else if (_t2199.tag == Stmt_SContinue) {
             is_term = true;
         } else if (1) {
-            __auto_type _ = _t2110;
+            __auto_type _ = _t2199;
             /* pass */
         }
 #line 307 "src/lint.tr"
@@ -369,23 +369,23 @@ __attribute__((hot)) void Linter_walk_stmt(Linter* self, Stmt* sp) {
         return;
     }
 #line 317 "src/lint.tr"
-    __auto_type _t2111 = _TR_PTR_DEREF(sp);
-    if (_t2111.tag == Stmt_SExpr) {
-        __auto_type e = _t2111.data.SExpr.expr;
+    __auto_type _t2200 = _TR_PTR_DEREF(sp);
+    if (_t2200.tag == Stmt_SExpr) {
+        __auto_type e = _t2200.data.SExpr.expr;
 #line 319 "src/lint.tr"
         Linter_check_unused_result(self, e);
 #line 320 "src/lint.tr"
         Linter_walk_expr(self, e);
-    } else if (_t2111.tag == Stmt_SLet) {
-        __auto_type name = _t2111.data.SLet.name;
-__auto_type val = _t2111.data.SLet.val;
+    } else if (_t2200.tag == Stmt_SLet) {
+        __auto_type name = _t2200.data.SLet.name;
+__auto_type val = _t2200.data.SLet.val;
 #line 322 "src/lint.tr"
         Linter_walk_expr(self, val);
 #line 323 "src/lint.tr"
         Linter__tr_fn_bind(self, name, _tr_str_lit_len("local", 5LL));
-    } else if (_t2111.tag == Stmt_SMultiLet) {
-        __auto_type names = _t2111.data.SMultiLet.names;
-__auto_type val = _t2111.data.SMultiLet.val;
+    } else if (_t2200.tag == Stmt_SMultiLet) {
+        __auto_type names = _t2200.data.SMultiLet.names;
+__auto_type val = _t2200.data.SMultiLet.val;
 #line 325 "src/lint.tr"
         Linter_walk_expr(self, val);
 #line 326 "src/lint.tr"
@@ -393,52 +393,52 @@ __auto_type val = _t2111.data.SMultiLet.val;
 #line 327 "src/lint.tr"
         while ((k < names->len)) {
 #line 328 "src/lint.tr"
-            ({ TrStr _at_t2112 = (List_TrStr_get(names, k)); Linter__tr_fn_bind(self, _at_t2112, _tr_str_lit_len("local", 5LL)); _tr_str_release(_at_t2112); });
+            ({ TrStr _at_t2201 = (List_TrStr_get(names, k)); Linter__tr_fn_bind(self, _at_t2201, _tr_str_lit_len("local", 5LL)); _tr_str_release(_at_t2201); });
 #line 329 "src/lint.tr"
             k = (k + 1LL);
         }
-    } else if (_t2111.tag == Stmt_SAssign) {
-        __auto_type target = _t2111.data.SAssign.target;
-__auto_type val = _t2111.data.SAssign.val;
+    } else if (_t2200.tag == Stmt_SAssign) {
+        __auto_type target = _t2200.data.SAssign.target;
+__auto_type val = _t2200.data.SAssign.val;
 #line 331 "src/lint.tr"
         Linter_walk_expr(self, val);
 #line 332 "src/lint.tr"
         TrStr tname = _tr_str_lit_len("", 0LL);
 #line 333 "src/lint.tr"
-        __auto_type _t2113 = _TR_PTR_DEREF(target);
-        if (_t2113.tag == Expr_EIdent) {
-            __auto_type tn = _t2113.data.EIdent.name;
-            TrStr _strtmp_t2114 = _tr_str_retain(tn);
+        __auto_type _t2202 = _TR_PTR_DEREF(target);
+        if (_t2202.tag == Expr_EIdent) {
+            __auto_type tn = _t2202.data.EIdent.name;
+            TrStr _strtmp_t2203 = _tr_str_retain(tn);
             _tr_str_release(tname);
-            tname = _strtmp_t2114;
-        } else if (_t2113.tag == Expr_ETuple) {
-            __auto_type items = _t2113.data.ETuple.items;
+            tname = _strtmp_t2203;
+        } else if (_t2202.tag == Expr_ETuple) {
+            __auto_type items = _t2202.data.ETuple.items;
 #line 336 "src/lint.tr"
             long long k = 0LL;
 #line 337 "src/lint.tr"
             while ((k < items->len)) {
 #line 338 "src/lint.tr"
-                __auto_type _t2115 = _TR_PTR_DEREF(((Expr*)List_ptr_get(items, k)));
-                if (_t2115.tag == Expr_EIdent) {
-                    __auto_type tn2 = _t2115.data.EIdent.name;
+                __auto_type _t2204 = _TR_PTR_DEREF(((Expr*)List_ptr_get(items, k)));
+                if (_t2204.tag == Expr_EIdent) {
+                    __auto_type tn2 = _t2204.data.EIdent.name;
 #line 340 "src/lint.tr"
                     if ((!_tr_dict_containsv(self->globals, tn2))) {
 #line 340 "src/lint.tr"
                         Linter__tr_fn_bind(self, tn2, _tr_str_lit_len("local", 5LL));
                     }
                 } else if (1) {
-                    __auto_type _ = _t2115;
+                    __auto_type _ = _t2204;
                     Linter_walk_expr(self, ((Expr*)List_ptr_get(items, k)));
                 }
 #line 342 "src/lint.tr"
                 k = (k + 1LL);
             }
 #line 343 "src/lint.tr"
-            TrStr _strtmp_t2116 = _tr_str_lit_len("_", 1LL);
+            TrStr _strtmp_t2205 = _tr_str_lit_len("_", 1LL);
             _tr_str_release(tname);
-            tname = _strtmp_t2116;
+            tname = _strtmp_t2205;
         } else if (1) {
-            __auto_type _ = _t2113;
+            __auto_type _ = _t2202;
             Linter_walk_expr(self, target);
         }
 #line 345 "src/lint.tr"
@@ -447,23 +447,23 @@ __auto_type val = _t2111.data.SAssign.val;
             Linter__tr_fn_bind(self, tname, _tr_str_lit_len("local", 5LL));
         }
         _tr_str_release(tname);
-    } else if (_t2111.tag == Stmt_SReturn) {
-        __auto_type v = _t2111.data.SReturn.val;
+    } else if (_t2200.tag == Stmt_SReturn) {
+        __auto_type v = _t2200.data.SReturn.val;
         Linter_walk_expr(self, v);
-    } else if (_t2111.tag == Stmt_SBreak) {
-        __auto_type v = _t2111.data.SBreak.val;
+    } else if (_t2200.tag == Stmt_SBreak) {
+        __auto_type v = _t2200.data.SBreak.val;
         Linter_walk_expr(self, v);
-    } else if (_t2111.tag == Stmt_SRaise) {
-        __auto_type v = _t2111.data.SRaise.val;
+    } else if (_t2200.tag == Stmt_SRaise) {
+        __auto_type v = _t2200.data.SRaise.val;
         Linter_walk_expr(self, v);
-    } else if (_t2111.tag == Stmt_SUnsafe) {
-        __auto_type body = _t2111.data.SUnsafe.body;
+    } else if (_t2200.tag == Stmt_SUnsafe) {
+        __auto_type body = _t2200.data.SUnsafe.body;
         Linter_walk_block(self, body);
-    } else if (_t2111.tag == Stmt_SIf) {
-        __auto_type cond = _t2111.data.SIf.cond;
-__auto_type then_b = _t2111.data.SIf.then_b;
-__auto_type elifs = _t2111.data.SIf.elifs;
-__auto_type else_b = _t2111.data.SIf.else_b;
+    } else if (_t2200.tag == Stmt_SIf) {
+        __auto_type cond = _t2200.data.SIf.cond;
+__auto_type then_b = _t2200.data.SIf.then_b;
+__auto_type elifs = _t2200.data.SIf.elifs;
+__auto_type else_b = _t2200.data.SIf.else_b;
 #line 352 "src/lint.tr"
         Linter_walk_expr(self, cond);
 #line 353 "src/lint.tr"
@@ -483,9 +483,9 @@ __auto_type else_b = _t2111.data.SIf.else_b;
         }
 #line 360 "src/lint.tr"
         Linter_walk_block(self, else_b);
-    } else if (_t2111.tag == Stmt_SWhile) {
-        __auto_type cond = _t2111.data.SWhile.cond;
-__auto_type body = _t2111.data.SWhile.body;
+    } else if (_t2200.tag == Stmt_SWhile) {
+        __auto_type cond = _t2200.data.SWhile.cond;
+__auto_type body = _t2200.data.SWhile.body;
 #line 362 "src/lint.tr"
         Linter_walk_expr(self, cond);
 #line 363 "src/lint.tr"
@@ -496,10 +496,10 @@ __auto_type body = _t2111.data.SWhile.body;
         Linter_walk_expr(self, cond);
 #line 366 "src/lint.tr"
         self->loop_depth = (self->loop_depth - 1LL);
-    } else if (_t2111.tag == Stmt_SFor) {
-        __auto_type var = _t2111.data.SFor.var;
-__auto_type iter = _t2111.data.SFor.iter;
-__auto_type body = _t2111.data.SFor.body;
+    } else if (_t2200.tag == Stmt_SFor) {
+        __auto_type var = _t2200.data.SFor.var;
+__auto_type iter = _t2200.data.SFor.iter;
+__auto_type body = _t2200.data.SFor.body;
 #line 368 "src/lint.tr"
         Linter_walk_expr(self, iter);
 #line 369 "src/lint.tr"
@@ -512,10 +512,10 @@ __auto_type body = _t2111.data.SFor.body;
         Linter_walk_block(self, body);
 #line 373 "src/lint.tr"
         self->loop_depth = (self->loop_depth - 1LL);
-    } else if (_t2111.tag == Stmt_SForUnpack) {
-        __auto_type vars = _t2111.data.SForUnpack.vars;
-__auto_type iter = _t2111.data.SForUnpack.iter;
-__auto_type body = _t2111.data.SForUnpack.body;
+    } else if (_t2200.tag == Stmt_SForUnpack) {
+        __auto_type vars = _t2200.data.SForUnpack.vars;
+__auto_type iter = _t2200.data.SForUnpack.iter;
+__auto_type body = _t2200.data.SForUnpack.body;
 #line 375 "src/lint.tr"
         Linter_walk_expr(self, iter);
 #line 376 "src/lint.tr"
@@ -523,9 +523,9 @@ __auto_type body = _t2111.data.SForUnpack.body;
 #line 377 "src/lint.tr"
         while ((k < vars->len)) {
 #line 378 "src/lint.tr"
-            ({ TrStr _at_t2117 = (List_TrStr_get(vars, k)); Linter_check_shadow(self, _at_t2117, _tr_str_lit_len("loop variable", 13LL)); _tr_str_release(_at_t2117); });
+            ({ TrStr _at_t2206 = (List_TrStr_get(vars, k)); Linter_check_shadow(self, _at_t2206, _tr_str_lit_len("loop variable", 13LL)); _tr_str_release(_at_t2206); });
 #line 379 "src/lint.tr"
-            ({ TrStr _at_t2118 = (List_TrStr_get(vars, k)); Linter__tr_fn_bind(self, _at_t2118, _tr_str_lit_len("loop variable", 13LL)); _tr_str_release(_at_t2118); });
+            ({ TrStr _at_t2207 = (List_TrStr_get(vars, k)); Linter__tr_fn_bind(self, _at_t2207, _tr_str_lit_len("loop variable", 13LL)); _tr_str_release(_at_t2207); });
 #line 380 "src/lint.tr"
             k = (k + 1LL);
         }
@@ -535,17 +535,17 @@ __auto_type body = _t2111.data.SForUnpack.body;
         Linter_walk_block(self, body);
 #line 383 "src/lint.tr"
         self->loop_depth = (self->loop_depth - 1LL);
-    } else if (_t2111.tag == Stmt_SMatch) {
-        __auto_type subj = _t2111.data.SMatch.expr;
-__auto_type arms = _t2111.data.SMatch.arms;
+    } else if (_t2200.tag == Stmt_SMatch) {
+        __auto_type subj = _t2200.data.SMatch.expr;
+__auto_type arms = _t2200.data.SMatch.arms;
 #line 385 "src/lint.tr"
         Linter_walk_expr(self, subj);
 #line 386 "src/lint.tr"
         Linter_walk_arms(self, arms);
-    } else if (_t2111.tag == Stmt_STry) {
-        __auto_type try_body = _t2111.data.STry.try_body;
-__auto_type catches = _t2111.data.STry.catches;
-__auto_type finally_b = _t2111.data.STry.finally_b;
+    } else if (_t2200.tag == Stmt_STry) {
+        __auto_type try_body = _t2200.data.STry.try_body;
+__auto_type catches = _t2200.data.STry.catches;
+__auto_type finally_b = _t2200.data.STry.finally_b;
 #line 388 "src/lint.tr"
         Linter_walk_block(self, try_body);
 #line 389 "src/lint.tr"
@@ -561,16 +561,16 @@ __auto_type finally_b = _t2111.data.STry.finally_b;
         }
 #line 394 "src/lint.tr"
         Linter_walk_block(self, finally_b);
-    } else if (_t2111.tag == Stmt_SAssert) {
-        __auto_type cond = _t2111.data.SAssert.cond;
-__auto_type msg = _t2111.data.SAssert.msg;
+    } else if (_t2200.tag == Stmt_SAssert) {
+        __auto_type cond = _t2200.data.SAssert.cond;
+__auto_type msg = _t2200.data.SAssert.msg;
 #line 396 "src/lint.tr"
         Linter_walk_expr(self, cond);
 #line 397 "src/lint.tr"
         Linter_walk_expr(self, msg);
-    } else if (_t2111.tag == Stmt_SWith) {
-        __auto_type items = _t2111.data.SWith.items;
-__auto_type body = _t2111.data.SWith.body;
+    } else if (_t2200.tag == Stmt_SWith) {
+        __auto_type items = _t2200.data.SWith.items;
+__auto_type body = _t2200.data.SWith.body;
 #line 399 "src/lint.tr"
         long long k = 0LL;
 #line 400 "src/lint.tr"
@@ -582,19 +582,19 @@ __auto_type body = _t2111.data.SWith.body;
         }
 #line 403 "src/lint.tr"
         Linter_walk_block(self, body);
-    } else if (_t2111.tag == Stmt_SAsm) {
+    } else if (_t2200.tag == Stmt_SAsm) {
         self->has_asm = true;
-    } else if (_t2111.tag == Stmt_SSpawn) {
-        __auto_type e = _t2111.data.SSpawn.expr;
+    } else if (_t2200.tag == Stmt_SSpawn) {
+        __auto_type e = _t2200.data.SSpawn.expr;
         Linter_walk_expr(self, e);
-    } else if (_t2111.tag == Stmt_STaskGroup) {
-        __auto_type body = _t2111.data.STaskGroup.body;
+    } else if (_t2200.tag == Stmt_STaskGroup) {
+        __auto_type body = _t2200.data.STaskGroup.body;
         Linter_walk_block(self, body);
-    } else if (_t2111.tag == Stmt_SGpuBlock) {
-        __auto_type body = _t2111.data.SGpuBlock.body;
+    } else if (_t2200.tag == Stmt_SGpuBlock) {
+        __auto_type body = _t2200.data.SGpuBlock.body;
         Linter_walk_block(self, body);
-    } else if (_t2111.tag == Stmt_SChanSelect) {
-        __auto_type cases = _t2111.data.SChanSelect.cases;
+    } else if (_t2200.tag == Stmt_SChanSelect) {
+        __auto_type cases = _t2200.data.SChanSelect.cases;
 #line 409 "src/lint.tr"
         long long k = 0LL;
 #line 410 "src/lint.tr"
@@ -612,14 +612,14 @@ __auto_type body = _t2111.data.SWith.body;
 #line 416 "src/lint.tr"
             k = (k + 1LL);
         }
-    } else if (_t2111.tag == Stmt_SDefer) {
-        __auto_type inner = _t2111.data.SDefer.stmt;
+    } else if (_t2200.tag == Stmt_SDefer) {
+        __auto_type inner = _t2200.data.SDefer.stmt;
         Linter_walk_stmt(self, inner);
-    } else if (_t2111.tag == Stmt_SLine) {
-        __auto_type n = _t2111.data.SLine.n;
+    } else if (_t2200.tag == Stmt_SLine) {
+        __auto_type n = _t2200.data.SLine.n;
         self->cur_line = n;
     } else if (1) {
-        __auto_type _ = _t2111;
+        __auto_type _ = _t2200;
         /* pass */
     }
 }
@@ -659,37 +659,37 @@ __attribute__((hot)) void Linter_walk_expr(Linter* self, Expr* ep) {
         return;
     }
 #line 437 "src/lint.tr"
-    __auto_type _t2119 = _TR_PTR_DEREF(ep);
-    if (_t2119.tag == Expr_EIdent) {
-        __auto_type name = _t2119.data.EIdent.name;
+    __auto_type _t2208 = _TR_PTR_DEREF(ep);
+    if (_t2208.tag == Expr_EIdent) {
+        __auto_type name = _t2208.data.EIdent.name;
         Linter_note_read(self, name);
-    } else if (_t2119.tag == Expr_EBinOp) {
-        __auto_type l = _t2119.data.EBinOp.left;
-__auto_type r = _t2119.data.EBinOp.right;
+    } else if (_t2208.tag == Expr_EBinOp) {
+        __auto_type l = _t2208.data.EBinOp.left;
+__auto_type r = _t2208.data.EBinOp.right;
 #line 440 "src/lint.tr"
         Linter_walk_expr(self, l);
 #line 441 "src/lint.tr"
         Linter_walk_expr(self, r);
-    } else if (_t2119.tag == Expr_EUnaryOp) {
-        __auto_type e = _t2119.data.EUnaryOp.expr;
+    } else if (_t2208.tag == Expr_EUnaryOp) {
+        __auto_type e = _t2208.data.EUnaryOp.expr;
         Linter_walk_expr(self, e);
-    } else if (_t2119.tag == Expr_ECall) {
-        __auto_type callee = _t2119.data.ECall.callee;
-__auto_type args = _t2119.data.ECall.args;
+    } else if (_t2208.tag == Expr_ECall) {
+        __auto_type callee = _t2208.data.ECall.callee;
+__auto_type args = _t2208.data.ECall.args;
 #line 444 "src/lint.tr"
         Linter_walk_expr(self, callee);
 #line 445 "src/lint.tr"
         Linter_walk_exprs(self, args);
-    } else if (_t2119.tag == Expr_EMethodCall) {
-        __auto_type obj = _t2119.data.EMethodCall.obj;
-__auto_type method = _t2119.data.EMethodCall.method;
-__auto_type args = _t2119.data.EMethodCall.args;
+    } else if (_t2208.tag == Expr_EMethodCall) {
+        __auto_type obj = _t2208.data.EMethodCall.obj;
+__auto_type method = _t2208.data.EMethodCall.method;
+__auto_type args = _t2208.data.EMethodCall.args;
 #line 447 "src/lint.tr"
         if ((_tr_str_eqv((method), (_tr_str_lit_len("clone", 5LL))) && (args->len == 0LL))) {
 #line 448 "src/lint.tr"
-            __auto_type _t2120 = _TR_PTR_DEREF(obj);
-            if (_t2120.tag == Expr_EIdent) {
-                __auto_type cn = _t2120.data.EIdent.name;
+            __auto_type _t2209 = _TR_PTR_DEREF(obj);
+            if (_t2209.tag == Expr_EIdent) {
+                __auto_type cn = _t2209.data.EIdent.name;
 #line 450 "src/lint.tr"
                 if (((self->loop_depth == 0LL) && (self->closure_depth == 0LL))) {
 #line 451 "src/lint.tr"
@@ -698,7 +698,7 @@ __auto_type args = _t2119.data.EMethodCall.args;
                     List_i64_append(self->clone_lines, self->cur_line);
                 }
             } else if (1) {
-                __auto_type _ = _t2120;
+                __auto_type _ = _t2209;
                 /* pass */
             }
         }
@@ -706,21 +706,21 @@ __auto_type args = _t2119.data.EMethodCall.args;
         Linter_walk_expr(self, obj);
 #line 455 "src/lint.tr"
         Linter_walk_exprs(self, args);
-    } else if (_t2119.tag == Expr_EPropAccess) {
-        __auto_type obj = _t2119.data.EPropAccess.obj;
+    } else if (_t2208.tag == Expr_EPropAccess) {
+        __auto_type obj = _t2208.data.EPropAccess.obj;
         Linter_walk_expr(self, obj);
-    } else if (_t2119.tag == Expr_EIndex) {
-        __auto_type obj = _t2119.data.EIndex.obj;
-__auto_type idx = _t2119.data.EIndex._tr_v_index;
+    } else if (_t2208.tag == Expr_EIndex) {
+        __auto_type obj = _t2208.data.EIndex.obj;
+__auto_type idx = _t2208.data.EIndex._tr_v_index;
 #line 458 "src/lint.tr"
         Linter_walk_expr(self, obj);
 #line 459 "src/lint.tr"
         Linter_walk_expr(self, idx);
-    } else if (_t2119.tag == Expr_ECast) {
-        __auto_type e = _t2119.data.ECast.expr;
+    } else if (_t2208.tag == Expr_ECast) {
+        __auto_type e = _t2208.data.ECast.expr;
         Linter_walk_expr(self, e);
-    } else if (_t2119.tag == Expr_EFString) {
-        __auto_type parts = _t2119.data.EFString.parts;
+    } else if (_t2208.tag == Expr_EFString) {
+        __auto_type parts = _t2208.data.EFString.parts;
 #line 462 "src/lint.tr"
         long long k = 0LL;
 #line 463 "src/lint.tr"
@@ -737,18 +737,18 @@ __auto_type idx = _t2119.data.EIndex._tr_v_index;
 #line 468 "src/lint.tr"
             k = (k + 1LL);
         }
-    } else if (_t2119.tag == Expr_ETryExpr) {
-        __auto_type e = _t2119.data.ETryExpr.expr;
+    } else if (_t2208.tag == Expr_ETryExpr) {
+        __auto_type e = _t2208.data.ETryExpr.expr;
         Linter_walk_expr(self, e);
-    } else if (_t2119.tag == Expr_EClosure) {
-        __auto_type params = _t2119.data.EClosure.params;
-__auto_type body = _t2119.data.EClosure.body;
+    } else if (_t2208.tag == Expr_EClosure) {
+        __auto_type params = _t2208.data.EClosure.params;
+__auto_type body = _t2208.data.EClosure.body;
 #line 471 "src/lint.tr"
         long long k = 0LL;
 #line 472 "src/lint.tr"
         while ((k < params->len)) {
 #line 473 "src/lint.tr"
-            ({ TrStr _apt_t2121 = _tr_str_retain(((Param*)List_ptr_get(params, k))->name); Linter_check_shadow(self, _apt_t2121, _tr_str_lit_len("closure parameter", 17LL)); _tr_str_release(_apt_t2121); });
+            ({ TrStr _apt_t2210 = _tr_str_retain(((Param*)List_ptr_get(params, k))->name); Linter_check_shadow(self, _apt_t2210, _tr_str_lit_len("closure parameter", 17LL)); _tr_str_release(_apt_t2210); });
 #line 474 "src/lint.tr"
             k = (k + 1LL);
         }
@@ -758,53 +758,53 @@ __auto_type body = _t2119.data.EClosure.body;
         Linter_walk_block(self, body);
 #line 477 "src/lint.tr"
         self->closure_depth = (self->closure_depth - 1LL);
-    } else if (_t2119.tag == Expr_ESuperMethodCall) {
-        __auto_type args = _t2119.data.ESuperMethodCall.args;
+    } else if (_t2208.tag == Expr_ESuperMethodCall) {
+        __auto_type args = _t2208.data.ESuperMethodCall.args;
         Linter_walk_exprs(self, args);
-    } else if (_t2119.tag == Expr_EList) {
-        __auto_type items = _t2119.data.EList.items;
+    } else if (_t2208.tag == Expr_EList) {
+        __auto_type items = _t2208.data.EList.items;
         Linter_walk_exprs(self, items);
-    } else if (_t2119.tag == Expr_ESet) {
-        __auto_type items = _t2119.data.ESet.items;
+    } else if (_t2208.tag == Expr_ESet) {
+        __auto_type items = _t2208.data.ESet.items;
         Linter_walk_exprs(self, items);
-    } else if (_t2119.tag == Expr_EDict) {
-        __auto_type keys = _t2119.data.EDict.keys;
-__auto_type vals = _t2119.data.EDict.vals;
+    } else if (_t2208.tag == Expr_EDict) {
+        __auto_type keys = _t2208.data.EDict.keys;
+__auto_type vals = _t2208.data.EDict.vals;
 #line 482 "src/lint.tr"
         Linter_walk_exprs(self, keys);
 #line 483 "src/lint.tr"
         Linter_walk_exprs(self, vals);
-    } else if (_t2119.tag == Expr_ETuple) {
-        __auto_type items = _t2119.data.ETuple.items;
+    } else if (_t2208.tag == Expr_ETuple) {
+        __auto_type items = _t2208.data.ETuple.items;
         Linter_walk_exprs(self, items);
-    } else if (_t2119.tag == Expr_EListComp) {
-        __auto_type elem = _t2119.data.EListComp.element;
-__auto_type gens = _t2119.data.EListComp.generators;
+    } else if (_t2208.tag == Expr_EListComp) {
+        __auto_type elem = _t2208.data.EListComp.element;
+__auto_type gens = _t2208.data.EListComp.generators;
         Linter_walk_comp(self, elem, gens);
-    } else if (_t2119.tag == Expr_EGeneratorExpr) {
-        __auto_type elem = _t2119.data.EGeneratorExpr.element;
-__auto_type gens = _t2119.data.EGeneratorExpr.generators;
+    } else if (_t2208.tag == Expr_EGeneratorExpr) {
+        __auto_type elem = _t2208.data.EGeneratorExpr.element;
+__auto_type gens = _t2208.data.EGeneratorExpr.generators;
         Linter_walk_comp(self, elem, gens);
-    } else if (_t2119.tag == Expr_ESlice) {
-        __auto_type a = _t2119.data.ESlice.start;
-__auto_type b = _t2119.data.ESlice.stop;
-__auto_type c = _t2119.data.ESlice.step;
+    } else if (_t2208.tag == Expr_ESlice) {
+        __auto_type a = _t2208.data.ESlice.start;
+__auto_type b = _t2208.data.ESlice.stop;
+__auto_type c = _t2208.data.ESlice.step;
 #line 488 "src/lint.tr"
         Linter_walk_expr(self, a);
 #line 489 "src/lint.tr"
         Linter_walk_expr(self, b);
 #line 490 "src/lint.tr"
         Linter_walk_expr(self, c);
-    } else if (_t2119.tag == Expr_EAwait) {
-        __auto_type e = _t2119.data.EAwait.expr;
+    } else if (_t2208.tag == Expr_EAwait) {
+        __auto_type e = _t2208.data.EAwait.expr;
         Linter_walk_expr(self, e);
-    } else if (_t2119.tag == Expr_EYield) {
-        __auto_type e = _t2119.data.EYield.expr;
+    } else if (_t2208.tag == Expr_EYield) {
+        __auto_type e = _t2208.data.EYield.expr;
         Linter_walk_expr(self, e);
-    } else if (_t2119.tag == Expr_ETry) {
-        __auto_type try_body = _t2119.data.ETry.try_body;
-__auto_type catches = _t2119.data.ETry.catches;
-__auto_type finally_b = _t2119.data.ETry.finally_b;
+    } else if (_t2208.tag == Expr_ETry) {
+        __auto_type try_body = _t2208.data.ETry.try_body;
+__auto_type catches = _t2208.data.ETry.catches;
+__auto_type finally_b = _t2208.data.ETry.finally_b;
 #line 494 "src/lint.tr"
         Linter_walk_block(self, try_body);
 #line 495 "src/lint.tr"
@@ -818,48 +818,48 @@ __auto_type finally_b = _t2119.data.ETry.finally_b;
         }
 #line 499 "src/lint.tr"
         Linter_walk_block(self, finally_b);
-    } else if (_t2119.tag == Expr_ERange) {
-        __auto_type a = _t2119.data.ERange.start;
-__auto_type b = _t2119.data.ERange.end;
+    } else if (_t2208.tag == Expr_ERange) {
+        __auto_type a = _t2208.data.ERange.start;
+__auto_type b = _t2208.data.ERange.end;
 #line 501 "src/lint.tr"
         Linter_walk_expr(self, a);
 #line 502 "src/lint.tr"
         Linter_walk_expr(self, b);
-    } else if (_t2119.tag == Expr_EIfElse) {
-        __auto_type c = _t2119.data.EIfElse.cond;
-__auto_type t = _t2119.data.EIfElse.then_expr;
-__auto_type e = _t2119.data.EIfElse.else_expr;
+    } else if (_t2208.tag == Expr_EIfElse) {
+        __auto_type c = _t2208.data.EIfElse.cond;
+__auto_type t = _t2208.data.EIfElse.then_expr;
+__auto_type e = _t2208.data.EIfElse.else_expr;
 #line 504 "src/lint.tr"
         Linter_walk_expr(self, c);
 #line 505 "src/lint.tr"
         Linter_walk_expr(self, t);
 #line 506 "src/lint.tr"
         Linter_walk_expr(self, e);
-    } else if (_t2119.tag == Expr_EDo) {
-        __auto_type body = _t2119.data.EDo.body;
+    } else if (_t2208.tag == Expr_EDo) {
+        __auto_type body = _t2208.data.EDo.body;
         Linter_walk_block(self, body);
-    } else if (_t2119.tag == Expr_EMatch) {
-        __auto_type subj = _t2119.data.EMatch.subj;
-__auto_type arms = _t2119.data.EMatch.arms;
+    } else if (_t2208.tag == Expr_EMatch) {
+        __auto_type subj = _t2208.data.EMatch.subj;
+__auto_type arms = _t2208.data.EMatch.arms;
 #line 509 "src/lint.tr"
         Linter_walk_expr(self, subj);
 #line 510 "src/lint.tr"
         Linter_walk_arms(self, arms);
-    } else if (_t2119.tag == Expr_EMacroCall) {
-        __auto_type args = _t2119.data.EMacroCall.args;
+    } else if (_t2208.tag == Expr_EMacroCall) {
+        __auto_type args = _t2208.data.EMacroCall.args;
         Linter_walk_exprs(self, args);
-    } else if (_t2119.tag == Expr_ELoop) {
-        __auto_type body = _t2119.data.ELoop.body;
+    } else if (_t2208.tag == Expr_ELoop) {
+        __auto_type body = _t2208.data.ELoop.body;
 #line 513 "src/lint.tr"
         self->loop_depth = (self->loop_depth + 1LL);
 #line 514 "src/lint.tr"
         Linter_walk_block(self, body);
 #line 515 "src/lint.tr"
         self->loop_depth = (self->loop_depth - 1LL);
-    } else if (_t2119.tag == Expr_EWhileExpr) {
-        __auto_type c = _t2119.data.EWhileExpr.cond;
-__auto_type body = _t2119.data.EWhileExpr.body;
-__auto_type else_body = _t2119.data.EWhileExpr.else_body;
+    } else if (_t2208.tag == Expr_EWhileExpr) {
+        __auto_type c = _t2208.data.EWhileExpr.cond;
+__auto_type body = _t2208.data.EWhileExpr.body;
+__auto_type else_body = _t2208.data.EWhileExpr.else_body;
 #line 517 "src/lint.tr"
         Linter_walk_expr(self, c);
 #line 518 "src/lint.tr"
@@ -871,7 +871,7 @@ __auto_type else_body = _t2119.data.EWhileExpr.else_body;
 #line 521 "src/lint.tr"
         Linter_walk_block(self, else_body);
     } else if (1) {
-        __auto_type _ = _t2119;
+        __auto_type _ = _t2208;
         /* pass */
     }
 }
@@ -886,7 +886,7 @@ __attribute__((hot)) void Linter_walk_comp(Linter* self, Expr* elem, List_ptr* g
 #line 528 "src/lint.tr"
         Linter_walk_expr(self, g->iter);
 #line 529 "src/lint.tr"
-        ({ TrStr _apt_t2122 = _tr_str_retain(g->target); Linter_check_shadow(self, _apt_t2122, _tr_str_lit_len("comprehension variable", 22LL)); _tr_str_release(_apt_t2122); });
+        ({ TrStr _apt_t2211 = _tr_str_retain(g->target); Linter_check_shadow(self, _apt_t2211, _tr_str_lit_len("comprehension variable", 22LL)); _tr_str_release(_apt_t2211); });
 #line 530 "src/lint.tr"
         Linter_walk_exprs(self, g->ifs);
 #line 531 "src/lint.tr"
@@ -907,31 +907,31 @@ __attribute__((hot)) void Linter_check_unused_result(Linter* self, Expr* ep) {
         return;
     }
 #line 538 "src/lint.tr"
-    __auto_type _t2123 = _TR_PTR_DEREF(ep);
-    if (_t2123.tag == Expr_ECall) {
-        __auto_type callee = _t2123.data.ECall.callee;
+    __auto_type _t2212 = _TR_PTR_DEREF(ep);
+    if (_t2212.tag == Expr_ECall) {
+        __auto_type callee = _t2212.data.ECall.callee;
 #line 540 "src/lint.tr"
-        __auto_type _t2124 = _TR_PTR_DEREF(callee);
-        if (_t2124.tag == Expr_EIdent) {
-            __auto_type fname = _t2124.data.EIdent.name;
+        __auto_type _t2213 = _TR_PTR_DEREF(callee);
+        if (_t2213.tag == Expr_EIdent) {
+            __auto_type fname = _t2213.data.EIdent.name;
 #line 542 "src/lint.tr"
             if (((_tr_dict_containsv(self->result_fns, fname) && (!_tr_dict_containsv(self->bound, fname))) && (!_tr_dict_containsv(self->params, fname)))) {
 #line 543 "src/lint.tr"
-                ({ __auto_type _ord_t2126 = (self->cur_line); TrStr _at_t2125 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("the Result returned by '", 24LL)), (fname))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("()' is dropped, so an error it reports is silently ignored.", 59LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _at_t2127 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("handle it (`match`, `?`), or discard it explicitly with `_ = ", 61LL)), (fname))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("(...)`.", 7LL))); _tr_str_release(_tr_cl); _tr_cres; })); Linter_report(self, _tr_str_lit_len("unused_result", 13LL), _ord_t2126, _at_t2125, _at_t2127); _tr_str_release(_at_t2125); _tr_str_release(_at_t2127); });
+                ({ __auto_type _ord_t2215 = (self->cur_line); TrStr _at_t2214 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("the Result returned by '", 24LL)), (fname))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("()' is dropped, so an error it reports is silently ignored.", 59LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _at_t2216 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("handle it (`match`, `?`), or discard it explicitly with `_ = ", 61LL)), (fname))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("(...)`.", 7LL))); _tr_str_release(_tr_cl); _tr_cres; })); Linter_report(self, _tr_str_lit_len("unused_result", 13LL), _ord_t2215, _at_t2214, _at_t2216); _tr_str_release(_at_t2214); _tr_str_release(_at_t2216); });
             }
         } else if (1) {
-            __auto_type _ = _t2124;
+            __auto_type _ = _t2213;
             /* pass */
         }
-    } else if (_t2123.tag == Expr_EMethodCall) {
-        __auto_type mname = _t2123.data.EMethodCall.method;
+    } else if (_t2212.tag == Expr_EMethodCall) {
+        __auto_type mname = _t2212.data.EMethodCall.method;
 #line 546 "src/lint.tr"
         if ((_tr_dict_containsv(self->result_methods, mname) && (!_tr_dict_containsv(self->other_methods, mname)))) {
 #line 547 "src/lint.tr"
-            ({ __auto_type _ord_t2129 = (self->cur_line); TrStr _at_t2128 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("the Result returned by the method '", 35LL)), (mname))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("()' is dropped, so an error it reports is silently ignored.", 59LL))); _tr_str_release(_tr_cl); _tr_cres; })); Linter_report(self, _tr_str_lit_len("unused_result", 13LL), _ord_t2129, _at_t2128, _tr_str_lit_len("handle it (`match`, `?`), or discard it explicitly with `_ = ...`.", 66LL)); _tr_str_release(_at_t2128); });
+            ({ __auto_type _ord_t2218 = (self->cur_line); TrStr _at_t2217 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("the Result returned by the method '", 35LL)), (mname))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("()' is dropped, so an error it reports is silently ignored.", 59LL))); _tr_str_release(_tr_cl); _tr_cres; })); Linter_report(self, _tr_str_lit_len("unused_result", 13LL), _ord_t2218, _at_t2217, _tr_str_lit_len("handle it (`match`, `?`), or discard it explicitly with `_ = ...`.", 66LL)); _tr_str_release(_at_t2217); });
         }
     } else if (1) {
-        __auto_type _ = _t2123;
+        __auto_type _ = _t2212;
         /* pass */
     }
 }
@@ -985,11 +985,11 @@ __attribute__((hot)) void Linter_lint_function(Linter* self, FunctionDef* f) {
 #line 570 "src/lint.tr"
             long long sj = si;
 #line 571 "src/lint.tr"
-            while (((sj > 0LL) && ({ TrStr _ord_t2131 = (List_TrStr_get(keys, sj)); __auto_type _ord_t2133 = (((long long)(uintptr_t)_tr_dict_getv(self->bound, _ord_t2131))); TrStr _ord_t2132 = (List_TrStr_get(keys, (sj - 1LL))); __auto_type _wr = ((_ord_t2133 < ((long long)(uintptr_t)_tr_dict_getv(self->bound, _ord_t2132)))); _tr_str_release(_ord_t2131); _tr_str_release(_ord_t2132); _wr; }))) {
+            while (((sj > 0LL) && ({ TrStr _ord_t2220 = (List_TrStr_get(keys, sj)); __auto_type _ord_t2222 = (((long long)(uintptr_t)_tr_dict_getv(self->bound, _ord_t2220))); TrStr _ord_t2221 = (List_TrStr_get(keys, (sj - 1LL))); __auto_type _wr = ((_ord_t2222 < ((long long)(uintptr_t)_tr_dict_getv(self->bound, _ord_t2221)))); _tr_str_release(_ord_t2220); _tr_str_release(_ord_t2221); _wr; }))) {
 #line 572 "src/lint.tr"
                 TrStr tmp = List_TrStr_get(keys, (sj - 1LL));
 #line 573 "src/lint.tr"
-                ({ TrStr _at_t2134 = (List_TrStr_get(keys, sj)); List_TrStr_set(keys, (sj - 1LL), _at_t2134); _tr_str_release(_at_t2134); });
+                ({ TrStr _at_t2223 = (List_TrStr_get(keys, sj)); List_TrStr_set(keys, (sj - 1LL), _at_t2223); _tr_str_release(_at_t2223); });
 #line 574 "src/lint.tr"
                 List_TrStr_set(keys, sj, tmp);
 #line 575 "src/lint.tr"
@@ -1010,14 +1010,14 @@ __attribute__((hot)) void Linter_lint_function(Linter* self, FunctionDef* f) {
 #line 581 "src/lint.tr"
                 TrStr what = _tr_str_lit_len("local variable", 14LL);
 #line 582 "src/lint.tr"
-                if (({ TrStr _cmpa_t2135 = (_tr_str_retain(_tr_str_unbox(_tr_dict_getv(self->bkind, nm)))); TrStr _cmpb_t2136 = (_tr_str_lit_len("loop variable", 13LL)); _Bool _cmpr_t2137 = _tr_str_eqv(_cmpa_t2135, _cmpb_t2136); _tr_str_release(_cmpa_t2135); _cmpr_t2137; })) {
+                if (({ TrStr _cmpa_t2224 = (_tr_str_retain(_tr_str_unbox(_tr_dict_getv(self->bkind, nm)))); TrStr _cmpb_t2225 = (_tr_str_lit_len("loop variable", 13LL)); _Bool _cmpr_t2226 = _tr_str_eqv(_cmpa_t2224, _cmpb_t2225); _tr_str_release(_cmpa_t2224); _cmpr_t2226; })) {
 #line 582 "src/lint.tr"
-                    TrStr _strtmp_t2138 = _tr_str_lit_len("loop variable", 13LL);
+                    TrStr _strtmp_t2227 = _tr_str_lit_len("loop variable", 13LL);
                     _tr_str_release(what);
-                    what = _strtmp_t2138;
+                    what = _strtmp_t2227;
                 }
 #line 583 "src/lint.tr"
-                ({ __auto_type _ord_t2140 = (((long long)(uintptr_t)_tr_dict_getv(self->bound, nm))); TrStr _at_t2139 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("the ", 4LL)), (what))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(" '", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (nm)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' is assigned but never read.", 29LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _at_t2141 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("remove it, or name it '_", 24LL)), (nm))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' (or '_') if that is intended.", 31LL))); _tr_str_release(_tr_cl); _tr_cres; })); Linter_report(self, _tr_str_lit_len("unused_variable", 15LL), _ord_t2140, _at_t2139, _at_t2141); _tr_str_release(_at_t2139); _tr_str_release(_at_t2141); });
+                ({ __auto_type _ord_t2229 = (((long long)(uintptr_t)_tr_dict_getv(self->bound, nm))); TrStr _at_t2228 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("the ", 4LL)), (what))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(" '", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (nm)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' is assigned but never read.", 29LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _at_t2230 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("remove it, or name it '_", 24LL)), (nm))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' (or '_') if that is intended.", 31LL))); _tr_str_release(_tr_cl); _tr_cres; })); Linter_report(self, _tr_str_lit_len("unused_variable", 15LL), _ord_t2229, _at_t2228, _at_t2230); _tr_str_release(_at_t2228); _tr_str_release(_at_t2230); });
                 _tr_str_release(what);
             }
 #line 584 "src/lint.tr"
@@ -1035,11 +1035,11 @@ __attribute__((hot)) void Linter_lint_function(Linter* self, FunctionDef* f) {
 #line 589 "src/lint.tr"
         long long cl = List_i64_get(self->clone_lines, ci);
 #line 590 "src/lint.tr"
-        if (((_tr_dict_containsv(self->bound, cn) && ({ TrStr _cmpa_t2142 = (_tr_str_retain(_tr_str_unbox(_tr_dict_getv(self->bkind, cn)))); TrStr _cmpb_t2143 = (_tr_str_lit_len("local", 5LL)); _Bool _cmpr_t2144 = _tr_str_eqv(_cmpa_t2142, _cmpb_t2143); _tr_str_release(_cmpa_t2142); _cmpr_t2144; })) && (!_tr_dict_containsv(self->captured, cn)))) {
+        if (((_tr_dict_containsv(self->bound, cn) && ({ TrStr _cmpa_t2231 = (_tr_str_retain(_tr_str_unbox(_tr_dict_getv(self->bkind, cn)))); TrStr _cmpb_t2232 = (_tr_str_lit_len("local", 5LL)); _Bool _cmpr_t2233 = _tr_str_eqv(_cmpa_t2231, _cmpb_t2232); _tr_str_release(_cmpa_t2231); _cmpr_t2233; })) && (!_tr_dict_containsv(self->captured, cn)))) {
 #line 591 "src/lint.tr"
             if (((_tr_dict_containsv(self->last_read, cn) && (((long long)(uintptr_t)_tr_dict_getv(self->last_read, cn)) == cl)) && (((long long)(uintptr_t)_tr_dict_getv(self->last_read_n, cn)) == 1LL))) {
 #line 592 "src/lint.tr"
-                ({ TrStr _at_t2145 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("'", 1LL)), (cn))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(".clone()' is the last use of '", 30LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (cn)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("', so the copy is not needed.", 29LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _at_t2146 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("use '", 5LL)), (cn))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' directly; the value moves instead of being copied.", 52LL))); _tr_str_release(_tr_cl); _tr_cres; })); Linter_report(self, _tr_str_lit_len("needless_clone", 14LL), cl, _at_t2145, _at_t2146); _tr_str_release(_at_t2145); _tr_str_release(_at_t2146); });
+                ({ TrStr _at_t2234 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("'", 1LL)), (cn))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(".clone()' is the last use of '", 30LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (cn)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("', so the copy is not needed.", 29LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _at_t2235 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("use '", 5LL)), (cn))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' directly; the value moves instead of being copied.", 52LL))); _tr_str_release(_tr_cl); _tr_cres; })); Linter_report(self, _tr_str_lit_len("needless_clone", 14LL), cl, _at_t2234, _at_t2235); _tr_str_release(_at_t2234); _tr_str_release(_at_t2235); });
             }
         }
 #line 593 "src/lint.tr"
@@ -1054,34 +1054,34 @@ __attribute__((hot)) void Linter_collect_globals(Linter* self, Program* prog) {
 #line 597 "src/lint.tr"
     while ((i < Program_len(prog))) {
 #line 598 "src/lint.tr"
-        __auto_type _t2147 = _TR_PTR_DEREF(Program_get(prog, i));
-        if (_t2147.tag == Decl_DTopLevelStmt) {
-            __auto_type sp = _t2147.data.DTopLevelStmt.stmt;
+        __auto_type _t2236 = _TR_PTR_DEREF(Program_get(prog, i));
+        if (_t2236.tag == Decl_DTopLevelStmt) {
+            __auto_type sp = _t2236.data.DTopLevelStmt.stmt;
 #line 600 "src/lint.tr"
-            __auto_type _t2148 = _TR_PTR_DEREF(sp);
-            if (_t2148.tag == Stmt_SLet) {
-                __auto_type name = _t2148.data.SLet.name;
+            __auto_type _t2237 = _TR_PTR_DEREF(sp);
+            if (_t2237.tag == Stmt_SLet) {
+                __auto_type name = _t2237.data.SLet.name;
                 _tr_dict_setv(self->globals, name, true);
-            } else if (_t2148.tag == Stmt_SAssign) {
-                __auto_type target = _t2148.data.SAssign.target;
+            } else if (_t2237.tag == Stmt_SAssign) {
+                __auto_type target = _t2237.data.SAssign.target;
 #line 603 "src/lint.tr"
-                __auto_type _t2149 = _TR_PTR_DEREF(target);
-                if (_t2149.tag == Expr_EIdent) {
-                    __auto_type tn = _t2149.data.EIdent.name;
+                __auto_type _t2238 = _TR_PTR_DEREF(target);
+                if (_t2238.tag == Expr_EIdent) {
+                    __auto_type tn = _t2238.data.EIdent.name;
                     _tr_dict_setv(self->globals, tn, true);
                 } else if (1) {
-                    __auto_type _ = _t2149;
+                    __auto_type _ = _t2238;
                     /* pass */
                 }
             } else if (1) {
-                __auto_type _ = _t2148;
+                __auto_type _ = _t2237;
                 /* pass */
             }
-        } else if (_t2147.tag == Decl_DFunction) {
-            __auto_type f = _t2147.data.DFunction.func;
+        } else if (_t2236.tag == Decl_DFunction) {
+            __auto_type f = _t2236.data.DFunction.func;
             _tr_dict_setv(self->globals, f->name, true);
         } else if (1) {
-            __auto_type _ = _t2147;
+            __auto_type _ = _t2236;
             /* pass */
         }
 #line 609 "src/lint.tr"
@@ -1160,7 +1160,7 @@ __attribute__((hot)) LintConfig* lint_config_new() {
 #line 61 "src/lint.tr"
     LintConfig* c = ((LintConfig*)_tr_obj_alloc(sizeof(LintConfig)));
 #line 62 "src/lint.tr"
-    { void* _cfn_t2151 = (void*)(_tr_dict_new(16LL)); void* _cfo_t2151 = (void*)(c->levels); c->levels = (TrMap*)_cfn_t2151; _tr_ar_coll(_cfo_t2151, ({ static const _TrDropDesc _tdd_t2150 = {_TR_DK_DICT, 0, 0}; &_tdd_t2150; })); }
+    { void* _cfn_t2240 = (void*)(_tr_dict_new(16LL)); void* _cfo_t2240 = (void*)(c->levels); c->levels = (TrMap*)_cfn_t2240; _tr_ar_coll(_cfo_t2240, ({ static const _TrDropDesc _tdd_t2239 = {_TR_DK_DICT, 0, 0}; &_tdd_t2239; })); }
 #line 63 "src/lint.tr"
     List_TrStr* names = lint_names();
 #line 64 "src/lint.tr"
@@ -1168,7 +1168,7 @@ __attribute__((hot)) LintConfig* lint_config_new() {
 #line 65 "src/lint.tr"
     while ((i < names->len)) {
 #line 66 "src/lint.tr"
-        ({ TrStr _ord_t2153 = (List_TrStr_get(names, i)); TrStr _at_t2154 = (List_TrStr_get(names, i)); __auto_type _ord_t2155 = (lint_default_level(_at_t2154)); _tr_dict_setv(c->levels, _ord_t2153, _ord_t2155); _tr_str_release(_ord_t2153); _tr_str_release(_at_t2154); });
+        ({ TrStr _ord_t2242 = (List_TrStr_get(names, i)); TrStr _at_t2243 = (List_TrStr_get(names, i)); __auto_type _ord_t2244 = (lint_default_level(_at_t2243)); _tr_dict_setv(c->levels, _ord_t2242, _ord_t2244); _tr_str_release(_ord_t2242); _tr_str_release(_at_t2243); });
 #line 67 "src/lint.tr"
         i = (i + 1LL);
     }
@@ -1185,7 +1185,7 @@ __attribute__((hot)) bool lint_is_known(TrStr name) {
 #line 73 "src/lint.tr"
     while ((i < names->len)) {
 #line 74 "src/lint.tr"
-        if (({ TrStr _cmpa_t2157 = (List_TrStr_get(names, i)); TrStr _cmpb_t2158 = (name); _Bool _cmpr_t2159 = _tr_str_eqv(_cmpa_t2157, _cmpb_t2158); _tr_str_release(_cmpa_t2157); _cmpr_t2159; })) {
+        if (({ TrStr _cmpa_t2246 = (List_TrStr_get(names, i)); TrStr _cmpb_t2247 = (name); _Bool _cmpr_t2248 = _tr_str_eqv(_cmpa_t2246, _cmpb_t2247); _tr_str_release(_cmpa_t2246); _cmpr_t2248; })) {
 #line 74 "src/lint.tr"
             List_TrStr_free(names);
             return true;
@@ -1194,9 +1194,9 @@ __attribute__((hot)) bool lint_is_known(TrStr name) {
         i = (i + 1LL);
     }
 #line 76 "src/lint.tr"
-    bool _trret201 = _tr_str_eqv((name), (_tr_str_lit_len("all", 3LL)));
+    bool _trret203 = _tr_str_eqv((name), (_tr_str_lit_len("all", 3LL)));
     List_TrStr_free(names);
-    return _trret201;
+    return _trret203;
 }
 
 __attribute__((hot)) bool lint_set(LintConfig* c, TrStr name, long long level) {
@@ -1212,9 +1212,9 @@ __attribute__((hot)) bool lint_set(LintConfig* c, TrStr name, long long level) {
 #line 83 "src/lint.tr"
     while ((i < names->len)) {
 #line 84 "src/lint.tr"
-        if ((_tr_str_eqv((name), (_tr_str_lit_len("all", 3LL))) || ({ TrStr _cmpa_t2161 = (List_TrStr_get(names, i)); TrStr _cmpb_t2162 = (name); _Bool _cmpr_t2163 = _tr_str_eqv(_cmpa_t2161, _cmpb_t2162); _tr_str_release(_cmpa_t2161); _cmpr_t2163; }))) {
+        if ((_tr_str_eqv((name), (_tr_str_lit_len("all", 3LL))) || ({ TrStr _cmpa_t2250 = (List_TrStr_get(names, i)); TrStr _cmpb_t2251 = (name); _Bool _cmpr_t2252 = _tr_str_eqv(_cmpa_t2250, _cmpb_t2251); _tr_str_release(_cmpa_t2250); _cmpr_t2252; }))) {
 #line 84 "src/lint.tr"
-            ({ TrStr _ord_t2164 = (List_TrStr_get(names, i)); _tr_dict_setv(c->levels, _ord_t2164, level); _tr_str_release(_ord_t2164); });
+            ({ TrStr _ord_t2253 = (List_TrStr_get(names, i)); _tr_dict_setv(c->levels, _ord_t2253, level); _tr_str_release(_ord_t2253); });
         }
 #line 85 "src/lint.tr"
         i = (i + 1LL);
@@ -1242,17 +1242,17 @@ __attribute__((hot)) TrStr lint_list_text() {
 #line 96 "src/lint.tr"
         if ((lint_default_level(n) == LINT_ALLOW)) {
 #line 96 "src/lint.tr"
-            TrStr _strtmp_t2166 = _tr_str_lit_len("allow", 5LL);
+            TrStr _strtmp_t2255 = _tr_str_lit_len("allow", 5LL);
             _tr_str_release(lvl);
-            lvl = _strtmp_t2166;
+            lvl = _strtmp_t2255;
         } else if ((lint_default_level(n) == LINT_DENY)) {
 #line 97 "src/lint.tr"
-            TrStr _strtmp_t2167 = _tr_str_lit_len("deny ", 5LL);
+            TrStr _strtmp_t2256 = _tr_str_lit_len("deny ", 5LL);
             _tr_str_release(lvl);
-            lvl = _strtmp_t2167;
+            lvl = _strtmp_t2256;
         }
 #line 98 "src/lint.tr"
-        ({ TrStr _sbt_t2168 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (lvl))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("  ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (n)); _tr_str_release(_tr_cl); _tr_cres; })); StringBuilder_append(sb, _sbt_t2168); _tr_str_release(_sbt_t2168); });
+        ({ TrStr _sbt_t2257 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("  ", 2LL)), (lvl))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("  ", 2LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (n)); _tr_str_release(_tr_cl); _tr_cres; })); StringBuilder_append(sb, _sbt_t2257); _tr_str_release(_sbt_t2257); });
 #line 99 "src/lint.tr"
         long long pad = _tr_str_lenv((n));
 #line 100 "src/lint.tr"
@@ -1263,7 +1263,7 @@ __attribute__((hot)) TrStr lint_list_text() {
             pad = (pad + 1LL);
         }
 #line 103 "src/lint.tr"
-        ({ TrStr _sbt_t2169 = (({ TrStr _tr_cl = (lint_describe(n)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); StringBuilder_append(sb, _sbt_t2169); _tr_str_release(_sbt_t2169); });
+        ({ TrStr _sbt_t2258 = (({ TrStr _tr_cl = (lint_describe(n)); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("\n", 1LL))); _tr_str_release(_tr_cl); _tr_cres; })); StringBuilder_append(sb, _sbt_t2258); _tr_str_release(_sbt_t2258); });
 #line 104 "src/lint.tr"
         i = (i + 1LL);
         _tr_str_release(n);
@@ -1278,10 +1278,10 @@ __attribute__((hot)) TrStr lint_list_text() {
 #line 108 "src/lint.tr"
     StringBuilder__tr_fn_free(sb);
 #line 109 "src/lint.tr"
-    TrStr _trret202 = out;
+    TrStr _trret204 = out;
     List_TrStr_free(names);
     /* pass */
-    return _trret202;
+    return _trret204;
 }
 
 __attribute__((hot)) Linter* linter_new(TrStr path, LintConfig* cfg) {
@@ -1289,47 +1289,47 @@ __attribute__((hot)) Linter* linter_new(TrStr path, LintConfig* cfg) {
 #line 140 "src/lint.tr"
     Linter* l = ((Linter*)_tr_obj_alloc(sizeof(Linter)));
 #line 141 "src/lint.tr"
-    TrStr _sfo_t2170 = l->path;
+    TrStr _sfo_t2259 = l->path;
     l->path = _tr_str_retain(path);
-    _tr_str_release(_sfo_t2170);
+    _tr_str_release(_sfo_t2259);
 #line 142 "src/lint.tr"
-    LintConfig* _cltmp_t2171 = _tr_obj_retain(cfg);
+    LintConfig* _cltmp_t2260 = _tr_obj_retain(cfg);
     _tr_obj_release(l->cfg, _trdrop_LintConfig);
-    l->cfg = _cltmp_t2171;
+    l->cfg = _cltmp_t2260;
 #line 143 "src/lint.tr"
-    { void* _cfn_t2173 = (void*)(_tr_dict_new(16LL)); void* _cfo_t2173 = (void*)(l->line_allow); l->line_allow = (TrMap*)_cfn_t2173; _tr_ar_coll(_cfo_t2173, ({ static const _TrDropDesc _tdd_t2172 = {_TR_DK_DICT, 0, 0}; &_tdd_t2172; })); }
+    { void* _cfn_t2262 = (void*)(_tr_dict_new(16LL)); void* _cfo_t2262 = (void*)(l->line_allow); l->line_allow = (TrMap*)_cfn_t2262; _tr_ar_coll(_cfo_t2262, ({ static const _TrDropDesc _tdd_t2261 = {_TR_DK_DICT, 0, 0}; &_tdd_t2261; })); }
 #line 144 "src/lint.tr"
-    { void* _cfn_t2175 = (void*)((void*)List_TrStr_new()); void* _cfo_t2175 = (void*)(l->out); l->out = (List_TrStr*)_cfn_t2175; _tr_ar_coll(_cfo_t2175, ({ static const _TrDropDesc _tdd_t2174 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t2174; })); }
+    { void* _cfn_t2264 = (void*)((void*)List_TrStr_new()); void* _cfo_t2264 = (void*)(l->out); l->out = (List_TrStr*)_cfn_t2264; _tr_ar_coll(_cfo_t2264, ({ static const _TrDropDesc _tdd_t2263 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t2263; })); }
 #line 145 "src/lint.tr"
     l->warn_count = 0LL;
 #line 146 "src/lint.tr"
     l->deny_count = 0LL;
 #line 147 "src/lint.tr"
-    { void* _cfn_t2177 = (void*)(_tr_dict_new(64LL)); void* _cfo_t2177 = (void*)(l->globals); l->globals = (TrMap*)_cfn_t2177; _tr_ar_coll(_cfo_t2177, ({ static const _TrDropDesc _tdd_t2176 = {_TR_DK_DICT, 0, 0}; &_tdd_t2176; })); }
+    { void* _cfn_t2266 = (void*)(_tr_dict_new(64LL)); void* _cfo_t2266 = (void*)(l->globals); l->globals = (TrMap*)_cfn_t2266; _tr_ar_coll(_cfo_t2266, ({ static const _TrDropDesc _tdd_t2265 = {_TR_DK_DICT, 0, 0}; &_tdd_t2265; })); }
 #line 148 "src/lint.tr"
-    { void* _cfn_t2179 = (void*)(_tr_dict_new(32LL)); void* _cfo_t2179 = (void*)(l->result_fns); l->result_fns = (TrMap*)_cfn_t2179; _tr_ar_coll(_cfo_t2179, ({ static const _TrDropDesc _tdd_t2178 = {_TR_DK_DICT, 0, 0}; &_tdd_t2178; })); }
+    { void* _cfn_t2268 = (void*)(_tr_dict_new(32LL)); void* _cfo_t2268 = (void*)(l->result_fns); l->result_fns = (TrMap*)_cfn_t2268; _tr_ar_coll(_cfo_t2268, ({ static const _TrDropDesc _tdd_t2267 = {_TR_DK_DICT, 0, 0}; &_tdd_t2267; })); }
 #line 149 "src/lint.tr"
-    { void* _cfn_t2181 = (void*)(_tr_dict_new(32LL)); void* _cfo_t2181 = (void*)(l->result_methods); l->result_methods = (TrMap*)_cfn_t2181; _tr_ar_coll(_cfo_t2181, ({ static const _TrDropDesc _tdd_t2180 = {_TR_DK_DICT, 0, 0}; &_tdd_t2180; })); }
+    { void* _cfn_t2270 = (void*)(_tr_dict_new(32LL)); void* _cfo_t2270 = (void*)(l->result_methods); l->result_methods = (TrMap*)_cfn_t2270; _tr_ar_coll(_cfo_t2270, ({ static const _TrDropDesc _tdd_t2269 = {_TR_DK_DICT, 0, 0}; &_tdd_t2269; })); }
 #line 150 "src/lint.tr"
-    { void* _cfn_t2183 = (void*)(_tr_dict_new(256LL)); void* _cfo_t2183 = (void*)(l->other_methods); l->other_methods = (TrMap*)_cfn_t2183; _tr_ar_coll(_cfo_t2183, ({ static const _TrDropDesc _tdd_t2182 = {_TR_DK_DICT, 0, 0}; &_tdd_t2182; })); }
+    { void* _cfn_t2272 = (void*)(_tr_dict_new(256LL)); void* _cfo_t2272 = (void*)(l->other_methods); l->other_methods = (TrMap*)_cfn_t2272; _tr_ar_coll(_cfo_t2272, ({ static const _TrDropDesc _tdd_t2271 = {_TR_DK_DICT, 0, 0}; &_tdd_t2271; })); }
 #line 151 "src/lint.tr"
-    { void* _cfn_t2185 = (void*)(_tr_dict_new(8LL)); void* _cfo_t2185 = (void*)(l->params); l->params = (TrMap*)_cfn_t2185; _tr_ar_coll(_cfo_t2185, ({ static const _TrDropDesc _tdd_t2184 = {_TR_DK_DICT, 0, 0}; &_tdd_t2184; })); }
+    { void* _cfn_t2274 = (void*)(_tr_dict_new(8LL)); void* _cfo_t2274 = (void*)(l->params); l->params = (TrMap*)_cfn_t2274; _tr_ar_coll(_cfo_t2274, ({ static const _TrDropDesc _tdd_t2273 = {_TR_DK_DICT, 0, 0}; &_tdd_t2273; })); }
 #line 152 "src/lint.tr"
-    { void* _cfn_t2187 = (void*)(_tr_dict_new(16LL)); void* _cfo_t2187 = (void*)(l->bound); l->bound = (TrMap*)_cfn_t2187; _tr_ar_coll(_cfo_t2187, ({ static const _TrDropDesc _tdd_t2186 = {_TR_DK_DICT, 0, 0}; &_tdd_t2186; })); }
+    { void* _cfn_t2276 = (void*)(_tr_dict_new(16LL)); void* _cfo_t2276 = (void*)(l->bound); l->bound = (TrMap*)_cfn_t2276; _tr_ar_coll(_cfo_t2276, ({ static const _TrDropDesc _tdd_t2275 = {_TR_DK_DICT, 0, 0}; &_tdd_t2275; })); }
 #line 153 "src/lint.tr"
-    { void* _cfn_t2190 = (void*)(_tr_dict_new(16LL)); void* _cfo_t2190 = (void*)(l->bkind); l->bkind = (TrMap*)_cfn_t2190; _tr_ar_coll(_cfo_t2190, ({ static const _TrDropDesc _tdd_t2188 = {_TR_DK_STRBOX, 0, 0}; static const _TrDropDesc _tdd_t2189 = {_TR_DK_DICT, &_tdd_t2188, 0}; &_tdd_t2189; })); }
+    { void* _cfn_t2279 = (void*)(_tr_dict_new(16LL)); void* _cfo_t2279 = (void*)(l->bkind); l->bkind = (TrMap*)_cfn_t2279; _tr_ar_coll(_cfo_t2279, ({ static const _TrDropDesc _tdd_t2277 = {_TR_DK_STRBOX, 0, 0}; static const _TrDropDesc _tdd_t2278 = {_TR_DK_DICT, &_tdd_t2277, 0}; &_tdd_t2278; })); }
 #line 154 "src/lint.tr"
-    { void* _cfn_t2192 = (void*)(_tr_dict_new(16LL)); void* _cfo_t2192 = (void*)(l->reads); l->reads = (TrMap*)_cfn_t2192; _tr_ar_coll(_cfo_t2192, ({ static const _TrDropDesc _tdd_t2191 = {_TR_DK_DICT, 0, 0}; &_tdd_t2191; })); }
+    { void* _cfn_t2281 = (void*)(_tr_dict_new(16LL)); void* _cfo_t2281 = (void*)(l->reads); l->reads = (TrMap*)_cfn_t2281; _tr_ar_coll(_cfo_t2281, ({ static const _TrDropDesc _tdd_t2280 = {_TR_DK_DICT, 0, 0}; &_tdd_t2280; })); }
 #line 155 "src/lint.tr"
-    { void* _cfn_t2194 = (void*)(_tr_dict_new(16LL)); void* _cfo_t2194 = (void*)(l->last_read); l->last_read = (TrMap*)_cfn_t2194; _tr_ar_coll(_cfo_t2194, ({ static const _TrDropDesc _tdd_t2193 = {_TR_DK_DICT, 0, 0}; &_tdd_t2193; })); }
+    { void* _cfn_t2283 = (void*)(_tr_dict_new(16LL)); void* _cfo_t2283 = (void*)(l->last_read); l->last_read = (TrMap*)_cfn_t2283; _tr_ar_coll(_cfo_t2283, ({ static const _TrDropDesc _tdd_t2282 = {_TR_DK_DICT, 0, 0}; &_tdd_t2282; })); }
 #line 156 "src/lint.tr"
-    { void* _cfn_t2196 = (void*)(_tr_dict_new(16LL)); void* _cfo_t2196 = (void*)(l->last_read_n); l->last_read_n = (TrMap*)_cfn_t2196; _tr_ar_coll(_cfo_t2196, ({ static const _TrDropDesc _tdd_t2195 = {_TR_DK_DICT, 0, 0}; &_tdd_t2195; })); }
+    { void* _cfn_t2285 = (void*)(_tr_dict_new(16LL)); void* _cfo_t2285 = (void*)(l->last_read_n); l->last_read_n = (TrMap*)_cfn_t2285; _tr_ar_coll(_cfo_t2285, ({ static const _TrDropDesc _tdd_t2284 = {_TR_DK_DICT, 0, 0}; &_tdd_t2284; })); }
 #line 157 "src/lint.tr"
-    { void* _cfn_t2198 = (void*)(_tr_dict_new(8LL)); void* _cfo_t2198 = (void*)(l->captured); l->captured = (TrMap*)_cfn_t2198; _tr_ar_coll(_cfo_t2198, ({ static const _TrDropDesc _tdd_t2197 = {_TR_DK_DICT, 0, 0}; &_tdd_t2197; })); }
+    { void* _cfn_t2287 = (void*)(_tr_dict_new(8LL)); void* _cfo_t2287 = (void*)(l->captured); l->captured = (TrMap*)_cfn_t2287; _tr_ar_coll(_cfo_t2287, ({ static const _TrDropDesc _tdd_t2286 = {_TR_DK_DICT, 0, 0}; &_tdd_t2286; })); }
 #line 158 "src/lint.tr"
-    { void* _cfn_t2200 = (void*)((void*)List_TrStr_new()); void* _cfo_t2200 = (void*)(l->clone_names); l->clone_names = (List_TrStr*)_cfn_t2200; _tr_ar_coll(_cfo_t2200, ({ static const _TrDropDesc _tdd_t2199 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t2199; })); }
+    { void* _cfn_t2289 = (void*)((void*)List_TrStr_new()); void* _cfo_t2289 = (void*)(l->clone_names); l->clone_names = (List_TrStr*)_cfn_t2289; _tr_ar_coll(_cfo_t2289, ({ static const _TrDropDesc _tdd_t2288 = {_TR_DK_LIST_STR, 0, 0}; &_tdd_t2288; })); }
 #line 159 "src/lint.tr"
-    { void* _cfn_t2202 = (void*)((void*)List_i64_new()); void* _cfo_t2202 = (void*)(l->clone_lines); l->clone_lines = (List_i64*)_cfn_t2202; _tr_ar_coll(_cfo_t2202, ({ static const _TrDropDesc _tdd_t2201 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t2201; })); }
+    { void* _cfn_t2291 = (void*)((void*)List_i64_new()); void* _cfo_t2291 = (void*)(l->clone_lines); l->clone_lines = (List_i64*)_cfn_t2291; _tr_ar_coll(_cfo_t2291, ({ static const _TrDropDesc _tdd_t2290 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t2290; })); }
 #line 160 "src/lint.tr"
     l->cur_line = 0LL;
 #line 161 "src/lint.tr"
@@ -1356,24 +1356,24 @@ __attribute__((hot)) long long _line_starting(TrStr src, TrStr prefix) {
 #line 619 "src/lint.tr"
         if (((i == n) || (_tr_str_char_at_codev((src), i) == 10LL))) {
 #line 620 "src/lint.tr"
-            TrStr t = ({ TrStr _rt_t2203 = (_tr_str_slicev((src), start, i)); __auto_type _wr = (_tr_str_stripv((_rt_t2203))); _tr_str_release(_rt_t2203); _wr; });
+            TrStr t = ({ TrStr _rt_t2292 = (_tr_str_slicev((src), start, i)); __auto_type _wr = (_tr_str_stripv((_rt_t2292))); _tr_str_release(_rt_t2292); _wr; });
 #line 621 "src/lint.tr"
             if (_tr_str_starts_withv((t), (prefix))) {
 #line 622 "src/lint.tr"
-                if (({ __auto_type _ord_t2204 = (_tr_str_lenv((t))); __auto_type _wr = ((_ord_t2204 == _tr_str_lenv((prefix)))); _wr; })) {
+                if (({ __auto_type _ord_t2293 = (_tr_str_lenv((t))); __auto_type _wr = ((_ord_t2293 == _tr_str_lenv((prefix)))); _wr; })) {
 #line 622 "src/lint.tr"
-                    long long _trret203 = ln;
+                    long long _trret205 = ln;
                     _tr_str_release(t);
-                    return _trret203;
+                    return _trret205;
                 }
 #line 623 "src/lint.tr"
                 long long c = _tr_str_char_at_codev((t), _tr_str_lenv((prefix)));
 #line 624 "src/lint.tr"
                 if ((!(((((c >= 48LL) && (c <= 57LL)) || ((c >= 65LL) && (c <= 90LL))) || ((c >= 97LL) && (c <= 122LL))) || (c == 95LL)))) {
 #line 624 "src/lint.tr"
-                    long long _trret204 = ln;
+                    long long _trret206 = ln;
                     _tr_str_release(t);
-                    return _trret204;
+                    return _trret206;
                 }
             }
 #line 625 "src/lint.tr"
@@ -1456,15 +1456,15 @@ __attribute__((hot)) Linter* run_lints(TrStr path, LintConfig* cfg, Program* all
 #line 660 "src/lint.tr"
     Parser* ps = Parser_init(toks, lx->token_lines);
 #line 661 "src/lint.tr"
-    TrStr _sfo_t2205 = ps->current_file;
+    TrStr _sfo_t2294 = ps->current_file;
     ps->current_file = _tr_str_retain(path);
-    _tr_str_release(_sfo_t2205);
+    _tr_str_release(_sfo_t2294);
 #line 662 "src/lint.tr"
-    { void* _cfn_t2207 = (void*)(((List_i64*)_tr_coll_retain(lx->token_cols))); void* _cfo_t2207 = (void*)(ps->cols); ps->cols = (List_i64*)_cfn_t2207; _tr_ar_coll(_cfo_t2207, ({ static const _TrDropDesc _tdd_t2206 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t2206; })); }
+    { void* _cfn_t2296 = (void*)(((List_i64*)_tr_coll_retain(lx->token_cols))); void* _cfo_t2296 = (void*)(ps->cols); ps->cols = (List_i64*)_cfn_t2296; _tr_ar_coll(_cfo_t2296, ({ static const _TrDropDesc _tdd_t2295 = {_TR_DK_LIST_FLAT, 0, 0}; &_tdd_t2295; })); }
 #line 663 "src/lint.tr"
-    TrStr _sfo_t2208 = ps->src_text;
+    TrStr _sfo_t2297 = ps->src_text;
     ps->src_text = _tr_str_retain(src);
-    _tr_str_release(_sfo_t2208);
+    _tr_str_release(_sfo_t2297);
 #line 664 "src/lint.tr"
     Program* prog = Parser_parse_program(ps);
 #line 665 "src/lint.tr"
@@ -1482,16 +1482,16 @@ __attribute__((hot)) Linter* run_lints(TrStr path, LintConfig* cfg, Program* all
 #line 668 "src/lint.tr"
     while ((ai < Program_len(all_prog))) {
 #line 669 "src/lint.tr"
-        __auto_type _t2209 = _TR_PTR_DEREF(Program_get(all_prog, ai));
-        if (_t2209.tag == Decl_DFunction) {
-            __auto_type f = _t2209.data.DFunction.func;
+        __auto_type _t2298 = _TR_PTR_DEREF(Program_get(all_prog, ai));
+        if (_t2298.tag == Decl_DFunction) {
+            __auto_type f = _t2298.data.DFunction.func;
 #line 671 "src/lint.tr"
             if ((_type_is_result(f->ret_ty) && (((unsigned long long)(f->throws_ty)) == ((unsigned long long)(0LL))))) {
 #line 671 "src/lint.tr"
                 _tr_dict_setv(l->result_fns, f->name, true);
             }
-        } else if (_t2209.tag == Decl_DClass) {
-            __auto_type c = _t2209.data.DClass.cls;
+        } else if (_t2298.tag == Decl_DClass) {
+            __auto_type c = _t2298.data.DClass.cls;
 #line 673 "src/lint.tr"
             long long mk = 0LL;
 #line 674 "src/lint.tr"
@@ -1501,8 +1501,8 @@ __attribute__((hot)) Linter* run_lints(TrStr path, LintConfig* cfg, Program* all
 #line 676 "src/lint.tr"
                 mk = (mk + 1LL);
             }
-        } else if (_t2209.tag == Decl_DExtend) {
-            __auto_type methods = _t2209.data.DExtend.methods;
+        } else if (_t2298.tag == Decl_DExtend) {
+            __auto_type methods = _t2298.data.DExtend.methods;
 #line 678 "src/lint.tr"
             long long mk2 = 0LL;
 #line 679 "src/lint.tr"
@@ -1512,8 +1512,8 @@ __attribute__((hot)) Linter* run_lints(TrStr path, LintConfig* cfg, Program* all
 #line 681 "src/lint.tr"
                 mk2 = (mk2 + 1LL);
             }
-        } else if (_t2209.tag == Decl_DInterface) {
-            __auto_type ifc = _t2209.data.DInterface.iface;
+        } else if (_t2298.tag == Decl_DInterface) {
+            __auto_type ifc = _t2298.data.DInterface.iface;
 #line 683 "src/lint.tr"
             long long mk3 = 0LL;
 #line 684 "src/lint.tr"
@@ -1524,7 +1524,7 @@ __attribute__((hot)) Linter* run_lints(TrStr path, LintConfig* cfg, Program* all
                 mk3 = (mk3 + 1LL);
             }
         } else if (1) {
-            __auto_type _ = _t2209;
+            __auto_type _ = _t2298;
             /* pass */
         }
 #line 688 "src/lint.tr"
@@ -1549,27 +1549,27 @@ __attribute__((hot)) Linter* run_lints(TrStr path, LintConfig* cfg, Program* all
 #line 699 "src/lint.tr"
         bool is_nl = false;
 #line 700 "src/lint.tr"
-        __auto_type _t2211 = t;
-        if (_t2211.tag == Token_Newline) {
+        __auto_type _t2300 = t;
+        if (_t2300.tag == Token_Newline) {
             is_nl = true;
-        } else if (_t2211.tag == Token_Indent) {
+        } else if (_t2300.tag == Token_Indent) {
             is_nl = true;
-        } else if (_t2211.tag == Token_Dedent) {
+        } else if (_t2300.tag == Token_Dedent) {
             is_nl = true;
-        } else if (_t2211.tag == Token_KwFrom) {
+        } else if (_t2300.tag == Token_KwFrom) {
 #line 705 "src/lint.tr"
             if (at_start) {
 #line 705 "src/lint.tr"
                 in_import = true;
             }
-        } else if (_t2211.tag == Token_KwImport) {
+        } else if (_t2300.tag == Token_KwImport) {
 #line 707 "src/lint.tr"
             if (at_start) {
 #line 707 "src/lint.tr"
                 in_import = true;
             }
-        } else if (_t2211.tag == Token_Ident) {
-            __auto_type nm = _t2211.data.Ident.name;
+        } else if (_t2300.tag == Token_Ident) {
+            __auto_type nm = _t2300.data.Ident.name;
 #line 709 "src/lint.tr"
             if ((!in_import)) {
 #line 710 "src/lint.tr"
@@ -1582,20 +1582,20 @@ __attribute__((hot)) Linter* run_lints(TrStr path, LintConfig* cfg, Program* all
 #line 712 "src/lint.tr"
                 _tr_dict_setv(uses, nm, (c + 1LL));
             }
-        } else if (_t2211.tag == Token_FStrLit) {
-            __auto_type v = _t2211.data.FStrLit.val;
+        } else if (_t2300.tag == Token_FStrLit) {
+            __auto_type v = _t2300.data.FStrLit.val;
 #line 714 "src/lint.tr"
             StringBuilder_append(fstr, v);
 #line 715 "src/lint.tr"
             StringBuilder_append(fstr, _tr_str_lit_len(" ", 1LL));
-        } else if (_t2211.tag == Token_StrLit) {
-            __auto_type v = _t2211.data.StrLit.val;
+        } else if (_t2300.tag == Token_StrLit) {
+            __auto_type v = _t2300.data.StrLit.val;
 #line 718 "src/lint.tr"
             StringBuilder_append(fstr, v);
 #line 719 "src/lint.tr"
             StringBuilder_append(fstr, _tr_str_lit_len(" ", 1LL));
         } else if (1) {
-            __auto_type _ = _t2211;
+            __auto_type _ = _t2300;
             /* pass */
         }
 #line 721 "src/lint.tr"
@@ -1620,10 +1620,10 @@ __attribute__((hot)) Linter* run_lints(TrStr path, LintConfig* cfg, Program* all
 #line 731 "src/lint.tr"
     while ((di < Program_len(prog))) {
 #line 732 "src/lint.tr"
-        __auto_type _t2212 = _TR_PTR_DEREF(Program_get(prog, di));
-        if (_t2212.tag == Decl_DFromImport) {
-            __auto_type mpath = _t2212.data.DFromImport.path;
-__auto_type items = _t2212.data.DFromImport.items;
+        __auto_type _t2301 = _TR_PTR_DEREF(Program_get(prog, di));
+        if (_t2301.tag == Decl_DFromImport) {
+            __auto_type mpath = _t2301.data.DFromImport.path;
+__auto_type items = _t2301.data.DFromImport.items;
 #line 734 "src/lint.tr"
             long long k = 0LL;
 #line 735 "src/lint.tr"
@@ -1635,24 +1635,24 @@ __auto_type items = _t2212.data.DFromImport.items;
 #line 738 "src/lint.tr"
                 if ((!_tr_str_eqv((it->alias), (_tr_str_lit_len("", 0LL))))) {
 #line 738 "src/lint.tr"
-                    TrStr _strtmp_t2213 = _tr_str_retain(it->alias);
+                    TrStr _strtmp_t2302 = _tr_str_retain(it->alias);
                     _tr_str_release(nm);
-                    nm = _strtmp_t2213;
+                    nm = _strtmp_t2302;
                 }
 #line 739 "src/lint.tr"
                 if ((((!_tr_str_eqv((nm), (_tr_str_lit_len("*", 1LL)))) && (!_tr_dict_containsv(uses, nm))) && (!_has_word(fstr_text, nm)))) {
 #line 740 "src/lint.tr"
                     long long ln = _import_line_of(src, mpath, nm);
 #line 741 "src/lint.tr"
-                    ({ TrStr _at_t2214 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("'", 1LL)), (nm))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' is imported from '", 20LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (mpath)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' but never used.", 17LL))); _tr_str_release(_tr_cl); _tr_cres; })); Linter_report(l, _tr_str_lit_len("unused_import", 13LL), ln, _at_t2214, _tr_str_lit_len("remove it from the import list.", 31LL)); _tr_str_release(_at_t2214); });
+                    ({ TrStr _at_t2303 = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("'", 1LL)), (nm))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' is imported from '", 20LL))); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (mpath)); _tr_str_release(_tr_cl); _tr_cres; })); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' but never used.", 17LL))); _tr_str_release(_tr_cl); _tr_cres; })); Linter_report(l, _tr_str_lit_len("unused_import", 13LL), ln, _at_t2303, _tr_str_lit_len("remove it from the import list.", 31LL)); _tr_str_release(_at_t2303); });
                 }
 #line 742 "src/lint.tr"
                 k = (k + 1LL);
                 _tr_str_release(nm);
             }
-        } else if (_t2212.tag == Decl_DImport) {
-            __auto_type mpath = _t2212.data.DImport.path;
-__auto_type alias = _t2212.data.DImport.alias;
+        } else if (_t2301.tag == Decl_DImport) {
+            __auto_type mpath = _t2301.data.DImport.path;
+__auto_type alias = _t2301.data.DImport.alias;
 #line 744 "src/lint.tr"
             TrStr nm = _tr_str_retain(alias);
 #line 745 "src/lint.tr"
@@ -1660,27 +1660,27 @@ __auto_type alias = _t2212.data.DImport.alias;
 #line 746 "src/lint.tr"
                 long long dot = _tr_str_index_ofv((mpath), (_tr_str_lit_len(".", 1LL)));
 #line 747 "src/lint.tr"
-                TrStr _strtmp_t2215 = _tr_str_retain(mpath);
+                TrStr _strtmp_t2304 = _tr_str_retain(mpath);
                 _tr_str_release(nm);
-                nm = _strtmp_t2215;
+                nm = _strtmp_t2304;
 #line 748 "src/lint.tr"
                 if ((dot > 0LL)) {
 #line 748 "src/lint.tr"
-                    TrStr _strtmp_t2216 = _tr_str_slicev((mpath), 0LL, dot);
+                    TrStr _strtmp_t2305 = _tr_str_slicev((mpath), 0LL, dot);
                     _tr_str_release(nm);
-                    nm = _strtmp_t2216;
+                    nm = _strtmp_t2305;
                 }
             }
 #line 749 "src/lint.tr"
             if (((!_tr_dict_containsv(uses, nm)) && (!_has_word(fstr_text, nm)))) {
 #line 750 "src/lint.tr"
-                long long ln = ({ TrStr _at_t2217 = (_tr_strx_concatv((_tr_str_lit_len("import ", 7LL)), (mpath))); __auto_type _wr = (_line_starting(src, _at_t2217)); _tr_str_release(_at_t2217); _wr; });
+                long long ln = ({ TrStr _at_t2306 = (_tr_strx_concatv((_tr_str_lit_len("import ", 7LL)), (mpath))); __auto_type _wr = (_line_starting(src, _at_t2306)); _tr_str_release(_at_t2306); _wr; });
 #line 751 "src/lint.tr"
-                ({ TrStr _at_t2218 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("the module '", 12LL)), (mpath))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' is imported but never used.", 29LL))); _tr_str_release(_tr_cl); _tr_cres; })); Linter_report(l, _tr_str_lit_len("unused_import", 13LL), ln, _at_t2218, _tr_str_lit_len("remove the import.", 18LL)); _tr_str_release(_at_t2218); });
+                ({ TrStr _at_t2307 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("the module '", 12LL)), (mpath))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' is imported but never used.", 29LL))); _tr_str_release(_tr_cl); _tr_cres; })); Linter_report(l, _tr_str_lit_len("unused_import", 13LL), ln, _at_t2307, _tr_str_lit_len("remove the import.", 18LL)); _tr_str_release(_at_t2307); });
             }
             _tr_str_release(nm);
         } else if (1) {
-            __auto_type _ = _t2212;
+            __auto_type _ = _t2301;
             /* pass */
         }
 #line 753 "src/lint.tr"
@@ -1691,34 +1691,34 @@ __auto_type alias = _t2212.data.DImport.alias;
 #line 757 "src/lint.tr"
     while ((gi < Program_len(prog))) {
 #line 758 "src/lint.tr"
-        __auto_type _t2219 = _TR_PTR_DEREF(Program_get(prog, gi));
-        if (_t2219.tag == Decl_DTopLevelStmt) {
-            __auto_type sp = _t2219.data.DTopLevelStmt.stmt;
+        __auto_type _t2308 = _TR_PTR_DEREF(Program_get(prog, gi));
+        if (_t2308.tag == Decl_DTopLevelStmt) {
+            __auto_type sp = _t2308.data.DTopLevelStmt.stmt;
 #line 760 "src/lint.tr"
-            __auto_type _t2220 = _TR_PTR_DEREF(sp);
-            if (_t2220.tag == Stmt_SLet) {
-                __auto_type name = _t2220.data.SLet.name;
-__auto_type is_mut = _t2220.data.SLet.is_mut;
-__auto_type ty = _t2220.data.SLet.ty;
-__auto_type val = _t2220.data.SLet.val;
+            __auto_type _t2309 = _TR_PTR_DEREF(sp);
+            if (_t2309.tag == Stmt_SLet) {
+                __auto_type name = _t2309.data.SLet.name;
+__auto_type is_mut = _t2309.data.SLet.is_mut;
+__auto_type ty = _t2309.data.SLet.ty;
+__auto_type val = _t2309.data.SLet.val;
 #line 762 "src/lint.tr"
                 if ((is_mut && (!_sync_type(ty, val)))) {
 #line 763 "src/lint.tr"
-                    long long ln = ({ TrStr _at_t2221 = (_tr_strx_concatv((_tr_str_lit_len("mut ", 4LL)), (name))); __auto_type _wr = (_line_starting(src, _at_t2221)); _tr_str_release(_at_t2221); _wr; });
+                    long long ln = ({ TrStr _at_t2310 = (_tr_strx_concatv((_tr_str_lit_len("mut ", 4LL)), (name))); __auto_type _wr = (_line_starting(src, _at_t2310)); _tr_str_release(_at_t2310); _wr; });
 #line 764 "src/lint.tr"
                     if ((ln == 0LL)) {
 #line 764 "src/lint.tr"
-                        ln = ({ TrStr _at_t2222 = (_tr_strx_concatv((_tr_str_lit_len("pub mut ", 8LL)), (name))); __auto_type _wr = (_line_starting(src, _at_t2222)); _tr_str_release(_at_t2222); _wr; });
+                        ln = ({ TrStr _at_t2311 = (_tr_strx_concatv((_tr_str_lit_len("pub mut ", 8LL)), (name))); __auto_type _wr = (_line_starting(src, _at_t2311)); _tr_str_release(_at_t2311); _wr; });
                     }
 #line 765 "src/lint.tr"
-                    ({ TrStr _at_t2223 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("'", 1LL)), (name))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' is a module-level `mut` variable: every function (and every thread) shares it.", 80LL))); _tr_str_release(_tr_cl); _tr_cres; })); Linter_report(l, _tr_str_lit_len("mutable_global", 14LL), ln, _at_t2223, _tr_str_lit_len("make it a `const`, pass the state as a parameter, or use Atomic[T]/Mutex[T] for shared state.", 93LL)); _tr_str_release(_at_t2223); });
+                    ({ TrStr _at_t2312 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("'", 1LL)), (name))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len("' is a module-level `mut` variable: every function (and every thread) shares it.", 80LL))); _tr_str_release(_tr_cl); _tr_cres; })); Linter_report(l, _tr_str_lit_len("mutable_global", 14LL), ln, _at_t2312, _tr_str_lit_len("make it a `const`, pass the state as a parameter, or use Atomic[T]/Mutex[T] for shared state.", 93LL)); _tr_str_release(_at_t2312); });
                 }
             } else if (1) {
-                __auto_type _ = _t2220;
+                __auto_type _ = _t2309;
                 /* pass */
             }
         } else if (1) {
-            __auto_type _ = _t2219;
+            __auto_type _ = _t2308;
             /* pass */
         }
 #line 768 "src/lint.tr"
@@ -1729,12 +1729,12 @@ __auto_type val = _t2220.data.SLet.val;
 #line 772 "src/lint.tr"
     while ((fi < Program_len(prog))) {
 #line 773 "src/lint.tr"
-        __auto_type _t2224 = _TR_PTR_DEREF(Program_get(prog, fi));
-        if (_t2224.tag == Decl_DFunction) {
-            __auto_type f = _t2224.data.DFunction.func;
+        __auto_type _t2313 = _TR_PTR_DEREF(Program_get(prog, fi));
+        if (_t2313.tag == Decl_DFunction) {
+            __auto_type f = _t2313.data.DFunction.func;
             Linter_lint_function(l, f);
-        } else if (_t2224.tag == Decl_DClass) {
-            __auto_type c = _t2224.data.DClass.cls;
+        } else if (_t2313.tag == Decl_DClass) {
+            __auto_type c = _t2313.data.DClass.cls;
 #line 776 "src/lint.tr"
             long long k = 0LL;
 #line 777 "src/lint.tr"
@@ -1744,8 +1744,8 @@ __auto_type val = _t2220.data.SLet.val;
 #line 779 "src/lint.tr"
                 k = (k + 1LL);
             }
-        } else if (_t2224.tag == Decl_DActor) {
-            __auto_type c = _t2224.data.DActor.cls;
+        } else if (_t2313.tag == Decl_DActor) {
+            __auto_type c = _t2313.data.DActor.cls;
 #line 781 "src/lint.tr"
             long long k = 0LL;
 #line 782 "src/lint.tr"
@@ -1755,8 +1755,8 @@ __auto_type val = _t2220.data.SLet.val;
 #line 784 "src/lint.tr"
                 k = (k + 1LL);
             }
-        } else if (_t2224.tag == Decl_DExtend) {
-            __auto_type methods = _t2224.data.DExtend.methods;
+        } else if (_t2313.tag == Decl_DExtend) {
+            __auto_type methods = _t2313.data.DExtend.methods;
 #line 786 "src/lint.tr"
             long long k = 0LL;
 #line 787 "src/lint.tr"
@@ -1767,7 +1767,7 @@ __auto_type val = _t2220.data.SLet.val;
                 k = (k + 1LL);
             }
         } else if (1) {
-            __auto_type _ = _t2224;
+            __auto_type _ = _t2313;
             /* pass */
         }
 #line 791 "src/lint.tr"
@@ -1778,7 +1778,7 @@ __auto_type val = _t2220.data.SLet.val;
     _tr_obj_release(lx, _trdrop_Lexer);
     _tr_obj_release(ps, _trdrop_Parser);
     _tr_obj_release(prog, _trdrop_Program);
-    _tr_drop_val((void*)(uses), ({ static const _TrDropDesc _tdd_t2225 = {_TR_DK_DICT, 0, 0}; &_tdd_t2225; }));
+    _tr_drop_val((void*)(uses), ({ static const _TrDropDesc _tdd_t2314 = {_TR_DK_DICT, 0, 0}; &_tdd_t2314; }));
     _tr_str_release(fstr_text);
     List_Token_free(toks);
     return l;
@@ -1800,54 +1800,54 @@ __attribute__((hot)) bool _sync_type(AstType** ty, Expr* val) {
 #line 798 "src/lint.tr"
     if ((((unsigned long long)(val)) != ((unsigned long long)(0LL)))) {
 #line 799 "src/lint.tr"
-        __auto_type _t2226 = _TR_PTR_DEREF(val);
-        if (_t2226.tag == Expr_ECall) {
-            __auto_type callee = _t2226.data.ECall.callee;
+        __auto_type _t2315 = _TR_PTR_DEREF(val);
+        if (_t2315.tag == Expr_ECall) {
+            __auto_type callee = _t2315.data.ECall.callee;
 #line 801 "src/lint.tr"
-            __auto_type _t2227 = _TR_PTR_DEREF(callee);
-            if (_t2227.tag == Expr_EIdent) {
-                __auto_type n = _t2227.data.EIdent.name;
+            __auto_type _t2316 = _TR_PTR_DEREF(callee);
+            if (_t2316.tag == Expr_EIdent) {
+                __auto_type n = _t2316.data.EIdent.name;
 #line 803 "src/lint.tr"
                 if ((((_tr_str_eqv((n), (_tr_str_lit_len("Atomic", 6LL))) || _tr_str_eqv((n), (_tr_str_lit_len("Mutex", 5LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("RwLock", 6LL)))) || _tr_str_eqv((n), (_tr_str_lit_len("Chan", 4LL))))) {
 #line 803 "src/lint.tr"
                     return true;
                 }
-            } else if (_t2227.tag == Expr_EPropAccess) {
-                __auto_type obj = _t2227.data.EPropAccess.obj;
+            } else if (_t2316.tag == Expr_EPropAccess) {
+                __auto_type obj = _t2316.data.EPropAccess.obj;
 #line 805 "src/lint.tr"
-                __auto_type _t2228 = _TR_PTR_DEREF(obj);
-                if (_t2228.tag == Expr_EIdent) {
-                    __auto_type n2 = _t2228.data.EIdent.name;
+                __auto_type _t2317 = _TR_PTR_DEREF(obj);
+                if (_t2317.tag == Expr_EIdent) {
+                    __auto_type n2 = _t2317.data.EIdent.name;
 #line 807 "src/lint.tr"
                     if ((((_tr_str_eqv((n2), (_tr_str_lit_len("Atomic", 6LL))) || _tr_str_eqv((n2), (_tr_str_lit_len("Mutex", 5LL)))) || _tr_str_eqv((n2), (_tr_str_lit_len("RwLock", 6LL)))) || _tr_str_eqv((n2), (_tr_str_lit_len("Chan", 4LL))))) {
 #line 807 "src/lint.tr"
                         return true;
                     }
                 } else if (1) {
-                    __auto_type _ = _t2228;
+                    __auto_type _ = _t2317;
                     /* pass */
                 }
             } else if (1) {
-                __auto_type _ = _t2227;
+                __auto_type _ = _t2316;
                 /* pass */
             }
-        } else if (_t2226.tag == Expr_EMethodCall) {
-            __auto_type obj = _t2226.data.EMethodCall.obj;
+        } else if (_t2315.tag == Expr_EMethodCall) {
+            __auto_type obj = _t2315.data.EMethodCall.obj;
 #line 811 "src/lint.tr"
-            __auto_type _t2229 = _TR_PTR_DEREF(obj);
-            if (_t2229.tag == Expr_EIdent) {
-                __auto_type n3 = _t2229.data.EIdent.name;
+            __auto_type _t2318 = _TR_PTR_DEREF(obj);
+            if (_t2318.tag == Expr_EIdent) {
+                __auto_type n3 = _t2318.data.EIdent.name;
 #line 813 "src/lint.tr"
                 if ((((_tr_str_eqv((n3), (_tr_str_lit_len("Atomic", 6LL))) || _tr_str_eqv((n3), (_tr_str_lit_len("Mutex", 5LL)))) || _tr_str_eqv((n3), (_tr_str_lit_len("RwLock", 6LL)))) || _tr_str_eqv((n3), (_tr_str_lit_len("Chan", 4LL))))) {
 #line 813 "src/lint.tr"
                     return true;
                 }
             } else if (1) {
-                __auto_type _ = _t2229;
+                __auto_type _ = _t2318;
                 /* pass */
             }
         } else if (1) {
-            __auto_type _ = _t2226;
+            __auto_type _ = _t2315;
             /* pass */
         }
     }
@@ -1871,20 +1871,20 @@ __attribute__((hot)) long long _import_line_of(TrStr src, TrStr mpath, TrStr nam
 #line 826 "src/lint.tr"
         if (((i == n) || (_tr_str_char_at_codev((src), i) == 10LL))) {
 #line 827 "src/lint.tr"
-            TrStr t = ({ TrStr _rt_t2230 = (_tr_str_slicev((src), start, i)); __auto_type _wr = (_tr_str_stripv((_rt_t2230))); _tr_str_release(_rt_t2230); _wr; });
+            TrStr t = ({ TrStr _rt_t2319 = (_tr_str_slicev((src), start, i)); __auto_type _wr = (_tr_str_stripv((_rt_t2319))); _tr_str_release(_rt_t2319); _wr; });
 #line 828 "src/lint.tr"
-            if (({ TrStr _at_t2231 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("from ", 5LL)), (mpath))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(" import", 7LL))); _tr_str_release(_tr_cl); _tr_cres; })); __auto_type _wr = (_tr_str_starts_withv((t), (_at_t2231))); _tr_str_release(_at_t2231); _wr; })) {
+            if (({ TrStr _at_t2320 = (({ TrStr _tr_cl = (_tr_strx_concatv((_tr_str_lit_len("from ", 5LL)), (mpath))); TrStr _tr_cres = _tr_strx_concatv_fresh(_tr_cl, (_tr_str_lit_len(" import", 7LL))); _tr_str_release(_tr_cl); _tr_cres; })); __auto_type _wr = (_tr_str_starts_withv((t), (_at_t2320))); _tr_str_release(_at_t2320); _wr; })) {
 #line 829 "src/lint.tr"
                 if ((first == 0LL)) {
 #line 829 "src/lint.tr"
                     first = ln;
                 }
 #line 830 "src/lint.tr"
-                if (({ __auto_type _ord_t2232 = (((5LL + _tr_str_lenv((mpath))) + 7LL)); __auto_type _ord_t2233 = (_tr_str_lenv((t))); TrStr _at_t2234 = (_tr_str_slicev((t), _ord_t2232, _ord_t2233)); __auto_type _wr = (_has_word(_at_t2234, name)); _tr_str_release(_at_t2234); _wr; })) {
+                if (({ __auto_type _ord_t2321 = (((5LL + _tr_str_lenv((mpath))) + 7LL)); __auto_type _ord_t2322 = (_tr_str_lenv((t))); TrStr _at_t2323 = (_tr_str_slicev((t), _ord_t2321, _ord_t2322)); __auto_type _wr = (_has_word(_at_t2323, name)); _tr_str_release(_at_t2323); _wr; })) {
 #line 830 "src/lint.tr"
-                    long long _trret205 = ln;
+                    long long _trret207 = ln;
                     _tr_str_release(t);
-                    return _trret205;
+                    return _trret207;
                 }
             }
 #line 831 "src/lint.tr"
