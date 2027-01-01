@@ -6065,6 +6065,7 @@ __attribute__((hot)) bool Sema__wl_has(Sema* self, List_TrStr* v, TrStr n);
 __attribute__((hot)) void Sema__wl_scan(Sema* self, Block* b, List_TrStr* guards, List_TrStr* gtys, List_TrStr* locals, long long depth, TrStr g, TrStr mx);
 __attribute__((hot)) HirStmt* Sema__lower_with_lock(Sema* self, Expr* obj, TrStr g, Block* body);
 __attribute__((hot)) void Sema__hoist_match_call(Sema* self, Block* b, long long i);
+__attribute__((hot)) void Sema__expand_iface_list_literal(Sema* self, Block* b, long long i);
 __attribute__((hot)) void Sema__hoist_return_field(Sema* self, Block* b, long long i);
 __attribute__((hot)) bool Sema__err_ty_concrete(Sema* self, AstType* t);
 __attribute__((hot)) List_TrStr* Sema__from_error_hooks(Sema* self, TrStr tn, TrStr e1s);

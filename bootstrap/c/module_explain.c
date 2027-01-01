@@ -5,7 +5,7 @@ __attribute__((hot)) TrStr explain_code(TrStr code) {
 #line 6 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("M-1", 3LL)))) {
 #line 6 "src/explain.tr"
-        return _tr_str_lit_len("[M-1] Memory: Use after move\n\n[M-1] Use After Move\n\nMessage: `'data' was moved and cannot be used again.`\n\nCause: A variable was moved into another binding (`b = a`), then used\nagain afterward. In default mode calls do not move: only binding transfers do.\nUnder `--strict` a *consuming call* moves as well: passing a non-`Copy` local by\nvalue to a function / method / constructor, `append`/`insert`/`send`, a field or\nelement store, `Some(x)`/`Ok(x)`/tuple/list/dict construction,\n`Shared[T].init(x)`, `Thread.spawn(f, x)` / `spawn f(x)`, or a capture by a\nspawned / returned / stored closure consumes the variable (see\nConsuming calls under `--strict`).\nThe message names where it was consumed: `moved at line 6, into argument 1 of 'take'`.\n\n    # WRONG:\n    data = load_bytes()\n    owner = data         # data is moved here\n    print(len(data))     # M-1: data was moved and cannot be used again\n    \n    # RIGHT: use before moving, or clone\n    print(len(data))\n    owner = data\n\nFIX: Use the variable that now owns the value, or call `.clone()` to copy\nbefore moving; for a callee that only reads the value declare the parameter\n`ref T` (or `mut ref T` if it edits it) so the call borrows; assign the variable\na new value to re-initialise it.\n\n    def take(s: List[int]): print(len(s))  # --strict: by-value parameter consumes (str is Copy and never consumed)\n    mut a = [1, 2]\n    take(a)\n    print(len(a))        # M-1 (--strict): 'a' was moved (moved at line 3, into argument 1 of 'take')\n    take(a.clone())      # RIGHT: consume a copy (`.clone()` for List/Dict/class)\n\nReference: docs/lang/19_compiler_errors.md", 1622LL);
+        return _tr_str_lit_len("[M-1] Memory: Use after move\n\n[M-1] Use After Move\n\nMessage: `'data' was moved and cannot be used again.`\n\nCause: A variable was moved into another binding (`b = a`), then used\nagain afterward. In default mode calls do not move: only binding transfers do,\nand only of a non-`Copy` class or enum value (`str`, `List` and `Dict` bindings\nare allowed in default mode and move only under `--strict`).\nUnder `--strict` a *consuming call* moves as well: passing a non-`Copy` local by\nvalue to a function / method / constructor, `append`/`insert`/`send`, a field or\nelement store, `Some(x)`/`Ok(x)`/tuple/list/dict construction,\n`Shared[T].init(x)`, `Thread.spawn(f, x)` / `spawn f(x)`, or a capture by a\nspawned / returned / stored closure consumes the variable (see\nConsuming calls under `--strict`).\nThe message names where it was consumed: `moved at line 6, into argument 1 of 'take'`.\n\n    class Buf:\n        pub items: List[int]\n        pub def init() -> Buf:\n            mut b = Buf()\n            b.items = [1]\n            return b\n    \n    # WRONG:\n    data = Buf.init()\n    owner = data            # data is moved here\n    print(data.items.len)   # M-1: 'data' was moved and cannot be used again\n    \n    # RIGHT: use before moving\n    data = Buf.init()\n    print(data.items.len)\n    owner = data\n\nFIX: Use the variable that now owns the value, or call `.clone()` to copy\nbefore moving; for a callee that only reads the value declare the parameter\n`ref T` (or `mut ref T` if it edits it) so the call borrows; assign the variable\na new value to re-initialise it.\n\n    def take(s: List[int]): print(len(s))  # --strict: by-value parameter consumes (str is Copy and never consumed)\n    mut a = [1, 2]\n    take(a)\n    print(len(a))        # M-1 (--strict): 'a' was moved (moved at line 3, into argument 1 of 'take')\n    take(a.clone())      # RIGHT: consume a copy (`.clone()` for List/Dict/class)\n\nReference: docs/lang/19_compiler_errors.md", 1939LL);
     }
 #line 7 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("M-2", 3LL)))) {
@@ -20,17 +20,17 @@ __attribute__((hot)) TrStr explain_code(TrStr code) {
 #line 9 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("M-4", 3LL)))) {
 #line 9 "src/explain.tr"
-        return _tr_str_lit_len("[M-4] Memory: Mutation while borrowed\n\n[M-4] Mutation While Borrowed\n\nMessage: `Cannot mutate 'items' while 'view' holds a reference into it.`\n\nCause: A container/value is mutated (e.g. `.append()`, re-assignment,\n`.clear()`) while a `ref`/`mut_ref` borrow into it is still live.\n\n    mut items = [1, 2, 3]\n    view = ref items[0]\n    items.append(4)    # M-4: 'items' is mutated while 'view' borrows into it\n\nFIX: Finish using `view` before modifying `items`, or copy it first:\n`mut copy = view`.\n\nReference: docs/lang/19_compiler_errors.md", 541LL);
+        return _tr_str_lit_len("[M-4] Memory: Mutation while borrowed\n\n[M-4] Mutation While Borrowed\n\nMessage: `Cannot mutate 'items' while 'view' holds a reference into it.`\n\nCause: A container/value is mutated (e.g. `.append()`, re-assignment,\n`.clear()`) while a `ref`/`mut_ref` borrow into it is still live. The same code\nrejects growing or shrinking a collection inside a `for` loop over it\n(``Cannot mutate 'items' while iterating over it``).\n\n    class P:\n        pub x: int\n    \n    def main():\n        mut items: List[P] = [P()]\n        mut view = items.get(0)    # 'view' refers to an element of 'items'\n        items.pop()                # M-4: 'items' is mutated while 'view' holds a reference into it\n        print(view.x)\n\nFIX: Finish using `view` before modifying `items`, or copy it first:\n`mut copy = view`.\n\nReference: docs/lang/19_compiler_errors.md", 836LL);
     }
 #line 10 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("M-5", 3LL)))) {
 #line 10 "src/explain.tr"
-        return _tr_str_lit_len("[M-5] Memory: Use of a possibly-moved value (flow-sensitive)\n\n[M-5] Use of a Possibly-Moved Value (Flow-Sensitive)\n\nMessage: `'data' may have been moved on some code paths, making this use unsafe.`\n\nCause: On at least one branch of an `if`/`match`/`try`/loop (or the right\noperand of `and`/`or`), `data` was moved - by a binding transfer or, under\n`--strict`, a consuming call - but on others it wasn't, so using `data` after the\nbranches merge is unsafe in general. (A branch that ends in `return`, `raise`,\n`break` or `continue` does not contribute to the merge.)\n\n    data = load_bytes()\n    if flag:\n        owner = data      # moved on this branch only\n    print(len(data))       # M-5: 'data' may have been moved on some code paths\n\nFIX: Ensure `data` is not moved before this point on any branch, or\nrestructure so the use is inside the branch where it's still valid.\n\nReference: docs/lang/19_compiler_errors.md", 918LL);
+        return _tr_str_lit_len("[M-5] Memory: Use of a possibly-moved value (flow-sensitive)\n\n[M-5] Use of a Possibly-Moved Value (Flow-Sensitive)\n\nMessage: `'data' may have been moved on some code paths, making this use unsafe.`\n\nCause: On at least one branch of an `if`/`match`/`try`/loop (or the right\noperand of `and`/`or`), `data` was moved - by a binding transfer or, under\n`--strict`, a consuming call - but on others it wasn't, so using `data` after the\nbranches merge is unsafe in general. (A branch that ends in `return`, `raise`,\n`break` or `continue` does not contribute to the merge.)\n\n    data = Buf.init()        # the class from the [M-1] example\n    if flag:\n        owner = data         # moved on this branch only\n    print(data.items.len)    # M-5: 'data' may have been moved on some code paths\n\nFIX: Ensure `data` is not moved before this point on any branch, or\nrestructure so the use is inside the branch where it's still valid.\n\nReference: docs/lang/19_compiler_errors.md", 963LL);
     }
 #line 11 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("M-6", 3LL)))) {
 #line 11 "src/explain.tr"
-        return _tr_str_lit_len("[M-6] Memory: Use after `dealloc()` / double `dealloc()` — followed through aliases, branches, loops, field paths and calls that free their parameter\n\n[M-6] Use After `dealloc()`\n\nMessage: `'buf' was freed by 'dealloc()' and can no longer be used.`\n\nCause: A `Pointer[T]` that was passed to `dealloc()` is used again. This\nalso covers double-`dealloc()` (the second call is itself a use of a freed\npointer).\n\n    unsafe:\n        mut buf: Pointer[char] = alloc[char](128)\n        dealloc(buf)\n        dealloc(buf)    # M-6: 'buf' was freed by 'dealloc()' and can no longer be used\n\nFIX: Remove all uses of `buf` after `dealloc()`, or restructure so the\npointer is freed only when no longer needed.\n\nReference: docs/lang/19_compiler_errors.md", 742LL);
+        return _tr_str_lit_len("[M-6] Memory: Use after `dealloc()` / double `dealloc()` — followed through aliases, branches, loops, field paths and calls that free their parameter\n\n[M-6] Use After `dealloc()`\n\nMessage: `'buf' was freed by 'dealloc()' and can no longer be used.` /\n`'buf' is deallocated twice (double free): ...`\n\nCause: A `Pointer[T]` that was passed to `dealloc()` is used again. This\nalso covers double-`dealloc()` (the second call is itself a use of a freed\npointer).\n\n    unsafe:\n        mut buf: Pointer[char] = alloc[char](128)\n        dealloc(buf)\n        dealloc(buf)    # M-6: 'buf' is deallocated twice (double free)\n\nFIX: Remove all uses of `buf` after `dealloc()`, or restructure so the\npointer is freed only when no longer needed.\n\nReference: docs/lang/19_compiler_errors.md", 776LL);
     }
 #line 12 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("M-7", 3LL)))) {
@@ -65,7 +65,7 @@ __attribute__((hot)) TrStr explain_code(TrStr code) {
 #line 18 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("T-1", 3LL)))) {
 #line 18 "src/explain.tr"
-        return _tr_str_lit_len("[T-1] Concurrency: Type crossing a thread boundary is not `Sendable`\n\n[T-1] Type Is Not Sendable\n\nMessage: `Type 'X' is not Sendable and cannot be safely shared across threads.` /\n`'Shared[X]' cannot safely cross thread boundaries because 'X' is not Sendable.`\n\nCause: A value crossing a thread boundary (`spawn`, `Thread.spawn`,\n`ThreadPool.spawn`, or `Shared[T]`) has a type that is not Sendable. A user class\nis Sendable when all its fields are (structural; `implements Sendable` is not\nrequired). `Shared[T]` needs a shareable `T` (`Shared[List[int]]` is rejected:\ntwo threads appending race), and `Mutex[T]`/`RwLock[T]` need a Send `T` (a raw\n`Pointer` or function-value payload is rejected).\n\n    class Config:\n        pub data: List[int]    # a List is not shareable\n    \n    def main():\n        mut cfg = Config()\n        task_group:\n            spawn process(cfg)     # T-1: 'Config' is not Sendable\n            spawn process(cfg)\n\nFIX: Put the field behind a lock (`pub data: Mutex[List[int]]`), use `Atomic[T]`\nfor counters, or hand a fresh value to one `task_group` thread as its last use\n(a disconnected transfer may be Send without being shareable).\n\nReference: docs/lang/19_compiler_errors.md", 1207LL);
+        return _tr_str_lit_len("[T-1] Concurrency: Type crossing a thread boundary is not `Sendable`\n\n[T-1] Type Is Not Sendable\n\nMessage: `Type 'X' is not Sendable and cannot be safely shared across threads.` /\n`'Shared[X]' cannot safely cross thread boundaries because 'X' is not Sendable.`\n\nCause: A value crossing a thread boundary (`spawn`, `Thread.spawn`,\n`ThreadPool.spawn`, or `Shared[T]`) has a type that is not Sendable. A user class\nis Sendable when all its fields are (structural; `implements Sendable` is not\nrequired). `Shared[T]` needs a shareable `T` (`Shared[List[int]]` is rejected:\ntwo threads appending race), and `Mutex[T]`/`RwLock[T]` need a Send `T` (a raw\n`Pointer` or function-value payload is rejected).\n\n    class Config:\n        pub data: List[int]    # a List is not shareable\n    \n    def process(c: Config): pass\n    \n    async def main():\n        mut cfg = Config()\n        task_group:\n            spawn process(cfg)     # T-1: 'Config' is not Sendable\n            spawn process(cfg)\n\nFIX: Put the field behind a lock (`pub data: Mutex[List[int]]`), use `Atomic[T]`\nfor counters, or hand a fresh value to one `task_group` thread as its last use\n(a disconnected transfer may be Send without being shareable).\n\nReference: docs/lang/19_compiler_errors.md", 1251LL);
     }
 #line 19 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("T-2", 3LL)))) {
@@ -135,12 +135,12 @@ __attribute__((hot)) TrStr explain_code(TrStr code) {
 #line 32 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("R-3", 3LL)))) {
 #line 32 "src/explain.tr"
-        return _tr_str_lit_len("[R-3] Inference: An empty `[]` / `{}` / `set()` is read before anything shows its element type\n\n[R-3] Empty Collection Read Before Its Type Is Known\n\nMessage: `cannot infer the element type of 'xs': it was created empty and ... comes before anything shows its type.`\n\nCause: `xs = []` (or `{}` / `set()`) is read before any `append`/insert or\nannotation shows the element type.\n\nFIX: annotate it (`xs: List[int] = []`) or add an element first.\n\nReference: docs/lang/19_compiler_errors.md", 487LL);
+        return _tr_str_lit_len("[R-3] Inference: An empty `[]` / `{}` / `set()` is read before anything shows its element type\n\n[R-3] Empty Collection Read Before Its Type Is Known\n\nMessage: `cannot infer the element type of 'xs': it was created empty and ... comes before anything shows its type.`\n\nCause: an element of `xs = []` (or `{}` / `set()`) is read, as in `xs[0]`,\nbefore any `append`/insert or annotation shows the element type.\n\nFIX: annotate it (`xs: List[int] = []`) or add an element first.\n\nReference: docs/lang/19_compiler_errors.md", 517LL);
     }
 #line 33 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("R-4", 3LL)))) {
 #line 33 "src/explain.tr"
-        return _tr_str_lit_len("[R-4] Inference: Tuple unpacking of a non-tuple, or a mix of new and existing names\n\n[R-4] Bad Tuple Unpacking\n\nMessage: `cannot unpack List[int] into 2 names: it is not a tuple of 2 values.` / `cannot unpack into a mix of new and existing variables.`\n\nCause: unpacking a value that is not a tuple of that size, or unpacking into a\nmix of new and already-declared names.\n\nFIX: unpack a tuple (`a, b = (1, 2)`), or declare the new names first.\n\nReference: docs/lang/19_compiler_errors.md", 486LL);
+        return _tr_str_lit_len("[R-4] Inference: Tuple unpacking of a non-tuple, or a mix of new and existing names\n\n[R-4] Bad Tuple Unpacking\n\nMessage: `cannot unpack int into 2 names: it is not a tuple of 2 values.` / `cannot unpack into a mix of new and existing variables.`\n\nCause: unpacking a value that is not a tuple of that size, or unpacking into a\nmix of new and already-declared names.\n\nFIX: unpack a tuple (`a, b = (1, 2)`), or declare the new names first.\n\nReference: docs/lang/19_compiler_errors.md", 480LL);
     }
 #line 34 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("R-5", 3LL)))) {
@@ -155,7 +155,7 @@ __attribute__((hot)) TrStr explain_code(TrStr code) {
 #line 36 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("N-1", 3LL)))) {
 #line 36 "src/explain.tr"
-        return _tr_str_lit_len("[N-1] Name: Reserved/keyword name used as a declaration\n\n[N-1] Reserved Name Used as Declaration\n\nMessage: `'int' is a keyword/built-in type and cannot be used as a name.` /\n`'int' is a ... and is reserved.`\n\nCause: A variable, function, or top-level declaration was given the name\nof a language keyword or built-in type (`int`, `float`, `str`, `bool`, `List`,\n`Dict`, `Option`, `Result`, ...).\n\n    # WRONG:\n    def int(x: str) -> int:    # N-1: 'int' is reserved\n        return 0\n    \n    # RIGHT:\n    def to_int(x: str) -> int:\n        return int(x)\n\nFIX: Choose a different name (e.g. `my_int`, `to_int`).\n\nReference: docs/lang/19_compiler_errors.md", 653LL);
+        return _tr_str_lit_len("[N-1] Name: Reserved/keyword name used as a declaration\n\n[N-1] Reserved Name Used as Declaration\n\nMessage: `'len' is a built-in len function and is reserved.` /\n`'List' is a built-in container type and is reserved.`\n\nCause: A top-level function, class, enum or interface was given the name of\na built-in function or type (`print`, `len`, `range`, `int`, `str`, `List`,\n`Dict`, `Option`, `Result`, ...), or a binding was named `true`, `false`,\n`None`, `Some`, `Ok` or `Err`. A language keyword in a name position is a parse\nerror instead (see \"Parse Errors\").\n\n    # WRONG:\n    def len(x: str) -> int:    # N-1: 'len' is reserved\n        return 0\n    \n    # RIGHT:\n    def byte_len(x: str) -> int:\n        return len(x)\n\nFIX: Choose a different name (e.g. `my_len`, `byte_len`).\n\nReference: docs/lang/19_compiler_errors.md", 821LL);
     }
 #line 37 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("N-2", 3LL)))) {
@@ -190,7 +190,7 @@ __attribute__((hot)) TrStr explain_code(TrStr code) {
 #line 43 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("F-8", 3LL)))) {
 #line 43 "src/explain.tr"
-        return _tr_str_lit_len("[F-8] Function (warning; error under `--strict`): The result of a `@must_use` function/method or of a `@must_use` class (guard, builder) is discarded; under `--strict` also a `Result` from a method call\n\n[F-8] Discarded `@must_use` Value (warning; error under `--strict`)\n\nMessage: `the result of this call is discarded: it returns a 'Guard', which is marked @must_use.`\n\n    @must_use\n    class Guard:\n        pub held: bool\n    \n    def acquire() -> Guard: ...\n    \n    acquire()          # F-8: the guard is dropped at once and protects nothing\n\n`@must_use` on a class marks every value of it (lock guards, transactions, builders whose\nmethods return a new value); on a `def` or method it marks that call's result. This is a\nwarning in default mode and an error under `--strict`. Under `--strict` a method call that\nreturns a `Result` is also `[F-8]` when its result is dropped (in default mode that is the\n`unused_result` lint; `[T-4]` already makes a dropped `Result` from a plain function call an error).\n\nFIX: bind the value and use it (`g = acquire()`), or write `_ = acquire()` to discard it on\npurpose.\n\n> `[F-1]` and `[F-2]` are reserved for future function-call checks\n> (argument-count and parameter-shadowing) — see \"Reserved / Not Yet\n> Implemented\" below.\n\nReference: docs/lang/19_compiler_errors.md", 1317LL);
+        return _tr_str_lit_len("[F-8] Function (warning; error under `--strict`): The result of a `@must_use` function/method or of a `@must_use` class (guard, builder) is discarded; under `--strict` also a `Result` from a method call\n\n[F-8] Discarded `@must_use` Value (warning; error under `--strict`)\n\nMessage: `the result of this call is discarded: it returns a 'Guard', which is marked @must_use.`\n\n    @must_use\n    class Guard:\n        pub held: bool\n    \n    def acquire() -> Guard: ...\n    \n    acquire()          # F-8: the guard is dropped at once and protects nothing\n\n`@must_use` on a class marks every value of it (lock guards, transactions, builders whose\nmethods return a new value); on a `def` or method it marks that call's result. This is a\nwarning in default mode and an error under `--strict`. Under `--strict` a method call that\nreturns a `Result` is also `[F-8]` when its result is dropped (in default mode that is the\n`unused_result` lint; `[T-4]` already makes a dropped `Result` from a plain function call an error).\n\nFIX: bind the value and use it (`g = acquire()`), or write `_ = acquire()` to discard it on\npurpose.\n\n> `[F-1]` and `[F-2]` are not used — see \"Reserved / Not Yet Implemented\" below.\n\nReference: docs/lang/19_compiler_errors.md", 1240LL);
     }
 #line 44 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("E-1", 3LL)))) {
@@ -215,12 +215,12 @@ __attribute__((hot)) TrStr explain_code(TrStr code) {
 #line 48 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("E-5", 3LL)))) {
 #line 48 "src/explain.tr"
-        return _tr_str_lit_len("[E-5] Type: A value of the wrong type is passed, returned, stored or used with an operator\n\n[E-5] Type Mismatch\n\nMessage: `Type mismatch: argument 1 of 'f()' expects 'int' but is given a str.`\n\nCause: The compiler is *certain* the value has a different kind than the\ndeclaration requires. It checks function / method / static-method arguments,\n`return` values, annotated `mut x: T = value` initialisers, reassignment of a\nvariable whose type is known, field assignment, and operators (`\"a\" + 1`,\n`-\"a\"`, `x in 5`, `x is 3`). \"Kind\" means: int / float / bool (interchangeable),\nstr, List, Dict, tuple, class or enum value.\n\n    def f(x: int) -> int:\n        return x\n    \n    f(\"a\")                 # E-5: argument 1 of 'f()' expects 'int' but is given a str\n    mut n: int = \"3\"       # E-5: the initializer of 'n'\n    mut s = \"a\" + 1        # E-5: cannot apply '+' to a str and a int\n\nAlso covered: conditions (`if` / `elif` / `while` / `and` / `or` / `not` /\n`assert` / `a if c else b`) that are certainly a str, tuple or Option; the two\nbranches of a conditional expression having different kinds; `for` / comprehension\nsources that are numbers or None, and non-int `range()` arguments; `return`\nwith a value in a function without a return type (or without a value in a typed\none); using a value-less call (`mut x = f()`, `print(f())`); `len()` of a number;\n`s[i] = c` on a str; str / Option / non-int arguments where a Pointer, Option or\nint index is required; wrong key / value / element / arity in Dict, Set and Tuple\nliterals; `~` and shifts on non-integers; `case 3:` against a str, and so on.\n\nFIX: Convert explicitly (`str(x)`, `int(s)`, `float(x)`) or pass the right value.\nThe check is deliberately conservative: it stays silent whenever the type of an\nexpression is not known for certain, so it never rejects a valid program.\n\nReference: docs/lang/19_compiler_errors.md", 1882LL);
+        return _tr_str_lit_len("[E-5] Type: A value of the wrong type is passed, returned, stored or used with an operator\n\n[E-5] Type Mismatch\n\nMessage: `Type mismatch: argument 1 of 'f()' expects 'int' but is given a str.`\n\nCause: The compiler is *certain* the value has a different kind than the\ndeclaration requires. It checks function / method / static-method arguments,\n`return` values, annotated `mut x: T = value` initialisers, reassignment of a\nvariable whose type is known, field assignment, and operators (`\"a\" + 1`,\n`-\"a\"`, `x in 5`, `x is 3`). \"Kind\" means: int / float / bool (one numeric kind,\nexcept that a float is never implicitly truncated to an int),\nstr, List, Dict, tuple, class or enum value.\n\n    def f(x: int) -> int:\n        return x\n    \n    f(\"a\")                 # E-5: argument 1 of 'f()' expects 'int' but is given a str\n    mut n: int = \"3\"       # E-5: the initializer of 'n'\n    mut s = \"a\" + 1        # E-5: cannot apply '+' to a str and a int\n\nAlso covered: conditions (`if` / `elif` / `while` / `and` / `or` / `not` /\n`assert` / `a if c else b`) that are certainly a str, tuple or Option; the two\nbranches of a conditional expression having different kinds; `for` / comprehension\nsources that are numbers or None, and non-int `range()` arguments; `return`\nwith a value in a function without a return type (or without a value in a typed\none); using a value-less call (`mut x = f()`, `print(f())`); `len()` of a number;\n`s[i] = c` on a str; str / Option / non-int arguments where a Pointer, Option or\nint index is required; wrong key / value / element / arity in Dict, Set and Tuple\nliterals; `~` and shifts on non-integers; `case 3:` against a str, and so on.\n\nFIX: Convert explicitly (`str(x)`, `int(s)`, `float(x)`) or pass the right value.\nThe check is deliberately conservative: it stays silent whenever the type of an\nexpression is not known for certain, so it never rejects a valid program.\n\nReference: docs/lang/19_compiler_errors.md", 1944LL);
     }
 #line 49 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("E-6", 3LL)))) {
 #line 49 "src/explain.tr"
-        return _tr_str_lit_len("[E-6] Existence: A method that the receiver type does not have\n\n[E-6] No Such Method\n\nMessage: `a List has no method 'push_back()'.` / `[E-1] No method 'x' found on type 'T'.`\n\nCause: A method name that the receiver's type does not provide. Covered for\n`str`, `List`, `Dict`, `bool`, tuples, user classes and the `Chan` / `Mutex` /\n`RwLock` / `Atomic` / `ThreadLocal` / `Weak` built-ins. An `Atomic[Pointer[T]]` has no\n`add` / `sub` / `increment` / `decrement`: pointer arithmetic is not atomic.\n\nFIX: Check the spelling and that the variable holds the object you meant.\n\nReference: docs/lang/19_compiler_errors.md", 614LL);
+        return _tr_str_lit_len("[E-6] Existence: A method that the receiver type does not have\n\n[E-6] No Such Method\n\nMessage: `a List has no method 'push_back()'.`\n\nCause: A method name that the receiver's type does not provide. `[E-6]` covers\n`List`, `Dict`, `int`, `bool` and tuple receivers. A missing method on `str`, a\nuser class or a `Chan` / `Mutex` / `RwLock` / `Atomic` / `ThreadLocal` value is reported as\n`[E-1] No method 'x' found on type 'T'.` An `Atomic[Pointer[T]]` has no\n`add` / `sub` / `increment` / `decrement` (`[E-6]`): pointer arithmetic is not atomic.\n\nFIX: Check the spelling and that the variable holds the object you meant.\n\nReference: docs/lang/19_compiler_errors.md", 662LL);
     }
 #line 50 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("E-7", 3LL)))) {
@@ -310,7 +310,7 @@ __attribute__((hot)) TrStr explain_code(TrStr code) {
 #line 67 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("S-1", 3LL)))) {
 #line 67 "src/explain.tr"
-        return _tr_str_lit_len("[S-1] Shared: `Shared[Self]` field creates a reference cycle\n\n[S-1] `Shared[Self]` Reference Cycle\n\nMessage: `'Node' has a 'Shared[Node]' field 'parent' - this creates a reference cycle that leaks memory.`\n\nCause: A class has a field typed `Shared[Self]` (directly or via a field\nof its own type), which creates a strong reference cycle that the\nreference-counted `Shared[T]` can never collect.\n\n    # WRONG:\n    class Node implements Shared:\n        pub parent: Shared[Node]    # S-1: reference cycle\n    \n    # RIGHT: use Weak for back-references\n    class Node implements Shared:\n        pub parent: Weak[Node]\n\nFIX: Use `Weak[Node]` for back-references to break the cycle.\n\nReference: docs/lang/19_compiler_errors.md", 720LL);
+        return _tr_str_lit_len("[S-1] Shared: `Shared[Self]` field creates a reference cycle\n\n[S-1] `Shared[Self]` Reference Cycle\n\nMessage: `'Node' has a 'Shared[Node]' field 'parent' - this creates a reference cycle that leaks memory.`\n\nCause: A class has a field typed `Shared[Self]` (directly or via a field\nof its own type), which creates a strong reference cycle that the\nreference-counted `Shared[T]` can never collect.\n\n    # WRONG:\n    class Node:\n        pub parent: Shared[Node]    # S-1: reference cycle\n    \n    # RIGHT: use Weak for back-references\n    class Node:\n        pub parent: Weak[Node]\n\nFIX: Use `Weak[Node]` for back-references to break the cycle.\n\nReference: docs/lang/19_compiler_errors.md", 684LL);
     }
 #line 68 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("S-2", 3LL)))) {
@@ -350,7 +350,7 @@ __attribute__((hot)) TrStr explain_code(TrStr code) {
 #line 75 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("L-1", 3LL)))) {
 #line 75 "src/explain.tr"
-        return _tr_str_lit_len("[L-1] Lifetime: Local pointer may not outlive its function (returned, or stored into a parameter / field / global / container / out-pointer)\n\n[L-1] Local Pointer May Not Outlive Its Function\n\nMessage: `'x' is a local Pointer that may not outlive this function call. Returning it is unsafe.`\n\nCause: A function returns a `Pointer[T]`/`ref T`/`mut_ref T` that points\ninto a local variable (not a parameter), without the memory escaping via\n`unsafe:` heap allocation. The pointee is freed when the function returns.\n\n    # WRONG:\n    def get_ref() -> Pointer[int]:\n        mut x = 42\n        return &x       # L-1: 'x' is a local Pointer that may not outlive this function\n    \n    # RIGHT: return by value\n    def get_value() -> int:\n        return 42\n\nWhen you genuinely need to return a pointer into a parameter's data, use\nthe `from` lifetime annotation — see\nAdvanced — Lifetimes:\n\n    def get_first(data: List[int]) -> Pointer[int] from data:\n        return data.raw_ptr()\n\nFIX: Annotate the return type with `from <param>` if the pointer borrows\nfrom a parameter, or wrap the allocation in `unsafe:` if it is genuinely\nheap-allocated and intentionally escapes.\n\nReference: docs/lang/19_compiler_errors.md", 1212LL);
+        return _tr_str_lit_len("[L-1] Lifetime: Local pointer may not outlive its function (returned, or stored into a parameter / field / global / container / out-pointer)\n\n[L-1] Local Pointer May Not Outlive Its Function\n\nMessage: `'x' is a local Pointer that may not outlive this function call. Returning it is unsafe.`\n\nCause: A function returns a `Pointer[T]`/`ref T`/`mut_ref T` that points\ninto a local variable (not a parameter), without the memory escaping via\n`unsafe:` heap allocation. The pointee is freed when the function returns.\n\n    # WRONG:\n    def get_ref() -> Pointer[int]:\n        mut x = 42\n        return &x       # L-1: 'x' is a local Pointer that may not outlive this function\n    \n    # RIGHT: return by value\n    def get_value() -> int:\n        return 42\n\nWhen you genuinely need to return a pointer into a parameter's data, use\nthe `from` lifetime annotation — see\nAdvanced — Lifetimes:\n\n    def get_first(data: Pointer[int]) -> Pointer[int] from data:\n        return data\n\nFIX: Annotate the return type with `from <param>` if the pointer borrows\nfrom a parameter, or wrap the allocation in `unsafe:` if it is genuinely\nheap-allocated and intentionally escapes.\n\nReference: docs/lang/19_compiler_errors.md", 1205LL);
     }
 #line 76 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("L-2", 3LL)))) {
@@ -370,12 +370,12 @@ __attribute__((hot)) TrStr explain_code(TrStr code) {
 #line 79 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("L-5", 3LL)))) {
 #line 79 "src/explain.tr"
-        return _tr_str_lit_len("[L-5] Lifetime: A fresh owned string stored in a `ref` field; an escaping closure captures a reassigned local\n\n[L-5] Owned Value in a Borrow Slot / Escaping Closure Over a Reassigned Local\n\nMessage: `storing a freshly-built (owned) string into the borrow field 'name' (declared 'ref').` / `this closure escapes the function ... but captures 'x' by reference, and 'x' is reassigned ...`\n\nCause: a fresh string stored in a `ref str` field (nothing owns it), or a\nclosure that escapes (returned, stored, appended) captures a local that is\nreassigned afterwards.\n\nFIX: store a borrow of the field's region or make the field an owned `str`; for\nclosures, capture a never-reassigned copy or keep the state in an object.\n\nReference: docs/lang/19_compiler_errors.md", 757LL);
+        return _tr_str_lit_len("[L-5] Lifetime: A fresh owned string stored in a `ref` field; an escaping closure captures a reassigned local (`--strict`)\n\n[L-5] Owned Value in a Borrow Slot / Escaping Closure Over a Reassigned Local (`--strict`)\n\nMessage: `storing a freshly-built (owned) string into the borrow field 'name' (declared 'ref').` / `this closure escapes the function ... but captures 'x' by reference, and 'x' is reassigned ...`\n\nCause: a fresh string stored in a `ref str` field (nothing owns it), or a\nclosure that escapes (returned, stored, appended) captures a local that is\nreassigned afterwards.\n\nFIX: store a borrow of the field's region or make the field an owned `str`; for\nclosures, capture a never-reassigned copy or keep the state in an object.\n\nReference: docs/lang/19_compiler_errors.md", 783LL);
     }
 #line 80 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("L-6", 3LL)))) {
 #line 80 "src/explain.tr"
-        return _tr_str_lit_len("[L-6] Lifetime: Use of a borrow whose source has gone out of scope\n\n[L-6] Borrow Used After Its Source Went Out of Scope\n\nMessage: `'r' borrows 's', which has already gone out of scope (its block or loop iteration ended), so this use reads a dead value.`\n\nFIX: declare the source in the outer scope so it lives as long as the borrow, or\ncopy the value instead of borrowing it.\n\nReference: docs/lang/19_compiler_errors.md", 420LL);
+        return _tr_str_lit_len("[L-6] Lifetime: Use of a borrow whose source has gone out of scope (`--strict`)\n\n[L-6] Borrow Used After Its Source Went Out of Scope (`--strict`)\n\nMessage: `'r' borrows 's', which has already gone out of scope (its block or loop iteration ended), so this use reads a dead value.`\n\nFIX: declare the source in the outer scope so it lives as long as the borrow, or\ncopy the value instead of borrowing it.\n\nReference: docs/lang/19_compiler_errors.md", 446LL);
     }
 #line 81 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("P-1", 3LL)))) {
@@ -385,7 +385,7 @@ __attribute__((hot)) TrStr explain_code(TrStr code) {
 #line 82 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("P-2", 3LL)))) {
 #line 82 "src/explain.tr"
-        return _tr_str_lit_len("[P-2] Unsafe: `.read()`, `*p`, `p[i]` (deref/index) or `.offset()` / `p + n` (pointer arithmetic) on a raw `Pointer` outside `unsafe:` — on by default, no `--strict` needed\n\n[P-2] Raw-Pointer Deref / Arithmetic Outside `unsafe:` (default-on)\n\nMessage: `'.read()' dereferences a raw Pointer and must be inside an 'unsafe:'\nblock.` / `'.offset()' does raw pointer arithmetic and must be inside an 'unsafe:'\nblock.`\n\nCause: Reading through a raw `Pointer` (`.read()`) or moving one (`.offset()`)\ncan read freed or out-of-bounds memory — the two operations that make raw pointers\nunsafe. Like `[U-1]`, `[P-2]` is on by default — you do *not* need `--strict`.\n\n    # WRONG (no --strict needed):\n    mut p: Pointer[int] = q.offset(1)   # P-2: pointer arithmetic\n    mut x = p.read()                    # P-2: raw deref\n    \n    # RIGHT:\n    unsafe:\n        mut p = q.offset(1)\n        mut x = p.read()\n\nWhy this matters: with `[P-2]` default-on, an *ordinary* Tauraro program is\nmemory-safe with no flags at all — ARC gives no use-after-free / double-free,\nindexing is bounds-checked, and the only way to reach undefined behavior is an\nexplicit `unsafe:` block. That is the same contract as Rust, but with **zero\nlifetime annotations** (the known exceptions are tracked in\nKnown Soundness Gaps). Trusted standard-library / compiler code opts out of `[P-2]`\nvia the `# @trusted` module pragma (the audited unsafe core); user code never needs\nit. The pragma is honoured only for std/ and the compiler's own sources (or a module\nnamed by `--allow-trusted=<module>`); anywhere else it is ignored with `[U-2]`.\n\nFIX: Wrap the deref/arithmetic in `unsafe:` — or, better, use a safe abstraction\n(`List[T]`, `str`, `StrView`, a slice) that does the bounds checking for you.\n\nReference: docs/lang/19_compiler_errors.md", 1813LL);
+        return _tr_str_lit_len("[P-2] Unsafe: `.read()`, `*p`, `p[i]` (deref/index) or `.offset()` / `p + n` (pointer arithmetic) on a raw `Pointer` outside `unsafe:` — on by default, no `--strict` needed\n\n[P-2] Raw-Pointer Deref / Arithmetic Outside `unsafe:` (default-on)\n\nMessage: `'.read()' dereferences a raw Pointer and must be inside an 'unsafe:'\nblock.` / `'.offset()' does raw pointer arithmetic and must be inside an 'unsafe:'\nblock.`\n\nCause: Reading through a raw `Pointer` (`.read()`) or moving one (`.offset()`)\ncan read freed or out-of-bounds memory — the two operations that make raw pointers\nunsafe. Like `[U-1]`, `[P-2]` is on by default — you do *not* need `--strict`.\n\n    # WRONG (no --strict needed):\n    mut p: Pointer[int] = q.offset(1)   # P-2: pointer arithmetic\n    mut x = p.read()                    # P-2: raw deref\n    \n    # RIGHT:\n    unsafe:\n        mut p = q.offset(1)\n        mut x = p.read()\n\nWhy this matters: with `[P-2]` default-on, an *ordinary* Tauraro program is\ndesigned to be memory-safe with no flags at all — ARC guards against\nuse-after-free and double-free, indexing is bounds-checked, and raw-pointer\nmisuse needs an explicit `unsafe:` block, with no lifetime annotations\nrequired. This is tested, not formally proven (see the\nSafety Specification), and the known exceptions are\ntracked in Known Soundness Gaps. Trusted standard-library / compiler code opts out of `[P-2]`\nvia the `# @trusted` module pragma (the audited unsafe core); user code never needs\nit. The pragma is honoured only for std/ and the compiler's own sources (or a module\nnamed by `--allow-trusted=<module>`); anywhere else it is ignored with `[U-2]`.\n\nFIX: Wrap the deref/arithmetic in `unsafe:` — or, better, use a safe abstraction\n(`List[T]`, `str`, `StrView`, a slice) that does the bounds checking for you.\n\nReference: docs/lang/19_compiler_errors.md", 1852LL);
     }
 #line 83 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("P-3", 3LL)))) {
@@ -395,12 +395,12 @@ __attribute__((hot)) TrStr explain_code(TrStr code) {
 #line 84 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("P-4", 3LL)))) {
 #line 84 "src/explain.tr"
-        return _tr_str_lit_len("[P-4] Unsafe: (warning) an `alloc[]` block that is never `dealloc`'d / returned / stored on some path (leak)\n\n[P-4] `alloc` Block Leaks on a Path (warning)\n\nMessage: `the alloc[] block held by 'p' (allocated at line N) is not dealloc'd on this path ...: it leaks.`\n\nCause: a local that owns an `alloc[T]` block is neither `dealloc`'d, returned, stored into a field /\nglobal / container, nor passed to a call before a `return`, a `raise`, the end of the function, or its\nre-assignment. This is a *warning* (a leak is not memory-unsafe); `defer dealloc(p)` or a class with\n`init`/`drop` silences it.\n\nReference: docs/lang/19_compiler_errors.md", 641LL);
+        return _tr_str_lit_len("[P-4] Unsafe: (warning) an `alloc[]` block that is never `dealloc`'d / returned / stored on some path (leak)\n\n[P-4] `alloc` Block Leaks on a Path (warning)\n\nMessage: `the alloc[] block held by 'p' (allocated at line N) is not dealloc'd on this path ...: it leaks.`\n\nCause: a local that owns an `alloc[T]` block is neither `dealloc`'d, returned, stored into a field /\nglobal / container, nor passed to a call before a `return`, a `raise`, the end of the function, or its\nre-assignment. This is a *warning* (a leak is not memory-unsafe); `defer dealloc(p)`, or storing the\nblock in a class field (freed in `__del__`), silences it.\n\nReference: docs/lang/19_compiler_errors.md", 672LL);
     }
 #line 85 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("P-5", 3LL)))) {
 #line 85 "src/explain.tr"
-        return _tr_str_lit_len("[P-5] Unsafe: Calling an `extern` function that has a raw `Pointer` parameter outside `unsafe:` (`--strict` only)\n\n[P-5] Extern Call With a Raw Pointer Outside `unsafe:` (`--strict`)\n\nMessage: `extern function 'memcpy' takes a raw Pointer; C cannot check it, so the call must be inside an 'unsafe:' block.`\n\nCause: under `--strict`, calling an `extern \"C\"` function that has a raw\n`Pointer` parameter outside `unsafe:`.\n\nFIX: wrap the call in `unsafe:` — ideally inside a small safe wrapper function\nthat validates its arguments.\n\nReference: docs/lang/19_compiler_errors.md", 575LL);
+        return _tr_str_lit_len("[P-5] Unsafe: Calling an `extern` with a raw `Pointer` parameter outside `unsafe:` (`--strict`)\n\n[P-5] Extern Call With a Raw Pointer Outside `unsafe:` (`--strict`)\n\nMessage: `extern function 'memcpy' takes a raw Pointer; C cannot check it, so the call must be inside an 'unsafe:' block.`\n\nCause: under `--strict`, calling an `extern \"C\"` function that has a raw\n`Pointer` parameter outside `unsafe:`.\n\nFIX: wrap the call in `unsafe:` — ideally inside a small safe wrapper function\nthat validates its arguments.\n\nReference: docs/lang/19_compiler_errors.md", 557LL);
     }
 #line 86 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("U-1", 3LL)))) {
@@ -408,104 +408,104 @@ __attribute__((hot)) TrStr explain_code(TrStr code) {
         return _tr_str_lit_len("[U-1] Unsafe: `alloc`/`dealloc`/`alloc_array` outside `unsafe:` (every build)\n\n[U-1] Manual Memory Outside `unsafe:` Block\n\nMessage: `'alloc' used outside an 'unsafe:' block.` / `'alloc'/'dealloc' used outside an 'unsafe:' block.`\n\nCause: `alloc`/`dealloc`/`alloc_array` (and similar raw-memory builtins)\nwere called outside an `unsafe:` block. This check is on in every build.\n\n    # WRONG:\n    mut buf: Pointer[char] = alloc[char](256)    # U-1\n    \n    # RIGHT:\n    unsafe:\n        mut buf: Pointer[char] = alloc[char](256)\n        # ... use buf ...\n        dealloc(buf)\n\nFIX: Wrap raw memory operations in `unsafe:` to signal manual memory\nmanagement.\n\nBest Practice: Always compile with `--strict` for production code — the\n`unsafe:` annotation documents that the block has been manually reviewed.\n\nReference: docs/lang/19_compiler_errors.md", 848LL);
     }
 #line 87 "src/explain.tr"
-    if (_tr_str_eqv((code), (_tr_str_lit_len("U-3", 3LL)))) {
+    if (_tr_str_eqv((code), (_tr_str_lit_len("U-2", 3LL)))) {
 #line 87 "src/explain.tr"
+        return _tr_str_lit_len("[U-2] Unsafe: (warning) a `# @trusted` pragma outside std/ and the compiler sources is ignored; name the module with `--allow-trusted=<module>` to honour it\n\n[U-2] Ignored `# @trusted` Pragma (warning)\n\nMessage: ``the `# @trusted` pragma of this module is ignored: only the standard library and the compiler's own modules may declare themselves trusted``\n\nCause: a user module carries `# @trusted`, which would switch off the raw-pointer\nchecks. The pragma has no effect there, so the module is still checked. The code is\nalso used when `--allow-trusted=<module>` names no loaded module that has the pragma.\n\nFIX: put raw-pointer operations in `unsafe:` blocks, or vouch for the module\nexplicitly with `--allow-trusted=<module>`.\n\nReference: docs/lang/19_compiler_errors.md", 773LL);
+    }
+#line 88 "src/explain.tr"
+    if (_tr_str_eqv((code), (_tr_str_lit_len("U-3", 3LL)))) {
+#line 88 "src/explain.tr"
         return _tr_str_lit_len("[U-3] Unsafe: An `unsafe def` called (or taken as a value) outside `unsafe:` and outside another `unsafe def` (every build)\n\n[U-3] Calling an `unsafe def` Outside `unsafe:`\n\nMessage: `'peek' is an `unsafe def`: its caller must uphold the preconditions it documents, so the call must be inside an 'unsafe:' block (or another `unsafe def`).`\n\nCause: a function or method declared `unsafe def` has preconditions the compiler\ncannot check (an index in range, a live pointer). Calling it, or taking it as a function\nvalue, from safe code would let those preconditions go unchecked. This check is on in\nevery build; it only affects code that declares `unsafe def`.\n\n    unsafe def peek(p: Pointer[int], i: int) -> int:   # SAFETY: 0 <= i < block size\n        return p.offset(i).read()\n    \n    def main():\n        ...\n        print(peek(p, 0))          # U-3\n        unsafe:\n            # SAFETY: p holds 2 ints\n            print(peek(p, 0))      # OK\n\nFIX: wrap the call in `unsafe:` with a `# SAFETY:` comment saying why the\npreconditions hold, or call a safe wrapper that checks them first.\n\nReference: docs/lang/19_compiler_errors.md", 1131LL);
     }
-#line 88 "src/explain.tr"
+#line 89 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("C-4", 3LL)))) {
-#line 88 "src/explain.tr"
+#line 89 "src/explain.tr"
         return _tr_str_lit_len("[C-4] Async: `await` / `await_timeout` outside an `async def`\n\n[C-4] `await` Outside an `async def`\n\nMessage: `'await' used outside an async function.`\n\nFIX: declare the enclosing function `async def`. (A non-async `def` may call an\n`async def` without `await`; that is a normal call.)\n\nReference: docs/lang/19_compiler_errors.md", 329LL);
     }
-#line 89 "src/explain.tr"
+#line 90 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("C-5", 3LL)))) {
-#line 89 "src/explain.tr"
+#line 90 "src/explain.tr"
         return _tr_str_lit_len("[C-5] Async: `spawn` outside an `async def`\n\n[C-5] `spawn` Outside an `async def`\n\nMessage: `'spawn:' used outside an async function.`\n\nFIX: declare the enclosing function `async def` (for example `async def main():`).\n\nReference: docs/lang/19_compiler_errors.md", 262LL);
     }
-#line 90 "src/explain.tr"
+#line 91 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("C-6", 3LL)))) {
-#line 90 "src/explain.tr"
+#line 91 "src/explain.tr"
         return _tr_str_lit_len("[C-6] Async: `task_group:` outside an `async def`\n\n[C-6] `task_group:` Outside an `async def`\n\nMessage: `'taskgroup:' used outside an async function.`\n\nFIX: declare the enclosing function `async def`.\n\nReference: docs/lang/19_compiler_errors.md", 244LL);
     }
-#line 91 "src/explain.tr"
+#line 92 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("C-1", 3LL)))) {
-#line 91 "src/explain.tr"
+#line 92 "src/explain.tr"
         return _tr_str_lit_len("[C-1] Codegen: The C compiler rejected generated C (mapped to a `.tr` line); also two definitions that would collide as one C symbol\n\n[C-1] C Compiler Rejected Generated C\n\nMessage: `error: [C-1] <translated C message>` followed by the Tauraro source line.\n\nCause: sema accepted the program but the C compiler rejected the generated C,\nand the error maps back (through `#line`) to a line of your program. This is\na missing compiler check — the program should have got a normal diagnostic — so\nplease report it with the program. The same code is used for two definitions that\nwould produce the same C symbol (a free function and a `Class.method` that mangle\nalike), which would otherwise fail at link time.\n\nFIX: usually the line shown has a type error the compiler did not catch; fix it\nthere. Set `TAURARO_SHOW_C_ERRORS=1` to see the raw C output. For a symbol\ncollision, rename one of the two definitions.\n\nWhen the C error cannot be mapped to a `.tr` line, the compiler prints `[ICE]`\ninstead (see \"Internal compiler errors\" above).\n\nReference: docs/lang/19_compiler_errors.md", 1083LL);
     }
-#line 92 "src/explain.tr"
+#line 93 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("ICE", 3LL)))) {
-#line 92 "src/explain.tr"
+#line 93 "src/explain.tr"
         return _tr_str_lit_len("[ICE] Internal: Internal compiler error — always a compiler bug\n\n[ICE] Internal Compiler Error\n\nCause: the compiler crashed, or the C compiler rejected generated C at a place\nthat maps to no line of your program. Always a compiler bug.\n\nFIX: report it with the program. `TAURARO_SHOW_C_ERRORS=1` shows the raw C\ncompiler output.\n\nReference: docs/lang/19_compiler_errors.md", 374LL);
     }
-#line 93 "src/explain.tr"
+#line 94 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("H-1", 3LL)))) {
-#line 93 "src/explain.tr"
+#line 94 "src/explain.tr"
         return _tr_str_lit_len("[H-1] Tier: A heap-allocating construct under `--no-heap`\n\n[H-1] Heap Allocation Under `--no-heap`\n\nMessage: `<construct> allocates on the heap, which --no-heap forbids (bare-metal zero-heap build).`\n\nCause: with `--no-heap`, a `List`/`Dict`/`Set`, a heap class instance, or a\nstring operation that builds a new string.\n\nFIX: use value types (`@value_type`), fixed arrays `[T; N]`, `Pointer[T]` into a\nstatic buffer, `StrView` or string literals.\n\nReference: docs/lang/19_compiler_errors.md", 490LL);
     }
-#line 94 "src/explain.tr"
+#line 95 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("TIER-1", 6LL)))) {
-#line 94 "src/explain.tr"
+#line 95 "src/explain.tr"
         return _tr_str_lit_len("[TIER-1] Tier: `--freestanding` without all four allocator hooks\n\n[TIER-1] `--freestanding` Without an Allocator\n\nMessage: `--freestanding needs an allocator: the program defines 2 of the 4 allocator hooks.`\n\nFIX: mark one function each with `@allocator`, `@free`, `@realloc` and `@calloc`\n(see `examples/freestanding/mps2_pure.tr`), or pass the `TAURARO_ALLOC`/`FREE`/\n`REALLOC`/`CALLOC` macros with `-D`/`-include`.\n\nReference: docs/lang/19_compiler_errors.md", 461LL);
     }
-#line 95 "src/explain.tr"
+#line 96 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("TIER-2", 6LL)))) {
-#line 95 "src/explain.tr"
+#line 96 "src/explain.tr"
         return _tr_str_lit_len("[TIER-2] Tier: An allocator hook with the wrong signature\n\n[TIER-2] Allocator Hook With the Wrong Signature\n\nMessage: `the @allocator hook 'my_alloc' has the wrong signature (needs 1 parameter(s) and a pointer return type).`\n\nFIX: declare the hook with the signature shown in the message.\n\nReference: docs/lang/19_compiler_errors.md", 332LL);
     }
-#line 96 "src/explain.tr"
+#line 97 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("LEX-1", 5LL)))) {
-#line 96 "src/explain.tr"
+#line 97 "src/explain.tr"
         return _tr_str_lit_len("[LEX-1] Lexer: A source file contains a NUL byte\n\n[LEX-1] NUL Byte in a Source File\n\nFIX: source files must be text; remove the NUL byte (often a file saved as\nUTF-16, or a binary file passed by mistake).\n\nReference: docs/lang/19_compiler_errors.md", 248LL);
     }
-#line 97 "src/explain.tr"
+#line 98 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("LEX-2", 5LL)))) {
-#line 97 "src/explain.tr"
+#line 98 "src/explain.tr"
         return _tr_str_lit_len("[LEX-2] Lexer: A character that cannot start any token\n\n[LEX-2] Unexpected Character\n\nMessage: `[LEX-2] unexpected character in the source`\n\nCause: a byte that is not part of any token (a stray non-ASCII byte outside a string or\ncomment, `$`, a backtick). It is an error wherever it appears; some positions (between a\nfield name and its type) used to skip it silently.\n\nFIX: remove it, or fix the file's encoding.\n\nReference: docs/lang/19_compiler_errors.md", 457LL);
     }
-#line 98 "src/explain.tr"
+#line 99 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("LEX-3", 5LL)))) {
-#line 98 "src/explain.tr"
+#line 99 "src/explain.tr"
         return _tr_str_lit_len("[LEX-3] Syntax: A stray token in an `extern` block\n\n[LEX-3] Stray Token in an `extern` Block\n\nMessage: `[LEX-3] unexpected token in an `extern` block`\n\nCause: something other than a `def name(params) -> Type` line inside `extern \"C\":`, typically\nan extra `)` (`def getpid()) -> int`). The rest of the line used to be dropped, so the function\nsilently returned `void`.\n\nFIX: write each C function as one `def` signature.\n\nReference: docs/lang/19_compiler_errors.md", 463LL);
     }
-#line 99 "src/explain.tr"
+#line 100 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("LNK-1", 5LL)))) {
-#line 99 "src/explain.tr"
+#line 100 "src/explain.tr"
         return _tr_str_lit_len("[LNK-1] Link: Undefined symbol at link time\n\n[LNK-1] Undefined Symbol\n\nMessage: `link failed: undefined symbol 'foo'.`\n\nCause: an `extern \"C\"` function (or a `--link`ed object's dependency) is not\ndefined in anything that was linked.\n\nFIX: link the library that defines it (`-l<name>` or `--link <file>`), or check\nthe spelling of the extern declaration.\n\nReference: docs/lang/19_compiler_errors.md", 398LL);
     }
-#line 100 "src/explain.tr"
+#line 101 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("LNK-2", 5LL)))) {
-#line 100 "src/explain.tr"
+#line 101 "src/explain.tr"
         return _tr_str_lit_len("[LNK-2] Link: Symbol defined more than once\n\n[LNK-2] Duplicate Symbol\n\nMessage: `link failed: symbol 'foo' is defined more than once.`\n\nFIX: remove one definition, or make one of them `static` in the C file you link.\n\nReference: docs/lang/19_compiler_errors.md", 260LL);
     }
-#line 101 "src/explain.tr"
+#line 102 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("LNK-3", 5LL)))) {
-#line 101 "src/explain.tr"
+#line 102 "src/explain.tr"
         return _tr_str_lit_len("[LNK-3] Link: Library not found\n\n[LNK-3] Library Not Found\n\nMessage: `link failed: library 'foo' was not found.`\n\nFIX: install the library's development package, or pass its directory / file\nwith `--link`.\n\nReference: docs/lang/19_compiler_errors.md", 249LL);
     }
-#line 102 "src/explain.tr"
+#line 103 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("LNK-4", 5LL)))) {
-#line 102 "src/explain.tr"
+#line 103 "src/explain.tr"
         return _tr_str_lit_len("[LNK-4] Link: Other linker failure\n\n[LNK-4] Other Linker Failure\n\nFIX: rerun with `TAURARO_SHOW_C_ERRORS=1` to see the full linker output.\n\nReference: docs/lang/19_compiler_errors.md", 182LL);
     }
-#line 103 "src/explain.tr"
+#line 104 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("LNK-5", 5LL)))) {
-#line 103 "src/explain.tr"
+#line 104 "src/explain.tr"
         return _tr_str_lit_len("[LNK-5] Link: A `--link` file does not exist\n\n[LNK-5] `--link` File Does Not Exist\n\nFIX: check the path given to `--link`.\n\nReference: docs/lang/19_compiler_errors.md", 166LL);
     }
-#line 104 "src/explain.tr"
+#line 105 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("TC-1", 4LL)))) {
-#line 104 "src/explain.tr"
+#line 105 "src/explain.tr"
         return _tr_str_lit_len("[TC-1] Toolchain: No working C compiler found\n\n[TC-1] No Working C Compiler\n\nMessage: `no working C compiler was found (tried gcc, clang, cc and zig cc).`\n\nFIX: install gcc or clang, or use the release SDK, which bundles `zig` beside\nthe binary.\n\nReference: docs/lang/19_compiler_errors.md", 289LL);
     }
-#line 105 "src/explain.tr"
+#line 106 "src/explain.tr"
     if (_tr_str_eqv((code), (_tr_str_lit_len("TC-2", 4LL)))) {
-#line 105 "src/explain.tr"
+#line 106 "src/explain.tr"
         return _tr_str_lit_len("[TC-2] Toolchain: The C toolchain cannot build for the requested target\n\n[TC-2] Toolchain Cannot Build for This Target\n\nMessage: `the C toolchain cannot build for this target: ...` / `... needs zig, which was not found.`\n\nFIX: cross-compilation uses `zig cc`; use the release SDK (bundled `zig/`), put\n`zig` on `PATH`, or pass `--sysroot` for a system cross toolchain.\n\nReference: docs/lang/19_compiler_errors.md", 412LL);
-    }
-#line 106 "src/explain.tr"
-    if (_tr_str_eqv((code), (_tr_str_lit_len("U-2", 3LL)))) {
-#line 106 "src/explain.tr"
-        return _tr_str_lit_len("[U-2] Unsafe: (warning) a `# @trusted` pragma outside std/ and the compiler sources is ignored; name the module with `--allow-trusted=<module>` to honour it\n\nReference: docs/lang/19_compiler_errors.md", 200LL);
     }
 #line 107 "src/explain.tr"
     return _tr_str_lit_len("", 0LL);
@@ -513,6 +513,6 @@ __attribute__((hot)) TrStr explain_code(TrStr code) {
 
 __attribute__((hot)) TrStr explain_all_codes() {
 #line 110 "src/explain.tr"
-    return _tr_str_lit_len("M-1 M-2 M-3 M-4 M-5 M-6 M-7 M-8 B-4 D-1 D-2 D-3 T-1 T-2 T-3 T-6 T-7 T-12 T-8 T-9 T-10 T-11 T-4 T-5 R-1 R-2 R-3 R-4 R-5 R-6 N-1 N-2 F-3 F-4 F-5 F-6 F-7 F-8 E-1 E-2 E-3 E-4 E-5 E-6 E-7 N-5 N-6 N-7 V-1 V-2 V-3 N-8 N-9 N-10 N-11 N-12 E-9 N-3 N-4 G-1 G-2 S-1 S-2 S-3 I-1 I-2 I-3 B-1 B-3 L-1 L-2 L-3 L-4 L-5 L-6 P-1 P-2 P-3 P-4 P-5 U-1 U-3 C-4 C-5 C-6 C-1 ICE H-1 TIER-1 TIER-2 LEX-1 LEX-2 LEX-3 LNK-1 LNK-2 LNK-3 LNK-4 LNK-5 TC-1 TC-2 U-2", 433LL);
+    return _tr_str_lit_len("M-1 M-2 M-3 M-4 M-5 M-6 M-7 M-8 B-4 D-1 D-2 D-3 T-1 T-2 T-3 T-6 T-7 T-12 T-8 T-9 T-10 T-11 T-4 T-5 R-1 R-2 R-3 R-4 R-5 R-6 N-1 N-2 F-3 F-4 F-5 F-6 F-7 F-8 E-1 E-2 E-3 E-4 E-5 E-6 E-7 N-5 N-6 N-7 V-1 V-2 V-3 N-8 N-9 N-10 N-11 N-12 E-9 N-3 N-4 G-1 G-2 S-1 S-2 S-3 I-1 I-2 I-3 B-1 B-3 L-1 L-2 L-3 L-4 L-5 L-6 P-1 P-2 P-3 P-4 P-5 U-1 U-2 U-3 C-4 C-5 C-6 C-1 ICE H-1 TIER-1 TIER-2 LEX-1 LEX-2 LEX-3 LNK-1 LNK-2 LNK-3 LNK-4 LNK-5 TC-1 TC-2", 433LL);
 }
 
